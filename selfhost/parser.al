@@ -22,7 +22,9 @@
 // signature, memory through __mem_load and __mem_store.
 //
 // The parts of this file, in order (each starts with a line "// === NAME"):
-//   globals of the command line and of routes; the system: files,
+//   names of numbers (the constants for the kinds of tokens, words,
+//   operators and nodes); globals of the command line and of routes; the
+//   system: files,
 //   memory, output; globals; lexer; float literals;
 //   tokens; syntax tree nodes; types and slices; bools; closures;
 //   expressions; statements and blocks; functions; constants and
@@ -41,6 +43,393 @@
 //   floats; the graph of the program (--emit-graph); graphs that wait
 //   for ever; secrets and time; the proof obligations of the contracts
 //   (--emit-vc); the command line.
+
+// === Names of numbers ===
+//
+// The numbers that stand for something in many places of this file, as
+// constants: where the name stands, the compiler has the number.
+
+// The types of tokens (g_tok_type, cur_type).  The value of a token
+// (g_tok_val, cur_val) is the text of a name or a string, the number, the
+// code of the operator (below), the number of the word (KW_), or the
+// address of the two floats of a float literal.
+const TK_EOF = 0          // the end of the file
+const TK_IDENT = 1        // a name
+const TK_INT = 2          // a whole number or a character
+const TK_STR = 3          // a string
+const TK_OP = 4           // an operator or a bracket
+const TK_KW = 5           // a word of the language
+const TK_FLOAT = 6        // a float
+
+// The words of the language (check_keyword).
+const KW_FN = 1
+const KW_LET = 2
+const KW_MUT = 3
+const KW_IF = 4
+const KW_ELSE = 5
+const KW_WHILE = 6
+const KW_FOR = 7
+const KW_MATCH = 8
+const KW_RETURN = 9
+const KW_BREAK = 10
+const KW_CONTINUE = 11
+const KW_STRUCT = 12
+const KW_ENUM = 13
+const KW_EXTERN = 14
+const KW_GRAPH = 15
+const KW_CORO = 16
+const KW_YIELD = 17
+const KW_AWAIT = 18
+const KW_IMPORT = 19
+const KW_PUB = 20
+const KW_USE = 21
+const KW_MOD = 22
+const KW_PACKAGE = 23
+const KW_ROUTE = 24
+const KW_EXTEND = 25
+const KW_PIPELINE = 26
+const KW_IN = 27
+const KW_LOOP = 28
+
+// The operators.  An operator of one character is the code of that
+// character ('+', '{'), also in the nodes of the syntax tree; '~' there
+// is the ! of a whole number.  These are the others (lex_op):
+const OP_EQ = 15677                  // ==
+const OP_FAT_ARROW = 15742           // =>
+const OP_NE = 8645                   // !=
+const OP_LE = 15485                  // <=
+const OP_LEFT_ARROW = 15405          // <-
+const OP_GE = 15997                  // >=
+const OP_DOT_DOT = 11822             // ..
+const OP_ADD_ASSIGN = 11069          // +=
+const OP_ARROW = 11582               // ->
+const OP_SUB_ASSIGN = 11581          // -=
+const OP_MUL_ASSIGN = 10813          // *=
+const OP_DIV_ASSIGN = 12093          // /=
+const OP_MOD_ASSIGN = 9533           // %=
+const OP_OR_OR = 31870               // ||
+const OP_PIPE = 31862                // |>
+const OP_AND_AND = 9798              // &&
+const OP_AND_ASSIGN = 9789           // &=
+const OP_XOR_ASSIGN = 24125          // ^=
+const OP_OR_ASSIGN = 31805           // |=
+const OP_SHR = 15854                 // >>
+const OP_SHL = 15420                 // <<
+const OP_SHL_ASSIGN = 3947581        // <<=
+const OP_SHR_ASSIGN = 4058685        // >>=
+
+// The kinds of the nodes of the syntax tree (g_ast_kind).  A node has the
+// fields val, a, b and c (emit_node); what they hold is said here.
+const ND_INT = 1            // a whole number val; a is 1 for true and false
+const ND_STR = 2            // a string literal: val its text
+const ND_IDENT = 3          // a name: val
+const ND_CALL = 4           // NAME(ARGS): val the name, a the list of
+                            //   arguments
+const ND_BINOP = 5          // A OP B: val the operator, a and b
+const ND_UNOP = 6           // OP A: val the operator (- ! ~), a
+const ND_FIELD = 7          // A.NAME: val the name, a
+const ND_INDEX = 8          // A[B]: a and b
+const ND_ASSIGN = 9         // PLACE = VALUE: a the place, b the value
+const ND_LET = 10           // let NAME: T = V, mut NAME = V: val the name, a
+                            //   the type, b V, c 1 for mut
+const ND_IF = 11            // if: a the condition, b the block, c the else
+                            //   block
+const ND_WHILE = 12         // while: a the condition, b the body, c its
+                            //   contracts
+const ND_FOR = 13           // for NAME in A..B: val the name, a and b, c the
+                            //   body
+const ND_RETURN = 14        // return: a the value
+const ND_BREAK = 15         // break
+const ND_CONTINUE = 16      // continue
+const ND_MATCH = 17         // match: a the value, b the list of cases
+const ND_CASE = 18          // an arm of a match: val its name, a the name it
+                            //   binds, b the body, c the pattern
+const ND_FUNC = 19          // fn: val the name, a the parameters, b the
+                            //   results, c the body
+const ND_LIST = 20          // an element of a list: a the element, b the rest
+                            //   of the list
+const ND_PARAM = 21         // a parameter or a result: val the name, a the
+                            //   type
+const ND_YIELD = 23         // yield: a the value
+const ND_CORO = 24          // coro: the fields of a fn
+const ND_AWAIT = 25         // await: a the value
+const ND_FLOAT = 26         // a float literal: val the bits of the f64, a
+                            //   those of the f32
+const ND_CLOSURE = 27       // a closure: val the number of parameters, a the
+                            //   parameters, b the body, c its node
+                            //   CLOSURE_INFO
+const ND_CLOSURE_INFO = 28  // of a closure: val 1 with a block, a the
+                            //   results, b the names it uses
+const ND_MAKE_SLICE = 29    // make([T], n): val the code of the type, a n
+const ND_VIEW = 30          // view([T], address, n): val the code of the
+                            //   type, a the address, b n
+const ND_SUBSLICE = 31      // S[A..B]: a the slice, b and c the bounds
+const ND_LET_MULTI = 32     // let (A, B) = CALL: val 1 for let, a the names,
+                            //   b the call
+const ND_CONV = 33          // a value on its way into another type: val the
+                            //   type, a the value
+const ND_DEREF = 34         // *P: a
+const ND_ADDR = 35          // &PLACE: a
+const ND_MAKE = 36          // make(T): val the type
+const ND_STRUCT_LIT = 37    // NAME { FIELD: VALUE, ... }: val the name, a the
+                            //   list of fields
+const ND_SIZE_OF = 38       // __size_of(T): val the type
+const ND_HEAP_COPY = 39     // a slice or a struct as the address of a copy on
+                            //   the heap: a the value
+const ND_HEAP_VALUE = 40    // the value at such an address, which is free
+                            //   then: val the type, a the address
+const ND_SEND_COPY = 41     // around a send of such an address: the copy goes
+                            //   back when the channel does not take it
+const ND_REGION = 42        // region { ... }: val the first node of the
+                            //   block, a the body
+const ND_TRY = 43           // E?: a
+const ND_SLICE_LIT = 44     // [A, B, C]: a the list of elements
+const ND_CONTRACT = 45      // a contract: val what it is, a the expression, b
+                            //   the next one
+
+// The kinds of contracts (the field val of a node ND_CONTRACT; see
+// contract_word and the list above it).
+const CONTRACT_REQUIRES = 1 // requires E
+const CONTRACT_ENSURES = 2  // ensures E
+const CONTRACT_INVARIANT = 3 // invariant E
+const CONTRACT_ASSERT = 4   // assert(E)
+const CONTRACT_OLD = 6      // the let of the hidden variable of an old(X)
+const CONTRACT_SECRET = 7   // secret NAME
+const CONTRACT_DECREASES = 8 // decreases E
+const CONTRACT_DEC_CHECK = 9 // the check of a decreases of a while
+
+// The parts of the library that a graph names (gp_part_kind), and two
+// more kinds of nodes that the compiler makes.
+const PART_SOURCE = 1
+const PART_SINK = 2
+const PART_MAP = 3
+const PART_FILTER = 4
+const PART_REDUCE = 5
+const PART_BROADCAST = 6
+const PART_MERGE = 7
+const PART_CONCAT = 8
+const PART_SPLIT = 9
+const PART_ROUTE = 10
+const PART_PROGRAM_ROUTE = 11 // a route of the program
+const PART_EACH = 12        // a function at the end of a chain
+
+// The instructions of DFVM by their numbers in the bytecode
+// (dfvm/ASSEMBLY.md, "Instructions"; dfvm_mnemonic has their names in
+// the assembly text).
+const INS_PUSH_I64 = 1
+const INS_PUSH_STR = 3
+const INS_PUSH_NULL = 4
+const INS_I64_ADD = 16
+const INS_I64_SUB = 17
+const INS_I64_MUL = 18
+const INS_I64_DIV = 19
+const INS_I64_REM = 20
+const INS_I64_NEG = 25
+const INS_I64_DIV_U = 26
+const INS_I64_REM_U = 27
+const INS_I64_EQ = 32
+const INS_I64_NE = 33
+const INS_I64_LT = 34
+const INS_I64_LE = 35
+const INS_I64_GT = 36
+const INS_I64_GE = 37
+const INS_I64_LT_U = 38
+const INS_I64_LE_U = 39
+const INS_I64_AND = 48
+const INS_I64_OR = 49
+const INS_I64_XOR = 50
+const INS_I64_EQZ = 51
+const INS_I64_SHL = 52
+const INS_I64_SHR = 53
+const INS_I64_SHR_U = 54
+const INS_PUSH_LOCAL = 64
+const INS_POP_LOCAL = 65
+const INS_PUSH_GLOBAL = 66
+const INS_POP_GLOBAL = 67
+const INS_POP = 68
+const INS_LOAD = 70
+const INS_STORE = 71
+const INS_BR = 80
+const INS_BR_IF = 81
+const INS_BR_IFZ = 82
+const INS_RET = 84
+const INS_RET2 = 85
+const INS_PUSH_RET2 = 86
+const INS_RETN = 87
+const INS_PUSH_RETN = 88
+const INS_CALL = 96
+const INS_CALL_BUILTIN = 97
+const INS_CALL_PTR = 98
+const INS_SYSCALL = 99
+const INS_YIELD = 144
+const INS_CORO_RET = 145
+const INS_HALT = 255
+
+// The builtins of DFVM by their numbers (call_builtin; bi_init has the
+// name, the arguments and the type of each).  The next free number is
+// 181.
+const BI_PRINTLN_I64 = 1
+const BI_PRINT_I64 = 2
+const BI_UNKNOWN = 3
+const BI_PRINTLN_STR = 4
+const BI_PRINT_STR = 5
+const BI_FADD = 6
+const BI_FSUB = 7
+const BI_FMUL = 8
+const BI_FDIV = 9
+const BI_F2I = 10
+const BI_I2F = 11
+const BI_FPRINT = 12
+const BI_MAKE_F64 = 13
+const BI_CORO_CREATE = 14
+const BI_CORO_RESUME = 15
+const BI_CORO_DONE = 16
+const BI_CHAN_CREATE = 17
+const BI_CHAN_SEND = 18
+const BI_CHAN_RECV = 19
+const BI_SCHED_CREATE = 20
+const BI_SCHED_SPAWN = 21
+const BI_SCHED_RUN = 22
+const BI_CHAN_SEND_B = 23
+const BI_CHAN_RECV_B = 24
+const BI_STR_FMT_INT = 25
+const BI_STR_CAT = 26
+const BI_STR_CMP = 27
+const BI_STR_LEN = 28
+const BI_STR_EQ = 29
+const BI_STR_AT = 30
+const BI_ALLOC = 31
+const BI_CORO_SELF = 32
+const BI_CORO_SWITCH = 33
+const BI_YIELD_TO = 34
+const BI_CORO_PORT = 35
+const BI_ALLOCA = 36
+const BI_RELEASE = 37
+const BI_PREFETCH = 38
+const BI_REGION_CREATE = 39
+const BI_REGION_ALLOC = 40
+const BI_REGION_RESET = 41
+const BI_REGION_DESTROY = 42
+const BI_SLAB_CREATE = 43
+const BI_SLAB_ALLOC = 44
+const BI_SLAB_FREE = 45
+const BI_SLAB_DESTROY = 46
+const BI_MEM_LOAD_F32 = 47
+const BI_MEM_STORE_F32 = 48
+const BI_MEM_LOAD_BF16 = 49
+const BI_OS_READ = 50
+const BI_OS_WRITE = 51
+const BI_OS_OPEN = 52
+const BI_OS_CREATE = 53
+const BI_OS_CLOSE = 54
+const BI_OS_UNLINK = 55
+const BI_OS_EXIT = 56
+const BI_OS_MPROTECT = 57
+const BI_OS_SEEK = 58
+const BI_SOCKET_CREATE = 59
+const BI_SOCKET_BIND = 60
+const BI_SOCKET_LISTEN = 61
+const BI_SOCKET_ACCEPT = 62
+const BI_SOCKET_CONNECT = 63
+const BI_SOCKET_SEND = 64
+const BI_SOCKET_RECV = 65
+const BI_SOCKET_SETSOCKOPT = 66
+const BI_SOCKET_GETSOCKOPT = 67
+const BI_SOCKET_INET = 68
+const BI_OS_POLL = 69
+const BI_OS_SET_NONBLOCK = 70
+const BI_TARGET_OS = 71
+const BI_TARGET_CPU = 72
+const BI_CHAN_LEN = 73
+const BI_OS_MAP_FILE = 74
+const BI_CLOCK_NS = 75
+const BI_SOCKET_PAIR = 76
+const BI_SOCKET_PEERNAME = 77
+const BI_MEM_GROW = 78
+const BI_ATOMIC_LOAD = 80
+const BI_ATOMIC_STORE = 81
+const BI_ATOMIC_ADD = 82
+const BI_ATOMIC_CAS = 83
+const BI_ATOMIC_SWAP = 84
+const BI_FENCE = 85
+const BI_THREAD_SPAWN = 86
+const BI_THREAD_WAIT = 87
+const BI_THREAD_WAKE = 88
+const BI_THREAD_YIELD = 89
+const BI_CPU_COUNT = 90
+const BI_PAR_FOR = 91
+const BI_PAR_WORKERS = 92
+const BI_PAR_SET_WORKERS = 93
+const BI_CHAN_CLOSE = 94
+const BI_CHAN_CAN_RECV = 95
+const BI_CHAN_WAIT_RECV = 96
+const BI_ALLOC_RECORD = 97
+const BI_THREAD_START = 98
+const BI_RT_DATA = 99
+const BI_FSQRT = 100
+const BI_VEC_DOT_F32 = 101
+const BI_VEC_DOT_BF16_F32 = 102
+const BI_VEC_SUM_F32 = 103
+const BI_VEC_SUMSQ_F32 = 104
+const BI_VEC_MAX_F32 = 105
+const BI_VEC_ARGMAX_F32 = 106
+const BI_VEC_ADD_F32 = 107
+const BI_VEC_SUB_F32 = 108
+const BI_VEC_MUL_F32 = 109
+const BI_VEC_SCALE_F32 = 110
+const BI_VEC_AXPY_F32 = 111
+const BI_VEC_SQRT_F32 = 112
+const BI_VEC_BF16_TO_F32 = 113
+const BI_VEC_FILL_F32 = 114
+const BI_VEC_MATVEC_BF16_F32 = 115
+const BI_VEC_EXP_F32 = 116
+const BI_VEC_TANH_F32 = 117
+const BI_VEC_GELU_TANH_F32 = 118
+const BI_VEC_F32_TO_Q8 = 119
+const BI_VEC_BF16_TO_Q8 = 120
+const BI_VEC_MATVEC_Q8 = 121
+const BI_SCHED_SET_WORKERS = 140
+const BI_F32_ROUND = 141
+const BI_BOUNDS_FAIL = 142
+const BI_IO_WAIT = 143
+const BI_CHAN_TAKE = 144
+const BI_U2F = 145
+const BI_F2U = 146
+const BI_PRINT_NUM = 147
+const BI_STR_FMT_U64 = 148
+const BI_STR_FMT_F64 = 149
+const BI_STR_FMT_F32 = 150
+const BI_FLT = 151
+const BI_FLE = 152
+const BI_FGT = 153
+const BI_FGE = 154
+const BI_FEQ = 155
+const BI_F64_BITS = 156
+const BI_F64_FROM_BITS = 157
+const BI_HEAP_ALLOC = 158
+const BI_HEAP_FREE = 159
+const BI_CHAN_SEND_N = 160
+const BI_CHAN_RECV_N = 161
+const BI_OS_ALLOC = 162
+const BI_OS_RELEASE = 163
+const BI_ARENA_NEW = 164
+const BI_ARENA_TAKE = 165
+const BI_ARENA_FREE = 166
+const BI_ARENA_STR = 167
+const BI_CHAN_FREE = 168
+const BI_OS_TIME = 169
+const BI_OS_ENTROPY = 170
+const BI_OS_SYNC = 171
+const BI_OS_TRUNCATE = 172
+const BI_OS_RUSAGE = 173
+const BI_TIME_NS = 174
+const BI_RANDOM = 175
+const BI_MEM_PEAK = 176
+const BI_OS_FORK = 177
+const BI_OS_EXEC = 178
+const BI_OS_WAIT = 179
+const BI_OS_DUP2 = 180
+
 
 // === Globals of the command line and of routes ===
 
@@ -130,7 +519,7 @@ fn read_whole(fd: i64) (r: i64)
 fn fopen(path: string, mode: string) (fp: i64)
 {
     // Check first byte of mode string: 'w' = 119
-    if __byte_load(mode, 0) == 119 {
+    if __byte_load(mode, 0) == 'w' {
         mut fp = __os_create(path, 420)
     } else {
         mut fp = __os_open(path, 0)
@@ -249,14 +638,9 @@ let g_ty_done: i64 = 0          // 1 once ty_resolve has looked them up
 let g_tp: i64 = 0               // the type parameters <T, U> of the
 let g_tp_n: i64 = 0             //   declaration being read
 
-// Syntax tree nodes (parallel arrays, indexed by the number of the node)
-// Node kinds: 1=INT 2=STR 3=IDENT 4=CALL 5=BINOP 6=UNOP 7=FIELD
-//   8=INDEX 9=ASSIGN 10=LET 11=IF 12=WHILE 13=FOR 14=RETURN
-//   15=BREAK 16=CONTINUE 17=MATCH 18=CASE 19=FUNC 20=STMTLIST
-//   21=PARAM 23=YIELD 24=FUNC of a coroutine 25=AWAIT 26=FLOAT
-//   27=CLOSURE 28=what a closure has besides its body (parse_closure)
-//   29=make([T], n) 30=view([T], a, n) 31=a part s[a..b]
-//   32=let (a, b) = ... (22 is not used)
+// Syntax tree nodes (parallel arrays, indexed by the number of the node).
+// The kinds of nodes are the constants ND_ (=== Names of numbers ===),
+// with what the fields val, a, b and c of each hold.
 let g_ast_kind: i64 = 0
 let g_ast_val: i64 = 0
 let g_ast_a: i64 = 0
@@ -284,7 +668,7 @@ let g_file_n: i64 = 0
 let g_cur_file: i64 = 0
 let g_fn_where: i64 = 0
 // Contracts (see "Contracts" in === Functions ===): by syntax node of a
-// function, its first contract (node 45), 0 without; while an ensures is
+// function, its first contract (node ND_CONTRACT), 0 without; while an ensures is
 // read, 1 (old(X) is the value of X when the function started); the
 // contracts 6 of the old values of the function being read, the last
 // first; how many old values the program has.
@@ -353,18 +737,18 @@ let g_glob_init: i64 = 0       // the value of a global of a struct type
 fn is_alpha(c: i64) (r: i64)
 {
     mut r = 0
-    if c >= 65 {
-        if c <= 90 { mut r = 1 }
+    if c >= 'A' {
+        if c <= 'Z' { mut r = 1 }
     }
-    if c >= 97 {
-        if c <= 122 { mut r = 1 }
+    if c >= 'a' {
+        if c <= 'z' { mut r = 1 }
     }
-    if c == 95 { mut r = 1 }
+    if c == '_' { mut r = 1 }
 }
 
 fn is_digit(c: i64) (r: i64)
 {
-    if c >= 48 { if c <= 57 { mut r = 1 } else { mut r = 0 } }
+    if c >= '0' { if c <= '9' { mut r = 1 } else { mut r = 0 } }
     else { mut r = 0 }
 }
 
@@ -377,9 +761,9 @@ fn is_ident_char(c: i64) (r: i64)
 
 fn is_space(c: i64) (r: i64)
 {
-    if c == 32 { mut r = 1 } else {
-        if c == 10 { mut r = 1 } else {
-            if c == 9 { mut r = 1 } else { mut r = 0 }
+    if c == ' ' { mut r = 1 } else {
+        if c == '\n' { mut r = 1 } else {
+            if c == '\t' { mut r = 1 } else { mut r = 0 }
         }
     }
 }
@@ -398,7 +782,7 @@ fn next_ch() (r: i64)
     mut g_pos = g_pos + 1
     if g_pos < g_size {
         mut r = __byte_load(g_src, g_pos)
-        if r == 10 { mut g_line = g_line + 1 }
+        if r == '\n' { mut g_line = g_line + 1 }
     }
 }
 
@@ -489,49 +873,49 @@ fn emit_tok(t: i64, v: i64) (r: i64)
 fn check_kw1(s: i64) (r: i64)
 {
     mut r = 0
-    if __str_eq(s, "fn") == 1 { mut r = 1 }
-    if __str_eq(s, "let") == 1 { mut r = 2 }
-    if __str_eq(s, "mut") == 1 { mut r = 3 }
-    if __str_eq(s, "if") == 1 { mut r = 4 }
-    if __str_eq(s, "else") == 1 { mut r = 5 }
+    if __str_eq(s, "fn") == 1 { mut r = KW_FN }
+    if __str_eq(s, "let") == 1 { mut r = KW_LET }
+    if __str_eq(s, "mut") == 1 { mut r = KW_MUT }
+    if __str_eq(s, "if") == 1 { mut r = KW_IF }
+    if __str_eq(s, "else") == 1 { mut r = KW_ELSE }
 }
 
 fn check_kw2(s: i64) (r: i64)
 {
     mut r = 0
-    if __str_eq(s, "while") == 1 { mut r = 6 }
-    if __str_eq(s, "for") == 1 { mut r = 7 }
-    if __str_eq(s, "match") == 1 { mut r = 8 }
-    if __str_eq(s, "return") == 1 { mut r = 9 }
-    if __str_eq(s, "break") == 1 { mut r = 10 }
-    if __str_eq(s, "continue") == 1 { mut r = 11 }
+    if __str_eq(s, "while") == 1 { mut r = KW_WHILE }
+    if __str_eq(s, "for") == 1 { mut r = KW_FOR }
+    if __str_eq(s, "match") == 1 { mut r = KW_MATCH }
+    if __str_eq(s, "return") == 1 { mut r = KW_RETURN }
+    if __str_eq(s, "break") == 1 { mut r = KW_BREAK }
+    if __str_eq(s, "continue") == 1 { mut r = KW_CONTINUE }
 }
 
 fn check_kw3(s: i64) (r: i64)
 {
     mut r = 0
-    if __str_eq(s, "struct") == 1 { mut r = 12 }
-    if __str_eq(s, "enum") == 1 { mut r = 13 }
-    if __str_eq(s, "extern") == 1 { mut r = 14 }
-    if __str_eq(s, "graph") == 1 { mut r = 15 }
-    if __str_eq(s, "coro") == 1 { mut r = 16 }
-    if __str_eq(s, "yield") == 1 { mut r = 17 }
-    if __str_eq(s, "await") == 1 { mut r = 18 }
-    if __str_eq(s, "import") == 1 { mut r = 19 }
-    if __str_eq(s, "pub") == 1 { mut r = 20 }
-    if __str_eq(s, "use") == 1 { mut r = 21 }
-    if __str_eq(s, "mod") == 1 { mut r = 22 }
-    if __str_eq(s, "package") == 1 { mut r = 23 }
+    if __str_eq(s, "struct") == 1 { mut r = KW_STRUCT }
+    if __str_eq(s, "enum") == 1 { mut r = KW_ENUM }
+    if __str_eq(s, "extern") == 1 { mut r = KW_EXTERN }
+    if __str_eq(s, "graph") == 1 { mut r = KW_GRAPH }
+    if __str_eq(s, "coro") == 1 { mut r = KW_CORO }
+    if __str_eq(s, "yield") == 1 { mut r = KW_YIELD }
+    if __str_eq(s, "await") == 1 { mut r = KW_AWAIT }
+    if __str_eq(s, "import") == 1 { mut r = KW_IMPORT }
+    if __str_eq(s, "pub") == 1 { mut r = KW_PUB }
+    if __str_eq(s, "use") == 1 { mut r = KW_USE }
+    if __str_eq(s, "mod") == 1 { mut r = KW_MOD }
+    if __str_eq(s, "package") == 1 { mut r = KW_PACKAGE }
 }
 
 fn check_kw4(s: i64) (r: i64)
 {
     mut r = 0
-    if __str_eq(s, "route") == 1 { mut r = 24 }
-    if __str_eq(s, "extend") == 1 { mut r = 25 }
-    if __str_eq(s, "pipeline") == 1 { mut r = 26 }
-    if __str_eq(s, "in") == 1 { mut r = 27 }
-    if __str_eq(s, "loop") == 1 { mut r = 28 }
+    if __str_eq(s, "route") == 1 { mut r = KW_ROUTE }
+    if __str_eq(s, "extend") == 1 { mut r = KW_EXTEND }
+    if __str_eq(s, "pipeline") == 1 { mut r = KW_PIPELINE }
+    if __str_eq(s, "in") == 1 { mut r = KW_IN }
+    if __str_eq(s, "loop") == 1 { mut r = KW_LOOP }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -555,9 +939,9 @@ fn lex_ident(c: i64) (r: i64)
     let kw: i64 = 0
     mut kw = check_keyword(s)
     if kw > 0 {
-        mut r = emit_tok(5, kw)
+        mut r = emit_tok(TK_KW, kw)
     } else {
-        mut r = emit_tok(1, s)
+        mut r = emit_tok(TK_IDENT, s)
     }
     mut r = c
 }
@@ -682,20 +1066,20 @@ fn lex_escape() (r: i64)
     mut g_esc_cp = 0
     mut c = next_ch()
     mut r = 0 - 1
-    if c == 97 { mut r = 7 }
-    if c == 98 { mut r = 8 }
-    if c == 102 { mut r = 12 }
-    if c == 110 { mut r = 10 }
-    if c == 114 { mut r = 13 }
-    if c == 116 { mut r = 9 }
-    if c == 118 { mut r = 11 }
-    if c == 92 { mut r = 92 }
-    if c == 39 { mut r = 39 }
-    if c == 34 { mut r = 34 }
+    if c == 'a' { mut r = 7 }
+    if c == 'b' { mut r = 8 }
+    if c == 'f' { mut r = 12 }
+    if c == 'n' { mut r = 10 }
+    if c == 'r' { mut r = 13 }
+    if c == 't' { mut r = 9 }
+    if c == 'v' { mut r = 11 }
+    if c == '\\' { mut r = 92 }
+    if c == '\'' { mut r = 39 }
+    if c == '"' { mut r = 34 }
     mut n = 0
-    if c == 120 { mut n = 2 }
-    if c == 117 { mut n = 4 }
-    if c == 85 { mut n = 8 }
+    if c == 'x' { mut n = 2 }
+    if c == 'u' { mut n = 4 }
+    if c == 'U' { mut n = 8 }
     if n > 0 {
         mut r = 0
         mut ok = 1
@@ -729,8 +1113,8 @@ fn lex_escape() (r: i64)
             }
         }
     }
-    if c >= 48 {
-        if c <= 55 {
+    if c >= '0' {
+        if c <= '7' {
             if n == 0 {
                 mut r = c - 48
                 mut i = 0
@@ -809,10 +1193,10 @@ fn lex_string() (r: i64)
             mut r = lex_error("a string literal without its closing quote")
             mut done = 1
         } else {
-            if c == 34 {
+            if c == '"' {
                 mut done = 1
             } else {
-                if c == 92 {
+                if c == '\\' {
                     mut v = lex_escape()
                     if g_esc_cp == 1 {
                         mut r = pool_utf8(v)
@@ -830,7 +1214,7 @@ fn lex_string() (r: i64)
         }
     }
     mut r = pool_byte(0)
-    mut r = emit_tok(3, s)
+    mut r = emit_tok(TK_STR, s)
     mut r = next_ch()
 }
 
@@ -843,10 +1227,10 @@ fn lex_char() (r: i64)
     let v: i64 = 0
     let n: i64 = 0
     mut c = next_ch()
-    if c == 92 {
+    if c == '\\' {
         mut v = lex_escape()
     } else {
-        if c == 39 {
+        if c == '\'' {
             mut r = lex_error("an empty character literal")
         }
         mut v = c
@@ -861,13 +1245,13 @@ fn lex_char() (r: i64)
         }
     }
     mut c = next_ch()
-    if c != 39 {
+    if c != '\'' {
         mut r = lex_error("a character literal holds one character and ends with '")
-        while c != 39 {
-            if g_pos >= g_size { mut c = 39 } else { mut c = next_ch() }
+        while c != '\'' {
+            if g_pos >= g_size { mut c = '\'' } else { mut c = next_ch() }
         }
     }
-    mut r = emit_tok(2, v)
+    mut r = emit_tok(TK_INT, v)
     mut r = next_ch()
 }
 
@@ -902,9 +1286,9 @@ fn lex_number(c: i64) (r: i64)
         mut g_fl_digits = malloc(4096)
     }
     // 0x and hexadecimal digits, 0b and binary digits
-    if c == 48 {
-        if peek(1) == 120 { mut ishex = 4 }
-        if peek(1) == 98 { mut ishex = 1 }
+    if c == '0' {
+        if peek(1) == 'x' { mut ishex = 4 }
+        if peek(1) == 'b' { mut ishex = 1 }
         if ishex > 0 {
             mut c = next_ch()
             mut c = next_ch()
@@ -928,17 +1312,17 @@ fn lex_number(c: i64) (r: i64)
         while is_digit(c) == 1 {
             // up to 18446744073709551615, 2 to the power of 64 less 1
             if val < 0 || val > 1844674407370955161 { mut over = 1 }
-            if val == 1844674407370955161 && c > 53 { mut over = 1 }
+            if val == 1844674407370955161 && c > '5' { mut over = 1 }
             mut val = val * 10 + (c - 48)
             mut r = fl_digit(nd, c - 48)
             mut nd = nd + 1
             mut c = next_ch()
         }
-        if c == 46 {
+        if c == '.' {
             // c is the '.' at g_pos.  A second '.' right after it makes this
             // the range operator (0..10), not a fraction.
             mut nc = peek(1)
-            if nc != 46 {
+            if nc != '.' {
                 mut is_float = 1
                 mut c = next_ch()
                 while is_digit(c) == 1 {
@@ -950,14 +1334,14 @@ fn lex_number(c: i64) (r: i64)
             }
         }
         mut esign = 0
-        if c == 101 { mut esign = 2 }
-        if c == 69 { mut esign = 2 }
+        if c == 'e' { mut esign = 2 }
+        if c == 'E' { mut esign = 2 }
         if esign == 2 {
             mut nc = peek(1)
             mut esign = 0
             if is_digit(nc) == 1 { mut esign = 1 }
-            if nc == 43 { if is_digit(peek(2)) == 1 { mut esign = 1  mut c = next_ch() } }
-            if nc == 45 { if is_digit(peek(2)) == 1 { mut esign = 0 - 1  mut c = next_ch() } }
+            if nc == '+' { if is_digit(peek(2)) == 1 { mut esign = 1  mut c = next_ch() } }
+            if nc == '-' { if is_digit(peek(2)) == 1 { mut esign = 0 - 1  mut c = next_ch() } }
             if esign != 0 {
                 mut is_float = 1
                 mut ev = 0
@@ -974,10 +1358,10 @@ fn lex_number(c: i64) (r: i64)
         mut farr = malloc(16)
         __mem_store(farr, fl_bits(nd, exp10, 53))
         __mem_store(farr + 8, fl_bits(nd, exp10, 24))
-        mut r = emit_tok(6, farr)
+        mut r = emit_tok(TK_FLOAT, farr)
     } else {
         if over == 1 { mut r = lex_error("a whole number has at most 64 bits") }
-        mut r = emit_tok(2, val)
+        mut r = emit_tok(TK_INT, val)
     }
     if is_alpha(c) == 1 || is_digit(c) == 1 {
         mut r = lex_error("a number ends before a letter or a digit that does not belong to it")
@@ -1315,49 +1699,49 @@ fn lex_op(c: i64) (r: i64)
     let code: i64 = 0
     mut code = c
     if n > 0 {
-        if c == 61 {
-            if n == 61 { mut code = 15677 } 
-            if n == 62 { mut code = 15742 }
+        if c == '=' {
+            if n == '=' { mut code = OP_EQ } 
+            if n == '>' { mut code = OP_FAT_ARROW }
         }
-        if c == 33 { if n == 61 { mut code = 8645 } }
-        if c == 60 { if n == 61 { mut code = 15485 } }
+        if c == '!' { if n == '=' { mut code = OP_NE } }
+        if c == '<' { if n == '=' { mut code = OP_LE } }
         // <- (SYNTAX.md): yield PORT <- VALUE.  a <- b was a < -b.
-        if c == 60 { if n == 45 { mut code = 15405 } }
-        if c == 62 { if n == 61 { mut code = 15997 } }
-        if c == 46 { if n == 46 { mut code = 11822 } }
-        if c == 43 { if n == 61 { mut code = 11069 } }
-        if c == 45 {
-            if n == 62 { mut code = 11582 }
-            if n == 61 { mut code = 11581 }
+        if c == '<' { if n == '-' { mut code = OP_LEFT_ARROW } }
+        if c == '>' { if n == '=' { mut code = OP_GE } }
+        if c == '.' { if n == '.' { mut code = OP_DOT_DOT } }
+        if c == '+' { if n == '=' { mut code = OP_ADD_ASSIGN } }
+        if c == '-' {
+            if n == '>' { mut code = OP_ARROW }
+            if n == '=' { mut code = OP_SUB_ASSIGN }
         }
-        if c == 42 { if n == 61 { mut code = 10813 } }
+        if c == '*' { if n == '=' { mut code = OP_MUL_ASSIGN } }
         // */ ends no comment here; a*/*c*/b is a * b with a comment
-        if c == 42 {
-            if n == 47 {
-                if peek(2) != 42 { mut r = lex_error("a */ without a /* before it") }
+        if c == '*' {
+            if n == '/' {
+                if peek(2) != '*' { mut r = lex_error("a */ without a /* before it") }
             }
         }
-        if c == 47 { if n == 61 { mut code = 12093 } }
-        if c == 37 { if n == 61 { mut code = 9533 } }
-        if c == 124 { if n == 124 { mut code = 31870 } if n == 62 { mut code = 31862 } }
-        if c == 38 {
-            if n == 38 { mut code = 9798 }
-            if n == 61 { mut code = 9789 }
+        if c == '/' { if n == '=' { mut code = OP_DIV_ASSIGN } }
+        if c == '%' { if n == '=' { mut code = OP_MOD_ASSIGN } }
+        if c == '|' { if n == '|' { mut code = OP_OR_OR } if n == '>' { mut code = OP_PIPE } }
+        if c == '&' {
+            if n == '&' { mut code = OP_AND_AND }
+            if n == '=' { mut code = OP_AND_ASSIGN }
         }
-        if c == 94 { if n == 61 { mut code = 24125 } }
-        if c == 124 { if n == 61 { mut code = 31805 } }
-        if c == 62 { if n == 62 { mut code = 15854 } }
-        if c == 60 { if n == 60 { mut code = 15420 } }
+        if c == '^' { if n == '=' { mut code = OP_XOR_ASSIGN } }
+        if c == '|' { if n == '=' { mut code = OP_OR_ASSIGN } }
+        if c == '>' { if n == '>' { mut code = OP_SHR } }
+        if c == '<' { if n == '<' { mut code = OP_SHL } }
         // <<= and >>=: three characters
-        if code == 15854 || code == 15420 {
-            if peek(2) == 61 {
+        if code == OP_SHR || code == OP_SHL {
+            if peek(2) == '=' {
                 mut code = code * 256 + 61
                 mut g_pos = g_pos + 1
             }
         }
     }
     if code != c { mut g_pos = g_pos + 1 }
-    mut r = emit_tok(4, code)
+    mut r = emit_tok(TK_OP, code)
     mut r = next_ch()
 }
 
@@ -1380,11 +1764,11 @@ fn lex_block_comment() (r: i64)
             mut e = error_at((g_cur_file << 24) + line, "a block comment without its closing */", 0)
             mut depth = 0
         } else {
-            if c == 42 && peek(1) == 47 {
+            if c == '*' && peek(1) == '/' {
                 mut g_pos = g_pos + 1
                 mut depth = depth - 1
             } else {
-                if c == 47 && peek(1) == 42 {
+                if c == '/' && peek(1) == '*' {
                     mut g_pos = g_pos + 1
                     mut depth = depth + 1
                 }
@@ -1412,32 +1796,32 @@ fn lex() (r: i64)
             if is_digit(c) == 1 {
                 mut c = lex_number(c)
             } else {
-                if c == 34 {
+                if c == '"' {
                     mut c = lex_string()
                 } else {
-                if c == 39 {
+                if c == '\'' {
                     mut c = lex_char()
                 } else {
-                if c == 46 {
+                if c == '.' {
                     if is_digit(peek(1)) == 1 {
                         mut c = lex_number(c)
                     } else {
                         mut c = lex_op(c)
                     }
                 } else {
-                    if c == 47 {
+                    if c == '/' {
                         let n: i64 = 0
                         mut n = peek(1)
-                        if n == 47 {
+                        if n == '/' {
                             mut g_pos = g_pos + 1
                             mut c = next_ch()
-                            while c != 10 {
-                                if g_pos >= g_size { mut c = 10 }
+                            while c != '\n' {
+                                if g_pos >= g_size { mut c = '\n' }
                                 else { mut c = next_ch() }
                             }
                             mut c = skip_ws(c)
                         } else {
-                            if n == 42 {
+                            if n == '*' {
                                 mut c = lex_block_comment()
                                 mut c = skip_ws(c)
                             } else {
@@ -1458,7 +1842,7 @@ fn lex() (r: i64)
     }
     mut g_tok_start_line = g_line
     mut g_tok_start_pos = g_pos
-    mut r = emit_tok(0, 0)
+    mut r = emit_tok(TK_EOF, 0)
 }
 
 // === Tokens ===
@@ -1481,18 +1865,18 @@ fn cur_line() (r: i64)
 // On to the next token; the end of the file (type 0) is not passed over.
 fn advance() (r: i64)
 {
-    if cur_type() == 4 {
-        if cur_val() == 40 || cur_val() == 91 { mut g_par_depth = g_par_depth + 1 }
-        if cur_val() == 41 || cur_val() == 93 { mut g_par_depth = g_par_depth - 1 }
+    if cur_type() == TK_OP {
+        if cur_val() == '(' || cur_val() == '[' { mut g_par_depth = g_par_depth + 1 }
+        if cur_val() == ')' || cur_val() == ']' { mut g_par_depth = g_par_depth - 1 }
     }
-    if __mem_load(g_tok_type + g_tok_idx * 8) != 0 { mut g_tok_idx = g_tok_idx + 1 }
+    if __mem_load(g_tok_type + g_tok_idx * 8) != TK_EOF { mut g_tok_idx = g_tok_idx + 1 }
     mut r = 0
 }
 
 fn is_op(code: i64) (r: i64)
 {
     mut r = 0
-    if cur_type() == 4 {
+    if cur_type() == TK_OP {
         if cur_val() == code { mut r = 1 }
     }
 }
@@ -1500,7 +1884,7 @@ fn is_op(code: i64) (r: i64)
 fn is_kw(kw: i64) (r: i64)
 {
     mut r = 0
-    if cur_type() == 5 {
+    if cur_type() == TK_KW {
         if cur_val() == kw { mut r = 1 }
     }
 }
@@ -1512,7 +1896,7 @@ fn tok_text() (r: string)
     let a: i64 = 0
     let n: i64 = 0
     let i: i64 = 0
-    if cur_type() == 0 {
+    if cur_type() == TK_EOF {
         mut r = "the end of the file"
     } else {
         mut a = __mem_load(g_tok_pos + g_tok_idx * 8)
@@ -1551,11 +1935,11 @@ fn unexpected(what: string) (r: i64)
             __byte_store(buf, i, __byte_load(what, i))
             mut i = i + 1
         }
-        __byte_store(buf, n, 44)
-        __byte_store(buf, n + 1, 32)
-        __byte_store(buf, n + 2, 110)
-        __byte_store(buf, n + 3, 111)
-        __byte_store(buf, n + 4, 116)
+        __byte_store(buf, n, ',')
+        __byte_store(buf, n + 1, ' ')
+        __byte_store(buf, n + 2, 'n')
+        __byte_store(buf, n + 3, 'o')
+        __byte_store(buf, n + 4, 't')
         mut r = error_at(cur_line(), buf, tok_text())
     }
     if g_stuck_n > 64 { mut r = advance() }
@@ -1628,128 +2012,128 @@ fn ast_num(nd: i64) (r: i64)
 
 fn emit_int(val: i64) (r: i64)
 {
-    mut r = emit_node(1, val, 0, 0, 0)
+    mut r = emit_node(ND_INT, val, 0, 0, 0)
 }
 
 fn emit_str(val: string) (r: i64)
 {
-    mut r = emit_node(2, val + 0, 0, 0, 0)
+    mut r = emit_node(ND_STR, val + 0, 0, 0, 0)
 }
 
 fn emit_ident(val: string) (r: i64)
 {
-    mut r = emit_node(3, val + 0, 0, 0, 0)
+    mut r = emit_node(ND_IDENT, val + 0, 0, 0, 0)
 }
 
 // A float literal: the bits of the nearest f64 and of the nearest f32 (as
 // an f64; -1 when the literal is too large for an f32).
 fn emit_float(bits64: i64, bits32: i64) (r: i64)
 {
-    mut r = emit_node(26, bits64, bits32, 0, 0)
+    mut r = emit_node(ND_FLOAT, bits64, bits32, 0, 0)
 }
 
 fn emit_binop(op: i64, left: i64, right: i64) (r: i64)
 {
-    mut r = emit_node(5, op, left, right, 0)
+    mut r = emit_node(ND_BINOP, op, left, right, 0)
 }
 
 fn emit_unop(op: i64, operand: i64) (r: i64)
 {
-    mut r = emit_node(6, op, operand, 0, 0)
+    mut r = emit_node(ND_UNOP, op, operand, 0, 0)
 }
 
 fn emit_call(name: string, first_arg: i64) (r: i64)
 {
-    mut r = emit_node(4, name + 0, first_arg, 0, 0)
+    mut r = emit_node(ND_CALL, name + 0, first_arg, 0, 0)
 }
 
 fn emit_field(name: string, obj: i64) (r: i64)
 {
-    mut r = emit_node(7, name + 0, obj, 0, 0)
+    mut r = emit_node(ND_FIELD, name + 0, obj, 0, 0)
 }
 
 fn emit_index(arr: i64, idx: i64) (r: i64)
 {
-    mut r = emit_node(8, 0, arr, idx, 0)
+    mut r = emit_node(ND_INDEX, 0, arr, idx, 0)
 }
 
 fn emit_assign(target: i64, val: i64) (r: i64)
 {
-    mut r = emit_node(9, 0, target, val, 0)
+    mut r = emit_node(ND_ASSIGN, 0, target, val, 0)
 }
 
 fn emit_let(name: string, ty: i64, init: i64) (r: i64)
 {
-    mut r = emit_node(10, name + 0, ty, init, 0)
+    mut r = emit_node(ND_LET, name + 0, ty, init, 0)
 }
 
 fn emit_if(cond: i64, then_blk: i64, else_blk: i64) (r: i64)
 {
-    mut r = emit_node(11, 0, cond, then_blk, else_blk)
+    mut r = emit_node(ND_IF, 0, cond, then_blk, else_blk)
 }
 
 fn emit_while(cond: i64, body: i64) (r: i64)
 {
-    mut r = emit_node(12, 0, cond, body, 0)
+    mut r = emit_node(ND_WHILE, 0, cond, body, 0)
 }
 
 fn emit_for(var_name: string, start: i64, end_val: i64, body: i64) (r: i64)
 {
-    mut r = emit_node(13, var_name + 0, start, end_val, body)
+    mut r = emit_node(ND_FOR, var_name + 0, start, end_val, body)
 }
 
 fn emit_return(val: i64) (r: i64)
 {
-    mut r = emit_node(14, 0, val, 0, 0)
+    mut r = emit_node(ND_RETURN, 0, val, 0, 0)
 }
 
 fn emit_yield(val: i64) (r: i64)
 {
-    mut r = emit_node(23, 0, val, 0, 0)
+    mut r = emit_node(ND_YIELD, 0, val, 0, 0)
 }
 
 fn emit_await(val: i64) (r: i64)
 {
-    mut r = emit_node(25, 0, val, 0, 0)
+    mut r = emit_node(ND_AWAIT, 0, val, 0, 0)
 }
 
 fn emit_break() (r: i64)
 {
-    mut r = emit_node(15, 0, 0, 0, 0)
+    mut r = emit_node(ND_BREAK, 0, 0, 0, 0)
 }
 
 fn emit_continue() (r: i64)
 {
-    mut r = emit_node(16, 0, 0, 0, 0)
+    mut r = emit_node(ND_CONTINUE, 0, 0, 0, 0)
 }
 
 fn emit_match(scrutinee: i64, first_case: i64) (r: i64)
 {
-    mut r = emit_node(17, 0, scrutinee, first_case, 0)
+    mut r = emit_node(ND_MATCH, 0, scrutinee, first_case, 0)
 }
 
 fn emit_case(pattern: i64, bind_var: i64, body: i64) (r: i64)
 {
-    mut r = emit_node(18, pattern + 0, bind_var, body, 0)
+    mut r = emit_node(ND_CASE, pattern + 0, bind_var, body, 0)
 }
 
 fn emit_closure(param_count: i64, params: i64, body: i64) (r: i64)
 {
-    mut r = emit_node(27, param_count, params, body, 0)
+    mut r = emit_node(ND_CLOSURE, param_count, params, body, 0)
 }
 
 fn emit_func(name: string, params: i64, rets: i64, body: i64) (r: i64)
 {
     if g_is_coro == 1 {
-        mut r = emit_node(24, name + 0, params, rets, body)
+        mut r = emit_node(ND_CORO, name + 0, params, rets, body)
     } else {
-        mut r = emit_node(19, name + 0, params, rets, body)
+        mut r = emit_node(ND_FUNC, name + 0, params, rets, body)
     }
 }
 
 fn emit_stmtlist(stmt: i64, next: i64) (r: i64)
 {
-    mut r = emit_node(20, 0, stmt, next, 0)
+    mut r = emit_node(ND_LIST, 0, stmt, next, 0)
 }
 
 // === Types ===
@@ -2018,23 +2402,23 @@ fn parse_type_ext() (r: i64)
     let args: i64 = 0
     let n: i64 = 0
     mut r = 0
-    if is_kw(1) == 1 {
+    if is_kw(KW_FN) == 1 {
         mut r = parse_fn_type()
     } else {
-    if is_op(42) == 1 {
+    if is_op('*') == 1 {
         // *T: the address of a T
         mut r2 = advance()
         mut el = need_type()
         mut r = ty_make(TYK_PTR, el, str_join("*", ty_name(el)))
     } else {
-    if is_op(91) == 1 {
+    if is_op('[') == 1 {
         mut r = parse_slice_type()
     } else {
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut name = cur_val()
         mut line = cur_line()
         mut r2 = advance()
-        if is_op(60) == 1 {
+        if is_op('<') == 1 {
             mut r2 = advance()
             mut el = need_type()
             if my_str_eq(name, "chan") + my_str_eq(name, "stream") > 0 {
@@ -2046,7 +2430,7 @@ fn parse_type_ext() (r: i64)
                 mut args = malloc(64 * 8)
                 __mem_store(args, el)
                 mut n = 1
-                while is_op(44) == 1 {
+                while is_op(',') == 1 {
                     mut r2 = advance()
                     mut el = need_type()
                     if n < 64 { __mem_store(args + n * 8, el) }
@@ -2085,9 +2469,9 @@ fn parse_fn_type() (r: i64)
     mut line = cur_line()
     mut r = advance()
     mut text = "fn("
-    mut r = expect_op(40, "expected ( after fn in a function type, as in fn(i64) (f64)")
+    mut r = expect_op('(', "expected ( after fn in a function type, as in fn(i64) (f64)")
     while done == 0 {
-        if is_op(41) == 1 || cur_type() == 0 {
+        if is_op(')') == 1 || cur_type() == TK_EOF {
             mut done = 1
         } else {
             mut t = need_type()
@@ -2097,30 +2481,30 @@ fn parse_fn_type() (r: i64)
             if n > 0 { mut text = str_join(text, ", ") }
             mut text = str_join(text, ty_name(t))
             mut n = n + 1
-            if is_op(44) == 1 {
+            if is_op(',') == 1 {
                 mut r = advance()
             } else {
-                if is_op(41) == 0 {
+                if is_op(')') == 0 {
                     mut r = unexpected("expected , or ) after a type of a parameter of the function type")
                     mut done = 1
                 }
             }
         }
     }
-    mut r = expect_op(41, "expected ) after the types of the parameters")
+    mut r = expect_op(')', "expected ) after the types of the parameters")
     mut text = str_join(text, ")")
-    if is_op(40) == 1 && cur_line() == line {
+    if is_op('(') == 1 && cur_line() == line {
         // its result, one type in parentheses
         mut r = advance()
         mut t = need_type()
         mut rets = emit_stmtlist(emit_param("r", t), 0)
         mut text = str_join(str_join(str_join(text, " ("), ty_name(t)), ")")
-        if is_op(44) == 1 {
+        if is_op(',') == 1 {
             mut r = unexpected("a function value gives one result; a function of the program may give several")
         }
-        mut r = expect_op(41, "expected ) after the type of the result")
+        mut r = expect_op(')', "expected ) after the type of the result")
     }
-    mut nd = emit_node(19, "fn" + 0, params, rets, 0)
+    mut nd = emit_node(ND_FUNC, "fn" + 0, params, rets, 0)
     mut r = ty_new(TYK_FN, nd, text)
 }
 
@@ -2188,7 +2572,7 @@ fn fn_sig_text(f: i64) (r: string)
 // The type of the result of the function, closure or function type f.
 fn fn_sig_result(f: i64) (r: i64)
 {
-    if ast_field(f, g_ast_kind) == 27 {
+    if ast_field(f, g_ast_kind) == ND_CLOSURE {
         mut r = ty_at(ast_field(f, g_ast_c))
         if r < 0 { mut r = TY_ANY }
     } else {
@@ -2204,7 +2588,7 @@ fn parse_slice_type() (r: i64)
     let bf: i64 = 0
     mut line = cur_line()
     mut r = advance()
-    if cur_type() == 1 { mut bf = my_str_eq(cur_val(), "bf16") }
+    if cur_type() == TK_IDENT { mut bf = my_str_eq(cur_val(), "bf16") }
     if bf == 1 {
         mut r = advance()
         mut r = TY_BF16
@@ -2216,7 +2600,7 @@ fn parse_slice_type() (r: i64)
         mut r = TY_I64
     }
     mut r = ty_slice(r)
-    if is_op(93) == 1 {
+    if is_op(']') == 1 {
         mut r2 = advance()
     } else {
         mut r2 = error_at(line, "expected ] after the element type of a slice", 0)
@@ -2244,9 +2628,9 @@ fn slice_form(name: i64) (r: i64)
     if my_str_eq(name, "view") == 1 { mut r = 2 }
 }
 
-// make([T], n): a new slice of n elements of type T, all 0 (node kind 29,
+// make([T], n): a new slice of n elements of type T, all 0 (node ND_MAKE_SLICE,
 // the type code and n).  view([T], address, n): the n elements of type T
-// at the address (node kind 30, the type code, the address and n).  The
+// at the address (node ND_VIEW, the type code, the address and n).  The
 // ( is read; the [ is next.
 fn parse_slice_form(form: i64) (r: i64)
 {
@@ -2257,17 +2641,17 @@ fn parse_slice_form(form: i64) (r: i64)
     let r2: i64 = 0
     mut line = cur_line()
     mut ty = parse_type_ext()
-    mut r2 = expect_op(44, "expected , after the type of make or view")
+    mut r2 = expect_op(',', "expected , after the type of make or view")
     mut a = parse_expr()
     if form == 2 {
-        if is_op(44) == 1 {
+        if is_op(',') == 1 {
             mut r2 = advance()
             mut b = parse_expr()
         } else {
             mut r2 = error_at(line, "view takes a slice type, an address and a length", 0)
         }
     }
-    if is_op(41) == 1 {
+    if is_op(')') == 1 {
         mut r2 = advance()
     } else {
         mut r2 = error_at(line, "expected ) after the arguments of make or view", 0)
@@ -2278,7 +2662,7 @@ fn parse_slice_form(form: i64) (r: i64)
 // A parameter: its name and its type.
 fn emit_param(name: string, ty: i64) (r: i64)
 {
-    mut r = emit_node(21, name + 0, ty, 0, 0)
+    mut r = emit_node(ND_PARAM, name + 0, ty, 0, 0)
 }
 
 // === Generics ===
@@ -2442,10 +2826,10 @@ fn gn_skip_params() (r: i64)
     let depth: i64 = 0
     mut r = advance()
     mut depth = 1
-    while depth > 0 && cur_type() != 0 {
-        if is_op(60) == 1 { mut depth = depth + 1 }
-        if is_op(62) == 1 { mut depth = depth - 1 }
-        if is_op(15854) == 1 { mut depth = depth - 2 }
+    while depth > 0 && cur_type() != TK_EOF {
+        if is_op('<') == 1 { mut depth = depth + 1 }
+        if is_op('>') == 1 { mut depth = depth - 1 }
+        if is_op(OP_SHR) == 1 { mut depth = depth - 2 }
         mut r = advance()
     }
     mut r = 0
@@ -2469,7 +2853,7 @@ fn gn_open(t: i64) (r: i64)
             mut r = gn_open(extract_type(a))
             mut a = extract_next(a)
         }
-        if r == 0 && ast_field(f, g_ast_kind) != 27 { mut r = gn_open(ck_ret_type(ast_field(f, g_ast_b))) }
+        if r == 0 && ast_field(f, g_ast_kind) != ND_CLOSURE { mut r = gn_open(ck_ret_type(ast_field(f, g_ast_b))) }
     }
 }
 
@@ -2572,7 +2956,7 @@ fn gn_copy_name(g: i64, binds: i64) (r: string)
     mut g_gn_name_len = n
     mut r = malloc(n + 1)
     while j < n {
-        if __byte_load(s, j) != 32 {
+        if __byte_load(s, j) != ' ' {
             __byte_store(r, k, __byte_load(s, j))
             mut k = k + 1
         }
@@ -2921,7 +3305,7 @@ fn ck_gen_fn_arg(args: i64, line: i64) (r: i64)
     let ok: i64 = 0
     mut r = 0
     if args > 0 { mut first = ast_field(args, g_ast_a) }
-    if first > 0 && ast_field(first, g_ast_kind) == 3 && g_ck_tmpl == 0 {
+    if first > 0 && ast_field(first, g_ast_kind) == ND_IDENT && g_ck_tmpl == 0 {
         if ck_find(ast_field(first, g_ast_val)) < 0 { mut f = eg_mget(g_ck_fns, str_hash(ast_field(first, g_ast_val))) }
     }
     if f > 0 { mut g = gn_of_fn(f) } else { mut g = -1 }
@@ -3057,11 +3441,11 @@ fn gt_close() (r: i64)
         mut g_gt_half = 0
         mut r = advance()
     } else {
-        if is_op(15854) == 1 {
+        if is_op(OP_SHR) == 1 {
             // Option<Option<i64>>: the second > closes the outer one
             mut g_gt_half = 1
         } else {
-            mut r = expect_op(62, "expected > after the type")
+            mut r = expect_op('>', "expected > after the type")
         }
     }
     mut r = 0
@@ -3655,14 +4039,14 @@ fn ck_tp_binop(line: i64, v: i64, ta: i64, tb: i64) (r: i64)
     let what: string = 0
     let hint: string = "Numeric"
     mut r = 0
-    if v == 43 { mut need = GK_NUM + GK_ARITH mut what = "+" }
-    if v == 45 { mut need = GK_NUM + GK_ARITH mut what = "-" }
-    if v == 42 { mut need = GK_NUM + GK_ARITH mut what = "*" }
-    if v == 47 { mut need = GK_NUM + GK_ARITH mut what = "/" }
-    if v == 37 { mut need = GK_INT + GK_ARITH mut what = "% (a float has none)" mut hint = "Numeric + Hashable" }
-    if v == 38 || v == 124 || v == 94 || v == 15420 || v == 15854 { mut need = GK_INT + GK_ARITH mut what = "bitwise operators (a float has none)" mut hint = "Numeric + Hashable" }
-    if v == 60 || v == 62 || v == 15485 || v == 15997 { mut need = GK_NUM mut what = "an order (< <= > >=)" mut hint = "Comparable" }
-    if v == 15677 || v == 8645 { mut need = GK_EQ mut what = "== and !=" mut hint = "Hashable" }
+    if v == '+' { mut need = GK_NUM + GK_ARITH mut what = "+" }
+    if v == '-' { mut need = GK_NUM + GK_ARITH mut what = "-" }
+    if v == '*' { mut need = GK_NUM + GK_ARITH mut what = "*" }
+    if v == '/' { mut need = GK_NUM + GK_ARITH mut what = "/" }
+    if v == '%' { mut need = GK_INT + GK_ARITH mut what = "% (a float has none)" mut hint = "Numeric + Hashable" }
+    if v == '&' || v == '|' || v == '^' || v == OP_SHL || v == OP_SHR { mut need = GK_INT + GK_ARITH mut what = "bitwise operators (a float has none)" mut hint = "Numeric + Hashable" }
+    if v == '<' || v == '>' || v == OP_LE || v == OP_GE { mut need = GK_NUM mut what = "an order (< <= > >=)" mut hint = "Comparable" }
+    if v == OP_EQ || v == OP_NE { mut need = GK_EQ mut what = "== and !=" mut hint = "Hashable" }
     if need != GK_ANY {
         mut r = ck_tp_op(line, ta, need, what, hint)
         if r == 0 { mut r = ck_tp_op(line, tb, need, what, hint) }
@@ -3830,20 +4214,20 @@ fn is_bool_name(ty: i64) (r: i64)
 fn bool_literal(name: string) (r: i64)
 {
     mut r = 0 - 1
-    if __byte_load(name, 0) == 116 {
-        if __byte_load(name, 1) == 114 {
-            if __byte_load(name, 2) == 117 {
-                if __byte_load(name, 3) == 101 {
+    if __byte_load(name, 0) == 't' {
+        if __byte_load(name, 1) == 'r' {
+            if __byte_load(name, 2) == 'u' {
+                if __byte_load(name, 3) == 'e' {
                     if __byte_load(name, 4) == 0 { mut r = 1 }
                 }
             }
         }
     }
-    if __byte_load(name, 0) == 102 {
-        if __byte_load(name, 1) == 97 {
-            if __byte_load(name, 2) == 108 {
-                if __byte_load(name, 3) == 115 {
-                    if __byte_load(name, 4) == 101 {
+    if __byte_load(name, 0) == 'f' {
+        if __byte_load(name, 1) == 'a' {
+            if __byte_load(name, 2) == 'l' {
+                if __byte_load(name, 3) == 's' {
+                    if __byte_load(name, 4) == 'e' {
                         if __byte_load(name, 5) == 0 { mut r = 0 }
                     }
                 }
@@ -3860,7 +4244,7 @@ fn emit_name(name: string) (r: i64)
     let lit: i64 = 0
     mut lit = bool_literal(name)
     if lit >= 0 {
-        mut r = emit_node(1, lit, 1, 0, 0)
+        mut r = emit_node(ND_INT, lit, 1, 0, 0)
     } else {
         // a constant declared above is its value (const_node)
         mut lit = const_find(name)
@@ -3949,14 +4333,14 @@ fn bool_name(name: i64) (r: i64)
 fn is_bool_op(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 60 { mut r = 1 }
-    if op == 62 { mut r = 1 }
-    if op == 15485 { mut r = 1 }
-    if op == 15997 { mut r = 1 }
-    if op == 15677 { mut r = 1 }
-    if op == 8645 { mut r = 1 }
-    if op == 9798 { mut r = 1 }
-    if op == 31870 { mut r = 1 }
+    if op == '<' { mut r = 1 }
+    if op == '>' { mut r = 1 }
+    if op == OP_LE { mut r = 1 }
+    if op == OP_GE { mut r = 1 }
+    if op == OP_EQ { mut r = 1 }
+    if op == OP_NE { mut r = 1 }
+    if op == OP_AND_AND { mut r = 1 }
+    if op == OP_OR_OR { mut r = 1 }
 }
 
 fn is_bool_node(nd: i64) (r: i64)
@@ -3966,21 +4350,21 @@ fn is_bool_node(nd: i64) (r: i64)
     mut r = 0
     mut k = __mem_load(g_ast_kind + nd * 8)
     mut v = __mem_load(g_ast_val + nd * 8)
-    if k == 1 { mut r = __mem_load(g_ast_a + nd * 8) }
-    if k == 3 { mut r = bool_name(v) }
-    if k == 4 {
+    if k == ND_INT { mut r = __mem_load(g_ast_a + nd * 8) }
+    if k == ND_IDENT { mut r = bool_name(v) }
+    if k == ND_CALL {
         if v != 0 { mut r = bool_list_has(g_bool_fn, g_bool_fn_count, str_hash(v)) }
     }
-    if k == 5 { mut r = is_bool_op(v) }
-    if k == 6 {
-        if v == 33 { mut r = 1 }
+    if k == ND_BINOP { mut r = is_bool_op(v) }
+    if k == ND_UNOP {
+        if v == '!' { mut r = 1 }
     }
 }
 
 fn tok_is_op(i: i64, code: i64) (r: i64)
 {
     mut r = 0
-    if __mem_load(g_tok_type + i * 8) == 4 {
+    if __mem_load(g_tok_type + i * 8) == TK_OP {
         if __mem_load(g_tok_val + i * 8) == code { mut r = 1 }
     }
 }
@@ -3994,18 +4378,18 @@ fn bool_prescan_fn(start: i64) (r: i64)
     let ok: i64 = 0
     mut i = start + 1
     mut ok = 0
-    if __mem_load(g_tok_type + i * 8) == 1 {
+    if __mem_load(g_tok_type + i * 8) == TK_IDENT {
         mut name = __mem_load(g_tok_val + i * 8)
         mut i = i + 1
         mut ok = 1
     }
     if ok == 1 {
-        if tok_is_op(i, 60) == 1 {
+        if tok_is_op(i, '<') == 1 {
             while ok == 1 {
-                if tok_is_op(i, 62) == 1 {
+                if tok_is_op(i, '>') == 1 {
                     mut ok = 2
                 } else {
-                    if __mem_load(g_tok_type + i * 8) == 0 { mut ok = 0 }
+                    if __mem_load(g_tok_type + i * 8) == TK_EOF { mut ok = 0 }
                 }
                 mut i = i + 1
             }
@@ -4013,15 +4397,15 @@ fn bool_prescan_fn(start: i64) (r: i64)
         }
     }
     if ok == 1 {
-        if tok_is_op(i, 40) == 0 { mut ok = 0 }
+        if tok_is_op(i, '(') == 0 { mut ok = 0 }
     }
     if ok == 1 {
         mut depth = 1
         mut i = i + 1
         while depth > 0 {
-            if tok_is_op(i, 40) == 1 { mut depth = depth + 1 }
-            if tok_is_op(i, 41) == 1 { mut depth = depth - 1 }
-            if __mem_load(g_tok_type + i * 8) == 0 {
+            if tok_is_op(i, '(') == 1 { mut depth = depth + 1 }
+            if tok_is_op(i, ')') == 1 { mut depth = depth - 1 }
+            if __mem_load(g_tok_type + i * 8) == TK_EOF {
                 mut depth = 0
                 mut ok = 0
             } else {
@@ -4030,14 +4414,14 @@ fn bool_prescan_fn(start: i64) (r: i64)
         }
     }
     if ok == 1 {
-        if tok_is_op(i, 40) == 0 { mut ok = 0 }
+        if tok_is_op(i, '(') == 0 { mut ok = 0 }
     }
     if ok == 1 {
         mut i = i + 1
-        if __mem_load(g_tok_type + i * 8) == 1 {
+        if __mem_load(g_tok_type + i * 8) == TK_IDENT {
             mut i = i + 1
-            if tok_is_op(i, 58) == 1 { mut i = i + 1 }
-            if __mem_load(g_tok_type + i * 8) == 1 {
+            if tok_is_op(i, ':') == 1 { mut i = i + 1 }
+            if __mem_load(g_tok_type + i * 8) == TK_IDENT {
                 if is_bool_name(__mem_load(g_tok_val + i * 8)) == 1 {
                     mut r = bool_fn_add(name)
                 }
@@ -4050,9 +4434,9 @@ fn bool_prescan_fn(start: i64) (r: i64)
 // let NAME : bool, outside every function
 fn bool_prescan_glob(start: i64) (r: i64)
 {
-    if __mem_load(g_tok_type + (start + 1) * 8) == 1 {
-        if tok_is_op(start + 2, 58) == 1 {
-            if __mem_load(g_tok_type + (start + 3) * 8) == 1 {
+    if __mem_load(g_tok_type + (start + 1) * 8) == TK_IDENT {
+        if tok_is_op(start + 2, ':') == 1 {
+            if __mem_load(g_tok_type + (start + 3) * 8) == TK_IDENT {
                 if is_bool_name(__mem_load(g_tok_val + (start + 3) * 8)) == 1 {
                     mut r = bool_glob_add(__mem_load(g_tok_val + (start + 1) * 8))
                 }
@@ -4073,17 +4457,17 @@ fn bool_prescan() (r: i64)
     mut depth = 0
     mut i = g_tok_idx
     mut t = __mem_load(g_tok_type + i * 8)
-    while t != 0 {
+    while t != TK_EOF {
         mut v = __mem_load(g_tok_val + i * 8)
-        if t == 4 {
-            if v == 123 { mut depth = depth + 1 }
-            if v == 125 { mut depth = depth - 1 }
+        if t == TK_OP {
+            if v == '{' { mut depth = depth + 1 }
+            if v == '}' { mut depth = depth - 1 }
         }
-        if t == 5 {
-            if v == 1 { mut r = bool_prescan_fn(i) }
+        if t == TK_KW {
+            if v == KW_FN { mut r = bool_prescan_fn(i) }
             if depth == 0 {
-                if v == 2 { mut r = bool_prescan_glob(i) }
-                if v == 3 { mut r = bool_prescan_glob(i) }
+                if v == KW_LET { mut r = bool_prescan_glob(i) }
+                if v == KW_MUT { mut r = bool_prescan_glob(i) }
             }
         }
         mut i = i + 1
@@ -4129,12 +4513,12 @@ fn clo_free_names(t0: i64, t1: i64, params: i64, rets: i64) (r: i64)
     mut list = 0
     mut i = t0
     while i < t1 {
-        if __mem_load(g_tok_type + i * 8) == 1 {
+        if __mem_load(g_tok_type + i * 8) == TK_IDENT {
             mut nm = __mem_load(g_tok_val + i * 8)
             mut skip = 0
             if i > t0 {
-                if __mem_load(g_tok_type + (i - 1) * 8) == 4 {
-                    if __mem_load(g_tok_val + (i - 1) * 8) == 46 { mut skip = 1 }
+                if __mem_load(g_tok_type + (i - 1) * 8) == TK_OP {
+                    if __mem_load(g_tok_val + (i - 1) * 8) == '.' { mut skip = 1 }
                 }
             }
             if skip == 0 { mut skip = clo_name_in(params, nm) }
@@ -4165,7 +4549,7 @@ fn clo_free_names(t0: i64, t1: i64, params: i64, rets: i64) (r: i64)
 // A parameter may have a type.  With a block the closure is written like
 // a function: it may declare its result, and its value is the result
 // variable (or the value of the last statement, as in a function).
-// The node keeps the parameters, the body and, in a node of kind 28,
+// The node keeps the parameters, the body and, in a node ND_CLOSURE_INFO,
 // whether the body is a block, the result declaration and the names the
 // closure uses (clo_free_names).
 fn parse_closure() (r: i64)
@@ -4185,7 +4569,7 @@ fn parse_closure() (r: i64)
     let extra: i64 = 0
     mut saved_bool = g_bool_var_count
     mut t0 = g_tok_idx
-    if is_op(31870) == 1 {
+    if is_op(OP_OR_OR) == 1 {
         // "||": no parameters
         mut pdone = 1
     }
@@ -4194,15 +4578,15 @@ fn parse_closure() (r: i64)
     // Any other token ends the list with an error, so that a missing '|'
     // cannot keep the loop waiting.
     while pdone == 0 {
-        if is_op(124) == 1 {
+        if is_op('|') == 1 {
             mut pdone = 1
             mut r = advance()
         } else {
-            if cur_type() == 1 {
+            if cur_type() == TK_IDENT {
                 mut pname = cur_val()
                 mut r = advance()
                 mut pty = 0
-                if is_op(58) == 1 {
+                if is_op(':') == 1 {
                     mut r = advance()
                     mut pty = parse_type_ext()
                 }
@@ -4215,10 +4599,10 @@ fn parse_closure() (r: i64)
                 }
                 mut last_p = pwrap
                 mut pcount = pcount + 1
-                if is_op(44) == 1 {
+                if is_op(',') == 1 {
                     mut r = advance()
                 } else {
-                    if is_op(124) == 0 {
+                    if is_op('|') == 0 {
                         mut r = unexpected("expected , or | after a parameter of the closure")
                         mut pdone = 1
                     }
@@ -4232,31 +4616,31 @@ fn parse_closure() (r: i64)
     // "(NAME: TYPE)" declares the result; a block follows it.
     mut rets = 0
     mut is_block = 0
-    if is_op(40) == 1 {
-        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 1 {
-            if __mem_load(g_tok_type + (g_tok_idx + 2) * 8) == 4 {
-                if __mem_load(g_tok_val + (g_tok_idx + 2) * 8) == 58 {
+    if is_op('(') == 1 {
+        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_IDENT {
+            if __mem_load(g_tok_type + (g_tok_idx + 2) * 8) == TK_OP {
+                if __mem_load(g_tok_val + (g_tok_idx + 2) * 8) == ':' {
                     mut rets = parse_params()
                     if extract_next(rets) > 0 {
                         mut r = parse_error("a closure gives one result; a function of the program may give several")
                     }
                     mut is_block = 1
-                    if is_op(123) == 0 {
+                    if is_op('{') == 0 {
                         mut r = parse_error("closure: expected '{' after the result declaration")
                     }
                 }
             }
         }
     }
-    if is_op(123) == 1 { mut is_block = 1 }
+    if is_op('{') == 1 { mut is_block = 1 }
     if is_block == 1 {
         mut cbody = parse_block()
     } else {
         mut cbody = parse_expr()
     }
     mut g_bool_var_count = saved_bool
-    mut extra = emit_node(28, is_block, rets, clo_free_names(t0, g_tok_idx, first_p, rets), 0)
-    mut r = emit_node(27, pcount, first_p, cbody, extra)
+    mut extra = emit_node(ND_CLOSURE_INFO, is_block, rets, clo_free_names(t0, g_tok_idx, first_p, rets), 0)
+    mut r = emit_node(ND_CLOSURE, pcount, first_p, cbody, extra)
 }
 
 // === Expressions (precedence climbing) ===
@@ -4264,10 +4648,10 @@ fn parse_closure() (r: i64)
 // The message for a token that cannot begin an expression.
 fn not_an_expr() (r: i64)
 {
-    if is_op(61) + is_assign_op() > 0 {
+    if is_op('=') + is_assign_op() > 0 {
         mut r = unexpected("an assignment begins with mut, as in mut x = 1, and a new variable with let; expected an expression")
     } else {
-        if is_kw(4) + is_kw(8) > 0 {
+        if is_kw(KW_IF) + is_kw(KW_MATCH) > 0 {
             mut r = unexpected("if and match give a value only behind let NAME =, mut NAME = and return, and at the end of a function; expected an expression")
         } else {
             mut r = unexpected("expected an expression")
@@ -4280,21 +4664,21 @@ fn not_an_expr() (r: i64)
 fn is_assign_op() (r: i64)
 {
     mut r = 0
-    if cur_type() == 4 {
-        if cur_val() == 11069 { mut r = 43 }
-        if cur_val() == 11581 { mut r = 45 }
-        if cur_val() == 10813 { mut r = 42 }
-        if cur_val() == 12093 { mut r = 47 }
-        if cur_val() == 9533 { mut r = 37 }
-        if cur_val() == 9789 { mut r = 38 }
-        if cur_val() == 31805 { mut r = 124 }
-        if cur_val() == 24125 { mut r = 94 }
-        if cur_val() == 3947581 { mut r = 15420 }
-        if cur_val() == 4058685 { mut r = 15854 }
+    if cur_type() == TK_OP {
+        if cur_val() == OP_ADD_ASSIGN { mut r = '+' }
+        if cur_val() == OP_SUB_ASSIGN { mut r = '-' }
+        if cur_val() == OP_MUL_ASSIGN { mut r = '*' }
+        if cur_val() == OP_DIV_ASSIGN { mut r = '/' }
+        if cur_val() == OP_MOD_ASSIGN { mut r = '%' }
+        if cur_val() == OP_AND_ASSIGN { mut r = '&' }
+        if cur_val() == OP_OR_ASSIGN { mut r = '|' }
+        if cur_val() == OP_XOR_ASSIGN { mut r = '^' }
+        if cur_val() == OP_SHL_ASSIGN { mut r = OP_SHL }
+        if cur_val() == OP_SHR_ASSIGN { mut r = OP_SHR }
     }
 }
 
-// NAME { FIELD: VALUE, ... }, a value of the struct name (node kind 37:
+// NAME { FIELD: VALUE, ... }, a value of the struct name (node ND_STRUCT_LIT:
 // the name and the list of fields, each an assignment).  The { is next.
 fn parse_struct_value(name: i64) (r: i64)
 {
@@ -4305,10 +4689,10 @@ fn parse_struct_value(name: i64) (r: i64)
     let line: i64 = 0
     mut line = cur_line()
     mut r = advance()
-    while is_op(125) == 0 && cur_type() == 1 {
+    while is_op('}') == 0 && cur_type() == TK_IDENT {
         mut fname = cur_val()
         mut r = advance()
-        mut r = expect_op(58, "expected : after the name of a field")
+        mut r = expect_op(':', "expected : after the name of a field")
         mut w = parse_expr()
         mut w = emit_stmtlist(emit_assign(emit_ident(fname), w), 0)
         if first == 0 {
@@ -4317,16 +4701,16 @@ fn parse_struct_value(name: i64) (r: i64)
             __mem_store(g_ast_b + last * 8, w)
         }
         mut last = w
-        if is_op(44) == 1 {
+        if is_op(',') == 1 {
             mut r = advance()
         } else {
-            if is_op(125) == 0 && cur_type() == 1 {
+            if is_op('}') == 0 && cur_type() == TK_IDENT {
                 if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() { mut r = unexpected("expected , or } after the value of a field") }
             }
         }
     }
-    mut r = expect_op(125, "expected a field or } in a struct value")
-    mut r = emit_node(37, str_hash(name), first, 0, 0)
+    mut r = expect_op('}', "expected a field or } in a struct value")
+    mut r = emit_node(ND_STRUCT_LIT, str_hash(name), first, 0, 0)
     __mem_store(g_ast_line + r * 8, line)
 }
 
@@ -4339,8 +4723,8 @@ fn is_type_form(name: i64) (r: i64)
     if my_str_eq(name, "make") == 1 {
         mut r = 1
         while i + 1 < g_tok_count {
-            if __mem_load(g_tok_type + i * 8) == 5 && __mem_load(g_tok_type + i * 8 + 8) == 1 {
-                if __mem_load(g_tok_val + i * 8) == 1 {
+            if __mem_load(g_tok_type + i * 8) == TK_KW && __mem_load(g_tok_type + i * 8 + 8) == TK_IDENT {
+                if __mem_load(g_tok_val + i * 8) == KW_FN {
                     if my_str_eq(__mem_load(g_tok_val + i * 8 + 8), "make") == 1 { mut r = 0 }
                 }
             }
@@ -4349,25 +4733,25 @@ fn is_type_form(name: i64) (r: i64)
     }
 }
 
-// make(T): the address of a new T in memory, all 0 (node kind 36, the
-// type), and __size_of(T): the bytes that a T takes there (node kind 38).
+// make(T): the address of a new T in memory, all 0 (node ND_MAKE, the
+// type), and __size_of(T): the bytes that a T takes there (node ND_SIZE_OF).
 // The ( is read.
 fn parse_type_form(name: i64) (r: i64)
 {
     let t: i64 = 0
     let k: i64 = 0
-    mut k = 36
-    if my_str_eq(name, "__size_of") == 1 { mut k = 38 }
+    mut k = ND_MAKE
+    if my_str_eq(name, "__size_of") == 1 { mut k = ND_SIZE_OF }
     mut t = need_type()
-    if k == 36 && is_op(44) == 1 {
+    if k == ND_MAKE && is_op(',') == 1 {
         mut r = unexpected("make(T) makes one T and gives its address, and make([T], n) a slice of n; expected )")
         mut r = skip_list()
     }
-    mut r = expect_op(41, "expected ) after the type")
+    mut r = expect_op(')', "expected ) after the type")
     mut r = emit_node(k, t, 0, 0, 0)
 }
 
-// [a, b, c] or [a, b, c,]: a new slice of these values (node kind 44: the elements in
+// [a, b, c] or [a, b, c,]: a new slice of these values (node ND_SLICE_LIT: the elements in
 // a chain of list nodes in a, as the arguments of a call; ck_slice_lit
 // puts the type of the slice into val).  The [ is next.
 fn parse_slice_lit() (r: i64)
@@ -4379,7 +4763,7 @@ fn parse_slice_lit() (r: i64)
     let line: i64 = 0
     mut line = cur_line()
     mut e = advance()
-    if is_op(93) == 1 {
+    if is_op(']') == 1 {
         mut e = error_at(line, "a slice without elements is make([T], 0)", 0)
         mut e = advance()
     } else {
@@ -4387,18 +4771,18 @@ fn parse_slice_lit() (r: i64)
         mut first = emit_stmtlist(e, 0)
         mut last = first
         // a , may follow the last element
-        while is_op(44) == 1 {
+        while is_op(',') == 1 {
             mut e = advance()
-            if is_op(93) == 0 {
+            if is_op(']') == 0 {
                 mut e = parse_expr()
                 mut w = emit_stmtlist(e, 0)
                 __mem_store(g_ast_b + last * 8, w)
                 mut last = w
             }
         }
-        mut e = expect_op(93, "expected , or ] behind an element of the slice")
+        mut e = expect_op(']', "expected , or ] behind an element of the slice")
     }
-    mut r = emit_node(44, 0, first, 0, 0)
+    mut r = emit_node(ND_SLICE_LIT, 0, first, 0, 0)
     __mem_store(g_ast_line + r * 8, line)
 }
 
@@ -4410,17 +4794,17 @@ fn parse_primary() (r: i64)
     let first_arg: i64 = 0
     let next_arg: i64 = 0
     mut t = cur_type()
-    if is_op(124) == 1 {
+    if is_op('|') == 1 {
         mut nd = parse_closure()
     } else {
-    if is_op(31870) == 1 {
+    if is_op(OP_OR_OR) == 1 {
         mut nd = parse_closure()
     } else {
-    if t == 2 {
+    if t == TK_INT {
         mut nd = emit_int(cur_val())
         mut r = advance()
     } else {
-        if t == 6 {
+        if t == TK_FLOAT {
             let fptr: i64 = 0
             mut fptr = cur_val()
             if __mem_load(fptr) == 0 - 1 {
@@ -4429,20 +4813,20 @@ fn parse_primary() (r: i64)
             mut nd = emit_float(__mem_load(fptr), __mem_load(fptr + 8))
             mut r = advance()
         } else {
-        if t == 3 {
+        if t == TK_STR {
             mut nd = emit_str(cur_val())
             mut r = advance()
         } else {
-            if t == 1 {
+            if t == TK_IDENT {
                 mut name = cur_val()
                 mut r = advance()
-                if is_op(40) == 1 && at_line_start() == 0 {
+                if is_op('(') == 1 && at_line_start() == 0 {
                     mut r = advance()
                     if g_par_ens == 1 && my_str_eq(name, "old") == 1 {
                         mut nd = parse_old()
                         mut first_arg = 0 - 1
                     } else {
-                    if is_op(91) == 1 && my_str_eq(name, "__size_of") == 0 {
+                    if is_op('[') == 1 && my_str_eq(name, "__size_of") == 0 {
                         if slice_form(name) > 0 {
                             mut nd = parse_slice_form(slice_form(name))
                             mut first_arg = 0 - 1
@@ -4457,7 +4841,7 @@ fn parse_primary() (r: i64)
                     if first_arg == 0 - 1 {
                         mut first_arg = 0
                     } else {
-                    if is_op(41) == 0 {
+                    if is_op(')') == 0 {
                         let a0: i64 = 0
                         mut a0 = g_tok_idx
                         mut first_arg = parse_expr()
@@ -4465,7 +4849,7 @@ fn parse_primary() (r: i64)
                         let arg_last: i64 = 0
                         mut arg_last = emit_stmtlist(first_arg, 0)
                         mut first_arg = arg_last
-                        while is_op(44) == 1 {
+                        while is_op(',') == 1 {
                             mut r = advance()
                             mut next_arg = parse_expr()
                             let arg_wrapper: i64 = 0
@@ -4474,23 +4858,23 @@ fn parse_primary() (r: i64)
                             mut arg_last = arg_wrapper
                         }
                     }
-                    if is_op(41) == 1 {
+                    if is_op(')') == 1 {
                         mut r = advance()
                     } else {
                         mut r = error_at(cur_line(), "expected , or ) in the arguments of", name)
                     }
                     mut nd = emit_call(name, first_arg)
-                    if g_bi_warned == 0 && __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 {
+                    if g_bi_warned == 0 && __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
                         mut r = builtin_warn(name, ast_line(nd))
                     }
                     }
                 } else {
                     let is_sl: i64 = 0
                     mut is_sl = 0
-                    if is_op(123) == 1 {
-                        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 1 {
-                            if __mem_load(g_tok_type + (g_tok_idx + 2) * 8) == 4 {
-                                if __mem_load(g_tok_val + (g_tok_idx + 2) * 8) == 58 {
+                    if is_op('{') == 1 {
+                        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_IDENT {
+                            if __mem_load(g_tok_type + (g_tok_idx + 2) * 8) == TK_OP {
+                                if __mem_load(g_tok_val + (g_tok_idx + 2) * 8) == ':' {
                                     mut is_sl = 1
                                 }
                             }
@@ -4503,19 +4887,19 @@ fn parse_primary() (r: i64)
                     }
                 }
             } else {
-                if is_op(40) == 1 {
+                if is_op('(') == 1 {
                     mut r = advance()
                     mut nd = parse_expr()
-                    mut r = expect_op(41, "expected )")
+                    mut r = expect_op(')', "expected )")
                 } else {
-                if is_op(91) == 1 {
+                if is_op('[') == 1 {
                     mut nd = parse_slice_lit()
                 } else {
                     // anything else is no expression.  A } is left for the
                     // block that it ends.
                     mut r = not_an_expr()
                     mut nd = emit_int(0)
-                    if is_op(125) == 0 && cur_type() != 0 { mut r = advance() }
+                    if is_op('}') == 0 && cur_type() != TK_EOF { mut r = advance() }
                 }
                 }
             }
@@ -4538,10 +4922,10 @@ fn parse_postfix() (r: i64)
     // by them ended the loop, so a[i][j] lost [j])
     mut done = 0
     while done == 0 {
-        if is_op(46) == 1 {
+        if is_op('.') == 1 {
             mut r = advance()
             mut fname = "_"
-            if cur_type() == 1 {
+            if cur_type() == TK_IDENT {
                 mut fname = cur_val()
                 mut r = advance()
             } else {
@@ -4549,34 +4933,34 @@ fn parse_postfix() (r: i64)
             }
             mut nd = emit_field(fname, nd)
         } else {
-            if is_op(91) == 1 && at_line_start() == 0 {
+            if is_op('[') == 1 && at_line_start() == 0 {
                 mut r = advance()
                 // s[a..b], s[a..], s[..b], s[..]: a part of a slice
                 mut idx = 0
-                if is_op(11822) == 0 {
+                if is_op(OP_DOT_DOT) == 0 {
                     mut idx = parse_expr()
                 }
-                if is_op(11822) == 1 {
+                if is_op(OP_DOT_DOT) == 1 {
                     mut r = advance()
                     mut hi = 0
-                    if is_op(93) == 0 {
+                    if is_op(']') == 0 {
                         mut hi = parse_expr()
                     }
-                    mut nd = emit_node(31, 0, nd, idx, hi)
+                    mut nd = emit_node(ND_SUBSLICE, 0, nd, idx, hi)
                 } else {
                     mut nd = emit_index(nd, idx)
                 }
-                if is_op(93) == 1 {
+                if is_op(']') == 1 {
                     mut r = advance()
                 } else {
                     mut r = error_at(cur_line(), "expected ] after the index", 0)
                 }
             } else {
-                if is_op(63) == 1 {
-                    // e? (node 43): the value that Ok holds, or the
+                if is_op('?') == 1 {
+                    // e? (node ND_TRY): the value that Ok holds, or the
                     // function returns e when it is Err (ck_try)
                     mut r = advance()
-                    mut nd = emit_node(43, 0, nd, 0, 0)
+                    mut nd = emit_node(ND_TRY, 0, nd, 0, 0)
                 } else {
                     mut done = 1
                 }
@@ -4598,43 +4982,43 @@ fn parse_unary() (r: i64)
 {
     let nd: i64 = 0
     let operand: i64 = 0
-    if is_op(45) == 1 {
+    if is_op('-') == 1 {
         mut r = advance()
         mut operand = parse_unary()
-        if __mem_load(g_ast_kind + operand * 8) == 26 {
+        if __mem_load(g_ast_kind + operand * 8) == ND_FLOAT {
             // the negative of a float literal is a float literal: the
             // sign bit of both of its floats is set
             mut nd = emit_float(__mem_load(g_ast_val + operand * 8) ^ (1 << 63), neg_bits32(__mem_load(g_ast_a + operand * 8)))
         } else {
-            mut nd = emit_unop(45, operand)
+            mut nd = emit_unop('-', operand)
         }
     } else {
-        if is_op(33) == 1 {
-            // !x: the logical not of a bool (node 33), the bitwise not of
-            // an integer (node 126).  See is_bool_node.
+        if is_op('!') == 1 {
+            // !x: the logical not of a bool (the operator '!' in the
+            // node), the bitwise not of an integer ('~').  See is_bool_node.
             mut r = advance()
             mut operand = parse_unary()
             if is_bool_node(operand) == 1 {
-                mut nd = emit_unop(33, operand)
+                mut nd = emit_unop('!', operand)
             } else {
-                mut nd = emit_unop(126, operand)
+                mut nd = emit_unop('~', operand)
             }
         } else {
-            if is_op(126) == 1 {
+            if is_op('~') == 1 {
                 mut r = parse_error("there is no ~ operator: write !x for the bitwise not of an integer")
                 mut r = advance()
                 mut nd = parse_unary()
             } else {
-                if is_kw(18) == 1 {
+                if is_kw(KW_AWAIT) == 1 {
                     mut r = advance()
                     mut operand = parse_unary()
                     mut nd = emit_await(operand)
                 } else {
-                    if is_op(42) + is_op(38) > 0 {
-                        // *p: the value at the address p (node kind 34);
-                        // &x: the address of the place x (node kind 35)
+                    if is_op('*') + is_op('&') > 0 {
+                        // *p: the value at the address p (node ND_DEREF);
+                        // &x: the address of the place x (node ND_ADDR)
                         mut operand = 34
-                        if is_op(38) == 1 { mut operand = 35 }
+                        if is_op('&') == 1 { mut operand = 35 }
                         mut r = advance()
                         mut nd = parse_unary()
                         mut nd = emit_node(operand, 0, nd, 0, 0)
@@ -4670,11 +5054,11 @@ fn at_line_start() (r: i64)
 fn mul_op() (r: i64)
 {
     mut r = 0
-    if is_op(42) == 1 {
+    if is_op('*') == 1 {
         if at_line_start() == 0 { mut r = 42 }
     }
-    if is_op(47) == 1 { mut r = 47 }
-    if is_op(37) == 1 { mut r = 37 }
+    if is_op('/') == 1 { mut r = 47 }
+    if is_op('%') == 1 { mut r = 37 }
 }
 
 fn parse_mul() (r: i64)
@@ -4696,8 +5080,8 @@ fn parse_mul() (r: i64)
 fn add_op() (r: i64)
 {
     mut r = 0
-    if is_op(43) == 1 { mut r = 43 }
-    if is_op(45) == 1 {
+    if is_op('+') == 1 { mut r = 43 }
+    if is_op('-') == 1 {
         if at_line_start() == 0 { mut r = 45 }
     }
 }
@@ -4727,8 +5111,8 @@ fn parse_add() (r: i64)
 fn shift_op() (r: i64)
 {
     mut r = 0
-    if is_op(15854) == 1 { mut r = 15854 }
-    if is_op(15420) == 1 { mut r = 15420 }
+    if is_op(OP_SHR) == 1 { mut r = 15854 }
+    if is_op(OP_SHL) == 1 { mut r = 15420 }
 }
 
 fn parse_shift() (r: i64)
@@ -4753,10 +5137,10 @@ fn parse_bit_and() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_shift()
-    while is_op(38) == 1 && at_line_start() == 0 {
+    while is_op('&') == 1 && at_line_start() == 0 {
         mut r = advance()
         mut rhs = parse_shift()
-        mut nd = emit_binop(38, nd, rhs)
+        mut nd = emit_binop('&', nd, rhs)
     }
     mut r = nd
 }
@@ -4767,10 +5151,10 @@ fn parse_bit_xor() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_bit_and()
-    while is_op(94) == 1 {
+    while is_op('^') == 1 {
         mut r = advance()
         mut rhs = parse_bit_and()
-        mut nd = emit_binop(94, nd, rhs)
+        mut nd = emit_binop('^', nd, rhs)
     }
     mut r = nd
 }
@@ -4781,10 +5165,10 @@ fn parse_bit_or() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_bit_xor()
-    while is_op(124) == 1 {
+    while is_op('|') == 1 {
         mut r = advance()
         mut rhs = parse_bit_xor()
-        mut nd = emit_binop(124, nd, rhs)
+        mut nd = emit_binop('|', nd, rhs)
     }
     mut r = nd
 }
@@ -4793,11 +5177,11 @@ fn parse_bit_or() (r: i64)
 fn cmp_op() (r: i64)
 {
     mut r = 0
-    if is_op(60) == 1 { mut r = 60 }
-    if is_op(15405) == 1 { mut r = 60 }
-    if is_op(62) == 1 { mut r = 62 }
-    if is_op(15485) == 1 { mut r = 15485 }
-    if is_op(15997) == 1 { mut r = 15997 }
+    if is_op('<') == 1 { mut r = 60 }
+    if is_op(OP_LEFT_ARROW) == 1 { mut r = 60 }
+    if is_op('>') == 1 { mut r = 62 }
+    if is_op(OP_LE) == 1 { mut r = 15485 }
+    if is_op(OP_GE) == 1 { mut r = 15997 }
 }
 
 fn parse_cmp() (r: i64)
@@ -4808,11 +5192,11 @@ fn parse_cmp() (r: i64)
     mut nd = parse_bit_or()
     mut op = cmp_op()
     while op != 0 {
-        if is_op(15405) == 1 {
+        if is_op(OP_LEFT_ARROW) == 1 {
             // <- outside yield PORT <- VALUE: the program meant < -
             mut r = error_at(cur_line(), "<- stands only in yield PORT <- VALUE; for less than a negative number write < -", 0)
             mut r = advance()
-            mut rhs = emit_binop(45, emit_int(0), parse_bit_or())
+            mut rhs = emit_binop('-', emit_int(0), parse_bit_or())
         } else {
             mut r = advance()
             mut rhs = parse_bit_or()
@@ -4827,8 +5211,8 @@ fn parse_cmp() (r: i64)
 fn eq_op() (r: i64)
 {
     mut r = 0
-    if is_op(15677) == 1 { mut r = 15677 }
-    if is_op(8645) == 1 { mut r = 8645 }
+    if is_op(OP_EQ) == 1 { mut r = 15677 }
+    if is_op(OP_NE) == 1 { mut r = 8645 }
 }
 
 fn parse_eq_ne() (r: i64)
@@ -4857,12 +5241,12 @@ fn logic_word(op: i64) (r: i64)
 {
     let w: i64 = 0
     mut r = 0
-    if cur_type() == 1 && g_tok_idx > 0 {
+    if cur_type() == TK_IDENT && g_tok_idx > 0 {
         if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
-            if op == 9798 { mut w = my_str_eq(cur_val(), "and") }
-            if op == 31870 { mut w = my_str_eq(cur_val(), "or") }
+            if op == OP_AND_AND { mut w = my_str_eq(cur_val(), "and") }
+            if op == OP_OR_OR { mut w = my_str_eq(cur_val(), "or") }
             if w == 1 {
-                if op == 9798 {
+                if op == OP_AND_AND {
                     mut r = error_at(cur_line(), "and is not an operator: write &&", 0)
                 } else {
                     mut r = error_at(cur_line(), "or is not an operator: write ||", 0)
@@ -4878,10 +5262,10 @@ fn parse_logic_and() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_eq_ne()
-    while is_op(9798) + logic_word(9798) > 0 {
+    while is_op(OP_AND_AND) + logic_word(9798) > 0 {
         mut r = advance()
         mut rhs = parse_eq_ne()
-        mut nd = emit_binop(9798, nd, rhs)
+        mut nd = emit_binop(OP_AND_AND, nd, rhs)
     }
     mut r = nd
 }
@@ -4891,10 +5275,10 @@ fn parse_expr() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_logic_and()
-    while is_op(31870) + logic_word(31870) > 0 {
+    while is_op(OP_OR_OR) + logic_word(31870) > 0 {
         mut r = advance()
         mut rhs = parse_logic_and()
-        mut nd = emit_binop(31870, nd, rhs)
+        mut nd = emit_binop(OP_OR_OR, nd, rhs)
     }
     mut r = nd
 }
@@ -4920,23 +5304,23 @@ fn parse_params() (r: i64)
     let first: i64 = 0
     let last: i64 = 0
     let params_done: i64 = 0
-    mut r = expect_op(40, "expected ( before the parameters")
+    mut r = expect_op('(', "expected ( before the parameters")
     while params_done == 0 {
-        if is_op(41) == 1 || cur_type() == 0 {
+        if is_op(')') == 1 || cur_type() == TK_EOF {
             mut params_done = 1
         } else {
             mut pname = 0
             mut pty = 0
-            if is_kw(3) == 1 { mut r = advance() }
-            if cur_type() == 5 && tok_is_op(g_tok_idx + 1, 58) == 1 {
+            if is_kw(KW_MUT) == 1 { mut r = advance() }
+            if cur_type() == TK_KW && tok_is_op(g_tok_idx + 1, ':') == 1 {
                 mut r = name_error("a parameter needs a name that is not a word of the language (such as in or loop)")
                 mut pname = "_"
             } else {
-                if cur_type() == 1 {
+                if cur_type() == TK_IDENT {
                     mut pname = cur_val()
                     mut r = advance()
                 } else {
-                    if is_op(91) + is_op(42) > 0 {
+                    if is_op('[') + is_op('*') > 0 {
                         // a result without a name: ([f32])
                         mut pty = parse_type_ext()
                         mut pname = ty_name(pty)
@@ -4947,9 +5331,9 @@ fn parse_params() (r: i64)
                 mut r = unexpected("expected a parameter, NAME: TYPE, or )")
                 mut r = skip_list_item()
                 // at a brace: the list has no )
-                if is_op(44) == 0 { mut params_done = 1 }
+                if is_op(',') == 0 { mut params_done = 1 }
             } else {
-                if is_op(58) == 1 {
+                if is_op(':') == 1 {
                     mut r = advance()
                     mut pty = need_type()
                 }
@@ -4970,16 +5354,16 @@ fn parse_params() (r: i64)
                     __mem_store(g_ast_b + last * 8, wrapper)
                 }
                 mut last = wrapper
-                if is_op(44) == 0 && is_op(41) == 0 {
+                if is_op(',') == 0 && is_op(')') == 0 {
                     mut r = unexpected("expected , or ) after a parameter")
                     mut r = skip_list_item()
-                    if is_op(44) == 0 { mut params_done = 1 }
+                    if is_op(',') == 0 { mut params_done = 1 }
                 }
             }
-            if is_op(44) == 1 { mut r = advance() }
+            if is_op(',') == 1 { mut r = advance() }
         }
     }
-    mut r = expect_op(41, "expected ) after the parameters")
+    mut r = expect_op(')', "expected ) after the parameters")
     mut r = first
 }
 
@@ -4990,13 +5374,13 @@ fn skip_list_item() (r: i64)
     let depth: i64 = 0
     let done: i64 = 0
     while done == 0 {
-        if cur_type() == 0 { mut done = 1 }
-        if is_op(123) + is_op(125) > 0 { mut done = 1 }
+        if cur_type() == TK_EOF { mut done = 1 }
+        if is_op('{') + is_op('}') > 0 { mut done = 1 }
         if depth == 0 {
-            if is_op(44) + is_op(41) > 0 { mut done = 1 }
+            if is_op(',') + is_op(')') > 0 { mut done = 1 }
         }
-        if is_op(40) == 1 { mut depth = depth + 1 }
-        if is_op(41) == 1 { mut depth = depth - 1 }
+        if is_op('(') == 1 { mut depth = depth + 1 }
+        if is_op(')') == 1 { mut depth = depth - 1 }
         if done == 0 { mut r = advance() }
     }
     mut r = 0
@@ -5006,7 +5390,7 @@ fn skip_list_item() (r: i64)
 fn need_type() (r: i64)
 {
     let r2: i64 = 0
-    if cur_type() == 1 || is_op(91) == 1 || is_op(42) == 1 || is_kw(1) == 1 {
+    if cur_type() == TK_IDENT || is_op('[') == 1 || is_op('*') == 1 || is_kw(KW_FN) == 1 {
         mut r = parse_type_ext()
     } else {
         mut r2 = unexpected("expected a type")
@@ -5024,23 +5408,23 @@ fn check_used(s: i64, line: i64) (r: i64)
     mut k = __mem_load(g_ast_kind + s * 8)
     mut v = __mem_load(g_ast_val + s * 8)
     mut r = 0
-    if k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8 || k == 26 || k == 27 { mut r = 1 }
-    if k >= 34 && k <= 38 { mut r = 1 }
-    if k == 44 { mut r = 1 }
+    if k == ND_INT || k == ND_STR || k == ND_IDENT || k == ND_UNOP || k == ND_FIELD || k == ND_INDEX || k == ND_FLOAT || k == ND_CLOSURE { mut r = 1 }
+    if k >= ND_DEREF && k <= ND_SIZE_OF { mut r = 1 }
+    if k == ND_SLICE_LIT { mut r = 1 }
     // a && f() calls f only when a is true: a statement
-    if k == 5 && v != 9798 && v != 31870 { mut r = 1 }
+    if k == ND_BINOP && v != OP_AND_AND && v != OP_OR_OR { mut r = 1 }
     if r == 1 {
         if line == g_err_place {
             // what follows an error on its line (see unexpected)
             mut g_compile_errors = g_compile_errors + 1
         } else {
-            if g_stmt_lead == 45 {
+            if g_stmt_lead == '-' {
                 mut r = error_at(line, "a line that begins with - is a statement of its own, and nothing uses its value; to go on with the line above, end that line with the -", 0)
             } else {
-            if g_stmt_lead == 40 {
+            if g_stmt_lead == '(' {
                 mut r = error_at(line, "a line that begins with ( is a statement of its own, and nothing uses its value; a call has its ( on the line of its name", 0)
             } else {
-            if g_stmt_lead == 91 {
+            if g_stmt_lead == '[' {
                 mut r = error_at(line, "a line that begins with [ is a statement of its own, and nothing uses its value; an index has its [ on the line of the value", 0)
             } else {
                 mut r = error_at(line, "nothing uses the value of this expression; mut NAME = VALUE sets a variable", 0)
@@ -5087,34 +5471,34 @@ fn parse_block() (r: i64)
     mut line = cur_line()
     mut depth = g_par_depth
     mut g_par_depth = 0
-    if is_op(123) == 1 {
+    if is_op('{') == 1 {
         mut r = advance()
     } else {
         mut r = unexpected("expected { to open a block")
     }
     while blk_done == 0 {
-        if is_op(125) == 1 {
+        if is_op('}') == 1 {
             mut blk_done = 1
         } else {
-            if is_op(59) == 1 {
+            if is_op(';') == 1 {
                 // a ; after a statement says nothing
                 mut r = advance()
             } else {
-            if cur_type() == 0 {
+            if cur_type() == TK_EOF {
                 mut blk_done = 1
                 mut r = error_at(line, "this block has no } at its end", 0)
             } else {
                 mut line2 = cur_line()
                 mut lead = 0
-                if is_op(45) + is_op(40) + is_op(91) > 0 { mut lead = cur_val() }
+                if is_op('-') + is_op('(') + is_op('[') > 0 { mut lead = cur_val() }
                 mut s = parse_stmt()
                 mut k = __mem_load(g_ast_kind + s * 8)
                 if ended == 1 {
                     mut r = warn_at(line2, "unreachable code after return, break or continue", 0)
                 }
                 mut ended = ended * 2
-                if k == 14 || k == 15 || k == 16 { mut ended = 1 }
-                if is_op(125) == 0 {
+                if k == ND_RETURN || k == ND_BREAK || k == ND_CONTINUE { mut ended = 1 }
+                if is_op('}') == 0 {
                     mut g_stmt_lead = lead
                     mut r = check_used(s, line2)
                 }
@@ -5130,7 +5514,7 @@ fn parse_block() (r: i64)
             }
         }
     }
-    if is_op(125) == 1 { mut r = advance() }
+    if is_op('}') == 1 { mut r = advance() }
     mut g_par_depth = depth
     // for parse_body, which checks the last statement
     mut g_stmt_lead = last_lead
@@ -5138,19 +5522,19 @@ fn parse_block() (r: i64)
 }
 
 // let (a, b) = f(...) and mut (a, b) = f(...) take the results of a
-// function that gives several (node kind 32: val 1 for let, a the list
+// function that gives several (node ND_LET_MULTI: val 1 for let, a the list
 // of names, b the call).  The parser reads them here; dfvm_multi_let
 // checks the call and writes the code.
 fn parse_let() (r: i64)
 {
     let t: i64 = 0
     mut t = g_tok_idx + 1
-    if is_kw(2) == 1 {
-        if __mem_load(g_tok_type + t * 8) == 5 {
-            if __mem_load(g_tok_val + t * 8) == 3 { mut t = t + 1 }
+    if is_kw(KW_LET) == 1 {
+        if __mem_load(g_tok_type + t * 8) == TK_KW {
+            if __mem_load(g_tok_val + t * 8) == KW_MUT { mut t = t + 1 }
         }
     }
-    if tok_is_op(t, 40) == 1 {
+    if tok_is_op(t, '(') == 1 {
         mut r = parse_let_results()
     } else {
         mut r = parse_let_one()
@@ -5168,9 +5552,9 @@ fn result_is_bool(fname: i64, k: i64) (r: i64)
     let found: i64 = 0
     mut r = 0
     mut i = 0
-    while __mem_load(g_tok_type + i * 8) != 0 && found == 0 {
-        if __mem_load(g_tok_type + i * 8) == 5 && __mem_load(g_tok_val + i * 8) == 1 {
-            if __mem_load(g_tok_type + (i + 1) * 8) == 1 {
+    while __mem_load(g_tok_type + i * 8) != TK_EOF && found == 0 {
+        if __mem_load(g_tok_type + i * 8) == TK_KW && __mem_load(g_tok_val + i * 8) == KW_FN {
+            if __mem_load(g_tok_type + (i + 1) * 8) == TK_IDENT {
                 if my_str_eq(__mem_load(g_tok_val + (i + 1) * 8), fname) == 1 {
                     mut found = i + 2
                 }
@@ -5181,12 +5565,12 @@ fn result_is_bool(fname: i64, k: i64) (r: i64)
     if found > 0 {
         // the parameters: from the first ( to its )
         mut i = found
-        while __mem_load(g_tok_type + i * 8) != 0 && tok_is_op(i, 40) == 0 { mut i = i + 1 }
+        while __mem_load(g_tok_type + i * 8) != TK_EOF && tok_is_op(i, '(') == 0 { mut i = i + 1 }
         mut depth = 0
         mut found = 0
-        while __mem_load(g_tok_type + i * 8) != 0 && found == 0 {
-            if tok_is_op(i, 40) == 1 { mut depth = depth + 1 }
-            if tok_is_op(i, 41) == 1 {
+        while __mem_load(g_tok_type + i * 8) != TK_EOF && found == 0 {
+            if tok_is_op(i, '(') == 1 { mut depth = depth + 1 }
+            if tok_is_op(i, ')') == 1 {
                 mut depth = depth - 1
                 if depth == 0 { mut found = i + 1 }
             }
@@ -5195,15 +5579,15 @@ fn result_is_bool(fname: i64, k: i64) (r: i64)
     }
     if found > 0 {
         // the results: NAME : TYPE, ... at the place k
-        if tok_is_op(found, 40) == 1 {
+        if tok_is_op(found, '(') == 1 {
             mut i = found + 1
             mut n = 0
-            while __mem_load(g_tok_type + i * 8) != 0 && tok_is_op(i, 41) == 0 {
-                if tok_is_op(i, 44) == 1 {
+            while __mem_load(g_tok_type + i * 8) != TK_EOF && tok_is_op(i, ')') == 0 {
+                if tok_is_op(i, ',') == 1 {
                     mut n = n + 1
                 } else {
-                    if n == k && tok_is_op(i, 58) == 1 {
-                        if __mem_load(g_tok_type + (i + 1) * 8) == 1 {
+                    if n == k && tok_is_op(i, ':') == 1 {
+                        if __mem_load(g_tok_type + (i + 1) * 8) == TK_IDENT {
                             mut r = is_bool_name(__mem_load(g_tok_val + (i + 1) * 8))
                         }
                     }
@@ -5227,24 +5611,24 @@ fn parse_let_results() (r: i64)
     let fname: i64 = 0
     let p: i64 = 0
     mut line = cur_line()
-    mut is_decl = is_kw(2)
+    mut is_decl = is_kw(KW_LET)
     mut r = advance()
-    if is_kw(3) == 1 { mut r = advance() }
+    if is_kw(KW_MUT) == 1 { mut r = advance() }
     mut r = advance()
     while done == 0 {
-        if cur_type() == 1 {
+        if cur_type() == TK_IDENT {
             mut w = emit_stmtlist(emit_ident(cur_val()), 0)
             if first == 0 { mut first = w } else { __mem_store(g_ast_b + last * 8, w) }
             mut last = w
             mut n = n + 1
             mut r = advance()
-            if is_op(44) == 1 {
+            if is_op(',') == 1 {
                 mut r = advance()
             } else {
                 mut done = 1
             }
         } else {
-            if cur_type() == 5 {
+            if cur_type() == TK_KW {
                 mut r = name_error("a variable needs a name that is not a word of the language (such as in or loop)")
             } else {
                 mut r = error_at(cur_line(), "let (NAME, NAME, ...) = CALL: expected a name", 0)
@@ -5252,12 +5636,12 @@ fn parse_let_results() (r: i64)
             }
         }
     }
-    if is_op(41) == 1 {
+    if is_op(')') == 1 {
         mut r = advance()
     } else {
         mut r = error_at(cur_line(), "expected ) after the names", 0)
     }
-    if is_op(61) == 1 {
+    if is_op('=') == 1 {
         mut r = advance()
         mut init = parse_expr()
     } else {
@@ -5268,7 +5652,7 @@ fn parse_let_results() (r: i64)
     }
     // the names are numbers, or bools where the function's results are
     if init > 0 {
-        if __mem_load(g_ast_kind + init * 8) == 4 { mut fname = __mem_load(g_ast_val + init * 8) }
+        if __mem_load(g_ast_kind + init * 8) == ND_CALL { mut fname = __mem_load(g_ast_val + init * 8) }
     }
     mut p = first
     mut n = 0
@@ -5282,7 +5666,7 @@ fn parse_let_results() (r: i64)
         mut n = n + 1
         mut p = __mem_load(g_ast_b + p * 8)
     }
-    mut r = emit_node(32, is_decl, first, init, 0)
+    mut r = emit_node(ND_LET_MULTI, is_decl, first, init, 0)
     __mem_store(g_ast_line + r * 8, line)
 }
 
@@ -5301,25 +5685,25 @@ fn parse_let_one() (r: i64)
     let line: i64 = 0
     // let declares, mut assigns
     mut line = cur_line()
-    mut is_decl = is_kw(2)
+    mut is_decl = is_kw(KW_LET)
     mut r = advance()
-    if is_kw(3) == 1 {
+    if is_kw(KW_MUT) == 1 {
         mut r = advance()
     }
     mut name = "_"
     mut more = 1
-    if is_op(42) == 1 {
+    if is_op('*') == 1 {
         // mut *p = v: the value at the address p
         mut is_index = 1
         mut more = 0
         mut r = advance()
-        mut target = emit_node(34, 0, parse_unary(), 0, 0)
+        mut target = emit_node(ND_DEREF, 0, parse_unary(), 0, 0)
     } else {
-        if cur_type() == 1 {
+        if cur_type() == TK_IDENT {
             mut name = cur_val()
             mut r = advance()
         } else {
-            if cur_type() == 5 {
+            if cur_type() == TK_KW {
                 mut r = name_error("a variable needs a name that is not a word of the language (such as in or loop)")
             } else {
                 mut r = unexpected("expected the name of a variable")
@@ -5330,18 +5714,18 @@ fn parse_let_one() (r: i64)
     // the place: NAME, then indexes and fields in any order
     // (`mut xs[i] = v`, `mut p.x = v`, `mut b.data[i] = v`)
     while more == 1 {
-        if is_op(91) == 1 {
+        if is_op('[') == 1 {
             mut is_index = 1
             mut r = advance()
             mut idx = parse_expr()
-            mut r = expect_op(93, "expected ] after the index")
+            mut r = expect_op(']', "expected ] after the index")
             mut target = emit_index(target, idx)
         } else {
-            if is_op(46) == 1 {
+            if is_op('.') == 1 {
                 mut is_index = 1
                 mut r = advance()
                 mut fname = "_"
-                if cur_type() == 1 {
+                if cur_type() == TK_IDENT {
                     mut fname = cur_val()
                     mut r = advance()
                 } else {
@@ -5356,7 +5740,7 @@ fn parse_let_one() (r: i64)
     if is_index == 1 && is_decl == 1 {
         mut r = error_at(line, "let makes a new variable; to change an element or a field write mut", name)
     }
-    if is_op(58) == 1 {
+    if is_op(':') == 1 {
         mut r = advance()
         mut ty = need_type()
     }
@@ -5370,9 +5754,9 @@ fn parse_let_one() (r: i64)
         mut init = emit_binop(op, target, init)
         mut r = emit_assign(target, init)
     } else {
-        if is_op(61) == 1 {
+        if is_op('=') == 1 {
             mut r = advance()
-            if is_kw(4) + is_kw(8) > 0 {
+            if is_kw(KW_IF) + is_kw(KW_MATCH) > 0 {
                 // the value of an if or a match: every branch sets the place
                 mut r = parse_value_branches(is_decl, name, ty, target, is_index)
             } else {
@@ -5428,7 +5812,7 @@ fn set_place(is_decl: i64, name: string, ty: i64, target: i64, is_index: i64, in
 // branches must give one: an if needs its else, a match all variants or _.
 fn parse_value_branches(is_decl: i64, name: string, ty: i64, target: i64, is_index: i64) (r: i64)
 {
-    if is_kw(4) == 1 {
+    if is_kw(KW_IF) == 1 {
         mut r = parse_if()
     } else {
         mut r = parse_match()
@@ -5444,7 +5828,7 @@ fn parse_value_branches(is_decl: i64, name: string, ty: i64, target: i64, is_ind
 fn is_value_kind(k: i64) (r: i64)
 {
     mut r = 0
-    if k >= 1 && k <= 8 || k >= 25 && k <= 31 || k >= 33 && k <= 40 || k == 43 { mut r = 1 }
+    if k >= ND_INT && k <= ND_INDEX || k >= ND_AWAIT && k <= ND_SUBSLICE || k >= ND_CONV && k <= ND_HEAP_VALUE || k == ND_TRY { mut r = 1 }
 }
 
 // The statement s is the value of the place (0: there is none): returns the
@@ -5457,14 +5841,14 @@ fn value_to_place(s: i64, is_decl: i64, name: string, ty: i64, target: i64, is_i
     let r2: i64 = 0
     mut r = s
     if s > 0 { mut k = __mem_load(g_ast_kind + s * 8) }
-    if k == 20 {
+    if k == ND_LIST {
         // a block: its last statement
         mut c = s
         while __mem_load(g_ast_b + c * 8) > 0 { mut c = __mem_load(g_ast_b + c * 8) }
         mut t = value_to_place(__mem_load(g_ast_a + c * 8), is_decl, name, ty, target, is_index)
         __mem_store(g_ast_a + c * 8, t)
     } else {
-    if k == 11 {
+    if k == ND_IF {
         mut t = value_to_place(__mem_load(g_ast_b + s * 8), is_decl, name, ty, target, is_index)
         __mem_store(g_ast_b + s * 8, t)
         if __mem_load(g_ast_c + s * 8) == 0 {
@@ -5474,7 +5858,7 @@ fn value_to_place(s: i64, is_decl: i64, name: string, ty: i64, target: i64, is_i
             __mem_store(g_ast_c + s * 8, t)
         }
     } else {
-    if k == 17 {
+    if k == ND_MATCH {
         __mem_store(g_ast_c + s * 8, 1)
         mut c = __mem_load(g_ast_b + s * 8)
         while c > 0 {
@@ -5484,7 +5868,7 @@ fn value_to_place(s: i64, is_decl: i64, name: string, ty: i64, target: i64, is_i
             mut c = __mem_load(g_ast_b + c * 8)
         }
     } else {
-    if k == 14 || k == 15 || k == 16 {
+    if k == ND_RETURN || k == ND_BREAK || k == ND_CONTINUE {
         // return, break and continue leave without a value
         mut r = s
     } else {
@@ -5513,9 +5897,9 @@ fn parse_if() (r: i64)
     mut r = advance()
     mut cond = parse_expr()
     mut then_blk = parse_block()
-    if is_kw(5) == 1 {
+    if is_kw(KW_ELSE) == 1 {
         mut r = advance()
-        if is_kw(4) == 1 {
+        if is_kw(KW_IF) == 1 {
             // else if: the if is the one statement of the else block.
             // (parse_block, given no {, took the statements up to the
             // end of the enclosing block into the else branch.)
@@ -5557,7 +5941,7 @@ fn dec_of(c: i64) (r: i64)
     let e: i64 = 0
     mut r = 0
     while c > 0 {
-        if __mem_load(g_ast_val + c * 8) == 8 {
+        if __mem_load(g_ast_val + c * 8) == CONTRACT_DECREASES {
             if r > 0 {
                 mut e = error_at(__mem_load(g_ast_line + c * 8), "one decreases is enough: its number gets smaller", 0)
             } else {
@@ -5594,18 +5978,18 @@ fn dec_turn(inv: i64, body: i64) (r: i64)
         mut g_dec_n = g_dec_n + 1
         mut line = __mem_load(g_ast_line + d * 8)
         // mut dec.pN = dec.tN and mut dec.fN = 0, after the checks
-        mut x = dec_node(10, dec_name("f", g_dec_n) + 0, 0, emit_int(0), 1, line)
+        mut x = dec_node(ND_LET, dec_name("f", g_dec_n) + 0, 0, emit_int(0), 1, line)
         mut r = emit_stmtlist(x, r)
-        mut x = dec_node(10, dec_name("p", g_dec_n) + 0, 0, emit_ident(dec_name("t", g_dec_n)), 1, line)
+        mut x = dec_node(ND_LET, dec_name("p", g_dec_n) + 0, 0, emit_ident(dec_name("t", g_dec_n)), 1, line)
         mut r = emit_stmtlist(x, r)
         // dec.fN == 1 || dec.tN < dec.pN
-        mut t = emit_binop(31870, emit_binop(15677, emit_ident(dec_name("f", g_dec_n)), emit_int(1)), emit_binop(60, emit_ident(dec_name("t", g_dec_n)), emit_ident(dec_name("p", g_dec_n))))
-        mut r = emit_stmtlist(dec_node(45, 9, t, 0, d, line), r)
+        mut t = emit_binop(OP_OR_OR, emit_binop(OP_EQ, emit_ident(dec_name("f", g_dec_n)), emit_int(1)), emit_binop('<', emit_ident(dec_name("t", g_dec_n)), emit_ident(dec_name("p", g_dec_n))))
+        mut r = emit_stmtlist(dec_node(ND_CONTRACT, 9, t, 0, d, line), r)
         // dec.tN >= 0
-        mut t = emit_binop(15997, emit_ident(dec_name("t", g_dec_n)), emit_int(0))
-        mut r = emit_stmtlist(dec_node(45, 9, t, 0, d, line), r)
+        mut t = emit_binop(OP_GE, emit_ident(dec_name("t", g_dec_n)), emit_int(0))
+        mut r = emit_stmtlist(dec_node(ND_CONTRACT, 9, t, 0, d, line), r)
         // let dec.tN: i64 = E
-        mut x = dec_node(10, dec_name("t", g_dec_n) + 0, TY_I64, __mem_load(g_ast_a + d * 8), 0, line)
+        mut x = dec_node(ND_LET, dec_name("t", g_dec_n) + 0, TY_I64, __mem_load(g_ast_a + d * 8), 0, line)
         mut r = emit_stmtlist(x, r)
     }
 }
@@ -5620,8 +6004,8 @@ fn dec_while(inv: i64, w: i64) (r: i64)
     if d > 0 {
         mut line = __mem_load(g_ast_line + d * 8)
         mut r = emit_stmtlist(w, 0)
-        mut r = emit_stmtlist(dec_node(10, dec_name("f", g_dec_n) + 0, TY_I64, emit_int(1), 0, line), r)
-        mut r = emit_stmtlist(dec_node(10, dec_name("p", g_dec_n) + 0, TY_I64, emit_int(0), 0, line), r)
+        mut r = emit_stmtlist(dec_node(ND_LET, dec_name("f", g_dec_n) + 0, TY_I64, emit_int(1), 0, line), r)
+        mut r = emit_stmtlist(dec_node(ND_LET, dec_name("p", g_dec_n) + 0, TY_I64, emit_int(0), 0, line), r)
     }
 }
 
@@ -5635,7 +6019,7 @@ fn parse_loop() (r: i64)
     mut saved_bool = g_bool_var_count
     mut body = parse_body()
     mut g_bool_var_count = saved_bool
-    mut r = emit_while(emit_node(1, 1, 1, 0, 0), body)
+    mut r = emit_while(emit_node(ND_INT, 1, 1, 0, 0), body)
 }
 
 // 1 at region { (region is no word of the language: only in front of a
@@ -5643,16 +6027,16 @@ fn parse_loop() (r: i64)
 fn is_region_start() (r: i64)
 {
     mut r = 0
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         if my_str_eq(cur_val(), "region") == 1 {
-            if tok_is_op(g_tok_idx + 1, 123) == 1 { mut r = 1 }
+            if tok_is_op(g_tok_idx + 1, '{') == 1 { mut r = 1 }
         }
     }
 }
 
 // region { ... }: the memory that make and the builtins of strings take
 // in the block is an arena, which goes back as a whole at its end (see
-// "Regions" in === Names and types ===).  Node 42: val the first node of
+// "Regions" in === Names and types ===).  Node ND_REGION: val the first node of
 // the block (its nodes lie from there to the region node), a the block.
 fn parse_region() (r: i64)
 {
@@ -5666,7 +6050,7 @@ fn parse_region() (r: i64)
     mut saved_bool = g_bool_var_count
     mut body = parse_body()
     mut g_bool_var_count = saved_bool
-    mut r = emit_node(42, first, body, 0, 0)
+    mut r = emit_node(ND_REGION, first, body, 0, 0)
     __mem_store(g_ast_line + r * 8, line)
 }
 
@@ -5675,11 +6059,11 @@ fn parse_return() (r: i64)
     let val: i64 = 0
     mut r = advance()
     // return alone: before } or ;, or before the , of a match arm
-    if is_kw(4) + is_kw(8) > 0 {
+    if is_kw(KW_IF) + is_kw(KW_MATCH) > 0 {
         // return if C { A } else { B }: each branch returns its value
         mut r = parse_value_branches(2, "return", 0, 0, 0)
     } else {
-        if is_op(125) + is_op(59) + is_op(44) == 0 && cur_type() != 0 {
+        if is_op('}') + is_op(';') + is_op(',') == 0 && cur_type() != TK_EOF {
             mut val = parse_expr()
         }
         mut r = emit_return(val)
@@ -5705,7 +6089,7 @@ fn unnamed_result(rets: i64, line: i64) (r: i64)
     }
 }
 
-// The results of the function being parsed (a list of kind-21 nodes), for
+// The results of the function being parsed (a list of ND_PARAM nodes), for
 // yield PORT <- VALUE: the ports of a coroutine are its results.
 let g_cur_rets: i64 = 0
 
@@ -5738,9 +6122,9 @@ fn parse_yield() (r: i64)
     // yield PORT <- VALUE (SYNTAX.md): VALUE goes out on the result PORT
     // of the coroutine, as __yield_to(number of PORT, VALUE) does.  <-
     // is one token, so this is not yield PORT < -VALUE.
-    if cur_type() == 1 {
-        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 {
-            if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 15405 {
+    if cur_type() == TK_IDENT {
+        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_OP {
+            if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == OP_LEFT_ARROW {
                 mut pname = cur_val()
                 mut r = advance()
                 mut r = advance()
@@ -5765,7 +6149,7 @@ fn parse_yield() (r: i64)
         if g_is_coro == 0 {
             mut r = error_at(line, "yield stands in a coroutine (coro)", 0)
         }
-        if is_op(125) + is_op(59) == 0 && cur_type() != 0 { mut val = parse_expr() }
+        if is_op('}') + is_op(';') == 0 && cur_type() != TK_EOF { mut val = parse_expr() }
         mut r = emit_yield(val)
     }
 }
@@ -5815,7 +6199,7 @@ fn chan_var_elem(nd: i64) (r: i64)
     let i: i64 = 0
     let h: i64 = 0
     mut r = 0
-    if __mem_load(g_ast_kind + nd * 8) == 3 {
+    if __mem_load(g_ast_kind + nd * 8) == ND_IDENT {
         mut h = str_hash(__mem_load(g_ast_val + nd * 8))
         while i < g_chan_var_n {
             if __mem_load(g_chan_var + i * 16) == h { mut r = __mem_load(g_chan_var + i * 16 + 8) }
@@ -5837,24 +6221,24 @@ fn emit_for_chan(v: string, ch: i64, el: i64, body: i64) (r: i64)
     let val: i64 = 0
     let take: i64 = 0
     let wait: i64 = 0
-    mut p = emit_binop(43, emit_call("__coro_self", 0), emit_int(40))
+    mut p = emit_binop('+', emit_call("__coro_self", 0), emit_int(40))
     if el == TY_F64 || el == TY_F32 {
         // the bits of an f64
-        mut val = emit_index(emit_node(30, 16 + TY_F64, p, emit_int(1), 0), emit_int(0))
+        mut val = emit_index(emit_node(ND_VIEW, 16 + TY_F64, p, emit_int(1), 0), emit_int(0))
     } else {
         mut val = emit_call("__mem_load", emit_stmtlist(p, 0))
         if el == TY_BOOL {
-            mut val = emit_binop(8645, val, emit_int(0))
+            mut val = emit_binop(OP_NE, val, emit_int(0))
         } else {
-            mut val = emit_node(40, el, val, 0, 0)
+            mut val = emit_node(ND_HEAP_VALUE, el, val, 0, 0)
         }
     }
     mut val = emit_stmtlist(emit_let(v, el, val), body)
-    mut wait = emit_binop(8645, emit_call("__chan_wait_recv", emit_stmtlist(ch, 0)), emit_int(1))
+    mut wait = emit_binop(OP_NE, emit_call("__chan_wait_recv", emit_stmtlist(ch, 0)), emit_int(1))
     mut wait = emit_if(wait, emit_stmtlist(emit_break(), 0), 0)
-    mut take = emit_binop(15677, emit_call("__chan_take", emit_stmtlist(ch, 0)), emit_int(1))
+    mut take = emit_binop(OP_EQ, emit_call("__chan_take", emit_stmtlist(ch, 0)), emit_int(1))
     mut take = emit_if(take, val, emit_stmtlist(wait, 0))
-    mut r = emit_while(emit_binop(15677, emit_int(1), emit_int(1)), emit_stmtlist(take, 0))
+    mut r = emit_while(emit_binop(OP_EQ, emit_int(1), emit_int(1)), emit_stmtlist(take, 0))
 }
 
 fn parse_for() (r: i64)
@@ -5868,25 +6252,25 @@ fn parse_for() (r: i64)
     mut saved_bool = g_bool_var_count
     mut line = cur_line()
     mut r = advance()
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut var_name = cur_val()
         mut r = advance()
     } else {
         mut r = unexpected("expected the name of the loop variable, as in for i in 0..n")
-        if cur_type() == 5 && is_kw(27) == 0 { mut r = advance() }
+        if cur_type() == TK_KW && is_kw(KW_IN) == 0 { mut r = advance() }
     }
-    if is_kw(27) == 1 {
+    if is_kw(KW_IN) == 1 {
         mut r = advance()
     } else {
         mut r = unexpected("expected in after the loop variable, as in for i in 0..n")
     }
     mut start = parse_expr()
-    if is_op(11822) == 1 {
+    if is_op(OP_DOT_DOT) == 1 {
         mut r = advance()
-        if is_op(61) == 1 && __mem_load(g_tok_end + (g_tok_idx - 1) * 8) == __mem_load(g_tok_pos + g_tok_idx * 8) {
+        if is_op('=') == 1 && __mem_load(g_tok_end + (g_tok_idx - 1) * 8) == __mem_load(g_tok_pos + g_tok_idx * 8) {
             // a..=b: up to b and with it
             mut r = advance()
-            mut end_val = emit_binop(43, parse_expr(), emit_int(1))
+            mut end_val = emit_binop('+', parse_expr(), emit_int(1))
         } else {
             mut end_val = parse_expr()
         }
@@ -5911,7 +6295,7 @@ fn parse_for() (r: i64)
     __mem_store(g_ast_line + r * 8, line)
 }
 
-// A pattern of a match (the cases are nodes of kind 18: val the name of
+// A pattern of a match (the cases are nodes ND_CASE: val the name of
 // the variant or the text of the pattern, a the name in parentheses or 0,
 // b the body, c what is compared: 0 a variant, -1 nothing (_), else the
 // node of a number or a string).
@@ -5926,7 +6310,7 @@ fn parse_pattern() (r: i64)
     let neg: i64 = 0
     let r2: i64 = 0
     mut name = tok_text()
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut name = cur_val()
         mut r2 = advance()
         if my_str_eq(name, "_") == 1 {
@@ -5935,52 +6319,52 @@ fn parse_pattern() (r: i64)
             if bool_literal(name) >= 0 {
                 mut what = emit_name(name)
             } else {
-                if is_op(40) == 1 {
+                if is_op('(') == 1 {
                     mut r2 = advance()
-                    if cur_type() == 1 {
+                    if cur_type() == TK_IDENT {
                         mut bind = cur_val()
                         if my_str_eq(bind, "_") == 1 { mut bind = 0 }
                         mut r2 = advance()
                     } else {
                         mut r2 = unexpected("expected a name or _ for the value of the variant")
                     }
-                    if is_op(44) == 1 {
+                    if is_op(',') == 1 {
                         mut r2 = unexpected("a variant holds one value, so its pattern has one name")
                         mut r2 = skip_list()
                     }
-                    mut r2 = expect_op(41, "expected ) after the name in a pattern")
+                    mut r2 = expect_op(')', "expected ) after the name in a pattern")
                 }
             }
         }
     } else {
-        if is_op(45) == 1 {
+        if is_op('-') == 1 {
             mut neg = 1
             mut r2 = advance()
             mut name = str_join("-", tok_text())
         }
-        if cur_type() == 2 {
+        if cur_type() == TK_INT {
             mut what = cur_val()
             if neg == 1 { mut what = 0 - what }
             mut what = emit_int(what)
             mut r2 = advance()
         } else {
-            if cur_type() == 3 && neg == 0 {
+            if cur_type() == TK_STR && neg == 0 {
                 mut what = emit_str(cur_val())
                 mut r2 = advance()
             } else {
                 mut r2 = unexpected("expected a pattern: a variant of an enum, a number, a string or _")
                 mut what = 0 - 1
-                if is_op(15742) == 0 && is_op(125) == 0 && cur_type() != 0 { mut r2 = advance() }
+                if is_op(OP_FAT_ARROW) == 0 && is_op('}') == 0 && cur_type() != TK_EOF { mut r2 = advance() }
             }
         }
     }
-    mut r = emit_node(18, name + 0, bind, 0, what)
+    mut r = emit_node(ND_CASE, name + 0, bind, 0, what)
 }
 
 // After an error in parentheses: on to their ).
 fn skip_list() (r: i64)
 {
-    while is_op(44) == 1 {
+    while is_op(',') == 1 {
         mut r = advance()
         mut r = skip_list_item()
     }
@@ -6022,16 +6406,16 @@ fn parse_match() (r: i64)
     mut line = cur_line()
     mut r = advance()
     mut scrutinee = parse_expr()
-    mut r = expect_op(123, "expected { after the value of match")
-    while is_op(125) == 0 && cur_type() != 0 {
+    mut r = expect_op('{', "expected { after the value of match")
+    while is_op('}') == 0 && cur_type() != TK_EOF {
         if all == 1 {
             mut r = error_at(cur_line(), "this arm never runs: the arm _ before it takes every value", 0)
             mut all = 2
         }
         mut c = parse_pattern()
         if __mem_load(g_ast_c + c * 8) == 0 - 1 && all == 0 { mut all = 1 }
-        mut r = expect_op(15742, "expected => after the pattern")
-        if is_op(123) == 1 {
+        mut r = expect_op(OP_FAT_ARROW, "expected => after the pattern")
+        if is_op('{') == 1 {
             mut body = parse_block()
         } else {
             mut body = parse_stmt()
@@ -6044,15 +6428,15 @@ fn parse_match() (r: i64)
             __mem_store(g_ast_b + last * 8, w)
         }
         mut last = w
-        if is_op(44) == 1 {
+        if is_op(',') == 1 {
             mut r = advance()
         } else {
-            if is_op(125) == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
+            if is_op('}') == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
                 mut r = unexpected("expected , or } after an arm of match")
             }
         }
     }
-    if is_op(125) == 1 {
+    if is_op('}') == 1 {
         mut r = advance()
     } else {
         mut r = error_at(line, "this match has no } at its end", 0)
@@ -6076,7 +6460,7 @@ fn parse_expr_stmt() (r: i64)
         mut r = emit_let("_", 0, emit_int(0))
     } else {
         mut r = parse_expr()
-        if is_op(61) + is_assign_op() > 0 {
+        if is_op('=') + is_assign_op() > 0 {
             if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
                 mut r2 = unexpected("an assignment begins with mut, as in mut x = 1, and a new variable with let; expected the end of the statement")
                 mut r2 = advance()
@@ -6099,38 +6483,38 @@ fn parse_stmt() (r: i64)
 
 fn parse_stmt_kind() (r: i64)
 {
-    if is_kw(2) == 1 {
+    if is_kw(KW_LET) == 1 {
         mut r = parse_let()
     } else {
-        if is_kw(3) == 1 {
+        if is_kw(KW_MUT) == 1 {
             mut r = parse_let()
         } else {
-            if is_kw(4) == 1 {
+            if is_kw(KW_IF) == 1 {
                 mut r = parse_if()
             } else {
-                if is_kw(6) == 1 {
+                if is_kw(KW_WHILE) == 1 {
                     mut r = parse_while()
                 } else {
-                    if is_kw(28) == 1 {
+                    if is_kw(KW_LOOP) == 1 {
                         mut r = parse_loop()
                     } else {
-                    if is_kw(7) == 1 {
+                    if is_kw(KW_FOR) == 1 {
                         mut r = parse_for()
                     } else {
-                        if is_kw(8) == 1 {
+                        if is_kw(KW_MATCH) == 1 {
                             mut r = parse_match()
                         } else {
-                            if is_kw(9) == 1 {
+                            if is_kw(KW_RETURN) == 1 {
                                 mut r = parse_return()
                             } else {
-                                if is_kw(17) == 1 {
+                                if is_kw(KW_YIELD) == 1 {
                                     mut r = parse_yield()
                                 } else {
-                                    if is_kw(10) == 1 {
+                                    if is_kw(KW_BREAK) == 1 {
                                     mut r = advance()
                                     mut r = emit_break()
                                 } else {
-                                        if is_kw(11) == 1 {
+                                        if is_kw(KW_CONTINUE) == 1 {
                                             mut r = advance()
                                             mut r = emit_continue()
                                         } else {
@@ -6156,7 +6540,7 @@ fn parse_stmt_kind() (r: i64)
 
 // --- contracts --------------------------------------------------------------
 //
-// A contract says what holds at a place of the program.  Node 45: val what
+// A contract says what holds at a place of the program.  Node ND_CONTRACT: val what
 // it is, a its expression, b the next contract of the same function or
 // loop:
 //   1 requires E    between the results of a function and its {: E holds
@@ -6197,18 +6581,18 @@ fn parse_stmt_kind() (r: i64)
 fn contract_word() (r: i64)
 {
     mut r = 0
-    if cur_type() == 1 {
-        if my_str_eq(cur_val(), "requires") == 1 { mut r = 1 }
-        if my_str_eq(cur_val(), "ensures") == 1 { mut r = 2 }
-        if my_str_eq(cur_val(), "invariant") == 1 { mut r = 3 }
-        if my_str_eq(cur_val(), "secret") == 1 { mut r = 7 }
-        if my_str_eq(cur_val(), "decreases") == 1 { mut r = 8 }
+    if cur_type() == TK_IDENT {
+        if my_str_eq(cur_val(), "requires") == 1 { mut r = CONTRACT_REQUIRES }
+        if my_str_eq(cur_val(), "ensures") == 1 { mut r = CONTRACT_ENSURES }
+        if my_str_eq(cur_val(), "invariant") == 1 { mut r = CONTRACT_INVARIANT }
+        if my_str_eq(cur_val(), "secret") == 1 { mut r = CONTRACT_SECRET }
+        if my_str_eq(cur_val(), "decreases") == 1 { mut r = CONTRACT_DECREASES }
     }
 }
 
 fn emit_contract(what: i64, e: i64, next: i64, line: i64) (r: i64)
 {
-    mut r = emit_node(45, what, e, next, 0)
+    mut r = emit_node(ND_CONTRACT, what, e, next, 0)
     __mem_store(g_ast_line + r * 8, line)
 }
 
@@ -6229,8 +6613,8 @@ fn parse_contracts(place: i64) (r: i64)
     while go == 1 {
         mut what = contract_word()
         mut go = 0
-        if place == 1 && (what == 1 || what == 2 || what == 7 || what == 8) { mut go = 1 }
-        if place == 3 && (what == 3 || what == 8) { mut go = 1 }
+        if place == 1 && (what == CONTRACT_REQUIRES || what == CONTRACT_ENSURES || what == CONTRACT_SECRET || what == CONTRACT_DECREASES) { mut go = 1 }
+        if place == 3 && (what == CONTRACT_INVARIANT || what == CONTRACT_DECREASES) { mut go = 1 }
         if go == 0 && what > 0 {
             if place == 1 {
                 mut r = error_at(cur_line(), "invariant stands after the condition of a while, before its {", 0)
@@ -6239,19 +6623,19 @@ fn parse_contracts(place: i64) (r: i64)
             }
             mut r = advance()
         }
-        if go == 1 && what == 7 {
+        if go == 1 && what == CONTRACT_SECRET {
             // secret A, B: the names of parameters
             mut line = cur_line()
             mut r = advance()
             mut g_ct_on = 1
-            if cur_type() != 1 {
+            if cur_type() != TK_IDENT {
                 mut r = unexpected("secret needs the name of a parameter")
             }
             mut go = 2
             while go == 2 {
                 mut go = 1
-                if cur_type() == 1 {
-                    mut c = emit_contract(7, emit_ident(cur_val()), 0, line)
+                if cur_type() == TK_IDENT {
+                    mut c = emit_contract(CONTRACT_SECRET, emit_ident(cur_val()), 0, line)
                     mut r = advance()
                     if first == 0 {
                         mut first = c
@@ -6259,10 +6643,10 @@ fn parse_contracts(place: i64) (r: i64)
                         __mem_store(g_ast_b + last * 8, c)
                     }
                     mut last = c
-                    if is_op(44) == 1 {
+                    if is_op(',') == 1 {
                         mut r = advance()
                         mut go = 2
-                        if cur_type() != 1 { mut r = unexpected("expected the name of a parameter after the , of secret") }
+                        if cur_type() != TK_IDENT { mut r = unexpected("expected the name of a parameter after the , of secret") }
                     }
                 }
             }
@@ -6270,11 +6654,11 @@ fn parse_contracts(place: i64) (r: i64)
         if go == 1 {
             mut line = cur_line()
             mut r = advance()
-            if is_op(123) == 1 || cur_type() == 0 {
+            if is_op('{') == 1 || cur_type() == TK_EOF {
                 mut r = error_at(line, "a contract needs a bool after its word", 0)
                 mut e = emit_int(1)
             } else {
-                if what == 2 { mut g_par_ens = 1 }
+                if what == CONTRACT_ENSURES { mut g_par_ens = 1 }
                 mut e = parse_expr()
                 mut g_par_ens = 0
             }
@@ -6309,17 +6693,17 @@ fn parse_old() (r: i64)
     let line: i64 = 0
     mut line = cur_line()
     mut g_par_ens = 0
-    if is_op(41) == 1 {
+    if is_op(')') == 1 {
         mut r = error_at(line, "old(X) needs the value X whose old value it is", 0)
         mut e = emit_int(0)
     } else {
         mut e = parse_expr()
     }
     mut g_par_ens = 1
-    mut r = expect_op(41, "expected ) after the value of old(...)")
+    mut r = expect_op(')', "expected ) after the value of old(...)")
     mut g_old_n = g_old_n + 1
     mut name = str_join("old.c", int_text(g_old_n))
-    mut g_par_olds = emit_contract(6, emit_let(name, 0, e), g_par_olds, line)
+    mut g_par_olds = emit_contract(CONTRACT_OLD, emit_let(name, 0, e), g_par_olds, line)
     mut r = emit_ident(name)
 }
 
@@ -6331,10 +6715,10 @@ fn parse_kernel_fn() (r: i64)
 {
     let nd: i64 = 0
     mut r = 0
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         if my_str_eq(cur_val(), "kernel") == 1 {
-            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 5 {
-                if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 1 {
+            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_KW {
+                if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == KW_FN {
                     mut nd = advance()
                     mut nd = parse_fn()
                     if gn_of_fn(nd) >= 0 {
@@ -6366,12 +6750,12 @@ fn is_kern_node(nd: i64) (r: i64)
 fn type_params() (r: i64)
 {
     mut g_tp_n = 0
-    if is_op(60) == 1 && g_gx_on == 1 {
+    if is_op('<') == 1 && g_gx_on == 1 {
         mut r = gn_skip_params()
     } else {
-    if is_op(60) == 1 {
+    if is_op('<') == 1 {
         mut r = advance()
-        while is_op(62) == 0 && cur_type() == 1 {
+        while is_op('>') == 0 && cur_type() == TK_IDENT {
             if g_tp_n < 64 {
                 __mem_store(g_tp + g_tp_n * 8, str_hash(cur_val()))
                 __mem_store(g_tp_cons + g_tp_n * 8, 0)
@@ -6379,21 +6763,21 @@ fn type_params() (r: i64)
             }
             mut r = advance()
             // T: Numeric + Display
-            if is_op(58) == 1 {
+            if is_op(':') == 1 {
                 mut r = advance()
                 mut r = tp_constraint()
-                while is_op(43) == 1 {
+                while is_op('+') == 1 {
                     mut r = advance()
                     mut r = tp_constraint()
                 }
             }
-            if is_op(44) == 1 {
+            if is_op(',') == 1 {
                 mut r = advance()
             } else {
-                if is_op(62) == 0 { mut r = unexpected("expected , or > after the name of a type") }
+                if is_op('>') == 0 { mut r = unexpected("expected , or > after the name of a type") }
             }
         }
-        mut r = expect_op(62, "expected the name of a type or >")
+        mut r = expect_op('>', "expected the name of a type or >")
     }
     }
     mut r = 0
@@ -6404,7 +6788,7 @@ fn tp_constraint() (r: i64)
 {
     let b: i64 = 0
     mut r = 0
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut b = gn_cons_bit(cur_val())
         if b == 0 {
             mut r = error_at(cur_line(), "a constraint is Numeric, Comparable, Hashable or Display", cur_val())
@@ -6430,16 +6814,16 @@ fn gives_value(s: i64) (r: i64)
     let c: i64 = 0
     mut r = 0
     if s > 0 { mut k = __mem_load(g_ast_kind + s * 8) }
-    if k == 20 { mut r = gives_value(find_last_stmt(s)) }
+    if k == ND_LIST { mut r = gives_value(find_last_stmt(s)) }
     if is_value_kind(k) == 1 { mut r = 1 }
-    if k == 14 || k == 15 || k == 16 { mut r = 2 }
-    if k == 11 {
+    if k == ND_RETURN || k == ND_BREAK || k == ND_CONTINUE { mut r = 2 }
+    if k == ND_IF {
         mut a = gives_value(__mem_load(g_ast_b + s * 8))
         mut b = gives_value(__mem_load(g_ast_c + s * 8))
         mut r = a & b
         if a * b == 2 { mut r = 1 }
     }
-    if k == 17 {
+    if k == ND_MATCH {
         mut r = 2
         mut c = __mem_load(g_ast_b + s * 8)
         while c > 0 {
@@ -6464,7 +6848,7 @@ fn last_value(rets: i64, body: i64) (r: i64)
         mut name = extract_name(rets)
         mut last = find_last_stmt(body)
         if last > 0 { mut k = __mem_load(g_ast_kind + last * 8) }
-        if name > 0 && extract_next(rets) == 0 && (k == 11 || k == 17) {
+        if name > 0 && extract_next(rets) == 0 && (k == ND_IF || k == ND_MATCH) {
             if gives_value(last) == 1 && assigns_name(body, name) == 0 {
                 mut r = value_to_place(last, 0, name, 0, emit_ident(name), 0)
             }
@@ -6487,13 +6871,13 @@ fn parse_fn() (r: i64)
     mut tok0 = g_tok_idx
     mut where0 = where_now()
     mut was_coro = g_is_coro
-    if is_kw(16) == 1 {
+    if is_kw(KW_CORO) == 1 {
         mut g_is_coro = 1
     } else {
         mut g_is_coro = 0
     }
     mut r = advance()
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut name = cur_val()
         if bool_literal(name) >= 0 {
             mut r = error_at(cur_line(), "a function needs a name that is not a word of the language (such as route or loop)", name)
@@ -6511,21 +6895,21 @@ fn parse_fn() (r: i64)
     // a copy of a generic function has a name of its own, NAME<T>
     if g_gx_on == 1 { mut name = g_gx_name }
     mut params = parse_params()
-    if is_op(40) == 1 {
+    if is_op('(') == 1 {
         mut rets = parse_params()
         mut r = unnamed_result(rets, where0)
     }
     let saved_rets: i64 = 0
     mut saved_rets = g_cur_rets
     mut g_cur_rets = rets
-    if is_op(11582) == 1 {
+    if is_op(OP_ARROW) == 1 {
         // -> T is not syntax: the compiler took the function for one
         // without a result, and a call gave 0.
         mut r = error_at(cur_line(), "a result is declared as (T) or (NAME: T) after the parameters, not with ->", name)
         mut r = advance()
-        if is_op(123) == 0 { mut r = parse_type_ext() }
+        if is_op('{') == 0 { mut r = parse_type_ext() }
     } else {
-        if cur_type() == 1 && contract_word() == 0 {
+        if cur_type() == TK_IDENT && contract_word() == 0 {
             // fn f() T { ... }: the same, without the arrow
             mut r = error_at(cur_line(), "a result is declared as (T) or (NAME: T) after the parameters", name)
             mut r = parse_type_ext()
@@ -6559,36 +6943,36 @@ fn const_binop(op: i64, a: i64, b: i64) (r: i64)
 {
     let v: i64 = 0
     let known: i64 = 0
-    if op == 43 { mut v = a + b  mut known = 1 }
-    if op == 45 { mut v = a - b  mut known = 1 }
-    if op == 42 { mut v = a * b  mut known = 1 }
-    if op == 47 {
+    if op == '+' { mut v = a + b  mut known = 1 }
+    if op == '-' { mut v = a - b  mut known = 1 }
+    if op == '*' { mut v = a * b  mut known = 1 }
+    if op == '/' {
         mut known = 1
         if b == 0 { mut g_const_bad = 2 } else {
             // Not with the processor: the smallest number / -1 traps.
             if b == 0 - 1 { mut v = 0 - a } else { mut v = a / b }
         }
     }
-    if op == 37 {
+    if op == '%' {
         mut known = 1
         if b == 0 { mut g_const_bad = 2 } else {
             if b == 0 - 1 { mut v = 0 } else { mut v = a % b }
         }
     }
-    if op == 38 { mut v = a & b  mut known = 1 }
-    if op == 124 { mut v = a | b  mut known = 1 }
-    if op == 94 { mut v = a ^ b  mut known = 1 }
-    if op == 15420 { mut v = a << (b & 63)  mut known = 1 }
-    if op == 15854 { mut v = a >> (b & 63)  mut known = 1 }
-    if op == 15677 { mut known = 1  if a == b { mut v = 1 } }
-    if op == 8645 { mut known = 1  if a != b { mut v = 1 } }
-    if op == 60 { mut known = 1  if a < b { mut v = 1 } }
-    if op == 62 { mut known = 1  if a > b { mut v = 1 } }
-    if op == 15485 { mut known = 1  if a <= b { mut v = 1 } }
-    if op == 15997 { mut known = 1  if a >= b { mut v = 1 } }
+    if op == '&' { mut v = a & b  mut known = 1 }
+    if op == '|' { mut v = a | b  mut known = 1 }
+    if op == '^' { mut v = a ^ b  mut known = 1 }
+    if op == OP_SHL { mut v = a << (b & 63)  mut known = 1 }
+    if op == OP_SHR { mut v = a >> (b & 63)  mut known = 1 }
+    if op == OP_EQ { mut known = 1  if a == b { mut v = 1 } }
+    if op == OP_NE { mut known = 1  if a != b { mut v = 1 } }
+    if op == '<' { mut known = 1  if a < b { mut v = 1 } }
+    if op == '>' { mut known = 1  if a > b { mut v = 1 } }
+    if op == OP_LE { mut known = 1  if a <= b { mut v = 1 } }
+    if op == OP_GE { mut known = 1  if a >= b { mut v = 1 } }
     // as dfvm_short_circuit
-    if op == 9798 { mut known = 1  if a != 0 { mut v = b } }
-    if op == 31870 { mut known = 1  mut v = a  if a == 0 { mut v = b } }
+    if op == OP_AND_AND { mut known = 1  if a != 0 { mut v = b } }
+    if op == OP_OR_OR { mut known = 1  mut v = a  if a == 0 { mut v = b } }
     if known == 0 { mut g_const_bad = 1 }
     mut r = v
 }
@@ -6605,12 +6989,12 @@ fn const_eval(nd: i64) (r: i64)
     mut k = __mem_load(g_ast_kind + nd * 8)
     mut v = __mem_load(g_ast_val + nd * 8)
     if nd <= 0 { mut k = 0 }
-    if k == 1 { mut res = v  mut known = 1 }
-    if k == 26 {
+    if k == ND_INT { mut res = v  mut known = 1 }
+    if k == ND_FLOAT {
         mut known = 1
         mut g_const_bad = 3
     }
-    if k == 3 {
+    if k == ND_IDENT {
         mut g = glob_lookup(v)
         if g >= 0 {
             if g < g_const_limit {
@@ -6619,19 +7003,19 @@ fn const_eval(nd: i64) (r: i64)
             }
         }
     }
-    if k == 6 {
+    if k == ND_UNOP {
         mut a = const_eval(__mem_load(g_ast_a + nd * 8))
-        if v == 45 { mut res = 0 - a  mut known = 1 }
-        if v == 126 { mut res = a ^ (0 - 1)  mut known = 1 }
-        if v == 33 { mut known = 1  if a == 0 { mut res = 1 } }
+        if v == '-' { mut res = 0 - a  mut known = 1 }
+        if v == '~' { mut res = a ^ (0 - 1)  mut known = 1 }
+        if v == '!' { mut known = 1  if a == 0 { mut res = 1 } }
     }
-    if k == 5 {
+    if k == ND_BINOP {
         mut a = const_eval(__mem_load(g_ast_a + nd * 8))
         mut b = const_eval(__mem_load(g_ast_b + nd * 8))
         mut res = const_binop(v, a, b)
         mut known = 1
     }
-    if k == 33 {
+    if k == ND_CONV {
         // a constant with a whole-number type (const_node): its value
         if ty_is_int(v) == 1 {
             mut res = const_eval(__mem_load(g_ast_a + nd * 8))
@@ -6731,7 +7115,7 @@ fn const_literal(c: i64) (r: i64)
 {
     if __mem_load(g_cn_neg + c * 8) == 1 {
         mut r = emit_int(0 - __mem_load(g_cn_val + c * 8))
-        mut r = emit_unop(45, r)
+        mut r = emit_unop('-', r)
     } else {
         mut r = emit_node(__mem_load(g_cn_kind + c * 8), __mem_load(g_cn_val + c * 8), __mem_load(g_cn_a + c * 8), 0, 0)
     }
@@ -6739,13 +7123,13 @@ fn const_literal(c: i64) (r: i64)
 
 // A new node for one use of the constant c: its literal, and for a
 // constant with a number type the literal as a value of that type, the
-// node 33 that TYPE(literal) becomes when the types are checked.
+// node ND_CONV that TYPE(literal) becomes when the types are checked.
 fn const_node(c: i64) (r: i64)
 {
     let t: i64 = 0
     mut t = __mem_load(g_cn_ty + c * 8)
     mut r = const_literal(c)
-    if ty_is_int(t) + ty_is_float(t) > 0 { mut r = emit_node(33, t, r, 0, 0) }
+    if ty_is_int(t) + ty_is_float(t) > 0 { mut r = emit_node(ND_CONV, t, r, 0, 0) }
 }
 
 // The literal of the constant c as the pattern of a match at line: one
@@ -6768,7 +7152,7 @@ fn const_into(nd: i64, c: i64) (r: i64)
     mut w = n
     while w > 0 {
         __mem_store(g_ast_line + w * 8, line)
-        if __mem_load(g_ast_kind + w * 8) == 33 || __mem_load(g_ast_kind + w * 8) == 6 {
+        if __mem_load(g_ast_kind + w * 8) == ND_CONV || __mem_load(g_ast_kind + w * 8) == ND_UNOP {
             mut w = __mem_load(g_ast_a + w * 8)
         } else {
             mut w = 0
@@ -6786,10 +7170,10 @@ fn const_starts() (r: i64)
 {
     let nxt: i64 = 0
     mut r = 0
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         if my_str_eq(cur_val(), "const") == 1 {
             mut nxt = __mem_load(g_tok_type + (g_tok_idx + 1) * 8)
-            if nxt == 1 || nxt == 5 { mut r = 1 }
+            if nxt == TK_IDENT || nxt == TK_KW { mut r = 1 }
         }
     }
 }
@@ -6821,7 +7205,7 @@ fn const_decl() (r: i64)
     mut line = cur_line()
     mut ok = 1
     mut name = "_"
-    if cur_type() == 5 {
+    if cur_type() == TK_KW {
         mut r = name_error("a constant needs a name that is not a word of the language (such as in or loop)")
         mut ok = 0
     } else {
@@ -6840,7 +7224,7 @@ fn const_decl() (r: i64)
             mut ok = 0
         }
     }
-    if is_op(58) == 1 {
+    if is_op(':') == 1 {
         mut r = advance()
         mut ty = need_type()
         if ty_is_int(ty) + ty_is_float(ty) == 0 && ty != TY_BOOL && ty != TY_STR {
@@ -6849,25 +7233,25 @@ fn const_decl() (r: i64)
             mut ok = 0
         }
     }
-    if is_op(61) == 1 {
+    if is_op('=') == 1 {
         mut r = advance()
         mut nd = parse_expr()
         // a constant with a number type, alone: its literal and its type
-        if __mem_load(g_ast_kind + nd * 8) == 33 {
+        if __mem_load(g_ast_kind + nd * 8) == ND_CONV {
             if ty == 0 { mut ty = __mem_load(g_ast_val + nd * 8) }
             mut nd = __mem_load(g_ast_a + nd * 8)
         }
         mut kind = __mem_load(g_ast_kind + nd * 8)
         mut val = __mem_load(g_ast_val + nd * 8)
         mut a = __mem_load(g_ast_a + nd * 8)
-        if kind == 2 { mut a = 0 }
-        if kind != 26 && kind != 2 && (kind != 1 || a != 1) {
+        if kind == ND_STR { mut a = 0 }
+        if kind != ND_FLOAT && kind != ND_STR && (kind != ND_INT || a != 1) {
             // not a float, a string or a bool: a whole number
             mut g_const_bad = 0
             mut g_const_limit = 0
             mut val = const_eval(nd)
-            if kind != 1 && val < 0 { mut neg = 1 }
-            mut kind = 1
+            if kind != ND_INT && val < 0 { mut neg = 1 }
+            mut kind = ND_INT
             mut a = 0
             if g_const_bad == 1 { mut r = error_at(line, "the value of a constant is a number, true or false, a string, or an expression of whole numbers and of constants declared above it", name) }
             if g_const_bad == 2 { mut r = error_at(line, "the value of a constant divides by zero", name) }
@@ -6891,10 +7275,10 @@ fn const_fits(kind: i64, val: i64, a: i64, ty: i64, line: i64, name: string) (r:
     let r2: i64 = 0
     mut r = 0
     mut have = "a whole number"
-    if kind == 26 { mut have = "a float" }
-    if kind == 2 { mut have = "string" }
-    if kind == 1 && a == 1 { mut have = "bool" }
-    if kind == 1 && a == 0 {
+    if kind == ND_FLOAT { mut have = "a float" }
+    if kind == ND_STR { mut have = "string" }
+    if kind == ND_INT && a == 1 { mut have = "bool" }
+    if kind == ND_INT && a == 0 {
         if ty_is_float(ty) == 1 { mut r = 1 }
         if ty_is_int(ty) == 1 {
             if ck_in_range(val, ty) == 1 {
@@ -6905,15 +7289,15 @@ fn const_fits(kind: i64, val: i64, a: i64, ty: i64, line: i64, name: string) (r:
             }
         }
     }
-    if kind == 26 && ty_is_float(ty) == 1 {
+    if kind == ND_FLOAT && ty_is_float(ty) == 1 {
         mut r = 1
         if ty == TY_F32 && a == 0 - 1 {
             mut r2 = error_at(line, "the value is too large for an f32", name)
             mut r = 2
         }
     }
-    if kind == 2 && ty == TY_STR { mut r = 1 }
-    if kind == 1 && a == 1 && ty == TY_BOOL { mut r = 1 }
+    if kind == ND_STR && ty == TY_STR { mut r = 1 }
+    if kind == ND_INT && a == 1 && ty == TY_BOOL { mut r = 1 }
     if r == 0 {
         mut r2 = error_at(line, str_join(str_join(str_join("expected ", ty_name(ty)), ", and this is "), have), name)
     }
@@ -6927,7 +7311,7 @@ fn glob_init_value(gidx: i64, gname: i64) (r: i64)
 {
     let nd: i64 = 0
     let v: i64 = 0
-    if cur_type() != 0 {
+    if cur_type() != TK_EOF {
         mut nd = parse_expr()
         if gname != 0 {
             mut g_const_bad = 0
@@ -6953,8 +7337,8 @@ fn parse_glob_decl() (r: i64)
     let ty: i64 = 0
     let code: i64 = 0
     mut r = advance()
-    if is_kw(3) == 1 { mut r = advance() }
-    if cur_type() == 1 {
+    if is_kw(KW_MUT) == 1 { mut r = advance() }
+    if cur_type() == TK_IDENT {
         mut gname = cur_val()
         if bool_literal(gname) >= 0 {
             mut r = error_at(cur_line(), "a global needs a name that is not a word of the language (such as in or loop)", gname)
@@ -6966,30 +7350,30 @@ fn parse_glob_decl() (r: i64)
         __mem_store(g_glob_where + gidx * 8, where_now())
         mut r = advance()
     } else {
-        if is_op(40) == 1 {
+        if is_op('(') == 1 {
             mut r = error_at(cur_line(), "let (a, b) = CALL stands in a function; a global starts with a constant", 0)
         } else {
-            if cur_type() == 5 {
+            if cur_type() == TK_KW {
                 mut r = name_error("a global needs a name that is not a word of the language (such as in or loop)")
             } else {
                 mut r = unexpected("expected the name of a global")
             }
         }
     }
-    if is_op(58) == 1 {
+    if is_op(':') == 1 {
         mut r = advance()
         mut ty = need_type()
         if ty > 0 { mut code = type_code(ty) }
         __mem_store(g_glob_float + gidx * 8, code)
         __mem_store(g_glob_ty + gidx * 8, ty)
     }
-    if is_op(61) == 1 {
+    if is_op('=') == 1 {
         mut r = advance()
         if code_is_slice(code) == 1 {
             mut r = error_at(cur_line(), "a global slice starts empty (address 0, length 0); give it its value in a function", gname)
             mut r = parse_expr()
         } else {
-        if cur_type() == 3 && code == 0 {
+        if cur_type() == TK_STR && code == 0 {
             // a string literal: main sets it before anything else
             // (dfvm_main_args), since its address is known only then
             if ty == 0 { __mem_store(g_glob_ty + gidx * 8, TY_STR) }
@@ -7002,7 +7386,7 @@ fn parse_glob_decl() (r: i64)
             mut r = parse_primary()
             __mem_store(g_glob_init + gidx * 8, r)
         } else {
-        if cur_type() == 1 && tok_is_op(g_tok_idx + 1, 123) == 1 && code == 0 {
+        if cur_type() == TK_IDENT && tok_is_op(g_tok_idx + 1, '{') == 1 && code == 0 {
             // NAME { ... }: glob_words works its fields out
             if ty == 0 { __mem_store(g_glob_ty + gidx * 8, ty_named(cur_val(), cur_line())) }
             mut r = parse_primary()
@@ -7038,11 +7422,11 @@ fn glob_float_init(gidx: i64, gname: i64, p: i64) (r: i64)
     let bits: i64 = 0
     mut nd = parse_expr()
     // a constant with a float type: its literal
-    if __mem_load(g_ast_kind + nd * 8) == 33 {
+    if __mem_load(g_ast_kind + nd * 8) == ND_CONV {
         if ty_is_float(__mem_load(g_ast_val + nd * 8)) == 1 { mut nd = __mem_load(g_ast_a + nd * 8) }
     }
     if gname != 0 {
-        if __mem_load(g_ast_kind + nd * 8) == 26 {
+        if __mem_load(g_ast_kind + nd * 8) == ND_FLOAT {
             if p == 24 {
                 mut bits = __mem_load(g_ast_a + nd * 8)
             } else {
@@ -7121,7 +7505,7 @@ fn glob_struct_init(name: i64, off: i64, nd: i64) (r: i64)
         if f >= 0 {
             mut t = __mem_load(g_sf_ty + f * 8)
             mut x = __mem_load(g_sf_off + f * 8) + off
-            if ast_field(v, g_ast_kind) == 37 {
+            if ast_field(v, g_ast_kind) == ND_STRUCT_LIT {
                 mut r = glob_struct_init(name, x, v)
             } else {
                 mut r = glob_lookup(dfvm_field_slot_name(name, x))
@@ -7137,11 +7521,11 @@ fn glob_word(v: i64, t: i64, name: i64) (r: i64)
 {
     let r2: i64 = 0
     let p: i64 = 0
-    if ast_field(v, g_ast_kind) == 33 { mut v = ast_field(v, g_ast_a) }
+    if ast_field(v, g_ast_kind) == ND_CONV { mut v = ast_field(v, g_ast_a) }
     if ty_is_float(t) == 1 {
         mut p = 53
         if t == TY_F32 { mut p = 24 }
-        if ast_field(v, g_ast_kind) == 26 {
+        if ast_field(v, g_ast_kind) == ND_FLOAT {
             mut r = ast_field(v, g_ast_val)
             if p == 24 { mut r = ast_field(v, g_ast_a) }
         } else {
@@ -7579,12 +7963,12 @@ fn gp_parse_edge() (r: i64)
         mut r = error_at(line, "a vector cannot go through an edge: it is a local of a kernel fn", ty_name(el))
     }
     mut te = g_tok_idx - 1
-    if is_op(40) == 1 && cur_line() == line {
+    if is_op('(') == 1 && cur_line() == line {
         mut r = advance()
         mut ts = g_tok_idx
         mut size = parse_expr()
         if g_tok_idx > ts { mut ts = (ts << 20) + g_tok_idx - 1 } else { mut ts = 0 }
-        mut r = expect_op(41, "expected ) after the size of the edge")
+        mut r = expect_op(')', "expected ) after the size of the edge")
     }
     if size == 0 { mut size = emit_int(8) }
     if gp_edge_find(name) >= 0 { mut r = error_at(line, "this edge is declared twice", name) }
@@ -7721,9 +8105,9 @@ fn gp_check_group(nd: i64, host: i64, group: i64) (r: i64)
 fn gp_is_spawn() (r: i64)
 {
     mut r = 0
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         if my_str_eq(cur_val(), "spawn") == 1 {
-            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 1 {
+            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_IDENT {
                 if __mem_load(g_tok_line + (g_tok_idx + 1) * 8) == cur_line() { mut r = 1 }
             }
         }
@@ -7753,20 +8137,20 @@ fn gp_parse_node() (r: i64)
     mut t0 = g_tok_idx
     mut tc = 0 - 1
     mut ta = 0 - 1
-    if is_op(64) == 1 {
+    if is_op('@') == 1 {
         mut e = advance()
         mut ok = 0
-        if cur_type() == 1 {
+        if cur_type() == TK_IDENT {
             mut host = cur_val()
             mut e = advance()
-            if is_op(91) == 1 {
+            if is_op('[') == 1 {
                 mut e = advance()
-                if is_op(93) == 1 {
+                if is_op(']') == 1 {
                     mut e = advance()
                     mut group = 1
                 }
             }
-            if is_op(47) == 1 {
+            if is_op('/') == 1 {
                 mut e = advance()
                 mut ok = 1
             }
@@ -7779,7 +8163,7 @@ fn gp_parse_node() (r: i64)
         mut e = advance()
         mut sp = 1
     }
-    if ok == 1 && cur_type() != 1 && is_kw(24) == 0 {
+    if ok == 1 && cur_type() != TK_IDENT && is_kw(KW_ROUTE) == 0 {
         mut e = error_at(cur_line(), "expected a node or an edge of the graph (a name that is not a word of the language)", 0)
         mut ok = 0
     }
@@ -7791,7 +8175,7 @@ fn gp_parse_node() (r: i64)
     if ok == 1 {
         mut name = cur_val()
         // route(F), the part of the library
-        if is_kw(24) == 1 { mut name = "route" + 0 }
+        if is_kw(KW_ROUTE) == 1 { mut name = "route" + 0 }
         mut line = cur_line()
         mut tn = g_tok_idx
         mut e = advance()
@@ -7806,18 +8190,18 @@ fn gp_parse_node() (r: i64)
         if host != 0 { mut e = gp_check_group(nd, host, group) }
         if sp == 1 { __mem_store(nd + 56, group + 2) }
         // on the same line: the next one may begin with a parenthesis
-        if is_op(91) == 1 && cur_line() == line {
+        if is_op('[') == 1 && cur_line() == line {
             mut tc = g_tok_idx
             mut e = advance()
             __mem_store(nd + 24, parse_expr())
-            if is_op(93) == 1 {
+            if is_op(']') == 1 {
                 mut e = advance()
             } else {
                 mut e = error_at(line, "expected ] after the number of copies", name)
             }
         }
         if tc >= 0 { mut tc = (tc << 20) + g_tok_idx - 1 }
-        if is_op(40) == 1 && cur_line() == line {
+        if is_op('(') == 1 && cur_line() == line {
             mut ta = g_tok_idx
             __mem_store(nd + 32, gp_parse_args(name))
             __mem_store(nd + 64, clo_free_names(ta, g_tok_idx, 0, 0))
@@ -7851,7 +8235,7 @@ fn gp_parse_args(name: i64) (r: i64)
     let more: i64 = 0
     mut e = advance()
     mut r = 0
-    if is_op(41) == 0 { mut more = 1 }
+    if is_op(')') == 0 { mut more = 1 }
     while more == 1 {
         mut w = emit_stmtlist(parse_expr(), 0)
         if r == 0 {
@@ -7860,13 +8244,13 @@ fn gp_parse_args(name: i64) (r: i64)
             __mem_store(g_ast_b + last * 8, w)
         }
         mut last = w
-        if is_op(44) == 1 {
+        if is_op(',') == 1 {
             mut e = advance()
         } else {
             mut more = 0
         }
     }
-    if is_op(41) == 1 {
+    if is_op(')') == 1 {
         mut e = advance()
     } else {
         mut e = error_at(cur_line(), "expected , or ) in the arguments of", name)
@@ -7897,15 +8281,15 @@ fn gp_parse_chain() (r: i64)
         mut line = cur_line()
         mut nd = 0 - 1
         __mem_store(here, 0)
-        mut many = is_op(40)
+        mut many = is_op('(')
         if many == 1 { mut r = advance() }
         mut e = 0 - 1
-        if cur_type() == 1 && gp_is_spawn() == 0 { mut e = gp_edge_find(cur_val()) }
+        if cur_type() == TK_IDENT && gp_is_spawn() == 0 { mut e = gp_edge_find(cur_val()) }
         if many == 1 || e >= 0 {
             mut p = 1
             while p == 1 {
                 if e < 0 {
-                    if cur_type() == 1 {
+                    if cur_type() == TK_IDENT {
                         mut r = error_at(line, "there is no edge with this name (NAME = chan<TYPE>(SIZE) declares one)", cur_val())
                     } else {
                         mut r = error_at(line, "expected the name of an edge", 0)
@@ -7921,15 +8305,15 @@ fn gp_parse_chain() (r: i64)
                 }
                 mut r = advance()
                 mut p = 0
-                if many == 1 && is_op(44) == 1 && more == 1 {
+                if many == 1 && is_op(',') == 1 && more == 1 {
                     mut r = advance()
                     mut p = 1
                     mut e = 0 - 1
-                    if cur_type() == 1 { mut e = gp_edge_find(cur_val()) }
+                    if cur_type() == TK_IDENT { mut e = gp_edge_find(cur_val()) }
                 }
             }
             if many == 1 && more == 1 {
-                if is_op(41) == 1 {
+                if is_op(')') == 1 {
                     mut r = advance()
                 } else {
                     mut r = error_at(line, "expected , or ) between the edges", 0)
@@ -7966,7 +8350,7 @@ fn gp_parse_chain() (r: i64)
             }
         } else {
             // after an error: on to the next line
-            while cur_type() != 0 && is_op(125) == 0 && cur_line() == line { mut r = advance() }
+            while cur_type() != TK_EOF && is_op('}') == 0 && cur_line() == line { mut r = advance() }
         }
         mut first = 0
     }
@@ -8045,21 +8429,21 @@ fn gp_param_places(kw: i64) (r: i64)
     let ty: i64 = 0
     let v: i64 = 0
     mut t = kw + 1
-    if __mem_load(g_tok_type + t * 8) == 1 { mut t = t + 1 }
-    if __mem_load(g_tok_type + t * 8) == 4 {
-        if __mem_load(g_tok_val + t * 8) == 40 { mut depth = 1 }
+    if __mem_load(g_tok_type + t * 8) == TK_IDENT { mut t = t + 1 }
+    if __mem_load(g_tok_type + t * 8) == TK_OP {
+        if __mem_load(g_tok_val + t * 8) == '(' { mut depth = 1 }
     }
     mut t = t + 1
     while depth > 0 {
         mut ty = __mem_load(g_tok_type + t * 8)
         mut v = __mem_load(g_tok_val + t * 8)
-        if ty == 0 { mut depth = 0 }
-        if ty == 4 {
-            if v == 40 || v == 91 { mut depth = depth + 1 }
-            if v == 41 || v == 93 { mut depth = depth - 1 }
-            if v == 44 && depth == 1 { mut first = 1 }
+        if ty == TK_EOF { mut depth = 0 }
+        if ty == TK_OP {
+            if v == '(' || v == '[' { mut depth = depth + 1 }
+            if v == ')' || v == ']' { mut depth = depth - 1 }
+            if v == ',' && depth == 1 { mut first = 1 }
         }
-        if ty == 1 && depth == 1 {
+        if ty == TK_IDENT && depth == 1 {
             if first == 1 && g_gp_npat < 64 {
                 mut r = gp_span(g_gp_pat + g_gp_npat * 16, t, t)
                 mut g_gp_npat = g_gp_npat + 1
@@ -8085,13 +8469,13 @@ fn gp_parse(name: string, line: i64, params: i64, kw: i64) (r: i64)
     mut r = gp_parse_params(params, line)
     mut g_gp_open = __mem_load(g_tok_end + (g_tok_idx - 1) * 8)
     let kind: i64 = 0
-    while is_op(125) == 0 && cur_type() != 0 {
+    while is_op('}') == 0 && cur_type() != TK_EOF {
         mut at = g_tok_idx
-        if is_kw(2) == 1 {
+        if is_kw(KW_LET) == 1 {
             mut kind = 1
             mut r = gp_stmt(parse_let())
         } else {
-            if cur_type() == 1 && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 && __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 61 {
+            if cur_type() == TK_IDENT && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_OP && __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == '=' {
                 mut kind = 2
                 mut r = gp_parse_edge()
             } else {
@@ -8110,7 +8494,7 @@ fn gp_parse(name: string, line: i64, params: i64, kw: i64) (r: i64)
         }
     }
     mut g_gp_close = __mem_load(g_tok_pos + g_tok_idx * 8)
-    if is_op(125) == 1 {
+    if is_op('}') == 1 {
         mut r = advance()
     } else {
         mut r = error_at(line, "the graph has no closing brace", name)
@@ -8300,7 +8684,7 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
         mut r = error_at(__mem_load(nd + 16), "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
     }
     mut r = 0
-    if __mem_load(g_ast_kind + f * 8) == 24 {
+    if __mem_load(g_ast_kind + f * 8) == ND_CORO {
         mut n = gp_count(params)
         // a coroutine that yields: its results are the edges it writes
         mut form = gp_yield_form(nd, f, n, nin, nout)
@@ -8506,7 +8890,7 @@ fn gp_check_spawn(nd: i64) (r: i64)
         mut r = error_at(line, "spawn reads one edge, and starts a new NAME for each of its values", name)
     }
     if f != 0 {
-        if __mem_load(g_ast_kind + f * 8) == 24 && gp_count(__mem_load(g_ast_b + f * 8)) == 0 {
+        if __mem_load(g_ast_kind + f * 8) == ND_CORO && gp_count(__mem_load(g_ast_b + f * 8)) == 0 {
             mut ok = 1
             mut params = __mem_load(g_ast_a + f * 8)
         }
@@ -8857,24 +9241,24 @@ fn gp_io_types(g: i64) (r: i64)
         mut nd = __mem_load(rec + 40) + i * 96
         mut kind = __mem_load(nd + 80)
         mut p = 0
-        if kind == 1 { mut p = __mem_load(nd + 48) }
-        if kind == 2 { mut p = __mem_load(nd + 40) }
+        if kind == PART_SOURCE { mut p = __mem_load(nd + 48) }
+        if kind == PART_SINK { mut p = __mem_load(nd + 40) }
         if p > 0 {
             mut t = __mem_load(__mem_load(rec + 24) + __mem_load(g_gp_port + p * 16) * 48 + 8)
             mut bad = 0
             if gp_flat(t) == 0 { mut bad = 1 }
-            if kind == 2 && t == TY_STR { mut bad = 0 }
+            if kind == PART_SINK && t == TY_STR { mut bad = 0 }
             if bad == 1 {
-                if kind == 1 {
+                if kind == PART_SOURCE {
                     mut r = error_at(__mem_load(nd + 16), "a source gives numbers, bool, msg and structs of numbers: they are the bytes of a file or a connection", 0)
                 } else {
                     mut r = error_at(__mem_load(nd + 16), "a sink takes numbers, bool, string, msg and structs of numbers", 0)
                 }
                 mut r = gp_flat_why(t)
             }
-            if kind == 2 && code_is_struct(t) == 1 && bad == 0 && __mem_load(nd + 32) != 0 {
+            if kind == PART_SINK && code_is_struct(t) == 1 && bad == 0 && __mem_load(nd + 32) != 0 {
                 mut a = __mem_load(g_ast_a + __mem_load(nd + 32) * 8)
-                if __mem_load(g_ast_kind + a * 8) == 2 {
+                if __mem_load(g_ast_kind + a * 8) == ND_STR {
                     if my_str_eq(__mem_load(g_ast_val + a * 8), "stdout") == 1 {
                         mut r = error_at(__mem_load(nd + 16), "a struct does not print: a function at the end of the chain can print its fields, and a file or a connection takes its bytes", ty_name(t))
                     }
@@ -9028,44 +9412,44 @@ fn gp_yield_closure(i: i64) (r: i64)
 fn gp_part_kind(name: string) (r: i64)
 {
     mut r = 0
-    if my_str_eq(name, "source") == 1 { mut r = 1 }
-    if my_str_eq(name, "sink") == 1 { mut r = 2 }
-    if my_str_eq(name, "map") == 1 { mut r = 3 }
-    if my_str_eq(name, "filter") == 1 { mut r = 4 }
-    if my_str_eq(name, "reduce") == 1 { mut r = 5 }
-    if my_str_eq(name, "broadcast") == 1 { mut r = 6 }
-    if my_str_eq(name, "merge") == 1 { mut r = 7 }
-    if my_str_eq(name, "concat") == 1 { mut r = 8 }
-    if my_str_eq(name, "split") == 1 { mut r = 9 }
-    if my_str_eq(name, "route") == 1 { mut r = 10 }
+    if my_str_eq(name, "source") == 1 { mut r = PART_SOURCE }
+    if my_str_eq(name, "sink") == 1 { mut r = PART_SINK }
+    if my_str_eq(name, "map") == 1 { mut r = PART_MAP }
+    if my_str_eq(name, "filter") == 1 { mut r = PART_FILTER }
+    if my_str_eq(name, "reduce") == 1 { mut r = PART_REDUCE }
+    if my_str_eq(name, "broadcast") == 1 { mut r = PART_BROADCAST }
+    if my_str_eq(name, "merge") == 1 { mut r = PART_MERGE }
+    if my_str_eq(name, "concat") == 1 { mut r = PART_CONCAT }
+    if my_str_eq(name, "split") == 1 { mut r = PART_SPLIT }
+    if my_str_eq(name, "route") == 1 { mut r = PART_ROUTE }
 }
 
 // How a part is written, and what it reads and writes, for messages.
 fn gp_part_form(kind: i64) (r: string)
 {
     mut r = "source(URI)"
-    if kind == 2 { mut r = "sink(URI)" }
-    if kind == 3 { mut r = "map(F)" }
-    if kind == 4 { mut r = "filter(F)" }
-    if kind == 5 { mut r = "reduce(F, FIRST)" }
-    if kind == 6 { mut r = "broadcast" }
-    if kind == 7 { mut r = "merge" }
-    if kind == 8 { mut r = "concat" }
-    if kind == 9 { mut r = "split(F)" }
-    if kind == 10 { mut r = "route(F)" }
+    if kind == PART_SINK { mut r = "sink(URI)" }
+    if kind == PART_MAP { mut r = "map(F)" }
+    if kind == PART_FILTER { mut r = "filter(F)" }
+    if kind == PART_REDUCE { mut r = "reduce(F, FIRST)" }
+    if kind == PART_BROADCAST { mut r = "broadcast" }
+    if kind == PART_MERGE { mut r = "merge" }
+    if kind == PART_CONCAT { mut r = "concat" }
+    if kind == PART_SPLIT { mut r = "split(F)" }
+    if kind == PART_ROUTE { mut r = "route(F)" }
 }
 fn gp_part_rule(kind: i64) (r: string)
 {
     mut r = "a source reads no edge and writes one"
-    if kind == 2 { mut r = "a sink reads one edge and writes none" }
-    if kind == 3 { mut r = "map reads one edge and writes one" }
-    if kind == 4 { mut r = "filter reads one edge and writes one" }
-    if kind == 5 { mut r = "reduce reads one edge and writes one" }
-    if kind == 6 { mut r = "broadcast reads one edge and writes one or more" }
-    if kind == 7 { mut r = "merge reads one or more edges and writes one" }
-    if kind == 8 { mut r = "concat reads one or more edges and writes one" }
-    if kind == 9 { mut r = "split reads one edge and writes two: the first for the values that fit" }
-    if kind == 10 { mut r = "route reads one edge and writes one or more" }
+    if kind == PART_SINK { mut r = "a sink reads one edge and writes none" }
+    if kind == PART_MAP { mut r = "map reads one edge and writes one" }
+    if kind == PART_FILTER { mut r = "filter reads one edge and writes one" }
+    if kind == PART_REDUCE { mut r = "reduce reads one edge and writes one" }
+    if kind == PART_BROADCAST { mut r = "broadcast reads one edge and writes one or more" }
+    if kind == PART_MERGE { mut r = "merge reads one or more edges and writes one" }
+    if kind == PART_CONCAT { mut r = "concat reads one or more edges and writes one" }
+    if kind == PART_SPLIT { mut r = "split reads one edge and writes two: the first for the values that fit" }
+    if kind == PART_ROUTE { mut r = "route reads one edge and writes one or more" }
 }
 
 // What a URI that is written as a string names: 1 tcp-listen:PORT,
@@ -9096,7 +9480,7 @@ fn gp_uri_kind(uri: string) (r: i64)
         mut c = __byte_load(uri, at)
         if c == 0 { mut r = 0 - 1 }
         while c != 0 {
-            if c < 48 || c > 57 || i > 5 {
+            if c < '0' || c > '9' || i > 5 {
                 mut r = 0 - 1
             } else {
                 mut port = port * 10 + c - 48
@@ -9122,7 +9506,7 @@ fn gp_local(name: string) (r: i64)
     mut p = g_gp_code
     while p > 0 {
         mut s = __mem_load(g_ast_a + p * 8)
-        if __mem_load(g_ast_kind + s * 8) == 10 {
+        if __mem_load(g_ast_kind + s * 8) == ND_LET {
             if my_str_eq(__mem_load(g_ast_val + s * 8), name) == 1 { mut r = 1 }
         }
         mut p = __mem_load(g_ast_b + p * 8)
@@ -9135,7 +9519,7 @@ fn gp_named_fn(e: i64) (r: i64)
 {
     mut r = 0
     if e > 0 {
-        if __mem_load(g_ast_kind + e * 8) == 3 {
+        if __mem_load(g_ast_kind + e * 8) == ND_IDENT {
             mut r = gp_function(__mem_load(g_ast_val + e * 8))
             if r != 0 {
                 if gp_local(__mem_load(g_ast_val + e * 8)) == 1 { mut r = 0 }
@@ -9190,11 +9574,11 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
     mut line = __mem_load(nd + 16)
     mut form = gp_part_form(kind)
     mut want = 1
-    if kind == 5 { mut want = 2 }
+    if kind == PART_REDUCE { mut want = 2 }
     mut r = 0
-    if __mem_load(g_ast_kind + e * 8) == 27 {
+    if __mem_load(g_ast_kind + e * 8) == ND_CLOSURE {
         if __mem_load(g_ast_val + e * 8) != want {
-            if kind == 5 {
+            if kind == PART_REDUCE {
                 mut r = error_at(line, "the closure of reduce takes two parameters, the value and what the calls before gave", 0)
             } else {
                 mut r = error_at(line, "the closure of a part takes one parameter, the value", form)
@@ -9203,8 +9587,8 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
             mut params = __mem_load(g_ast_a + e * 8)
             mut rets = __mem_load(g_ast_a + __mem_load(g_ast_c + e * 8) * 8)
             mut r = gp_edge_use(nd, ein, gp_type_1(params))
-            if kind == 5 { mut r = gp_edge_use(nd, eout, gp_type_2(params)) }
-            if kind == 3 || kind == 5 {
+            if kind == PART_REDUCE { mut r = gp_edge_use(nd, eout, gp_type_2(params)) }
+            if kind == PART_MAP || kind == PART_REDUCE {
                 if rets > 0 { mut r = gp_edge_use(nd, eout, gp_type_1(rets)) }
             }
         }
@@ -9213,14 +9597,14 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
         if f != 0 {
             mut params = __mem_load(g_ast_a + f * 8)
             mut rets = __mem_load(g_ast_b + f * 8)
-            if __mem_load(g_ast_kind + f * 8) == 24 {
+            if __mem_load(g_ast_kind + f * 8) == ND_CORO {
                 mut r = error_at(line, "F is a function or a closure, and this is a coroutine", __mem_load(g_ast_val + f * 8))
                 mut f = 0
             }
         }
         if f != 0 {
             if gp_count(params) != want || gp_count(rets) != 1 {
-                if kind == 5 {
+                if kind == PART_REDUCE {
                     mut r = error_at(line, "the function of reduce takes two values, the value and what the calls before gave, and gives one", __mem_load(g_ast_val + f * 8))
                 } else {
                     mut r = error_at(line, str_join("the function of a part takes one value and gives one; the part is ", form), __mem_load(g_ast_val + f * 8))
@@ -9228,19 +9612,19 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
             } else {
                 mut t = gp_type_1(rets)
                 mut r = gp_edge_use(nd, ein, gp_type_1(params))
-                if kind == 3 { mut r = gp_edge_use(nd, eout, t) }
-                if kind == 5 {
+                if kind == PART_MAP { mut r = gp_edge_use(nd, eout, t) }
+                if kind == PART_REDUCE {
                     mut r = gp_edge_use(nd, eout, gp_type_2(params))
                     if t != gp_type_2(params) {
                         mut r = error_at(line, "the function of reduce gives what its second parameter takes: what the calls before gave", __mem_load(g_ast_val + f * 8))
                     }
                 }
-                if kind == 4 || kind == 9 {
+                if kind == PART_FILTER || kind == PART_SPLIT {
                     if gp_whole(t) == 0 {
                         mut r = error_at(line, str_join(str_join("the function of ", form), " says yes or no: it gives a bool or a whole number, and this one gives"), ty_name(t))
                     }
                 }
-                if kind == 10 {
+                if kind == PART_ROUTE {
                     if gp_whole(t) != 1 {
                         mut r = error_at(line, "the function of route(F) gives the number of an edge, a whole number, and this one gives", ty_name(t))
                     }
@@ -9267,13 +9651,13 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
     mut nin = gp_port_count(__mem_load(nd + 40))
     mut nout = gp_port_count(__mem_load(nd + 48))
     mut args = __mem_load(nd + 32)
-    if kind == 1 && nin == 0 && nout == 1 { mut ok = 1 }
-    if kind == 2 && nin == 1 && nout == 0 { mut ok = 1 }
-    if kind >= 3 && kind <= 5 && nin == 1 && nout == 1 { mut ok = 1 }
-    if kind == 6 && nin == 1 && nout >= 1 { mut ok = 1 }
-    if (kind == 7 || kind == 8) && nin >= 1 && nout == 1 { mut ok = 1 }
-    if kind == 9 && nin == 1 && nout == 2 { mut ok = 1 }
-    if kind == 10 && nin == 1 && nout >= 1 { mut ok = 1 }
+    if kind == PART_SOURCE && nin == 0 && nout == 1 { mut ok = 1 }
+    if kind == PART_SINK && nin == 1 && nout == 0 { mut ok = 1 }
+    if kind >= PART_MAP && kind <= PART_REDUCE && nin == 1 && nout == 1 { mut ok = 1 }
+    if kind == PART_BROADCAST && nin == 1 && nout >= 1 { mut ok = 1 }
+    if (kind == PART_MERGE || kind == PART_CONCAT) && nin >= 1 && nout == 1 { mut ok = 1 }
+    if kind == PART_SPLIT && nin == 1 && nout == 2 { mut ok = 1 }
+    if kind == PART_ROUTE && nin == 1 && nout >= 1 { mut ok = 1 }
     if ok == 0 {
         mut r = error_at(line, gp_part_rule(kind), 0)
         mut r = err_puts("  here it reads ")
@@ -9287,35 +9671,35 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
             mut r = error_at(line, "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
             mut ok = 0
         }
-        if kind == 5 {
+        if kind == PART_REDUCE {
             mut r = error_at(line, "reduce keeps what it has from one value to the next, so it does not run on a group of hosts", 0)
             mut ok = 0
         }
     }
     mut want = 1
-    if kind == 5 { mut want = 2 }
-    if kind >= 6 && kind <= 8 { mut want = 0 }
+    if kind == PART_REDUCE { mut want = 2 }
+    if kind >= PART_BROADCAST && kind <= PART_CONCAT { mut want = 0 }
     if gp_count(args) != want {
         mut r = error_at(line, "the arguments of this part do not fit: it is written", gp_part_form(kind))
         mut ok = 0
     }
     if ok == 1 && want > 0 {
         mut a = __mem_load(g_ast_a + args * 8)
-        if kind <= 2 {
-            if __mem_load(g_ast_kind + a * 8) == 2 {
+        if kind <= PART_SINK {
+            if __mem_load(g_ast_kind + a * 8) == ND_STR {
                 mut k = gp_uri_kind(__mem_load(g_ast_val + a * 8))
                 if k < 0 {
                     mut r = error_at(line, "tcp-listen: and tcp: need a port (a number up to 65535), and file: a path", __mem_load(g_ast_val + a * 8))
                 } else {
-                    if kind == 1 && (k < 1 || k > 4) {
+                    if kind == PART_SOURCE && (k < 1 || k > 4) {
                         mut r = error_at(line, "a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin", __mem_load(g_ast_val + a * 8))
                     }
-                    if kind == 2 && k != 2 && k != 3 && k != 5 {
+                    if kind == PART_SINK && k != 2 && k != 3 && k != 5 {
                         mut r = error_at(line, "a sink is stdout, file:PATH or tcp:PORT", __mem_load(g_ast_val + a * 8))
                     }
                 }
             }
-            if __mem_load(g_ast_kind + a * 8) == 1 || __mem_load(g_ast_kind + a * 8) == 26 {
+            if __mem_load(g_ast_kind + a * 8) == ND_INT || __mem_load(g_ast_kind + a * 8) == ND_FLOAT {
                 mut r = error_at(line, "the place of a source or a sink is a string, as in", "source(\"file:PATH\")")
             }
         } else {
@@ -9364,7 +9748,7 @@ fn gp_check_route(nd: i64, rt: i64) (r: i64)
             mut f = 0
             if h != 0 { mut f = gp_function(h) }
             if f != 0 {
-                if __mem_load(g_ast_kind + f * 8) == 24 { mut f = 0 }
+                if __mem_load(g_ast_kind + f * 8) == ND_CORO { mut f = 0 }
             }
             if f == 0 {
                 mut r = error_at(line, "the handler of a route is not a function of the program", h)
@@ -9429,8 +9813,8 @@ fn gp_part_spread(nd: i64, t: i64) (r: i64)
 fn gp_one_type(kind: i64) (r: i64)
 {
     mut r = 0
-    if kind == 4 { mut r = 1 }
-    if kind >= 6 && kind <= 10 { mut r = 1 }
+    if kind == PART_FILTER { mut r = 1 }
+    if kind >= PART_BROADCAST && kind <= PART_ROUTE { mut r = 1 }
 }
 
 // The types of the edges that only parts use.  A part that passes values
@@ -9462,7 +9846,7 @@ fn gp_part_types() (r: i64)
         while i < g_gp_nodes && again == 0 {
             mut nd = g_gp_node + i * 96
             mut kind = __mem_load(nd + 80)
-            if kind == 3 || kind == 5 {
+            if kind == PART_MAP || kind == PART_REDUCE {
                 mut t = gp_part_type(nd)
                 if t != 0 {
                     if gp_part_spread(nd, t) == 1 { mut again = 1 }
@@ -9533,14 +9917,14 @@ fn gp_part_done() (r: i64)
                 mut r = err_newline()
             }
         }
-        if kind >= 3 && kind <= 10 && __mem_load(nd + 32) != 0 {
+        if kind >= PART_MAP && kind <= PART_ROUTE && __mem_load(nd + 32) != 0 {
             mut a = __mem_load(g_ast_a + __mem_load(nd + 32) * 8)
-            if __mem_load(g_ast_kind + a * 8) != 27 && gp_named_fn(a) == 0 {
+            if __mem_load(g_ast_kind + a * 8) != ND_CLOSURE && gp_named_fn(a) == 0 {
                 if gp_part_wide(nd) == 1 {
                     mut r = error_at(__mem_load(nd + 16), "with a struct or a slice on its edges, F is the name of a function or a closure", gp_part_form(kind))
                 }
             }
-            if __mem_load(g_ast_kind + a * 8) == 27 {
+            if __mem_load(g_ast_kind + a * 8) == ND_CLOSURE {
                 mut p = __mem_load(g_ast_a + a * 8)
                 if p > 0 && gp_first_edge(nd, 0) >= 0 {
                     mut par = __mem_load(g_ast_a + p * 8)
@@ -9549,7 +9933,7 @@ fn gp_part_done() (r: i64)
                     }
                     mut p = __mem_load(g_ast_b + p * 8)
                 }
-                if kind == 5 && p > 0 && gp_first_edge(nd, 1) >= 0 {
+                if kind == PART_REDUCE && p > 0 && gp_first_edge(nd, 1) >= 0 {
                     mut par = __mem_load(g_ast_a + p * 8)
                     if __mem_load(g_ast_a + par * 8) == 0 {
                         __mem_store(g_ast_a + par * 8, __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8))
@@ -9568,8 +9952,8 @@ fn gp_closure_of(nd: i64, c: i64, fr: i64) (r: i64)
 {
     let x: i64 = 0
     __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
-    mut x = emit_node(28, 0, 0, fr, 0)
-    mut r = emit_node(27, 0, 0, c, x)
+    mut x = emit_node(ND_CLOSURE_INFO, 0, 0, fr, 0)
+    mut r = emit_node(ND_CLOSURE, 0, 0, c, x)
     __mem_store(g_ast_line + r * 8, __mem_load(nd + 16))
     mut r = r + 0
 }
@@ -9616,7 +10000,7 @@ fn gp_text(text: string, line: i64) (r: i64)
     mut i = start
     while i < g_tok_count {
         __mem_store(g_tok_line + i * 8, line)
-        if __mem_load(g_tok_type + i * 8) == 1 {
+        if __mem_load(g_tok_type + i * 8) == TK_IDENT {
             mut v = __mem_load(g_tok_val + i * 8)
             if uri_starts_with(v, "graph__") == 1 {
                 mut v = str_join("graph.", v + 7) + 0
@@ -9646,7 +10030,7 @@ fn gp_ty_put(n0: i64, name: string, t: i64) (r: i64)
     mut i = n0
     while i < g_ast_count {
         mut k = __mem_load(g_ast_kind + i * 8)
-        if k == 21 || k == 10 {
+        if k == ND_PARAM || k == ND_LET {
             if my_str_eq(__mem_load(g_ast_val + i * 8), name) == 1 { __mem_store(g_ast_a + i * 8, t) }
         }
         mut i = i + 1
@@ -9658,7 +10042,7 @@ fn gp_let_put(n0: i64, name: string, x: i64) (r: i64)
     let i: i64 = 0
     mut i = n0
     while i < g_ast_count {
-        if __mem_load(g_ast_kind + i * 8) == 10 {
+        if __mem_load(g_ast_kind + i * 8) == ND_LET {
             if my_str_eq(__mem_load(g_ast_val + i * 8), name) == 1 { __mem_store(g_ast_b + i * 8, x) }
         }
         mut i = i + 1
@@ -9730,11 +10114,11 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
     }
     mut bytes = int_text(type_words(tout) * 8)
     // the closure around the function
-    if kind == 4 || kind == 9 || kind == 10 {
+    if kind == PART_FILTER || kind == PART_SPLIT || kind == PART_ROUTE {
         mut t = str_join("|graph__v| ", call)
         mut t = str_join(t, "(*graph__v)")
     }
-    if kind == 3 {
+    if kind == PART_MAP {
         mut t = str_join("|graph__v| (graph__o: i64) { ", pre)
         if wout > 0 {
             mut t = str_join(t, "mut graph__o = __heap_alloc(")
@@ -9748,7 +10132,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
         mut t = str_join(t, val)
         mut t = str_join(t, ") }")
     }
-    if kind == 5 {
+    if kind == PART_REDUCE {
         mut t = str_join("|graph__v, graph__a| (graph__o: i64) { ", pre)
         if wout > 0 {
             mut t = str_join(t, "mut *graph__a = ")
@@ -9764,7 +10148,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
             mut t = str_join(t, ", graph__a) }")
         }
     }
-    if kind == 12 {
+    if kind == PART_EACH {
         mut t = str_join("|graph__v| (graph__o: i64) { ", pre)
         mut t = str_join(t, call)
         mut t = str_join(t, "(")
@@ -9772,7 +10156,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
         mut t = str_join(t, ") mut graph__o = 0 }")
     }
     // the closure of the node
-    if kind == 12 {
+    if kind == PART_EACH {
         mut head = str_join("|| __coro_create(graph_each, graph_reads(", gp_tname(gp_edge_var(gp_first_edge(nd, 0))))
         mut head = str_join(head, "), ")
         mut t = str_join(head, t)
@@ -9781,7 +10165,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
         mut head = "|| (graph__r: i64) { "
         if fname == 0 { mut head = str_join(head, "let graph__f = graph__F ") }
         mut xarg = "0"
-        if kind == 5 {
+        if kind == PART_REDUCE {
             mut head = str_join(head, "let graph__x = graph__X ")
             mut xarg = "i64(graph__x)"
             if gp_whole(tout) == 1 { mut xarg = "graph__x" }
@@ -9811,8 +10195,8 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
     mut to = tout
     if wout > 0 { mut to = gp_ptr_type(tout) }
     mut c = gp_ty_put(n0, "graph.v", tv)
-    if kind == 3 || kind == 5 { mut c = gp_ty_put(n0, "graph.o", to) }
-    if kind == 5 {
+    if kind == PART_MAP || kind == PART_REDUCE { mut c = gp_ty_put(n0, "graph.o", to) }
+    if kind == PART_REDUCE {
         mut c = gp_ty_put(n0, "graph.a", to)
         if wout > 0 { mut c = gp_ty_put(n0, "graph.b", to) }
         mut c = gp_let_put(n0, "graph.x", first)
@@ -9828,11 +10212,11 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
     }
     __mem_store(g_ast_b + extra * 8, list)
     // what the closure F gives is compared with the part (gp_ck_part)
-    if fname == 0 && kind != 12 {
+    if fname == 0 && kind != PART_EACH {
         mut c = n0
         mut q = 0
         while c < g_ast_count {
-            if __mem_load(g_ast_kind + c * 8) == 4 {
+            if __mem_load(g_ast_kind + c * 8) == ND_CALL {
                 if my_str_eq(__mem_load(g_ast_val + c * 8), "graph_part") == 1 { mut q = c }
             }
             mut c = c + 1
@@ -9898,15 +10282,15 @@ fn gp_part_closure(i: i64) (r: i64)
     }
     if gp_first_edge(nd, 0) >= 0 { mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8) }
     if gp_first_edge(nd, 1) >= 0 { mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8) }
-    if kind == 3 || kind == 4 || kind == 5 || kind == 9 || kind == 10 {
+    if kind == PART_MAP || kind == PART_FILTER || kind == PART_REDUCE || kind == PART_SPLIT || kind == PART_ROUTE {
         if code_is_wide(tin) + code_is_wide(tout) > 0 { mut p = 1 }
     }
     if p == 1 {
         mut p = 0
-        if __mem_load(g_ast_kind + a0 * 8) != 27 { mut p = __mem_load(g_ast_val + a0 * 8) }
+        if __mem_load(g_ast_kind + a0 * 8) != ND_CLOSURE { mut p = __mem_load(g_ast_val + a0 * 8) }
         mut r = gp_wide_closure(i, kind, p, a0, a1, tin, tout)
     } else {
-    if kind <= 2 {
+    if kind <= PART_SINK {
         mut c = emit_call("graph_io", gp_args(emit_int(kind), emit_ident(nv), a0))
     } else {
         if a0 == 0 { mut a0 = emit_int(0) }
@@ -9923,7 +10307,7 @@ fn gp_part_closure(i: i64) (r: i64)
         }
         mut c = emit_stmtlist(emit_int(kind), gp_args(emit_ident(nv), a0, a1))
         mut c = emit_call("graph_part", c)
-        if __mem_load(g_ast_kind + a0 * 8) == 27 {
+        if __mem_load(g_ast_kind + a0 * 8) == ND_CLOSURE {
             mut p = gp_pck_add(c, a0, kind, tin, tout, __mem_load(nd + 16))
         }
     }
@@ -9946,7 +10330,7 @@ fn gp_fn_closure(i: i64) (r: i64)
     mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
     mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8)
     if code_is_wide(tin) + code_is_wide(tout) > 0 {
-        mut r = gp_wide_closure(i, 3, __mem_load(nd), 0, 0, tin, tout)
+        mut r = gp_wide_closure(i, PART_MAP, __mem_load(nd), 0, 0, tin, tout)
     } else {
         mut nv = gp_node_var(i)
         mut fr = gp_free_add(__mem_load(nd + 64), nv)
@@ -9979,7 +10363,7 @@ fn gp_ck_part(c: i64) (r: i64)
             mut ok = 0
             if t < 0 { mut t = TY_ANY }
             if t == TY_ANY { mut ok = 1 }
-            if kind == 3 || kind == 5 {
+            if kind == PART_MAP || kind == PART_REDUCE {
                 if t == want { mut ok = 1 }
                 if gp_whole(t) == 1 && gp_whole(want) == 1 { mut ok = 1 }
                 if t == TY_FLOAT && (want == TY_F64 || want == TY_F32) { mut ok = 1 }
@@ -9992,13 +10376,13 @@ fn gp_ck_part(c: i64) (r: i64)
                     mut r = err_newline()
                 }
             }
-            if kind == 4 || kind == 9 {
+            if kind == PART_FILTER || kind == PART_SPLIT {
                 if gp_whole(t) > 0 { mut ok = 1 }
                 if ok == 0 {
                     mut r = error_at(__mem_load(p + 40), str_join(str_join("the closure of ", gp_part_form(kind)), " says yes or no: it gives a bool or a whole number, and this one gives"), ty_name(t))
                 }
             }
-            if kind == 10 {
+            if kind == PART_ROUTE {
                 if gp_whole(t) == 1 { mut ok = 1 }
                 if ok == 0 {
                     mut r = error_at(__mem_load(p + 40), "the closure of route(F) gives the number of an edge, a whole number, and this one gives", ty_name(t))
@@ -10125,10 +10509,10 @@ fn gp_route_coro(rt: i64, many: i64) (r: string)
             mut dv = str_join("graph.d", int_text(e))
             mut c = emit_call(h, gp_args(emit_ident(bind), 0, 0))
             mut c = emit_call("__chan_send_b", gp_args(emit_ident(tov), c, 0))
-            mut dead = emit_stmtlist(gp_set("graph.open", emit_binop(45, emit_ident("graph.open"), emit_int(1))), 0)
+            mut dead = emit_stmtlist(gp_set("graph.open", emit_binop('-', emit_ident("graph.open"), emit_int(1))), 0)
             mut dead = emit_stmtlist(gp_set(dv, emit_int(1)), dead)
-            mut st = emit_if(emit_binop(8645, c, emit_int(1)), dead, 0)
-            mut st = emit_if(emit_binop(15677, emit_ident(dv), emit_int(0)), emit_stmtlist(st, 0), 0)
+            mut st = emit_if(emit_binop(OP_NE, c, emit_int(1)), dead, 0)
+            mut st = emit_if(emit_binop(OP_EQ, emit_ident(dv), emit_int(0)), emit_stmtlist(st, 0), 0)
             mut tok = __mem_load(g_route_tok + rt * 512 + j * 8)
             if tok > 0 {
                 mut g_tok_idx = tok
@@ -10161,7 +10545,7 @@ fn gp_route_coro(rt: i64, many: i64) (r: string)
             mut j = j + 1
         }
         if chain > 0 { mut c = gp_list_add(l, __mem_load(g_ast_a + chain * 8)) }
-        mut st = emit_if(emit_binop(15677, emit_ident("graph.open"), emit_int(0)), emit_stmtlist(emit_break(), 0), 0)
+        mut st = emit_if(emit_binop(OP_EQ, emit_ident("graph.open"), emit_int(0)), emit_stmtlist(emit_break(), 0), 0)
         mut c = gp_list_add(l, st)
         mut body = __mem_load(l)
         // the function: its variables, the loop
@@ -10258,11 +10642,11 @@ fn gp_write_use(i: i64) (r: i64)
     } else {
         mut r = gp_stmt(emit_let(mv, TY_I64, emit_call("graph_uses", gp_args(__mem_load(nd + 24), 0, 0))))
         mut r = gp_stmt(emit_let(cv, TY_I64, emit_int(0)))
-        mut body = emit_stmtlist(gp_set(cv, emit_binop(43, emit_ident(cv), emit_int(1))), 0)
+        mut body = emit_stmtlist(gp_set(cv, emit_binop('+', emit_ident(cv), emit_int(1))), 0)
         mut body = emit_stmtlist(emit_call("graph_leave", 0), body)
         mut body = emit_stmtlist(gp_set(xv, c), body)
         mut body = emit_stmtlist(emit_call("graph_enter", emit_stmtlist(emit_str(name), gp_args(emit_str(host), emit_ident(cv), emit_int(i)))), body)
-        mut r = gp_stmt(emit_while(emit_binop(60, emit_ident(cv), emit_ident(mv)), body))
+        mut r = gp_stmt(emit_while(emit_binop('<', emit_ident(cv), emit_ident(mv)), body))
     }
     mut r = 0
 }
@@ -10363,7 +10747,7 @@ fn gp_write_spawn(i: i64) (r: i64)
         mut c = emit_call(gp_fn_name(name), head)
     }
     __mem_store(g_ast_line + c * 8, line)
-    mut w = emit_node(27, 1, emit_stmtlist(emit_param("graph.v", tv), 0), c, emit_node(28, 0, 0, fr, 0))
+    mut w = emit_node(ND_CLOSURE, 1, emit_stmtlist(emit_param("graph.v", tv), 0), c, emit_node(ND_CLOSURE_INFO, 0, 0, fr, 0))
     __mem_store(g_ast_line + w * 8, line)
     mut r = gp_stmt(emit_call("graph_made", gp_args(emit_ident(gp_node_var(i)), w, 0)))
     mut w = __mem_load(nd + 24)
@@ -10420,7 +10804,7 @@ fn gp_write() (r: i64)
             mut f = gp_function(__mem_load(nd))
             if __mem_load(nd + 80) == 0 {
                 mut w = 0
-                if __mem_load(g_ast_kind + f * 8) == 24 { mut w = 1 }
+                if __mem_load(g_ast_kind + f * 8) == ND_CORO { mut w = 1 }
                 if w == 0 && __mem_load(nd + 48) != 0 {
                     // a function that gives a value is map(F)
                     mut f = gp_fn_closure(i)
@@ -10433,7 +10817,7 @@ fn gp_write() (r: i64)
                         mut ty = ty + code_is_wide(gp_type_1(__mem_load(g_ast_b + f * 8)))
                     }
                     if ty > 0 {
-                        mut f = gp_wide_closure(i, 12, __mem_load(nd), 0, 0, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8), TY_I64)
+                        mut f = gp_wide_closure(i, PART_EACH, __mem_load(nd), 0, 0, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8), TY_I64)
                     } else {
                         if w == 1 && __mem_load(nd + 88) > 0 {
                             mut f = gp_yield_closure(i)
@@ -10443,7 +10827,7 @@ fn gp_write() (r: i64)
                     }
                 }
             } else {
-                if __mem_load(nd + 80) == 11 {
+                if __mem_load(nd + 80) == PART_PROGRAM_ROUTE {
                     mut w = 0
                     if gp_port_count(__mem_load(nd + 48)) != 1 { mut w = 1 }
                     mut f = gp_closure(nd, gp_route_coro(__mem_load(nd + 88), w), 1)
@@ -10549,8 +10933,8 @@ fn gp_edge_of_var(name: string) (r: i64)
     }
     if r == 0 {
         mut c = __byte_load(name, i)
-        if c < 48 || c > 57 { mut r = 0 - 1 }
-        while c >= 48 && c <= 57 {
+        if c < '0' || c > '9' { mut r = 0 - 1 }
+        while c >= '0' && c <= '9' {
             mut r = r * 10 + c - 48
             mut i = i + 1
             mut c = __byte_load(name, i)
@@ -10650,7 +11034,7 @@ fn parse_graph() (r: i64)
     let params: i64 = 0
     mut line = cur_line()
     mut t = g_tok_idx + 1
-    if __mem_load(g_tok_type + t * 8) == 1 {
+    if __mem_load(g_tok_type + t * 8) == TK_IDENT {
         mut name = __mem_load(g_tok_val + t * 8)
         mut t = t + 1
     }
@@ -10659,8 +11043,8 @@ fn parse_graph() (r: i64)
     mut g_tok_idx = t
     mut g_bool_var_count = 0
     mut g_chan_var_n = 0
-    if is_op(40) == 1 { mut params = parse_params() }
-    if is_op(123) == 1 {
+    if is_op('(') == 1 { mut params = parse_params() }
+    if is_op('{') == 1 {
         mut r = advance()
         mut r = gp_parse(name, line, params, kw)
     } else {
@@ -10708,7 +11092,7 @@ fn parse_import() (r: i64)
     let imp_path: i64 = 0
     let line: i64 = 0
     mut r = advance()
-    if cur_type() == 3 {
+    if cur_type() == TK_STR {
         mut imp_path = cur_val()
         mut line = cur_line()
         mut r = advance()
@@ -10736,13 +11120,13 @@ fn import_path(p: string) (r: string)
     let home: string = 0
     let c: string = 0
     mut r = 0
-    if __byte_load(p, 0) == 47 {
+    if __byte_load(p, 0) == '/' {
         if file_exists(p) == 1 { mut r = path_norm(p) }
     } else {
         if g_cur_file >= 0 && g_cur_file < g_file_n {
             mut cur = __mem_load(g_files + g_cur_file * 8)
             while __byte_load(cur, i) != 0 {
-                if __byte_load(cur, i) == 47 { mut n = i + 1 }
+                if __byte_load(cur, i) == '/' { mut n = i + 1 }
                 mut i = i + 1
             }
             if n > 0 {
@@ -10800,8 +11184,8 @@ fn path_norm(p: string) (r: string)
     let prev: i64 = 0
     let c: i64 = 0
     mut out = malloc(4096)
-    if __byte_load(p, 0) == 47 {
-        __byte_store(out, 0, 47)
+    if __byte_load(p, 0) == '/' {
+        __byte_store(out, 0, '/')
         mut n = 1
         mut i = 1
     }
@@ -10809,21 +11193,21 @@ fn path_norm(p: string) (r: string)
     while __byte_load(p, i) != 0 && n < 4000 {
         // one part, from i to the next / or the end
         mut len = 0
-        while __byte_load(p, i + len) != 0 && __byte_load(p, i + len) != 47 {
+        while __byte_load(p, i + len) != 0 && __byte_load(p, i + len) != '/' {
             mut len = len + 1
         }
         mut c = 0
-        if len == 1 && __byte_load(p, i) == 46 { mut c = 1 }
-        if len == 2 && __byte_load(p, i) == 46 && __byte_load(p, i + 1) == 46 { mut c = 2 }
+        if len == 1 && __byte_load(p, i) == '.' { mut c = 1 }
+        if len == 2 && __byte_load(p, i) == '.' && __byte_load(p, i + 1) == '.' { mut c = 2 }
         if c == 2 {
             // drop the part before, unless there is none or it is ..
             mut prev = n - 1
             if prev >= start {
                 mut k = prev - 1
-                while k >= start && __byte_load(out, k) != 47 {
+                while k >= start && __byte_load(out, k) != '/' {
                     mut k = k - 1
                 }
-                if prev - k - 1 == 2 && __byte_load(out, k + 1) == 46 && __byte_load(out, k + 2) == 46 {
+                if prev - k - 1 == 2 && __byte_load(out, k + 1) == '.' && __byte_load(out, k + 2) == '.' {
                     mut c = 3
                 } else {
                     mut n = k + 1
@@ -10839,11 +11223,11 @@ fn path_norm(p: string) (r: string)
                 mut n = n + 1
                 mut k = k + 1
             }
-            __byte_store(out, n, 47)
+            __byte_store(out, n, '/')
             mut n = n + 1
         }
         mut i = i + len
-        while __byte_load(p, i) == 47 {
+        while __byte_load(p, i) == '/' {
             mut i = i + 1
         }
     }
@@ -10930,7 +11314,7 @@ fn parse_mod() (r: i64)
     let i: i64 = 0
     let c: i64 = 0
     mut r = advance()
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut mod_name = cur_val()
         mut r = advance()
         mut path_buf = malloc(256)
@@ -10941,9 +11325,9 @@ fn parse_mod() (r: i64)
             mut i = i + 1
             mut c = __byte_load(mod_name, i)
         }
-        mut r = __byte_store(path_buf, i, 46)
-        mut r = __byte_store(path_buf, i + 1, 97)
-        mut r = __byte_store(path_buf, i + 2, 108)
+        mut r = __byte_store(path_buf, i, '.')
+        mut r = __byte_store(path_buf, i + 1, 'a')
+        mut r = __byte_store(path_buf, i + 2, 'l')
         mut r = __byte_store(path_buf, i + 3, 0)
         mut mod_fp = fopen(path_buf, "r")
         if mod_fp < 3 {
@@ -10985,7 +11369,7 @@ fn parse_mod() (r: i64)
         mut r = parse_error("mod: expected identifier")
         mut r = 1
     }
-    if is_op(59) == 1 { mut r = advance() }
+    if is_op(';') == 1 { mut r = advance() }
     mut r = 0
 }
 
@@ -10996,21 +11380,21 @@ fn parse_mod() (r: i64)
 fn parse_package() (r: i64)
 {
     mut r = advance()
-    if cur_type() == 3 {
+    if cur_type() == TK_STR {
         mut r = advance()
     } else {
         mut r = parse_error("package: expected string")
     }
-    if is_op(59) == 1 { mut r = advance() }
-    if cur_type() == 1 {
+    if is_op(';') == 1 { mut r = advance() }
+    if cur_type() == TK_IDENT {
         if my_str_eq(cur_val(), "version") == 1 {
             mut r = advance()
-            if cur_type() == 3 {
+            if cur_type() == TK_STR {
                 mut r = advance()
             } else {
                 mut r = unexpected("expected the version as a string")
             }
-            if is_op(59) == 1 { mut r = advance() }
+            if is_op(';') == 1 { mut r = advance() }
         }
     }
     mut r = 0
@@ -11028,9 +11412,9 @@ fn parse_extern_decl() (r: i64)
     let rets: i64 = 0
     let nd: i64 = 0
     mut r = advance()
-    if is_kw(1) == 1 {
+    if is_kw(KW_FN) == 1 {
         mut r = advance()
-        if cur_type() == 1 {
+        if cur_type() == TK_IDENT {
             mut name = cur_val()
             mut r = advance()
         } else {
@@ -11038,11 +11422,11 @@ fn parse_extern_decl() (r: i64)
         }
         mut g_bool_var_count = 0
         mut params = parse_params()
-        if is_op(40) == 1 {
+        if is_op('(') == 1 {
             mut rets = parse_params()
         }
         if name > 0 {
-            mut nd = emit_node(19, name + 0, params, rets, 0)
+            mut nd = emit_node(ND_FUNC, name + 0, params, rets, 0)
             if nd < g_ast_cap { __mem_store(g_fn_where + nd * 8, where_now()) }
             mut g_ext_list = emit_stmtlist(nd, g_ext_list)
         }
@@ -11059,10 +11443,10 @@ fn parse_export_fn() (r: i64)
 {
     let nd: i64 = 0
     mut r = 0
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         if my_str_eq(cur_val(), "export") == 1 {
-            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 5 {
-                if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 1 {
+            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_KW {
+                if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == KW_FN {
                     mut nd = advance()
                     mut nd = parse_fn()
                     if gn_of_fn(nd) >= 0 {
@@ -11093,7 +11477,7 @@ fn parse_struct_decl() (r: i64)
     mut line = cur_line()
     mut r = advance()
     mut sname = "_"
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut sname = cur_val()
         mut r = advance()
     } else {
@@ -11112,10 +11496,10 @@ fn parse_struct_decl() (r: i64)
     mut first = g_sf_count
     mut r = type_params()
     if g_tp_n > 0 { mut gen = 1 }
-    mut r = expect_op(123, "expected { after the name of the struct")
-    while is_op(125) == 0 && cur_type() != 0 {
-        if is_kw(3) == 1 { mut r = advance() }
-        if cur_type() == 1 {
+    mut r = expect_op('{', "expected { after the name of the struct")
+    while is_op('}') == 0 && cur_type() != TK_EOF {
+        if is_kw(KW_MUT) == 1 { mut r = advance() }
+        if cur_type() == TK_IDENT {
             mut fname = cur_val()
             mut i = g_sf_count
             while i > first {
@@ -11125,17 +11509,17 @@ fn parse_struct_decl() (r: i64)
                 }
             }
             mut r = advance()
-            mut r = expect_op(58, "expected : and a type after the name of a field")
+            mut r = expect_op(':', "expected : and a type after the name of a field")
             mut ftype = need_type()
             if code_is_vec(ftype) == 1 {
                 mut r = error_at(cur_line(), "a vector is a local of a kernel fn only, not a field", fname)
                 mut ftype = TY_I64
             }
             mut r = sf_add(fname, ftype)
-            if is_op(44) == 1 {
+            if is_op(',') == 1 {
                 mut r = advance()
             } else {
-                if is_op(125) == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
+                if is_op('}') == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
                     mut r = unexpected("expected , or } after a field")
                 }
             }
@@ -11144,7 +11528,7 @@ fn parse_struct_decl() (r: i64)
             mut r = advance()
         }
     }
-    if is_op(125) == 1 {
+    if is_op('}') == 1 {
         mut r = advance()
     } else {
         mut r = error_at(line, "this struct has no } at its end", sname)
@@ -11168,7 +11552,7 @@ fn parse_enum_decl() (r: i64)
     mut line = cur_line()
     if g_enum_n < 8191 { mut g_enum_n = g_enum_n + 1 }
     mut r = advance()
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut ename = cur_val()
         // a copy of a generic enum has the name NAME<T1,T2>
         if g_gx_on == 1 { mut ename = g_gx_name }
@@ -11181,24 +11565,24 @@ fn parse_enum_decl() (r: i64)
     }
     mut r = type_params()
     if g_tp_n > 0 { mut r = gn_add(3, tok0, g_enum_n, ename) }
-    mut r = expect_op(123, "expected { after the name of the enum")
-    while is_op(125) == 0 && cur_type() != 0 {
-        if cur_type() == 1 {
+    mut r = expect_op('{', "expected { after the name of the enum")
+    while is_op('}') == 0 && cur_type() != TK_EOF {
+        if cur_type() == TK_IDENT {
             mut en_name = cur_val()
             mut r = advance()
             mut en_has_arg = 0
             mut en_ty = 0
-            if is_op(40) == 1 {
+            if is_op('(') == 1 {
                 mut r = advance()
-                if is_op(41) == 0 {
+                if is_op(')') == 0 {
                     mut en_has_arg = 1
                     mut en_ty = need_type()
-                    if is_op(44) == 1 {
+                    if is_op(',') == 1 {
                         mut r = unexpected("a variant holds one value; expected )")
                         mut r = skip_list()
                     }
                 }
-                mut r = expect_op(41, "expected ) after the type of the variant's value")
+                mut r = expect_op(')', "expected ) after the type of the variant's value")
             }
             if g_gx_on == 1 {
                 // the variants of a copy are its own: Option<i64>.Some
@@ -11212,10 +11596,10 @@ fn parse_enum_decl() (r: i64)
             mut r = enum_add(key + 0, en_tag, en_has_arg, en_ty)
             __mem_store(g_enum_str + (g_enum_count - 1) * 8, en_name)
             mut en_tag = en_tag + 1
-            if is_op(44) == 1 {
+            if is_op(',') == 1 {
                 mut r = advance()
             } else {
-                if is_op(125) == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
+                if is_op('}') == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
                     mut r = unexpected("expected , or } after a variant")
                 }
             }
@@ -11224,7 +11608,7 @@ fn parse_enum_decl() (r: i64)
             mut r = advance()
         }
     }
-    if is_op(125) == 1 {
+    if is_op('}') == 1 {
         mut r = advance()
     } else {
         mut r = error_at(line, "this enum has no } at its end", 0)
@@ -11255,7 +11639,7 @@ fn err_newline() (r: i64)
 {
     if g_err_nl == 0 {
         mut g_err_nl = malloc(8)
-        mut r = __byte_store(g_err_nl, 0, 10)
+        mut r = __byte_store(g_err_nl, 0, '\n')
     }
     mut r = sys_write(2, g_err_nl, 1)
     mut r = 0
@@ -11306,11 +11690,11 @@ fn parse_route_decl() (r: i64)
     let arm: i64 = 0
     mut line = cur_line()
     mut r = advance()
-    if cur_type() == 1 {
+    if cur_type() == TK_IDENT {
         mut route_name = cur_val()
         mut r = advance()
     } else {
-        if is_kw(25) == 1 {
+        if is_kw(KW_EXTEND) == 1 {
             mut r = unexpected("extending a route is not built yet: write all its arms in one route")
         } else {
             mut r = unexpected("expected the name of the route")
@@ -11318,17 +11702,17 @@ fn parse_route_decl() (r: i64)
         mut route_name = "_"
     }
     mut r = route_add(route_name)
-    mut r = expect_op(123, "expected { after the name of the route")
-    while is_op(125) == 0 && cur_type() != 0 {
+    mut r = expect_op('{', "expected { after the name of the route")
+    while is_op('}') == 0 && cur_type() != TK_EOF {
         mut cond_node = 0
         mut bind_var = 0
         mut cond_tok = 0
-        if cur_type() == 1 {
+        if cur_type() == TK_IDENT {
             mut bind_var = cur_val()
             mut r = advance()
             if my_str_eq(bind_var, "_") == 0 {
                 mut r = route_set_bind_var(bind_var)
-                if is_kw(4) == 1 {
+                if is_kw(KW_IF) == 1 {
                     mut r = advance()
                     mut cond_tok = g_tok_idx
                     mut cond_node = parse_expr()
@@ -11340,36 +11724,36 @@ fn parse_route_decl() (r: i64)
             mut r = unexpected("an arm of a route is NAME if CONDITION => HANDLER, or _ => HANDLER")
             mut r = advance()
         }
-        mut r = expect_op(15742, "expected => before the handler")
+        mut r = expect_op(OP_FAT_ARROW, "expected => before the handler")
         mut handler_name = 0
-        if cur_type() == 1 {
+        if cur_type() == TK_IDENT {
             mut handler_name = cur_val()
             mut r = advance()
         } else {
             mut r = unexpected("expected the name of a function, the handler")
-            if is_op(125) == 0 && cur_type() != 0 { mut r = advance() }
+            if is_op('}') == 0 && cur_type() != TK_EOF { mut r = advance() }
         }
-        if is_op(40) == 1 {
+        if is_op('(') == 1 {
             // HANDLER(v): the argument is always the value of the route
             mut r = advance()
-            if cur_type() == 1 { mut r = advance() }
-            mut r = expect_op(41, "a handler takes the value of the route alone; expected )")
+            if cur_type() == TK_IDENT { mut r = advance() }
+            mut r = expect_op(')', "a handler takes the value of the route alone; expected )")
         }
         mut arm = __mem_load(g_route_state + 24)
         if arm < 64 && g_route_count > 0 {
             __mem_store(g_route_tok + (g_route_count - 1) * 512 + arm * 8, cond_tok)
         }
         mut r = route_arm_add(cond_node, handler_name)
-        if is_op(44) == 1 {
+        if is_op(',') == 1 {
             mut r = advance()
         } else {
-            if is_op(125) == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
+            if is_op('}') == 0 && __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
                 mut r = unexpected("expected , or } after an arm of the route")
                 mut r = advance()
             }
         }
     }
-    if is_op(125) == 1 {
+    if is_op('}') == 1 {
         mut r = advance()
     } else {
         mut r = error_at(line, "this route has no } at its end", route_name)
@@ -11391,13 +11775,13 @@ fn skip_decl(what: string) (r: i64)
     let done: i64 = 0
     mut r = error_at(cur_line(), what, 0)
     mut r = advance()
-    while done == 0 && cur_type() != 0 {
-        if is_op(123) == 1 { mut depth = depth + 1 }
-        if is_op(125) == 1 {
+    while done == 0 && cur_type() != TK_EOF {
+        if is_op('{') == 1 { mut depth = depth + 1 }
+        if is_op('}') == 1 {
             mut depth = depth - 1
             if depth <= 0 { mut done = 1 }
         }
-        if cur_type() == 5 && depth == 0 { mut done = 2 }
+        if cur_type() == TK_KW && depth == 0 { mut done = 2 }
         if done < 2 { mut r = advance() }
     }
     mut r = 0
@@ -11407,29 +11791,29 @@ fn parse_program() (r: i64)
 {
     let handled: i64 = 0
     mut r = bool_prescan()
-    while cur_type() != 0 {
+    while cur_type() != TK_EOF {
         mut handled = 0
         mut g_tp_n = 0
-        if is_kw(20) == 1 { mut r = advance() mut handled = 1 }
-        if handled == 0 { if is_kw(21) == 1 { mut r = parse_import() mut handled = 1 } }
-        if handled == 0 { if is_kw(14) == 1 { mut r = parse_extern_decl() mut handled = 1 } }
-        if handled == 0 { if is_kw(1) == 1 { mut r = parse_fn() mut handled = 1 } }
-        if handled == 0 { if is_kw(16) == 1 { mut r = parse_fn() mut handled = 1 } }
-        if handled == 0 { if is_kw(2) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
-        if handled == 0 { if is_kw(3) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
-        if handled == 0 { if is_kw(12) == 1 { mut r = parse_struct_decl() mut handled = 1 } }
-        if handled == 0 { if is_kw(13) == 1 { mut r = parse_enum_decl() mut handled = 1 } }
-        if handled == 0 { if is_kw(15) == 1 { mut r = parse_graph() mut handled = 1 } }
-        if handled == 0 { if is_kw(19) == 1 { mut r = parse_import() mut handled = 1 } }
-        if handled == 0 { if is_kw(22) == 1 { mut r = parse_mod() mut handled = 1 } }
-        if handled == 0 { if is_kw(23) == 1 { mut r = parse_package() mut handled = 1 } }
-        if handled == 0 { if is_kw(24) == 1 { mut r = parse_route_decl() mut handled = 1 } }
-        if handled == 0 { if is_kw(25) == 1 { mut r = skip_decl("extending a route is not built yet: write all its arms in one route") mut handled = 1 } }
-        if handled == 0 { if is_kw(26) == 1 { mut r = skip_decl("pipeline is not built yet: write a graph") mut handled = 1 } }
+        if is_kw(KW_PUB) == 1 { mut r = advance() mut handled = 1 }
+        if handled == 0 { if is_kw(KW_USE) == 1 { mut r = parse_import() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_EXTERN) == 1 { mut r = parse_extern_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_FN) == 1 { mut r = parse_fn() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_CORO) == 1 { mut r = parse_fn() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_LET) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_MUT) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_STRUCT) == 1 { mut r = parse_struct_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_ENUM) == 1 { mut r = parse_enum_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_GRAPH) == 1 { mut r = parse_graph() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_IMPORT) == 1 { mut r = parse_import() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_MOD) == 1 { mut r = parse_mod() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_PACKAGE) == 1 { mut r = parse_package() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_ROUTE) == 1 { mut r = parse_route_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_EXTEND) == 1 { mut r = skip_decl("extending a route is not built yet: write all its arms in one route") mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_PIPELINE) == 1 { mut r = skip_decl("pipeline is not built yet: write a graph") mut handled = 1 } }
         if handled == 0 { if parse_kernel_fn() == 1 { mut handled = 1 } }
         if handled == 0 { if parse_export_fn() == 1 { mut handled = 1 } }
         if handled == 0 { if parse_const_decl() == 1 { mut handled = 1 } }
-        if handled == 0 && is_op(59) == 1 { mut r = advance() mut handled = 1 }
+        if handled == 0 && is_op(';') == 1 { mut r = advance() mut handled = 1 }
         if handled == 0 {
             mut r = unexpected("expected a declaration (fn, coro, let, const, struct, enum, graph, route, import, ...) at the top of a file")
             mut r = skip_statement()
@@ -11443,15 +11827,15 @@ fn skip_statement() (r: i64)
 {
     let depth: i64 = 0
     let done: i64 = 0
-    while done == 0 && cur_type() != 0 {
-        if is_op(123) == 1 { mut depth = depth + 1 }
-        if is_op(125) == 1 { mut depth = depth - 1 }
+    while done == 0 && cur_type() != TK_EOF {
+        if is_op('{') == 1 { mut depth = depth + 1 }
+        if is_op('}') == 1 { mut depth = depth - 1 }
         mut r = advance()
-        if depth <= 0 && cur_type() == 5 {
+        if depth <= 0 && cur_type() == TK_KW {
             if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) != cur_line() { mut done = 1 }
         }
         // kernel fn and export fn begin with a name
-        if depth <= 0 && cur_type() == 1 && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 5 { mut done = 1 }
+        if depth <= 0 && cur_type() == TK_IDENT && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == TK_KW { mut done = 1 }
     }
     mut r = 0
 }
@@ -11975,11 +12359,11 @@ fn extract_type(p: i64) (r: i64)
     let inner: i64 = 0
     let result: i64 = 0
     mut pk = __mem_load(g_ast_kind + p * 8)
-    if pk == 20 {
+    if pk == ND_LIST {
         mut inner = __mem_load(g_ast_a + p * 8)
         mut result = __mem_load(g_ast_a + inner * 8)
     } else {
-        if pk == 21 {
+        if pk == ND_PARAM {
             mut result = __mem_load(g_ast_a + p * 8)
         }
     }
@@ -12342,8 +12726,8 @@ fn field_base_var(nd: i64) (r: i64)
     let a: i64 = 0
     mut r = 0
     mut k = __mem_load(g_ast_kind + nd * 8)
-    if k == 3 { mut r = __mem_load(g_ast_val + nd * 8) }
-    if k == 7 {
+    if k == ND_IDENT { mut r = __mem_load(g_ast_val + nd * 8) }
+    if k == ND_FIELD {
         mut a = __mem_load(g_ast_a + nd * 8)
         if ty_kind(ty_at(a)) != TYK_PTR { mut r = field_base_var(a) }
     }
@@ -12356,11 +12740,11 @@ fn extract_name(p: i64) (r: i64)
     let inner: i64 = 0
     let result: i64 = 0
     mut pk = __mem_load(g_ast_kind + p * 8)
-    if pk == 20 {
+    if pk == ND_LIST {
         mut inner = __mem_load(g_ast_a + p * 8)
         mut result = __mem_load(g_ast_val + inner * 8)
     } else {
-        if pk == 21 {
+        if pk == ND_PARAM {
             mut result = __mem_load(g_ast_val + p * 8)
         }
     }
@@ -12372,7 +12756,7 @@ fn extract_next(p: i64) (r: i64)
     let pk: i64 = 0
     let result: i64 = 0
     mut pk = __mem_load(g_ast_kind + p * 8)
-    if pk == 20 {
+    if pk == ND_LIST {
         mut result = __mem_load(g_ast_b + p * 8)
     }
     mut r = result
@@ -12392,7 +12776,7 @@ fn find_last_stmt(nd: i64) (r: i64)
     while s > 0 {
         let k: i64 = 0
         mut k = __mem_load(g_ast_kind + s * 8)
-        if k == 20 {
+        if k == ND_LIST {
             let stmt: i64 = 0
             mut stmt = __mem_load(g_ast_a + s * 8)
             if stmt > 0 {
@@ -12860,7 +13244,7 @@ fn da_neg_digits(n: i64) (r: i64)
     if q != 0 {
         mut r = da_neg_digits(q)
     }
-    mut r = da_ch(48 + d)
+    mut r = da_ch('0' + d)
     mut r = 0
 }
 
@@ -12868,7 +13252,7 @@ fn da_neg_digits(n: i64) (r: i64)
 fn da_int(v: i64) (r: i64)
 {
     if v < 0 {
-        mut r = da_ch(45)
+        mut r = da_ch('-')
         mut r = da_neg_digits(v)
     } else {
         mut r = da_neg_digits(0 - v)
@@ -12879,7 +13263,7 @@ fn da_int(v: i64) (r: i64)
 fn da_hex_digit(d: i64) (r: i64)
 {
     if d < 10 {
-        mut r = da_ch(48 + d)
+        mut r = da_ch('0' + d)
     } else {
         mut r = da_ch(87 + d)
     }
@@ -12894,29 +13278,29 @@ fn da_quoted(s: string) (r: i64)
     let c: i64 = 0
     let plain: i64 = 0
     let esc: i64 = 0
-    mut r = da_ch(34)
+    mut r = da_ch('"')
     mut i = 0
     mut c = __byte_load(s, 0)
     while c != 0 {
         mut plain = 1
-        if c == 34 { mut plain = 0 }
-        if c == 92 { mut plain = 0 }
-        if c < 32 { mut plain = 0 }
-        if c > 126 { mut plain = 0 }
+        if c == '"' { mut plain = 0 }
+        if c == '\\' { mut plain = 0 }
+        if c < ' ' { mut plain = 0 }
+        if c > '~' { mut plain = 0 }
         if plain == 1 {
             mut r = da_ch(c)
         } else {
-            mut r = da_ch(92)
+            mut r = da_ch('\\')
             mut esc = 0
-            if c == 34 { mut esc = 34 }
-            if c == 92 { mut esc = 92 }
-            if c == 10 { mut esc = 110 }
-            if c == 9 { mut esc = 116 }
-            if c == 13 { mut esc = 114 }
+            if c == '"' { mut esc = '"' }
+            if c == '\\' { mut esc = '\\' }
+            if c == '\n' { mut esc = 'n' }
+            if c == '\t' { mut esc = 't' }
+            if c == '\r' { mut esc = 'r' }
             if esc != 0 {
                 mut r = da_ch(esc)
             } else {
-                mut r = da_ch(120)
+                mut r = da_ch('x')
                 mut r = da_hex_digit((c >> 4) & 15)
                 mut r = da_hex_digit(c & 15)
             }
@@ -12924,7 +13308,7 @@ fn da_quoted(s: string) (r: i64)
         mut i = i + 1
         mut c = __byte_load(s, i)
     }
-    mut r = da_ch(34)
+    mut r = da_ch('"')
     mut r = 0
 }
 
@@ -12946,14 +13330,14 @@ fn dfvm_line(place: i64) (r: i64)
             if fi != g_da_file {
                 mut r = da_str(".file ")
                 mut r = da_quoted(file_of(place))
-                mut r = da_ch(10)
+                mut r = da_ch('\n')
                 mut g_da_file = fi
                 mut g_da_line = 0
             }
             if ln != g_da_line {
                 mut r = da_str(".line ")
                 mut r = da_int(ln)
-                mut r = da_ch(10)
+                mut r = da_ch('\n')
                 mut g_da_line = ln
             }
         }
@@ -12964,46 +13348,46 @@ fn dfvm_line(place: i64) (r: i64)
 fn dfvm_mnemonic(op: i64) (r: string)
 {
     mut r = "?"
-    if op == 4 { mut r = "push_null" }
-    if op == 16 { mut r = "i64.add" }
-    if op == 17 { mut r = "i64.sub" }
-    if op == 18 { mut r = "i64.mul" }
-    if op == 19 { mut r = "i64.div" }
-    if op == 20 { mut r = "i64.rem" }
-    if op == 25 { mut r = "i64.neg" }
-    if op == 26 { mut r = "i64.div_u" }
-    if op == 27 { mut r = "i64.rem_u" }
-    if op == 32 { mut r = "i64.eq" }
-    if op == 33 { mut r = "i64.ne" }
-    if op == 34 { mut r = "i64.lt" }
-    if op == 35 { mut r = "i64.le" }
-    if op == 36 { mut r = "i64.gt" }
-    if op == 37 { mut r = "i64.ge" }
-    if op == 38 { mut r = "i64.lt_u" }
-    if op == 39 { mut r = "i64.le_u" }
-    if op == 48 { mut r = "i64.and" }
-    if op == 49 { mut r = "i64.or" }
-    if op == 50 { mut r = "i64.xor" }
-    if op == 51 { mut r = "i64.eqz" }
-    if op == 52 { mut r = "i64.shl" }
-    if op == 53 { mut r = "i64.shr" }
-    if op == 54 { mut r = "i64.shr_u" }
-    if op == 64 { mut r = "push_local" }
-    if op == 65 { mut r = "pop_local" }
-    if op == 66 { mut r = "push_global" }
-    if op == 67 { mut r = "pop_global" }
-    if op == 68 { mut r = "pop" }
-    if op == 80 { mut r = "br" }
-    if op == 81 { mut r = "br_if" }
-    if op == 82 { mut r = "br_ifz" }
-    if op == 84 { mut r = "ret" }
-    if op == 85 { mut r = "ret2" }
-    if op == 86 { mut r = "push_ret2" }
-    if op == 87 { mut r = "retn" }
-    if op == 88 { mut r = "push_retn" }
-    if op == 144 { mut r = "yield" }
-    if op == 145 { mut r = "coro_ret" }
-    if op == 255 { mut r = "halt" }
+    if op == INS_PUSH_NULL { mut r = "push_null" }
+    if op == INS_I64_ADD { mut r = "i64.add" }
+    if op == INS_I64_SUB { mut r = "i64.sub" }
+    if op == INS_I64_MUL { mut r = "i64.mul" }
+    if op == INS_I64_DIV { mut r = "i64.div" }
+    if op == INS_I64_REM { mut r = "i64.rem" }
+    if op == INS_I64_NEG { mut r = "i64.neg" }
+    if op == INS_I64_DIV_U { mut r = "i64.div_u" }
+    if op == INS_I64_REM_U { mut r = "i64.rem_u" }
+    if op == INS_I64_EQ { mut r = "i64.eq" }
+    if op == INS_I64_NE { mut r = "i64.ne" }
+    if op == INS_I64_LT { mut r = "i64.lt" }
+    if op == INS_I64_LE { mut r = "i64.le" }
+    if op == INS_I64_GT { mut r = "i64.gt" }
+    if op == INS_I64_GE { mut r = "i64.ge" }
+    if op == INS_I64_LT_U { mut r = "i64.lt_u" }
+    if op == INS_I64_LE_U { mut r = "i64.le_u" }
+    if op == INS_I64_AND { mut r = "i64.and" }
+    if op == INS_I64_OR { mut r = "i64.or" }
+    if op == INS_I64_XOR { mut r = "i64.xor" }
+    if op == INS_I64_EQZ { mut r = "i64.eqz" }
+    if op == INS_I64_SHL { mut r = "i64.shl" }
+    if op == INS_I64_SHR { mut r = "i64.shr" }
+    if op == INS_I64_SHR_U { mut r = "i64.shr_u" }
+    if op == INS_PUSH_LOCAL { mut r = "push_local" }
+    if op == INS_POP_LOCAL { mut r = "pop_local" }
+    if op == INS_PUSH_GLOBAL { mut r = "push_global" }
+    if op == INS_POP_GLOBAL { mut r = "pop_global" }
+    if op == INS_POP { mut r = "pop" }
+    if op == INS_BR { mut r = "br" }
+    if op == INS_BR_IF { mut r = "br_if" }
+    if op == INS_BR_IFZ { mut r = "br_ifz" }
+    if op == INS_RET { mut r = "ret" }
+    if op == INS_RET2 { mut r = "ret2" }
+    if op == INS_PUSH_RET2 { mut r = "push_ret2" }
+    if op == INS_RETN { mut r = "retn" }
+    if op == INS_PUSH_RETN { mut r = "push_retn" }
+    if op == INS_YIELD { mut r = "yield" }
+    if op == INS_CORO_RET { mut r = "coro_ret" }
+    if op == INS_HALT { mut r = "halt" }
 }
 
 // === Builtins ===
@@ -13075,213 +13459,213 @@ fn bi_init() (r: i64)
     // argument: dfvm_call_other), the floats, coroutines, channels, the
     // scheduler, strings and memory.  3 is what the assembler cannot
     // translate.
-    mut r = bi_asm(1, "println_i64", 0 - 1, 0)
-    mut r = bi_asm(2, "print_i64", 0 - 1, 0)
-    mut r = bi_asm(3, "unknown", 0 - 1, 0)
-    mut r = bi_asm(4, "println_str", 0 - 1, 0)
-    mut r = bi_also(4, "__print_str_ln")
-    mut r = bi(5, "__print_str", 0 - 1, 0)
-    mut r = bi(6, "__fadd", 0 - 1, 1)
-    mut r = bi(7, "__fsub", 0 - 1, 1)
-    mut r = bi(8, "__fmul", 0 - 1, 1)
-    mut r = bi(9, "__fdiv", 0 - 1, 1)
-    mut r = bi(10, "__f2i", 0 - 1, 0)
-    mut r = bi(11, "__i2f", 0 - 1, 1)
-    mut r = bi(12, "__fprint", 0 - 1, 0)
-    mut r = bi_asm(13, "make_f64", 0 - 1, 0)
-    mut r = bi(14, "__coro_create", 0 - 1, 0)
-    mut r = bi(15, "__coro_resume", 0 - 1, 0)
-    mut r = bi(16, "__coro_done", 0 - 1, 0)
-    mut r = bi(17, "__chan_create", 0 - 1, 0)
-    mut r = bi(18, "__chan_send", 0 - 1, 0)
-    mut r = bi(19, "__chan_recv", 0 - 1, 0)
-    mut r = bi(20, "__sched_create", 0 - 1, 0)
-    mut r = bi(21, "__sched_spawn", 0 - 1, 0)
-    mut r = bi(22, "__sched_run", 0 - 1, 0)
-    mut r = bi(23, "__chan_send_b", 0 - 1, 0)
-    mut r = bi(24, "__chan_recv_b", 0 - 1, 0)
-    mut r = bi(25, "__str_fmt_int", 0 - 1, 0)
-    mut r = bi(26, "__str_cat", 0 - 1, 0)
-    mut r = bi(27, "__str_cmp", 0 - 1, 0)
-    mut r = bi(28, "__str_len", 0 - 1, 0)
-    mut r = bi(29, "__str_eq", 0 - 1, 0)
-    mut r = bi(30, "__str_at", 0 - 1, 0)
+    mut r = bi_asm(BI_PRINTLN_I64, "println_i64", 0 - 1, 0)
+    mut r = bi_asm(BI_PRINT_I64, "print_i64", 0 - 1, 0)
+    mut r = bi_asm(BI_UNKNOWN, "unknown", 0 - 1, 0)
+    mut r = bi_asm(BI_PRINTLN_STR, "println_str", 0 - 1, 0)
+    mut r = bi_also(BI_PRINTLN_STR, "__print_str_ln")
+    mut r = bi(BI_PRINT_STR, "__print_str", 0 - 1, 0)
+    mut r = bi(BI_FADD, "__fadd", 0 - 1, 1)
+    mut r = bi(BI_FSUB, "__fsub", 0 - 1, 1)
+    mut r = bi(BI_FMUL, "__fmul", 0 - 1, 1)
+    mut r = bi(BI_FDIV, "__fdiv", 0 - 1, 1)
+    mut r = bi(BI_F2I, "__f2i", 0 - 1, 0)
+    mut r = bi(BI_I2F, "__i2f", 0 - 1, 1)
+    mut r = bi(BI_FPRINT, "__fprint", 0 - 1, 0)
+    mut r = bi_asm(BI_MAKE_F64, "make_f64", 0 - 1, 0)
+    mut r = bi(BI_CORO_CREATE, "__coro_create", 0 - 1, 0)
+    mut r = bi(BI_CORO_RESUME, "__coro_resume", 0 - 1, 0)
+    mut r = bi(BI_CORO_DONE, "__coro_done", 0 - 1, 0)
+    mut r = bi(BI_CHAN_CREATE, "__chan_create", 0 - 1, 0)
+    mut r = bi(BI_CHAN_SEND, "__chan_send", 0 - 1, 0)
+    mut r = bi(BI_CHAN_RECV, "__chan_recv", 0 - 1, 0)
+    mut r = bi(BI_SCHED_CREATE, "__sched_create", 0 - 1, 0)
+    mut r = bi(BI_SCHED_SPAWN, "__sched_spawn", 0 - 1, 0)
+    mut r = bi(BI_SCHED_RUN, "__sched_run", 0 - 1, 0)
+    mut r = bi(BI_CHAN_SEND_B, "__chan_send_b", 0 - 1, 0)
+    mut r = bi(BI_CHAN_RECV_B, "__chan_recv_b", 0 - 1, 0)
+    mut r = bi(BI_STR_FMT_INT, "__str_fmt_int", 0 - 1, 0)
+    mut r = bi(BI_STR_CAT, "__str_cat", 0 - 1, 0)
+    mut r = bi(BI_STR_CMP, "__str_cmp", 0 - 1, 0)
+    mut r = bi(BI_STR_LEN, "__str_len", 0 - 1, 0)
+    mut r = bi(BI_STR_EQ, "__str_eq", 0 - 1, 0)
+    mut r = bi(BI_STR_AT, "__str_at", 0 - 1, 0)
     // alloc is memory of any size, from the heap up to 32768 bytes
     // (dfvm_rt.al, "The heap"); os_alloc is whole pages of the kernel,
     // and os_release gives them back
-    mut r = bi_asm(31, "alloc", 0 - 1, 0)
-    mut r = bi_also(31, "__malloc")
-    mut r = bi(162, "__os_alloc", 1, 0)
-    mut r = bi(163, "__os_release", 2, 0)
+    mut r = bi_asm(BI_ALLOC, "alloc", 0 - 1, 0)
+    mut r = bi_also(BI_ALLOC, "__malloc")
+    mut r = bi(BI_OS_ALLOC, "__os_alloc", 1, 0)
+    mut r = bi(BI_OS_RELEASE, "__os_release", 2, 0)
     // the arenas of region blocks (dfvm_rt.al): a new one, a piece of
     // one, all of one given back, a new string moved into one
-    mut r = bi(164, "__arena_new", 0, 0)
-    mut r = bi(165, "__arena_take", 2, 0)
-    mut r = bi(166, "__arena_free", 1, 0)
-    mut r = bi(167, "__arena_str", 2, 0)
+    mut r = bi(BI_ARENA_NEW, "__arena_new", 0, 0)
+    mut r = bi(BI_ARENA_TAKE, "__arena_take", 2, 0)
+    mut r = bi(BI_ARENA_FREE, "__arena_free", 1, 0)
+    mut r = bi(BI_ARENA_STR, "__arena_str", 2, 0)
     // what the runtime of DFVM machine code (dfvm_rt.al) builds
     // coroutines from; __coro_port(c) is the port of the last __yield_to
     // of c
-    mut r = bi(32, "__coro_self", 0 - 1, 0)
-    mut r = bi(33, "__coro_switch", 0 - 1, 0)
-    mut r = bi(34, "__yield_to", 0 - 1, 0)
-    mut r = bi(35, "__coro_port", 0 - 1, 0)
+    mut r = bi(BI_CORO_SELF, "__coro_self", 0 - 1, 0)
+    mut r = bi(BI_CORO_SWITCH, "__coro_switch", 0 - 1, 0)
+    mut r = bi(BI_YIELD_TO, "__yield_to", 0 - 1, 0)
+    mut r = bi(BI_CORO_PORT, "__coro_port", 0 - 1, 0)
     // memory in the frame of the function
-    mut r = bi(36, "__alloca", 0 - 1, 0)
+    mut r = bi(BI_ALLOCA, "__alloca", 0 - 1, 0)
     // From 37 on: memory given back to the kernel, prefetch, the region
     // and slab allocators and the floats of 4 and 2 bytes in memory.
-    mut r = bi(37, "__release", 2, 0)
-    mut r = bi(38, "__prefetch", 1, 0)
-    mut r = bi(39, "__region_create", 1, 0)
-    mut r = bi(40, "__region_alloc", 2, 0)
-    mut r = bi(41, "__region_reset", 1, 0)
-    mut r = bi(42, "__region_destroy", 1, 0)
-    mut r = bi(43, "__slab_create", 3, 0)
-    mut r = bi(44, "__slab_alloc", 1, 0)
-    mut r = bi(45, "__slab_free", 2, 0)
-    mut r = bi(46, "__slab_destroy", 1, 0)
-    mut r = bi(47, "__mem_load_f32", 1, 1)
-    mut r = bi(48, "__mem_store_f32", 2, 0)
-    mut r = bi(49, "__mem_load_bf16", 1, 1)
+    mut r = bi(BI_RELEASE, "__release", 2, 0)
+    mut r = bi(BI_PREFETCH, "__prefetch", 1, 0)
+    mut r = bi(BI_REGION_CREATE, "__region_create", 1, 0)
+    mut r = bi(BI_REGION_ALLOC, "__region_alloc", 2, 0)
+    mut r = bi(BI_REGION_RESET, "__region_reset", 1, 0)
+    mut r = bi(BI_REGION_DESTROY, "__region_destroy", 1, 0)
+    mut r = bi(BI_SLAB_CREATE, "__slab_create", 3, 0)
+    mut r = bi(BI_SLAB_ALLOC, "__slab_alloc", 1, 0)
+    mut r = bi(BI_SLAB_FREE, "__slab_free", 2, 0)
+    mut r = bi(BI_SLAB_DESTROY, "__slab_destroy", 1, 0)
+    mut r = bi(BI_MEM_LOAD_F32, "__mem_load_f32", 1, 1)
+    mut r = bi(BI_MEM_STORE_F32, "__mem_store_f32", 2, 0)
+    mut r = bi(BI_MEM_LOAD_BF16, "__mem_load_bf16", 1, 1)
     // From 50 on: the system calls by name and the numbers of the target.
     // The DFVM assembler knows how each system makes them
     // (selfhost/dfvm_as.al, "The systems"); this compiler knows their
     // names only, so the DFVM assembly of a program is the same for every
     // system.
-    mut r = bi(50, "__os_read", 3, 0)
-    mut r = bi(51, "__os_write", 3, 0)
-    mut r = bi(52, "__os_open", 2, 0)
-    mut r = bi(53, "__os_create", 2, 0)
-    mut r = bi(54, "__os_close", 1, 0)
-    mut r = bi_also(54, "__socket_close")
-    mut r = bi(55, "__os_unlink", 1, 0)
-    mut r = bi(56, "__os_exit", 1, 0)
-    mut r = bi(57, "__os_mprotect", 3, 0)
-    mut r = bi(58, "__os_seek", 3, 0)
-    mut r = bi(59, "__socket_create", 3, 0)
-    mut r = bi(60, "__socket_bind", 3, 0)
-    mut r = bi(61, "__socket_listen", 2, 0)
-    mut r = bi(62, "__socket_accept", 1, 0)
-    mut r = bi(63, "__socket_connect", 3, 0)
-    mut r = bi(64, "__socket_send", 4, 0)
-    mut r = bi(65, "__socket_recv", 4, 0)
-    mut r = bi(66, "__socket_setsockopt", 5, 0)
-    mut r = bi(67, "__socket_getsockopt", 5, 0)
-    mut r = bi(68, "__socket_inet", 0, 0)
-    mut r = bi_asm(69, "os_poll", 3, 0)
-    mut r = bi_also(69, "__poll")
-    mut r = bi_asm(70, "os_set_nonblock", 1, 0)
-    mut r = bi_also(70, "__fcntl_set_nonblock")
-    mut r = bi(71, "__target_os", 0, 0)
-    mut r = bi(72, "__target_cpu", 0, 0)
-    mut r = bi(73, "__chan_len", 1, 0)
-    mut r = bi(74, "__os_map_file", 2, 0)
-    mut r = bi(75, "__clock_ns", 0, 0)
-    mut r = bi(76, "__socket_pair", 4, 0)
-    mut r = bi(77, "__socket_peername", 3, 0)
-    mut r = bi(78, "__mem_grow", 1, 0)
+    mut r = bi(BI_OS_READ, "__os_read", 3, 0)
+    mut r = bi(BI_OS_WRITE, "__os_write", 3, 0)
+    mut r = bi(BI_OS_OPEN, "__os_open", 2, 0)
+    mut r = bi(BI_OS_CREATE, "__os_create", 2, 0)
+    mut r = bi(BI_OS_CLOSE, "__os_close", 1, 0)
+    mut r = bi_also(BI_OS_CLOSE, "__socket_close")
+    mut r = bi(BI_OS_UNLINK, "__os_unlink", 1, 0)
+    mut r = bi(BI_OS_EXIT, "__os_exit", 1, 0)
+    mut r = bi(BI_OS_MPROTECT, "__os_mprotect", 3, 0)
+    mut r = bi(BI_OS_SEEK, "__os_seek", 3, 0)
+    mut r = bi(BI_SOCKET_CREATE, "__socket_create", 3, 0)
+    mut r = bi(BI_SOCKET_BIND, "__socket_bind", 3, 0)
+    mut r = bi(BI_SOCKET_LISTEN, "__socket_listen", 2, 0)
+    mut r = bi(BI_SOCKET_ACCEPT, "__socket_accept", 1, 0)
+    mut r = bi(BI_SOCKET_CONNECT, "__socket_connect", 3, 0)
+    mut r = bi(BI_SOCKET_SEND, "__socket_send", 4, 0)
+    mut r = bi(BI_SOCKET_RECV, "__socket_recv", 4, 0)
+    mut r = bi(BI_SOCKET_SETSOCKOPT, "__socket_setsockopt", 5, 0)
+    mut r = bi(BI_SOCKET_GETSOCKOPT, "__socket_getsockopt", 5, 0)
+    mut r = bi(BI_SOCKET_INET, "__socket_inet", 0, 0)
+    mut r = bi_asm(BI_OS_POLL, "os_poll", 3, 0)
+    mut r = bi_also(BI_OS_POLL, "__poll")
+    mut r = bi_asm(BI_OS_SET_NONBLOCK, "os_set_nonblock", 1, 0)
+    mut r = bi_also(BI_OS_SET_NONBLOCK, "__fcntl_set_nonblock")
+    mut r = bi(BI_TARGET_OS, "__target_os", 0, 0)
+    mut r = bi(BI_TARGET_CPU, "__target_cpu", 0, 0)
+    mut r = bi(BI_CHAN_LEN, "__chan_len", 1, 0)
+    mut r = bi(BI_OS_MAP_FILE, "__os_map_file", 2, 0)
+    mut r = bi(BI_CLOCK_NS, "__clock_ns", 0, 0)
+    mut r = bi(BI_SOCKET_PAIR, "__socket_pair", 4, 0)
+    mut r = bi(BI_SOCKET_PEERNAME, "__socket_peername", 3, 0)
+    mut r = bi(BI_MEM_GROW, "__mem_grow", 1, 0)
     // 169 to 173, system calls by name as well: the time of day, random
     // bytes of the kernel, a file to the disk, the size of a file, what
     // the program has used; 174 to 176 are made of them in dfvm_rt.al:
     // nanoseconds since 1970, random bytes of any number, the most
     // memory the program has held
-    mut r = bi(169, "__os_time", 1, 0)
-    mut r = bi(170, "__os_entropy", 2, 0)
-    mut r = bi(171, "__os_sync", 1, 0)
-    mut r = bi(172, "__os_truncate", 2, 0)
-    mut r = bi(173, "__os_rusage", 1, 0)
-    mut r = bi(174, "__time_ns", 0, 0)
-    mut r = bi(175, "__random", 2, 0)
-    mut r = bi(176, "__mem_peak", 0, 0)
+    mut r = bi(BI_OS_TIME, "__os_time", 1, 0)
+    mut r = bi(BI_OS_ENTROPY, "__os_entropy", 2, 0)
+    mut r = bi(BI_OS_SYNC, "__os_sync", 1, 0)
+    mut r = bi(BI_OS_TRUNCATE, "__os_truncate", 2, 0)
+    mut r = bi(BI_OS_RUSAGE, "__os_rusage", 1, 0)
+    mut r = bi(BI_TIME_NS, "__time_ns", 0, 0)
+    mut r = bi(BI_RANDOM, "__random", 2, 0)
+    mut r = bi(BI_MEM_PEAK, "__mem_peak", 0, 0)
     // 177 to 180: processes, system calls by name too: a new process,
     // another program in it, the wait for its end, a file in place of
     // another
-    mut r = bi(177, "__os_fork", 0, 0)
-    mut r = bi(178, "__os_exec", 3, 0)
-    mut r = bi(179, "__os_wait", 2, 0)
-    mut r = bi(180, "__os_dup2", 2, 0)
+    mut r = bi(BI_OS_FORK, "__os_fork", 0, 0)
+    mut r = bi(BI_OS_EXEC, "__os_exec", 3, 0)
+    mut r = bi(BI_OS_WAIT, "__os_wait", 2, 0)
+    mut r = bi(BI_OS_DUP2, "__os_dup2", 2, 0)
     // From 80 on: atomic memory, threads and the parallel loop
     // (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
     // __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).
-    mut r = bi(80, "__atomic_load", 1, 0)
-    mut r = bi(81, "__atomic_store", 2, 0)
-    mut r = bi(82, "__atomic_add", 2, 0)
-    mut r = bi(83, "__atomic_cas", 3, 0)
-    mut r = bi(84, "__atomic_swap", 2, 0)
-    mut r = bi(85, "__fence", 0, 0)
-    mut r = bi(86, "__thread_spawn", 2, 0)
-    mut r = bi(87, "__thread_wait", 2, 0)
-    mut r = bi(88, "__thread_wake", 2, 0)
-    mut r = bi(89, "__thread_yield", 0, 0)
-    mut r = bi(90, "__cpu_count", 0, 0)
-    mut r = bi(91, "__par_for", 3, 0)
-    mut r = bi(92, "__par_workers", 0, 0)
-    mut r = bi(93, "__par_set_workers", 1, 0)
-    mut r = bi(94, "__chan_close", 1, 0)
+    mut r = bi(BI_ATOMIC_LOAD, "__atomic_load", 1, 0)
+    mut r = bi(BI_ATOMIC_STORE, "__atomic_store", 2, 0)
+    mut r = bi(BI_ATOMIC_ADD, "__atomic_add", 2, 0)
+    mut r = bi(BI_ATOMIC_CAS, "__atomic_cas", 3, 0)
+    mut r = bi(BI_ATOMIC_SWAP, "__atomic_swap", 2, 0)
+    mut r = bi(BI_FENCE, "__fence", 0, 0)
+    mut r = bi(BI_THREAD_SPAWN, "__thread_spawn", 2, 0)
+    mut r = bi(BI_THREAD_WAIT, "__thread_wait", 2, 0)
+    mut r = bi(BI_THREAD_WAKE, "__thread_wake", 2, 0)
+    mut r = bi(BI_THREAD_YIELD, "__thread_yield", 0, 0)
+    mut r = bi(BI_CPU_COUNT, "__cpu_count", 0, 0)
+    mut r = bi(BI_PAR_FOR, "__par_for", 3, 0)
+    mut r = bi(BI_PAR_WORKERS, "__par_workers", 0, 0)
+    mut r = bi(BI_PAR_SET_WORKERS, "__par_set_workers", 1, 0)
+    mut r = bi(BI_CHAN_CLOSE, "__chan_close", 1, 0)
     // 168: the memory of a channel given back (dfvm_rt.al, rt_chan_free)
-    mut r = bi(168, "__chan_free", 1, 0)
-    mut r = bi(95, "__chan_can_recv", 1, 0)
-    mut r = bi(96, "__chan_wait_recv", 1, 0)
-    mut r = bi(97, "__alloc_record", 1, 0)
-    mut r = bi(98, "__thread_start", 1, 0)
-    mut r = bi(99, "__rt_data", 0, 0)
+    mut r = bi(BI_CHAN_FREE, "__chan_free", 1, 0)
+    mut r = bi(BI_CHAN_CAN_RECV, "__chan_can_recv", 1, 0)
+    mut r = bi(BI_CHAN_WAIT_RECV, "__chan_wait_recv", 1, 0)
+    mut r = bi(BI_ALLOC_RECORD, "__alloc_record", 1, 0)
+    mut r = bi(BI_THREAD_START, "__thread_start", 1, 0)
+    mut r = bi(BI_RT_DATA, "__rt_data", 0, 0)
     // From 100 on: the square root of a float and the vector kernels,
     // which are loops over floats in memory that the DFVM assembler
     // writes with the vector instructions of the processor
     // (dfvm/ASSEMBLY.md, "Vector kernels").
-    mut r = bi(100, "__fsqrt", 1, 1)
-    mut r = bi(101, "__vec_dot_f32", 3, 1)
-    mut r = bi(102, "__vec_dot_bf16_f32", 3, 1)
-    mut r = bi(103, "__vec_sum_f32", 2, 1)
-    mut r = bi(104, "__vec_sumsq_f32", 2, 1)
-    mut r = bi(105, "__vec_max_f32", 2, 1)
-    mut r = bi(106, "__vec_argmax_f32", 2, 0)
-    mut r = bi(107, "__vec_add_f32", 4, 0)
-    mut r = bi(108, "__vec_sub_f32", 4, 0)
-    mut r = bi(109, "__vec_mul_f32", 4, 0)
-    mut r = bi(110, "__vec_scale_f32", 4, 0)
-    mut r = bi(111, "__vec_axpy_f32", 4, 0)
-    mut r = bi(112, "__vec_sqrt_f32", 3, 0)
-    mut r = bi(113, "__vec_bf16_to_f32", 3, 0)
-    mut r = bi(114, "__vec_fill_f32", 3, 0)
-    mut r = bi(115, "__vec_matvec_bf16_f32", 5, 0)
-    mut r = bi(116, "__vec_exp_f32", 3, 0)
-    mut r = bi(117, "__vec_tanh_f32", 3, 0)
-    mut r = bi(118, "__vec_gelu_tanh_f32", 3, 0)
-    mut r = bi(119, "__vec_f32_to_q8", 3, 0)
-    mut r = bi(120, "__vec_bf16_to_q8", 3, 0)
-    mut r = bi(121, "__vec_matvec_q8", 5, 0)
+    mut r = bi(BI_FSQRT, "__fsqrt", 1, 1)
+    mut r = bi(BI_VEC_DOT_F32, "__vec_dot_f32", 3, 1)
+    mut r = bi(BI_VEC_DOT_BF16_F32, "__vec_dot_bf16_f32", 3, 1)
+    mut r = bi(BI_VEC_SUM_F32, "__vec_sum_f32", 2, 1)
+    mut r = bi(BI_VEC_SUMSQ_F32, "__vec_sumsq_f32", 2, 1)
+    mut r = bi(BI_VEC_MAX_F32, "__vec_max_f32", 2, 1)
+    mut r = bi(BI_VEC_ARGMAX_F32, "__vec_argmax_f32", 2, 0)
+    mut r = bi(BI_VEC_ADD_F32, "__vec_add_f32", 4, 0)
+    mut r = bi(BI_VEC_SUB_F32, "__vec_sub_f32", 4, 0)
+    mut r = bi(BI_VEC_MUL_F32, "__vec_mul_f32", 4, 0)
+    mut r = bi(BI_VEC_SCALE_F32, "__vec_scale_f32", 4, 0)
+    mut r = bi(BI_VEC_AXPY_F32, "__vec_axpy_f32", 4, 0)
+    mut r = bi(BI_VEC_SQRT_F32, "__vec_sqrt_f32", 3, 0)
+    mut r = bi(BI_VEC_BF16_TO_F32, "__vec_bf16_to_f32", 3, 0)
+    mut r = bi(BI_VEC_FILL_F32, "__vec_fill_f32", 3, 0)
+    mut r = bi(BI_VEC_MATVEC_BF16_F32, "__vec_matvec_bf16_f32", 5, 0)
+    mut r = bi(BI_VEC_EXP_F32, "__vec_exp_f32", 3, 0)
+    mut r = bi(BI_VEC_TANH_F32, "__vec_tanh_f32", 3, 0)
+    mut r = bi(BI_VEC_GELU_TANH_F32, "__vec_gelu_tanh_f32", 3, 0)
+    mut r = bi(BI_VEC_F32_TO_Q8, "__vec_f32_to_q8", 3, 0)
+    mut r = bi(BI_VEC_BF16_TO_Q8, "__vec_bf16_to_q8", 3, 0)
+    mut r = bi(BI_VEC_MATVEC_Q8, "__vec_matvec_q8", 5, 0)
     // 140: the workers of a scheduler; 141 to 144: rounding to f32, the
     // message of a failed check of a slice index, waiting for a
     // descriptor, a value from a channel if there is one
-    mut r = bi(140, "__sched_set_workers", 2, 0)
-    mut r = bi(141, "__f32_round", 1, 2)
-    mut r = bi(142, "__bounds_fail", 4, 0)
-    mut r = bi(143, "__io_wait", 2, 0)
-    mut r = bi(144, "__chan_take", 1, 0)
-    mut r = bi(160, "__chan_send_n", 3, 0)
-    mut r = bi(161, "__chan_recv_n", 3, 0)
+    mut r = bi(BI_SCHED_SET_WORKERS, "__sched_set_workers", 2, 0)
+    mut r = bi(BI_F32_ROUND, "__f32_round", 1, 2)
+    mut r = bi(BI_BOUNDS_FAIL, "__bounds_fail", 4, 0)
+    mut r = bi(BI_IO_WAIT, "__io_wait", 2, 0)
+    mut r = bi(BI_CHAN_TAKE, "__chan_take", 1, 0)
+    mut r = bi(BI_CHAN_SEND_N, "__chan_send_n", 3, 0)
+    mut r = bi(BI_CHAN_RECV_N, "__chan_recv_n", 3, 0)
     // memory for one small thing (dfvm_rt.al, "The heap")
-    mut r = bi(158, "__heap_alloc", 1, 0)
-    mut r = bi(159, "__heap_free", 2, 0)
+    mut r = bi(BI_HEAP_ALLOC, "__heap_alloc", 1, 0)
+    mut r = bi(BI_HEAP_FREE, "__heap_free", 2, 0)
     // 145 and 146: a u64 to a float and back; 147: print and println of
     // a float or a u64, with what it is (dfvm_print_kind); 148 to 150:
     // the text of one as a string
-    mut r = bi_asm(145, "u2f", 1, 1)
-    mut r = bi_asm(146, "f2u", 1, 0)
-    mut r = bi_asm(147, "print_num", 2, 0)
-    mut r = bi(148, "__str_fmt_u64", 1, 0)
-    mut r = bi(149, "__str_fmt_f64", 1, 0)
-    mut r = bi(150, "__str_fmt_f32", 1, 0)
+    mut r = bi_asm(BI_U2F, "u2f", 1, 1)
+    mut r = bi_asm(BI_F2U, "f2u", 1, 0)
+    mut r = bi_asm(BI_PRINT_NUM, "print_num", 2, 0)
+    mut r = bi(BI_STR_FMT_U64, "__str_fmt_u64", 1, 0)
+    mut r = bi(BI_STR_FMT_F64, "__str_fmt_f64", 1, 0)
+    mut r = bi(BI_STR_FMT_F32, "__str_fmt_f32", 1, 0)
     // the comparisons of floats: 1 or 0
-    mut r = bi_asm(151, "flt", 2, 0)
-    mut r = bi_asm(152, "fle", 2, 0)
-    mut r = bi_asm(153, "fgt", 2, 0)
-    mut r = bi_asm(154, "fge", 2, 0)
-    mut r = bi_asm(155, "feq", 2, 0)
+    mut r = bi_asm(BI_FLT, "flt", 2, 0)
+    mut r = bi_asm(BI_FLE, "fle", 2, 0)
+    mut r = bi_asm(BI_FGT, "fgt", 2, 0)
+    mut r = bi_asm(BI_FGE, "fge", 2, 0)
+    mut r = bi_asm(BI_FEQ, "feq", 2, 0)
     // no code: the bits of an f64, and the f64 with these bits
-    mut r = bi(156, "__f64_bits", 1, 0)
-    mut r = bi(157, "__f64_from_bits", 1, 1)
+    mut r = bi(BI_F64_BITS, "__f64_bits", 1, 0)
+    mut r = bi(BI_F64_FROM_BITS, "__f64_from_bits", 1, 1)
     // The argument that is one float and not an address or a count (see
     // bi_float_place)
     __mem_store(g_bi_fplace + 100 * 8, 1)
@@ -13353,20 +13737,20 @@ fn dfvm_ins(op: i64) (r: i64)
 {
     if g_dfvm_text == 1 {
         mut r = da_ins_start(dfvm_mnemonic(op))
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
         mut r = dfvm_byte(g_dfvm, op)
     }
     mut r = 0
 }
 
-// retn N and push_retn K (bytecode 87 and 88 with one byte).
+// retn N and push_retn K (INS_RETN and INS_PUSH_RETN, with one byte).
 fn dfvm_ins_n(op: i64, n: i64) (r: i64)
 {
     if g_dfvm_text == 1 {
-        if op == 87 { mut r = da_ins_start("retn ") } else { mut r = da_ins_start("push_retn ") }
+        if op == INS_RETN { mut r = da_ins_start("retn ") } else { mut r = da_ins_start("push_retn ") }
         mut r = da_int(n)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
         mut r = dfvm_byte(g_dfvm, op)
         mut r = dfvm_byte(g_dfvm, n)
@@ -13380,9 +13764,9 @@ fn dfvm_ins_i64(v: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_ins_start("push_i64 ")
         mut r = da_int(v)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 1)
+        mut r = dfvm_byte(g_dfvm, INS_PUSH_I64)
         mut r = dfvm_i64(g_dfvm, v)
     }
     mut r = 0
@@ -13395,10 +13779,10 @@ fn dfvm_ins_str(s: string) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_ins_start("push_str ")
         mut r = da_quoted(s)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
         mut soff = dfvm_str_add(s)
-        mut r = dfvm_byte(g_dfvm, 3)
+        mut r = dfvm_byte(g_dfvm, INS_PUSH_STR)
         mut r = dfvm_u32(g_dfvm, soff)
     }
     mut r = 0
@@ -13410,12 +13794,12 @@ fn dfvm_ins_slot_raw(op: i64, slot: i64, name: string) (r: i64)
 {
     if g_dfvm_text == 1 {
         mut r = da_ins_start(dfvm_mnemonic(op))
-        mut r = da_ch(32)
-        if op >= 66 {
-            mut r = da_ch(64)
+        mut r = da_ch(' ')
+        if op >= INS_PUSH_GLOBAL {
+            mut r = da_ch('@')
         }
         mut r = da_str(name)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
         mut r = dfvm_byte(g_dfvm, op)
         mut r = dfvm_u16(g_dfvm, slot)
@@ -13432,21 +13816,21 @@ fn dfvm_ins_slot(op: i64, slot: i64, name: string) (r: i64)
     let cap: i64 = 0
     mut cap = 0
     if g_dfvm_ncap > 0 {
-        if op < 66 {
+        if op < INS_PUSH_GLOBAL {
             mut cap = var_cap_lookup(name)
         }
     }
     if cap == 0 {
         mut r = dfvm_ins_slot_raw(op, slot, name)
     } else {
-        if op == 65 {
-            mut r = dfvm_ins_slot_raw(65, slot, name)
+        if op == INS_POP_LOCAL {
+            mut r = dfvm_ins_slot_raw(INS_POP_LOCAL, slot, name)
         }
-        mut r = dfvm_ins_slot_raw(64, g_dfvm_env_off, "__dfvm_env")
+        mut r = dfvm_ins_slot_raw(INS_PUSH_LOCAL, g_dfvm_env_off, "__dfvm_env")
         mut r = dfvm_ins_i64(cap)
-        mut r = dfvm_ins(16)
-        if op == 65 {
-            mut r = dfvm_ins_slot_raw(64, slot, name)
+        mut r = dfvm_ins(INS_I64_ADD)
+        if op == INS_POP_LOCAL {
+            mut r = dfvm_ins_slot_raw(INS_PUSH_LOCAL, slot, name)
             mut r = dfvm_ins_mem(1, 0)
         } else {
             mut r = dfvm_ins_mem(0, 0)
@@ -13482,11 +13866,11 @@ fn dfvm_ins_call(fnidx: i64, nargs: i64) (r: i64)
         mut fns = __mem_load(g_dfvm + 72)
         mut r = da_ins_start("call @")
         mut r = da_str(__mem_load(fns + fnidx * 16))
-        mut r = da_ch(32)
+        mut r = da_ch(' ')
         mut r = da_int(nargs)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 96)
+        mut r = dfvm_byte(g_dfvm, INS_CALL)
         mut r = dfvm_fix_add(fnidx)
         mut r = dfvm_u32(g_dfvm, dfvm_fn_offset(g_dfvm, fnidx))
         mut r = dfvm_byte(g_dfvm, nargs)
@@ -13522,9 +13906,9 @@ fn dfvm_ins_call_other_file(name: i64, nargs: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_ins_start("call @")
         mut r = da_str(name)
-        mut r = da_ch(32)
+        mut r = da_ch(' ')
         mut r = da_int(nargs)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
         mut r = compile_error("undefined function", name)
     }
@@ -13559,11 +13943,11 @@ fn dfvm_ins_builtin(bid: i64, nargs: i64) (r: i64)
         } else {
             mut r = da_int(bid)
         }
-        mut r = da_ch(32)
+        mut r = da_ch(' ')
         mut r = da_int(nargs)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 97)
+        mut r = dfvm_byte(g_dfvm, INS_CALL_BUILTIN)
         mut r = dfvm_byte(g_dfvm, bid)
         mut r = dfvm_byte(g_dfvm, nargs)
     }
@@ -13576,9 +13960,9 @@ fn dfvm_ins_callptr(nargs: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_ins_start("call_ptr ")
         mut r = da_int(nargs)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 98)
+        mut r = dfvm_byte(g_dfvm, INS_CALL_PTR)
         mut r = dfvm_byte(g_dfvm, nargs)
     }
     mut r = 0
@@ -13593,9 +13977,9 @@ fn dfvm_ins_mem(store: i64, ty: i64) (r: i64)
 {
     if g_dfvm_text == 1 {
         mut r = da_ins_start(dfvm_mem_name(store, ty))
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 70 + store)
+        mut r = dfvm_byte(g_dfvm, INS_LOAD + store)
         mut r = dfvm_byte(g_dfvm, ty)
         mut r = dfvm_u32(g_dfvm, 0)
     }
@@ -13635,9 +14019,9 @@ fn dfvm_ins_syscall(nargs: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_ins_start("syscall ")
         mut r = da_int(nargs)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 99)
+        mut r = dfvm_byte(g_dfvm, INS_SYSCALL)
         mut r = dfvm_byte(g_dfvm, nargs)
     }
     mut r = 0
@@ -13652,9 +14036,9 @@ fn dfvm_ins_fn_name(name: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_ins_start("push_fn_name @")
         mut r = da_str(name)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 1)
+        mut r = dfvm_byte(g_dfvm, INS_PUSH_I64)
         mut r = dfvm_fn_lookup(g_dfvm, name)
         if r >= 0 { mut r = dfvm_fix_add(r) }
         mut r = dfvm_i64(g_dfvm, 0)
@@ -13669,9 +14053,9 @@ fn dfvm_ins_fn(name: i64, code_off: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_ins_start("push_fn @")
         mut r = da_str(name)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
-        mut r = dfvm_byte(g_dfvm, 1)
+        mut r = dfvm_byte(g_dfvm, INS_PUSH_I64)
         mut r = dfvm_i64(g_dfvm, code_off)
     }
     mut r = 0
@@ -13680,10 +14064,10 @@ fn dfvm_ins_fn(name: i64, code_off: i64) (r: i64)
 // Write the label "L<id>:" on its own line.
 fn da_label_line(id: i64) (r: i64)
 {
-    mut r = da_ch(76)
+    mut r = da_ch('L')
     mut r = da_int(id)
-    mut r = da_ch(58)
-    mut r = da_ch(10)
+    mut r = da_ch(':')
+    mut r = da_ch('\n')
     mut r = 0
 }
 
@@ -13698,7 +14082,7 @@ fn dfvm_br_fwd(op: i64) (r: i64)
         mut r = da_ins_start(dfvm_mnemonic(op))
         mut r = da_str(" L")
         mut r = da_int(h)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
         mut h = dfvm_emit_br(g_dfvm, op)
     }
@@ -13737,7 +14121,7 @@ fn dfvm_br_back(op: i64, h: i64) (r: i64)
         mut r = da_ins_start(dfvm_mnemonic(op))
         mut r = da_str(" L")
         mut r = da_int(h)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     } else {
         mut r = dfvm_byte(g_dfvm, op)
         mut r = dfvm_u32(g_dfvm, h)
@@ -13754,7 +14138,7 @@ fn dfvm_func_begin(name: string) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_str(".func @")
         mut r = da_str(name)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     }
     mut r = 0
 }
@@ -13767,7 +14151,7 @@ fn dfvm_coro_begin(name: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_str(".coro @")
         mut r = da_str(name)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     }
     mut r = 0
 }
@@ -13776,7 +14160,7 @@ fn dfvm_func_end() (r: i64)
 {
     if g_dfvm_text == 1 {
         mut r = da_str(".endfunc")
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     }
     mut r = 0
 }
@@ -13794,7 +14178,7 @@ fn dfvm_slot_decl_t(kind: string, name: string, c: i64) (r: i64)
 {
     if g_dfvm_text == 1 {
         mut r = da_ins_start(kind)
-        mut r = da_ch(32)
+        mut r = da_ch(' ')
         mut r = da_str(name)
         if code_is_vec(c) == 1 {
             mut r = da_str(": ")
@@ -13802,7 +14186,7 @@ fn dfvm_slot_decl_t(kind: string, name: string, c: i64) (r: i64)
         } else {
             mut r = da_str(": i64")
         }
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     }
     mut r = 0
 }
@@ -13814,7 +14198,7 @@ fn dfvm_global_decl(name: i64, value: i64) (r: i64)
     mut r = da_str(name)
     mut r = da_str(": i64 = ")
     mut r = da_int(value)
-    mut r = da_ch(10)
+    mut r = da_ch('\n')
     mut r = 0
 }
 
@@ -13946,29 +14330,29 @@ fn dfvm_type(nd: i64) (r: i64)
         // a node that the code generator has made
         mut k = ast_field(nd, g_ast_kind)
         mut v = ast_field(nd, g_ast_val)
-        if k == 26 {
+        if k == ND_FLOAT {
             mut f = 3
         }
-        if k == 3 {
+        if k == ND_IDENT {
             mut f = dfvm_name_type(v)
         }
-        if k == 5 {
+        if k == ND_BINOP {
             if dfvm_float_op(v) > 0 {
                 mut f = dfvm_join(dfvm_type(ast_field(nd, g_ast_a)), dfvm_type(ast_field(nd, g_ast_b)))
             }
-            if v == 94 && g_dfvm_kern == 1 {
+            if v == '^' && g_dfvm_kern == 1 {
                 // a ^ b of vectors
                 mut f = dfvm_join(dfvm_type(ast_field(nd, g_ast_a)), dfvm_type(ast_field(nd, g_ast_b)))
                 if code_is_vec(f) == 0 { mut f = 0 }
             }
         }
-        if k == 4 {
+        if k == ND_CALL {
             mut f = dfvm_ktype(v, ast_field(nd, g_ast_a))
         }
         if f < 0 {
             mut f = 0
-            if __byte_load(v, 0) == 95 {
-                if __byte_load(v, 1) == 95 {
+            if __byte_load(v, 0) == '_' {
+                if __byte_load(v, 1) == '_' {
                     mut f = bi_type(v)
                     if my_str_eq(v, "__call_fn") == 1 {
                         mut f = dfvm_value_fret(dfvm_arg_node(ast_field(nd, g_ast_a), 0))
@@ -13983,13 +14367,13 @@ fn dfvm_type(nd: i64) (r: i64)
                 }
             }
         }
-        if k == 6 {
-            if v == 45 {
+        if k == ND_UNOP {
+            if v == '-' {
                 mut f = dfvm_type(ast_field(nd, g_ast_a))
             }
         }
         // s[i] of a slice: the type of its elements as a value
-        if k == 8 {
+        if k == ND_INDEX {
             mut f = dfvm_type(ast_field(nd, g_ast_a))
             if code_is_slice(f) == 1 {
                 mut f = slice_elem_code(f)
@@ -13999,11 +14383,11 @@ fn dfvm_type(nd: i64) (r: i64)
         }
         // make([T], n) and view([T], a, n) have the type they name, a
         // part s[a..b] that of s
-        if k == 29 { mut f = v }
-        if k == 30 { mut f = v }
-        if k == 44 { mut f = v }
-        if k == 31 { mut f = dfvm_type(ast_field(nd, g_ast_a)) }
-        if k == 33 { mut f = type_code(v) }
+        if k == ND_MAKE_SLICE { mut f = v }
+        if k == ND_VIEW { mut f = v }
+        if k == ND_SLICE_LIT { mut f = v }
+        if k == ND_SUBSLICE { mut f = dfvm_type(ast_field(nd, g_ast_a)) }
+        if k == ND_CONV { mut f = type_code(v) }
     }
     }
     mut r = f
@@ -14039,7 +14423,7 @@ fn dfvm_value_fret(nd: i64) (r: i64)
 {
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 3 {
+        if ast_field(nd, g_ast_kind) == ND_IDENT {
             mut r = var_fret_lookup(ast_field(nd, g_ast_val))
         }
     }
@@ -14068,7 +14452,7 @@ fn dfvm_u2f(dst: i64, nd: i64, t: i64) (r: i64)
             if g_dfvm_kern == 1 {
                 mut r = error_at(ast_line(nd), "a kernel fn does not convert a u64 to a float (i64(x) is a number that it can convert)", 0)
             }
-            mut r = dfvm_ins_builtin(145, 1)
+            mut r = dfvm_ins_builtin(BI_U2F, 1)
             mut r = 1
         }
     }
@@ -14079,20 +14463,20 @@ fn dfvm_conv_code(dst: i64, t: i64) (r: i64)
 {
     if dst == 0 {
         if code_is_float(t) == 1 {
-            mut r = dfvm_ins_builtin(10, 1)
+            mut r = dfvm_ins_builtin(BI_F2I, 1)
         }
     }
     if dst == 1 {
         if t == 0 {
-            mut r = dfvm_ins_builtin(11, 1)
+            mut r = dfvm_ins_builtin(BI_I2F, 1)
         }
     }
     if dst == 2 {
         if t == 0 {
-            mut r = dfvm_ins_builtin(11, 1)
+            mut r = dfvm_ins_builtin(BI_I2F, 1)
         }
         if t != 2 {
-            mut r = dfvm_ins_builtin(141, 1)
+            mut r = dfvm_ins_builtin(BI_F32_ROUND, 1)
         }
     }
     mut r = 0
@@ -14147,17 +14531,17 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
     }
     if sw == 2 {
         if t == 3 {
-            if k == 26 {
+            if k == ND_FLOAT {
                 if ast_field(nd, g_ast_a) == 0 - 1 {
                     mut r = error_at(ast_line(nd), "a float literal too large for an f32", 0)
                 }
                 mut r = dfvm_ins_i64(ast_field(nd, g_ast_a))
                 mut done = 1
             }
-            if k == 5 {
+            if k == ND_BINOP {
                 mut done = dfvm_float_arith(ast_field(nd, g_ast_val), ast_field(nd, g_ast_a), ast_field(nd, g_ast_b), 2)
             }
-            if k == 6 {
+            if k == ND_UNOP {
                 mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 2)
                 mut r = dfvm_fneg()
                 mut done = 1
@@ -14183,7 +14567,7 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
 fn dfvm_fneg() (r: i64)
 {
     mut r = dfvm_ins_i64(1 << 63)
-    mut r = dfvm_ins(50)
+    mut r = dfvm_ins(INS_I64_XOR)
 }
 
 // The float builtin for the operator op (+ - * /), 0 for any other
@@ -14191,10 +14575,10 @@ fn dfvm_fneg() (r: i64)
 fn dfvm_float_op(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 43 { mut r = 6 }
-    if op == 45 { mut r = 7 }
-    if op == 42 { mut r = 8 }
-    if op == 47 { mut r = 9 }
+    if op == '+' { mut r = BI_FADD }
+    if op == '-' { mut r = BI_FSUB }
+    if op == '*' { mut r = BI_FMUL }
+    if op == '/' { mut r = BI_FDIV }
 }
 
 // The builtin for the float comparison op (a != b is the opposite of
@@ -14202,11 +14586,11 @@ fn dfvm_float_op(op: i64) (r: i64)
 fn dfvm_float_cmp(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 60 { mut r = 151 }
-    if op == 15485 { mut r = 152 }
-    if op == 62 { mut r = 153 }
-    if op == 15997 { mut r = 154 }
-    if op == 15677 || op == 8645 { mut r = 155 }
+    if op == '<' { mut r = BI_FLT }
+    if op == OP_LE { mut r = BI_FLE }
+    if op == '>' { mut r = BI_FGT }
+    if op == OP_GE { mut r = BI_FGE }
+    if op == OP_EQ || op == OP_NE { mut r = BI_FEQ }
 }
 
 // An operator with a float on one side at least: the float builtin for
@@ -14243,11 +14627,11 @@ fn dfvm_float_arith(op: i64, a: i64, b: i64, want: i64) (r: i64)
             if dfvm_float_op(op) > 0 {
                 mut r = dfvm_ins_builtin(dfvm_float_op(op), 2)
                 if ot == 2 {
-                    mut r = dfvm_ins_builtin(141, 1)
+                    mut r = dfvm_ins_builtin(BI_F32_ROUND, 1)
                 }
             } else {
                 mut r = dfvm_ins_builtin(dfvm_float_cmp(op), 2)
-                if op == 8645 { mut r = dfvm_ins(51) }
+                if op == OP_NE { mut r = dfvm_ins(INS_I64_EQZ) }
             }
             mut done = 1
         }
@@ -14264,7 +14648,7 @@ fn dfvm_float_arith(op: i64, a: i64, b: i64, want: i64) (r: i64)
 //   - a name of its own for a variable that could be taken for something
 //     else by its name in the function: a global, a function, or a
 //     variable of another block with another type (ck_slot);
-//   - a node of kind 33 around a value that has to change on its way into
+//   - a node ND_CONV around a value that has to change on its way into
 //     the place it goes to, such as an i64 into an i32 (ck_conv).
 //
 // A variable lives in the block that declares it, from its let to the end
@@ -14453,33 +14837,33 @@ fn ck_const(nd: i64) (r: i64)
     mut r = 0
     mut k = ast_field(nd, g_ast_kind)
     mut v = ast_field(nd, g_ast_val)
-    if k == 1 {
+    if k == ND_INT {
         mut g_ck_cv = v
         mut r = 1
     }
-    if k == 6 {
+    if k == ND_UNOP {
         mut r = ck_const(ast_field(nd, g_ast_a))
-        if v == 45 { mut g_ck_cv = 0 - g_ck_cv }
-        if v == 126 { mut g_ck_cv = 0 - 1 - g_ck_cv }
-        if v == 33 { mut r = 0 }
+        if v == '-' { mut g_ck_cv = 0 - g_ck_cv }
+        if v == '~' { mut g_ck_cv = 0 - 1 - g_ck_cv }
+        if v == '!' { mut r = 0 }
     }
-    if k == 5 {
+    if k == ND_BINOP {
         mut r = ck_const(ast_field(nd, g_ast_a))
         mut a = g_ck_cv
         if r == 1 { mut r = ck_const(ast_field(nd, g_ast_b)) }
         mut b = g_ck_cv
         if r == 1 {
             mut r = 0
-            if v == 43 { mut g_ck_cv = a + b mut r = 1 }
-            if v == 45 { mut g_ck_cv = a - b mut r = 1 }
-            if v == 42 { mut g_ck_cv = a * b mut r = 1 }
-            if v == 38 { mut g_ck_cv = a & b mut r = 1 }
-            if v == 124 { mut g_ck_cv = a | b mut r = 1 }
-            if v == 94 { mut g_ck_cv = a ^ b mut r = 1 }
-            if v == 15420 && b >= 0 && b < 64 { mut g_ck_cv = a << b mut r = 1 }
-            if v == 15854 && b >= 0 && b < 64 { mut g_ck_cv = a >> b mut r = 1 }
-            if v == 47 && b > 0 { mut g_ck_cv = a / b mut r = 1 }
-            if v == 37 && b > 0 { mut g_ck_cv = a % b mut r = 1 }
+            if v == '+' { mut g_ck_cv = a + b mut r = 1 }
+            if v == '-' { mut g_ck_cv = a - b mut r = 1 }
+            if v == '*' { mut g_ck_cv = a * b mut r = 1 }
+            if v == '&' { mut g_ck_cv = a & b mut r = 1 }
+            if v == '|' { mut g_ck_cv = a | b mut r = 1 }
+            if v == '^' { mut g_ck_cv = a ^ b mut r = 1 }
+            if v == OP_SHL && b >= 0 && b < 64 { mut g_ck_cv = a << b mut r = 1 }
+            if v == OP_SHR && b >= 0 && b < 64 { mut g_ck_cv = a >> b mut r = 1 }
+            if v == '/' && b > 0 { mut g_ck_cv = a / b mut r = 1 }
+            if v == '%' && b > 0 { mut g_ck_cv = a % b mut r = 1 }
         }
     }
 }
@@ -14513,16 +14897,16 @@ fn ck_fits(nd: i64, t: i64) (r: i64)
         if ck_const(nd) == 1 {
             mut r = ck_in_range(g_ck_cv, t)
         } else {
-            if ast_field(nd, g_ast_kind) == 5 {
+            if ast_field(nd, g_ast_kind) == ND_BINOP {
                 mut v = ast_field(nd, g_ast_val)
-                if v == 38 {
+                if v == '&' {
                     // x & 255
                     if ck_const(ast_field(nd, g_ast_b)) == 1 {
                         if g_ck_cv >= 0 { mut r = ck_in_range(g_ck_cv, t) }
                     }
                 }
             }
-            if ast_field(nd, g_ast_kind) == 4 {
+            if ast_field(nd, g_ast_kind) == ND_CALL {
                 if my_str_eq(ast_field(nd, g_ast_val), "__byte_load") == 1 {
                     if ck_in_range(255, t) == 1 { mut r = 1 }
                 }
@@ -14532,7 +14916,7 @@ fn ck_fits(nd: i64, t: i64) (r: i64)
 }
 
 // The value e on its way into a place of type t (name names the place in
-// a message, or is 0): e, or a new node of kind 33 that changes it.
+// a message, or is 0): e, or a new node ND_CONV that changes it.
 fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
 {
     let f: i64 = 0
@@ -14551,7 +14935,7 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
                     if ck_in_range(g_ck_cv, t) == 0 {
                         mut r = error_at(line, str_join("this number does not fit in the type ", ty_name(t)), name)
                     }
-                    if t == TY_U64 && g_ck_cv < 0 && ast_field(e, g_ast_kind) != 1 {
+                    if t == TY_U64 && g_ck_cv < 0 && ast_field(e, g_ast_kind) != ND_INT {
                         mut r = error_at(line, "a u64 is never negative", name)
                     }
                 }
@@ -14627,12 +15011,12 @@ fn ck_word(e: i64, t: i64, name: i64) (r: i64)
 
 // The same for a value that goes into a channel or to the one who resumed
 // the coroutine: a slice or a struct goes as the address of a copy on the
-// heap (node kind 39).
+// heap (node ND_HEAP_COPY).
 fn ck_item(e: i64, t: i64, name: i64) (r: i64)
 {
     mut r = ck_word(e, t, name)
     if code_is_wide(t) == 1 {
-        mut r = emit_node(39, 0, r, 0, 0)
+        mut r = emit_node(ND_HEAP_COPY, 0, r, 0, 0)
         __mem_store(g_ast_line + r * 8, ast_line(e))
         mut r = ck_set(r, TY_I64)
     }
@@ -14660,14 +15044,14 @@ fn ck_wraps(nd: i64) (r: i64)
     mut r = 0
     mut k = ast_field(nd, g_ast_kind)
     mut v = ast_field(nd, g_ast_val)
-    if k == 5 && (v == 43 || v == 45 || v == 42 || v == 47 || v == 15420) { mut r = 1 }
-    if k == 6 && v == 45 { mut r = 1 }
-    if k == 6 && v == 126 && ty_unsigned(ty_at(nd)) == 1 { mut r = 1 }
+    if k == ND_BINOP && (v == '+' || v == '-' || v == '*' || v == '/' || v == OP_SHL) { mut r = 1 }
+    if k == ND_UNOP && v == '-' { mut r = 1 }
+    if k == ND_UNOP && v == '~' && ty_unsigned(ty_at(nd)) == 1 { mut r = 1 }
 }
 
 fn ck_change(e: i64, t: i64) (r: i64)
 {
-    mut r = emit_node(33, t, e, 0, 0)
+    mut r = emit_node(ND_CONV, t, e, 0, 0)
     __mem_store(g_ast_line + r * 8, ast_line(e))
     mut r = ck_set(r, t)
 }
@@ -14840,10 +15224,10 @@ fn ck_value(nd: i64) (r: i64)
     if nd > 0 {
         mut r = ck_expr(nd)
         if ty_at(r) == TY_NONE {
-            if ast_field(r, g_ast_kind) == 4 {
+            if ast_field(r, g_ast_kind) == ND_CALL {
                 mut r = error_at(ast_line(nd), "this call gives no value (the function declares no result)", ast_field(nd, g_ast_val))
             } else {
-                if ast_field(r, g_ast_kind) == 43 {
+                if ast_field(r, g_ast_kind) == ND_TRY {
                     mut r = error_at(ast_line(nd), "this ? gives no value: the variant Ok of its Result holds none", 0)
                 } else {
                     mut r = error_at(ast_line(nd), "expected a value", 0)
@@ -14855,7 +15239,7 @@ fn ck_value(nd: i64) (r: i64)
 }
 
 // The expression nd as a value of type t.
-// [a, b, c] (node kind 44): where a type of slice is wanted (a let or a
+// [a, b, c] (node ND_SLICE_LIT): where a type of slice is wanted (a let or a
 // parameter of that type, ck_to), the elements are converted to its
 // elements' type; else they have the type of the first one, an i64 when it
 // is a whole number written as such and an f64 for such a float, and the
@@ -14897,7 +15281,7 @@ fn ck_to(nd: i64, t: i64, name: i64) (r: i64)
     mut r = nd
     if nd > 0 {
         // [a, b] where a slice of type t is wanted has its elements
-        if ast_field(nd, g_ast_kind) == 44 && code_is_slice(t) == 1 && ty_at(nd) < 0 {
+        if ast_field(nd, g_ast_kind) == ND_SLICE_LIT && code_is_slice(t) == 1 && ty_at(nd) < 0 {
             mut g_ck_lit_elem = ty_of(t)
         }
         if ty_at(nd) < 0 && ty_is_any(t) == 0 && t != TY_NONE { mut g_ck_want = t }
@@ -14917,7 +15301,7 @@ fn ck_expr(nd: i64) (r: i64)
     mut want = g_ck_want
     mut g_ck_want = 0
     mut r = 0
-    if ast_field(nd, g_ast_kind) == 4 && ty_at(nd) < 0 && my_str_eq(ast_field(nd, g_ast_val), "public") == 1 && eg_mget(g_ck_fns, str_hash("public")) < 0 && ck_find(ast_field(nd, g_ast_val)) < 0 {
+    if ast_field(nd, g_ast_kind) == ND_CALL && ty_at(nd) < 0 && my_str_eq(ast_field(nd, g_ast_val), "public") == 1 && eg_mget(g_ck_fns, str_hash("public")) < 0 && ck_find(ast_field(nd, g_ast_val)) < 0 {
         mut args = ast_field(nd, g_ast_a)
         if args == 0 {
             mut r = error_at(ast_line(nd), "public takes one value: public(E)", 0)
@@ -14951,7 +15335,7 @@ fn ck_expr_of(nd: i64) (r: i64)
     mut a = ast_field(nd, g_ast_a)
     mut t = ty_at(nd)
     if t < 0 {
-        if k == 3 {
+        if k == ND_IDENT {
             // the name of a constant that is declared further down: the
             // parser did not know it (emit_name)
             if ck_find(v) < 0 && const_find(v) >= 0 {
@@ -14962,65 +15346,65 @@ fn ck_expr_of(nd: i64) (r: i64)
             }
         }
         mut t = TY_ANY
-        if k == 1 {
+        if k == ND_INT {
             mut t = TY_INT
             if a == 1 { mut t = TY_BOOL }
         }
-        if k == 2 { mut t = TY_STR }
-        if k == 33 {
+        if k == ND_STR { mut t = TY_STR }
+        if k == ND_CONV {
             // a constant with a number type (const_node): its literal as
             // a value of that type
             put_a(nd, ck_value(a))
             mut t = v
         }
-        if k == 3 {
+        if k == ND_IDENT {
             mut g_ck_want_now = want
             mut t = ck_ident(nd)
         }
-        if k == 4 {
+        if k == ND_CALL {
             mut g_ck_want_now = want
             mut t = ck_call(nd)
             // (a conversion such as i64(x) is a call no longer)
-            if g_ck_rgn > 0 && ast_field(nd, g_ast_kind) == 4 { mut r = ck_rsend(nd) }
+            if g_ck_rgn > 0 && ast_field(nd, g_ast_kind) == ND_CALL { mut r = ck_rsend(nd) }
         }
-        if k == 5 { mut t = ck_binop(nd) }
-        if k == 6 { mut t = ck_unop(nd) }
-        if k == 7 { mut t = ck_field(nd) }
-        if k == 8 { mut t = ck_index(nd) }
-        if k == 34 { mut t = ck_deref(nd) }
-        if k == 35 { mut t = ck_addr(nd) }
-        if k == 36 { mut t = ty_make(TYK_PTR, v, str_join("*", ty_name(v))) }
-        if k == 37 {
+        if k == ND_BINOP { mut t = ck_binop(nd) }
+        if k == ND_UNOP { mut t = ck_unop(nd) }
+        if k == ND_FIELD { mut t = ck_field(nd) }
+        if k == ND_INDEX { mut t = ck_index(nd) }
+        if k == ND_DEREF { mut t = ck_deref(nd) }
+        if k == ND_ADDR { mut t = ck_addr(nd) }
+        if k == ND_MAKE { mut t = ty_make(TYK_PTR, v, str_join("*", ty_name(v))) }
+        if k == ND_STRUCT_LIT {
             mut g_ck_want_now = want
             mut t = ck_struct(nd)
         }
-        if k == 38 {
+        if k == ND_SIZE_OF {
             // __size_of(T) is a number from here on
-            __mem_store(g_ast_kind + nd * 8, 1)
+            __mem_store(g_ast_kind + nd * 8, ND_INT)
             put_val(nd, ty_size(v))
             mut t = TY_INT
         }
-        if k == 25 { put_a(nd, ck_value(a)) }
-        if k == 26 { mut t = TY_FLOAT }
-        if k == 27 { mut t = ck_closure(nd) }
-        if k == 29 {
+        if k == ND_AWAIT { put_a(nd, ck_value(a)) }
+        if k == ND_FLOAT { mut t = TY_FLOAT }
+        if k == ND_CLOSURE { mut t = ck_closure(nd) }
+        if k == ND_MAKE_SLICE {
             put_a(nd, ck_to(a, TY_I64, 0))
             mut t = v
         }
-        if k == 44 { mut t = ck_slice_lit(nd) }
-        if k == 30 {
+        if k == ND_SLICE_LIT { mut t = ck_slice_lit(nd) }
+        if k == ND_VIEW {
             put_a(nd, ck_value(a))
             put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
             mut t = v
         }
-        if k == 39 { mut t = TY_I64 }
-        if k == 43 { mut t = ck_try(nd) }
-        if k == 40 {
+        if k == ND_HEAP_COPY { mut t = TY_I64 }
+        if k == ND_TRY { mut t = ck_try(nd) }
+        if k == ND_HEAP_VALUE {
             // a value of the type v that came as one word
             put_a(nd, ck_value(a))
             mut t = v
         }
-        if k == 31 {
+        if k == ND_SUBSLICE {
             put_a(nd, ck_value(a))
             put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
             put_c(nd, ck_to(ast_field(nd, g_ast_c), TY_I64, 0))
@@ -15030,16 +15414,16 @@ fn ck_expr_of(nd: i64) (r: i64)
                 mut t = TY_ANY
             }
         }
-        if k == 9 {
+        if k == ND_ASSIGN {
             mut r = ck_stmt(nd)
             mut t = TY_NONE
         }
         mut r = ck_set(nd, t)
-        if k == 40 {
+        if k == ND_HEAP_VALUE {
             // nothing to do for one word
             if code_is_wide(v) == 0 { mut r = ast_field(nd, g_ast_a) }
         }
-        if ast_field(nd, g_ast_kind) == 4 && g_ck_kern == 0 { mut r = ck_chan_call(nd, t) }
+        if ast_field(nd, g_ast_kind) == ND_CALL && g_ck_kern == 0 { mut r = ck_chan_call(nd, t) }
     }
 }
 
@@ -15047,7 +15431,7 @@ fn ck_expr_of(nd: i64) (r: i64)
 // slice or a struct: those go through a channel as the address of a copy
 // on the heap, which the receiver gives back.  __chan_recv becomes the node
 // 40 (the value at the address, which is free from then on), a send the
-// node 41 (the copy is given back when the channel does not take it).
+// node ND_SEND_COPY (the copy is given back when the channel does not take it).
 fn ck_chan_call(nd: i64, t: i64) (r: i64)
 {
     let name: i64 = 0
@@ -15057,15 +15441,15 @@ fn ck_chan_call(nd: i64, t: i64) (r: i64)
     mut args = ast_field(nd, g_ast_a)
     if code_is_wide(t) == 1 && my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") > 0 {
         mut r = ck_set(nd, TY_I64)
-        mut r = emit_node(40, t, nd, 0, 0)
+        mut r = emit_node(ND_HEAP_VALUE, t, nd, 0, 0)
         __mem_store(g_ast_line + r * 8, ast_line(nd))
         mut r = ck_set(r, t)
     }
     if args > 0 && my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
         mut args = ast_field(args, g_ast_b)
         if args > 0 {
-            if ast_field(ast_field(args, g_ast_a), g_ast_kind) == 39 {
-                mut r = emit_node(41, 0, nd, 0, 0)
+            if ast_field(ast_field(args, g_ast_a), g_ast_kind) == ND_HEAP_COPY {
+                mut r = emit_node(ND_SEND_COPY, 0, nd, 0, 0)
                 __mem_store(g_ast_line + r * 8, ast_line(nd))
                 mut r = ck_set(r, TY_I64)
             }
@@ -15172,11 +15556,11 @@ fn ck_binop(nd: i64) (r: i64)
     put_b(nd, b)
     mut ta = ty_at(a)
     mut tb = ty_at(b)
-    if v == 60 || v == 62 || v == 15677 || v == 8645 || v == 15485 || v == 15997 { mut cmp = 1 }
+    if v == '<' || v == '>' || v == OP_EQ || v == OP_NE || v == OP_LE || v == OP_GE { mut cmp = 1 }
     // a value of a type parameter in a template: what its constraints allow
     if g_ck_tmpl == 1 { mut r = ck_tp_binop(line, v, ta, tb) }
     mut r = TY_I64
-    if v == 9798 || v == 31870 {
+    if v == OP_AND_AND || v == OP_OR_OR {
         mut r = ck_cond_type(a)
         mut r = ck_cond_type(b)
         mut r = TY_BOOL
@@ -15196,7 +15580,7 @@ fn ck_binop(nd: i64) (r: i64)
         } else {
         if fl == 1 {
             mut r = type_join(ta, tb)
-            if v == 37 || v == 38 || v == 124 || v == 94 || v == 15420 || v == 15854 {
+            if v == '%' || v == '&' || v == '|' || v == '^' || v == OP_SHL || v == OP_SHR {
                 mut r = error_at(line, "floats have + - * / and comparisons only", 0)
                 mut r = TY_I64
             }
@@ -15206,15 +15590,15 @@ fn ck_binop(nd: i64) (r: i64)
             }
         } else {
         if ty_is_addr(ta) + ty_is_addr(tb) > 0 {
-            if v != 43 && v != 45 {
+            if v != '+' && v != '-' {
                 if ty_is_addr(ta) == 1 { mut r = ck_mismatch(line, TY_I64, ta, 0) } else { mut r = ck_mismatch(line, TY_I64, tb, 0) }
             } else {
-                if v == 43 && ty_is_addr(ta) + ty_is_addr(tb) == 2 { mut r = ck_mismatch(line, TY_I64, tb, 0) }
+                if v == '+' && ty_is_addr(ta) + ty_is_addr(tb) == 2 { mut r = ck_mismatch(line, TY_I64, tb, 0) }
             }
             mut r = TY_I64
         } else {
         if ta == TY_BOOL || tb == TY_BOOL {
-            if ta == tb && (v == 38 || v == 124 || v == 94) {
+            if ta == tb && (v == '&' || v == '|' || v == '^') {
                 mut r = TY_BOOL
             } else {
                 mut r = ck_mismatch(line, TY_I64, TY_BOOL, 0)
@@ -15235,17 +15619,17 @@ fn ck_binop(nd: i64) (r: i64)
             // has it: the value is cut when it is stored (ck_fits)
             mut r = TY_I64
             if ta == TY_INT && tb == TY_INT { mut r = TY_INT }
-            if v == 15420 || v == 15854 {
+            if v == OP_SHL || v == OP_SHR {
                 if ty_bits(ta) < 64 && ty_is_int(ta) == 1 && ta != TY_INT { mut r = ta }
             } else {
                 if ty_bits(ta) < 64 && ty_is_int(ta) == 1 && ta != TY_INT && (tb == ta || tb == TY_INT) { mut r = ta }
                 if ty_bits(tb) < 64 && ty_is_int(tb) == 1 && tb != TY_INT && ta == TY_INT { mut r = tb }
             }
-            if v == 15420 || v == 15854 {
+            if v == OP_SHL || v == OP_SHR {
                 if ta == TY_U64 { mut r = TY_U64 }
             } else {
                 if ta == TY_U64 || tb == TY_U64 {
-                    if v == 47 || v == 37 { mut r = ck_mixed(line, a, b) }
+                    if v == '/' || v == '%' { mut r = ck_mixed(line, a, b) }
                     mut r = TY_U64
                 }
             }
@@ -15271,7 +15655,7 @@ fn ck_mixed(line: i64, a: i64, b: i64) (r: i64)
             if ck_const(o) == 0 {
                 mut r = ck_mismatch(line, TY_U64, ty_at(o), 0)
             } else {
-                if g_ck_cv < 0 && ast_field(o, g_ast_kind) != 1 { mut r = ck_mismatch(line, TY_U64, ty_at(o), 0) }
+                if g_ck_cv < 0 && ast_field(o, g_ast_kind) != ND_INT { mut r = ck_mismatch(line, TY_U64, ty_at(o), 0) }
             }
         }
     }
@@ -15288,7 +15672,7 @@ fn ck_compare(line: i64, v: i64, a: i64, b: i64) (r: i64)
     let o: i64 = 0
     mut ta = ty_at(a)
     mut tb = ty_at(b)
-    if v == 15677 || v == 8645 { mut eq = 1 }
+    if v == OP_EQ || v == OP_NE { mut eq = 1 }
     if ty_is_any(ta) == 0 && ty_is_any(tb) == 0 {
         if ty_is_addr(ta) + ty_is_addr(tb) > 0 {
             if ta == TY_STR && tb == TY_STR {
@@ -15351,8 +15735,8 @@ fn ck_cond_type(nd: i64) (r: i64)
     mut t = ty_at(nd)
     if t != TY_BOOL && ty_is_any(t) == 0 {
         mut r = 0
-        if ast_field(nd, g_ast_kind) == 6 { mut r = ast_field(nd, g_ast_val) }
-        if r == 126 {
+        if ast_field(nd, g_ast_kind) == ND_UNOP { mut r = ast_field(nd, g_ast_val) }
+        if r == '~' {
             mut r = error_at(ast_line(nd), "! of an integer is the bitwise not and cannot be a condition: compare with == 0, or declare the value as bool", 0)
         } else {
             mut r = ck_mismatch(ast_line(nd), TY_BOOL, t, 0)
@@ -15380,12 +15764,12 @@ fn ck_unop(nd: i64) (r: i64)
     put_a(nd, a)
     mut t = ty_at(a)
     if g_ck_tmpl == 1 {
-        if v == 45 { mut r = ck_tp_op(line, t, GK_NUM + GK_ARITH, "-", "Numeric") } else { mut r = ck_tp_op(line, t, 5 + GK_ARITH, "!", "Numeric + Hashable") }
+        if v == '-' { mut r = ck_tp_op(line, t, GK_NUM + GK_ARITH, "-", "Numeric") } else { mut r = ck_tp_op(line, t, 5 + GK_ARITH, "!", "Numeric + Hashable") }
     }
     mut r = t
     if ty_bits(t) < 64 { mut r = TY_I64 }
     if ty_is_any(t) == 0 && code_is_vec(t) == 0 {
-        if v == 45 {
+        if v == '-' {
             if ty_is_int(t) + ty_is_float(t) == 0 {
                 mut r = ck_mismatch(line, TY_I64, t, 0)
                 mut r = TY_I64
@@ -15409,7 +15793,7 @@ fn ck_unop(nd: i64) (r: i64)
     }
 }
 
-// e? (node 43).  e is a Result: a value of the enum whose variants are
+// e? (node ND_TRY).  e is a Result: a value of the enum whose variants are
 // Ok and Err and no others.  The names of variants differ in a program,
 // so it has one such enum; a value whose type is not known (a type
 // parameter) is taken for one of it.  When e is Err, the function around
@@ -15676,8 +16060,8 @@ fn ck_in_memory(nd: i64) (r: i64)
     mut r = 0
     mut k = ast_field(nd, g_ast_kind)
     mut a = ast_field(nd, g_ast_a)
-    if k == 8 || k == 34 { mut r = 1 }
-    if k == 7 {
+    if k == ND_INDEX || k == ND_DEREF { mut r = 1 }
+    if k == ND_FIELD {
         if ty_kind(ty_at(a)) == TYK_PTR {
             mut r = 1
         } else {
@@ -15700,12 +16084,12 @@ fn ck_addr(nd: i64) (r: i64)
         mut r = error_at(ast_line(nd), "& takes a place in memory: p.x, *p, s[i] (a variable has no address; make(T) makes a T in memory)", 0)
         mut t = TY_ANY
     } else {
-        if k == 8 {
+        if k == ND_INDEX {
             // the elements as they lie there
             mut a = ty_at(ast_field(a, g_ast_a))
             if code_is_slice(a) == 1 { mut t = ty_of(a) }
         }
-        if k == 7 && (ty_bits(t) < 64 || t == TY_F32) {
+        if k == ND_FIELD && (ty_bits(t) < 64 || t == TY_F32) {
             mut r = error_at(ast_line(nd), "a field of this type takes a word of 8 bytes in its struct, so it has no address of the type", str_join("*", ty_name(t)))
             mut t = TY_ANY
         }
@@ -16181,7 +16565,7 @@ fn ck_call(nd: i64) (r: i64)
         if my_str_eq(name, "__coro_create") + my_str_eq(name, "__call_fn") > 0 { mut r = ck_gen_fn_arg(args, line) }
         mut r = ck_args(args, -1, name, line)
         mut r = TY_ANY
-        if __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 {
+        if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
             mut r = ck_builtin_args(name, args)
             mut r = ck_builtin(name, args)
         } else {
@@ -16274,7 +16658,7 @@ fn ck_call_route(args: i64, name: i64, line: i64) (r: i64)
 }
 
 // T(x): the value x as one of type t.  The call nd becomes a node of
-// kind 33.  Returns t.
+// ND_CONV.  Returns t.
 fn ck_call_type(nd: i64, t: i64, args: i64, line: i64) (r: i64)
 {
     let a: i64 = 0
@@ -16298,7 +16682,7 @@ fn ck_call_type(nd: i64, t: i64, args: i64, line: i64) (r: i64)
         }
         if ok == 0 { mut r = ck_mismatch(line, t, f, 0) }
     }
-    __mem_store(g_ast_kind + nd * 8, 33)
+    __mem_store(g_ast_kind + nd * 8, ND_CONV)
     put_val(nd, t)
     put_a(nd, a)
     mut r = t
@@ -16307,7 +16691,7 @@ fn ck_call_type(nd: i64, t: i64, args: i64, line: i64) (r: i64)
 // A call of the function or closure of the node f.
 fn ck_call_node(f: i64, args: i64, name: i64, line: i64) (r: i64)
 {
-    if ast_field(f, g_ast_kind) == 27 {
+    if ast_field(f, g_ast_kind) == ND_CLOSURE {
         mut r = ck_args(args, ast_field(f, g_ast_a), name, line)
         mut r = ty_at(ast_field(f, g_ast_c))
         if r < 0 { mut r = TY_ANY }
@@ -16392,7 +16776,7 @@ fn ck_builtin(name: i64, args: i64) (r: i64)
         mut r = TY_ANY
         if ty_kind(ty_at(a0)) == TYK_FN {
             mut f = ty_of(ty_at(a0))
-            if ast_field(f, g_ast_kind) == 27 {
+            if ast_field(f, g_ast_kind) == ND_CLOSURE {
                 mut r = ty_at(ast_field(f, g_ast_c))
             } else {
                 mut r = ck_ret_type(ast_field(f, g_ast_b))
@@ -16412,7 +16796,7 @@ fn ck_kcall(nd: i64, name: i64, args: i64) (r: i64)
     if args > 0 { mut a0 = ast_field(args, g_ast_a) }
     if my_str_eq(name, "load") == 1 {
         mut r = 40
-        if ast_field(a0, g_ast_kind) == 3 {
+        if ast_field(a0, g_ast_kind) == ND_IDENT {
             mut t = vec_code(ast_field(a0, g_ast_val))
             if t > 0 {
                 mut r = t
@@ -16451,12 +16835,12 @@ fn ck_list(nd: i64) (r: i64)
     let s: i64 = 0
     mut r = nd
     while nd > 0 {
-        if ast_field(nd, g_ast_kind) == 20 {
+        if ast_field(nd, g_ast_kind) == ND_LIST {
             mut s = ast_field(nd, g_ast_a)
             if s > 0 { put_a(nd, ck_stmt(s)) }
             mut s = ast_field(nd, g_ast_b)
             if s > 0 {
-                if ast_field(s, g_ast_kind) != 20 {
+                if ast_field(s, g_ast_kind) != ND_LIST {
                     put_b(nd, ck_stmt(s))
                     mut s = 0
                 }
@@ -16519,7 +16903,7 @@ fn ck_stmt(nd: i64) (r: i64)
 {
     mut r = nd
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 45 && ast_field(nd, g_ast_val) == 9 {
+        if ast_field(nd, g_ast_kind) == ND_CONTRACT && ast_field(nd, g_ast_val) == CONTRACT_DEC_CHECK {
             // a check of a decreases (dec_turn)
             put_a(nd, ck_cond(ast_field(nd, g_ast_a)))
             if g_ck_last == nd { mut g_ck_last = 0 }
@@ -16550,21 +16934,21 @@ fn ck_stmt_of(nd: i64) (r: i64)
     mut c = ast_field(nd, g_ast_c)
     mut line = ast_line(nd)
     if nd == g_ck_last { mut last = 1 }
-    if k == 10 || k == 11 || k == 14 { mut g_dfvm_stmt_line = line }
-    if k == 20 {
+    if k == ND_LET || k == ND_IF || k == ND_RETURN { mut g_dfvm_stmt_line = line }
+    if k == ND_LIST {
         if last == 1 { mut g_ck_last = 0 }
         mut r = ck_block(nd)
     } else {
-    if k == 10 {
+    if k == ND_LET {
         mut r = ck_let(nd)
     } else {
-    if k == 9 {
-        if ast_field(a, g_ast_kind) == 3 {
+    if k == ND_ASSIGN {
+        if ast_field(a, g_ast_kind) == ND_IDENT {
             if ck_find(ast_field(a, g_ast_val)) == g_ck_res { mut g_ck_put = 1 }
         }
         mut a = ck_expr(a)
         mut t = ty_at(a)
-        if ast_field(a, g_ast_kind) == 7 {
+        if ast_field(a, g_ast_kind) == ND_FIELD {
             // mut r.x = v sets a part of the result r
             mut s = field_base_var(a)
             if s != 0 && g_ck_res >= 0 {
@@ -16575,26 +16959,26 @@ fn ck_stmt_of(nd: i64) (r: i64)
             }
         }
         // a store in memory cuts the value to the bits of the element
-        if (ast_field(a, g_ast_kind) == 8 || ast_field(a, g_ast_kind) == 34) && ty_is_int(t) == 1 { mut t = TY_I64 }
+        if (ast_field(a, g_ast_kind) == ND_INDEX || ast_field(a, g_ast_kind) == ND_DEREF) && ty_is_int(t) == 1 { mut t = TY_I64 }
         put_b(nd, ck_to(b, t, 0))
         if g_ck_rgn > 0 { mut r2 = ck_rstore(a, ast_field(nd, g_ast_b), line) }
     } else {
-    if k == 11 {
+    if k == ND_IF {
         put_a(nd, ck_cond(a))
         mut saved = ck_hoist_begin(nd)
         put_b(nd, ck_block(b))
         put_c(nd, ck_block(c))
         mut r2 = ck_hoist_end(nd, saved)
     } else {
-    if k == 12 {
+    if k == ND_WHILE {
         put_a(nd, ck_cond(a))
         mut r2 = ck_contracts(c, 3)
         put_b(nd, ck_block(b))
     } else {
-    if k == 13 {
+    if k == ND_FOR {
         mut r2 = ck_for(nd)
     } else {
-    if k == 14 {
+    if k == ND_RETURN {
         if a > 0 {
             if g_ck_ret == TY_NONE {
                 mut r2 = error_at(line, "this function declares no result", 0)
@@ -16606,27 +16990,27 @@ fn ck_stmt_of(nd: i64) (r: i64)
             mut r2 = ck_rcheck(a, g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the function")
         }
     } else {
-    if k == 15 || k == 16 {
+    if k == ND_BREAK || k == ND_CONTINUE {
         mut r = nd
     } else {
-    if k == 17 {
+    if k == ND_MATCH {
         mut r2 = ck_match(nd)
     } else {
-    if k == 23 {
+    if k == ND_YIELD {
         if last == 1 { mut g_ck_last = 0 }
         if a > 0 {
             put_a(nd, ck_item(ck_expr(a), g_ck_ret, 0))
             mut r2 = ck_rcheck(ast_field(nd, g_ast_a), g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the coroutine")
         }
     } else {
-    if k == 32 {
+    if k == ND_LET_MULTI {
         mut r2 = ck_multi(nd)
     } else {
-    if k == 42 {
+    if k == ND_REGION {
         if last == 1 { mut g_ck_last = 0 }
         mut r2 = ck_region(nd)
     } else {
-    if k == 4 && ck_is_assert(nd) == 1 {
+    if k == ND_CALL && ck_is_assert(nd) == 1 {
         if last == 1 { mut g_ck_last = 0 }
         mut r2 = ck_assert(nd)
     } else {
@@ -16682,18 +17066,18 @@ fn ck_contracts(c: i64, what: i64) (r: i64)
         mut e = ast_field(c, g_ast_a)
         if what == 1 {
             mut g_ck_contract = 1
-            if w == 1 { put_a(c, ck_cond(e)) }
-            if w == 7 {
+            if w == CONTRACT_REQUIRES { put_a(c, ck_cond(e)) }
+            if w == CONTRACT_SECRET {
                 if ck_find(ast_field(e, g_ast_val)) < 0 {
                     mut r = error_at(ast_line(c), "secret names a parameter of the function, and this is none", ast_field(e, g_ast_val))
                 }
             }
-            if w == 6 {
+            if w == CONTRACT_OLD {
                 mut g_ck_contract = 3
                 put_a(c, ck_let(e))
             }
         }
-        if what == 2 && w == 2 {
+        if what == 2 && w == CONTRACT_ENSURES {
             mut g_ck_contract = 2
             if g_ck_coro == 1 {
                 mut r = error_at(ast_line(c), "a coroutine has no ensures: it gives its values with yield", 0)
@@ -16701,8 +17085,8 @@ fn ck_contracts(c: i64, what: i64) (r: i64)
                 put_a(c, ck_cond(e))
             }
         }
-        if what == 3 && w == 3 { put_a(c, ck_cond(e)) }
-        if (what == 1 || what == 3) && w == 8 { put_a(c, ck_measure(e)) }
+        if what == 3 && w == CONTRACT_INVARIANT { put_a(c, ck_cond(e)) }
+        if (what == 1 || what == 3) && w == CONTRACT_DECREASES { put_a(c, ck_measure(e)) }
         mut g_ck_contract = 0
         mut c = ast_field(c, g_ast_b)
     }
@@ -16732,7 +17116,7 @@ fn ck_is_assert(nd: i64) (r: i64)
     }
 }
 
-// The statement assert(E) becomes the contract 4 (node 45).
+// The statement assert(E) becomes the contract 4 (node ND_CONTRACT).
 fn ck_assert(nd: i64) (r: i64)
 {
     let args: i64 = 0
@@ -16742,7 +17126,7 @@ fn ck_assert(nd: i64) (r: i64)
     if e == 0 || ast_field(args, g_ast_b) > 0 {
         mut r = error_at(ast_line(nd), "assert takes one value, a bool: assert(E)", 0)
     }
-    __mem_store(g_ast_kind + nd * 8, 45)
+    __mem_store(g_ast_kind + nd * 8, ND_CONTRACT)
     put_val(nd, 4)
     put_b(nd, 0)
     put_a(nd, 0)
@@ -16752,7 +17136,7 @@ fn ck_assert(nd: i64) (r: i64)
 
 // --- regions ----------------------------------------------------------------
 //
-// region { ... } (node 42) takes the memory of make(T), make([T], n) and
+// region { ... } (node ND_REGION) takes the memory of make(T), make([T], n) and
 // of the builtins that make strings (__str_cat, __str_fmt_int, ...)
 // written in it from an arena, which goes back as a whole at the end of
 // the block.  Nothing that may lie in that memory may outlive the block,
@@ -16852,22 +17236,22 @@ fn ck_rof(e: i64) (r: i64)
         mut a = ast_field(e, g_ast_a)
         // the copy of a slice or struct that goes to a channel or a
         // coroutine (ck_item) is a number, but holds what the value holds
-        if k == 39 {
+        if k == ND_HEAP_COPY {
             mut r = ck_rof(a)
             mut k = 0
         }
         if k > 0 && ck_rbits(ty_at(e), 0) != 0 {
-            if k == 3 {
+            if k == ND_IDENT {
                 mut s = ck_find_slot(ast_field(e, g_ast_val))
                 if s >= 0 { mut r = __mem_load(g_sy_rgn + s * 8) }
             }
-            if k == 36 || k == 29 || k == 44 { mut r = g_ck_rgn }
-            if k == 4 { mut r = ck_rof_call(e) }
-            if k == 27 { mut r = ck_rof_closure(e) }
-            if k == 5 || k == 8 { mut r = ck_rmax(ck_rof(a), ck_rof(ast_field(e, g_ast_b))) }
-            if k == 6 || k == 7 || k == 25 || k == 30 || k == 31 || k == 33 || k == 43 { mut r = ck_rof(a) }
-            if k == 34 || k == 35 || k == 40 || k == 41 { mut r = ck_rof(a) }
-            if k == 37 {
+            if k == ND_MAKE || k == ND_MAKE_SLICE || k == ND_SLICE_LIT { mut r = g_ck_rgn }
+            if k == ND_CALL { mut r = ck_rof_call(e) }
+            if k == ND_CLOSURE { mut r = ck_rof_closure(e) }
+            if k == ND_BINOP || k == ND_INDEX { mut r = ck_rmax(ck_rof(a), ck_rof(ast_field(e, g_ast_b))) }
+            if k == ND_UNOP || k == ND_FIELD || k == ND_AWAIT || k == ND_VIEW || k == ND_SUBSLICE || k == ND_CONV || k == ND_TRY { mut r = ck_rof(a) }
+            if k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE || k == ND_SEND_COPY { mut r = ck_rof(a) }
+            if k == ND_STRUCT_LIT {
                 mut w = a
                 while w > 0 {
                     mut r = ck_rmax(r, ck_rof(ast_field(ast_field(w, g_ast_a), g_ast_b)))
@@ -16937,7 +17321,7 @@ fn ck_rown(e: i64) (r: i64)
 {
     let s: i64 = 0
     mut r = 0
-    if ast_field(e, g_ast_kind) == 3 {
+    if ast_field(e, g_ast_kind) == ND_IDENT {
         mut s = ck_find_slot(ast_field(e, g_ast_val))
         if s >= 0 { mut r = __mem_load(g_sy_own + s * 8) }
     }
@@ -16949,8 +17333,8 @@ fn ck_rown_init(b: i64, name: i64) (r: i64)
     let k: i64 = 0
     mut r = 0
     mut k = ast_field(b, g_ast_kind)
-    if k == 36 || k == 29 || k == 44 { mut r = g_ck_rgn }
-    if k == 3 { mut r = ck_rown(b) }
+    if k == ND_MAKE || k == ND_MAKE_SLICE || k == ND_SLICE_LIT { mut r = g_ck_rgn }
+    if k == ND_IDENT { mut r = ck_rown(b) }
     if r > 0 {
         if ck_rchanged(name) == 1 { mut r = 0 }
     }
@@ -16968,18 +17352,18 @@ fn ck_rchanged(name: i64) (r: i64)
     mut i = g_ck_rfirst
     while i < g_ck_rend {
         mut k = __mem_load(g_ast_kind + i * 8)
-        if k == 10 {
+        if k == ND_LET {
             if __mem_load(g_ast_c + i * 8) == 1 {
                 if my_str_eq(__mem_load(g_ast_val + i * 8), name) == 1 { mut r = 1 }
             }
         }
-        if k == 9 {
+        if k == ND_ASSIGN {
             mut t = __mem_load(g_ast_a + i * 8)
-            if __mem_load(g_ast_kind + t * 8) == 3 {
+            if __mem_load(g_ast_kind + t * 8) == ND_IDENT {
                 if my_str_eq(__mem_load(g_ast_val + t * 8), name) == 1 { mut r = 1 }
             }
         }
-        if k == 32 {
+        if k == ND_LET_MULTI {
             if __mem_load(g_ast_val + i * 8) != 1 {
                 mut t = __mem_load(g_ast_a + i * 8)
                 while t > 0 {
@@ -17006,13 +17390,13 @@ fn ck_rplace(p: i64) (r: i64)
     while go == 1 {
         mut go = 0
         mut k = ast_field(p, g_ast_kind)
-        if k == 3 {
+        if k == ND_IDENT {
             mut s = ck_find_slot(ast_field(p, g_ast_val))
             if s >= 0 { mut r = __mem_load(g_sy_rgn + s * 8) }
         }
-        if k == 7 || k == 8 || k == 34 {
+        if k == ND_FIELD || k == ND_INDEX || k == ND_DEREF {
             mut o = ast_field(p, g_ast_a)
-            if k == 7 && code_is_struct(ty_at(o)) == 1 {
+            if k == ND_FIELD && code_is_struct(ty_at(o)) == 1 {
                 mut p = o
                 mut go = 1
             } else {
@@ -17027,7 +17411,7 @@ fn ck_rstore(a: i64, b: i64, line: i64) (r: i64)
 {
     let s: i64 = 0
     let to: i64 = 0
-    if ast_field(a, g_ast_kind) == 3 {
+    if ast_field(a, g_ast_kind) == ND_IDENT {
         mut s = ck_find_slot(ast_field(a, g_ast_val))
         if s >= 0 { mut to = __mem_load(g_sy_rgn + s * 8) }
         mut r = ck_rcheck(b, to, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot go into a variable from outside the region")
@@ -17061,7 +17445,7 @@ fn ck_rsend(e: i64) (r: i64)
     }
 }
 
-// region { ... } (node 42)
+// region { ... } (node ND_REGION)
 fn ck_region(nd: i64) (r: i64)
 {
     let first: i64 = 0
@@ -17272,7 +17656,7 @@ fn ck_multi(nd: i64) (r: i64)
     put_b(nd, ck_expr(b))
     // (after the call is checked: a call of a generic function is one of
     // its copy now)
-    if ast_field(b, g_ast_kind) == 4 {
+    if ast_field(b, g_ast_kind) == ND_CALL {
         mut f = eg_mget(g_ck_fns, str_hash(ast_field(b, g_ast_val)))
         if f > 0 { mut p = ast_field(f, g_ast_b) }
     }
@@ -17311,7 +17695,7 @@ fn ck_rmulti(b: i64, bits: i64) (r: i64)
     let d: i64 = 0
     mut r = 0
     mut d = 0
-    if ast_field(b, g_ast_kind) == 4 {
+    if ast_field(b, g_ast_kind) == ND_CALL {
         mut args = ast_field(b, g_ast_a)
         while args > 0 {
             mut x = ast_field(args, g_ast_a)
@@ -17361,7 +17745,7 @@ fn ck_results(nd: i64) (r: i64)
     mut line = ast_line(nd)
     mut words = dfvm_res_words(p)
     if p > 0 { mut q = extract_next(p) }
-    if q > 0 && ast_field(nd, g_ast_kind) != 24 {
+    if q > 0 && ast_field(nd, g_ast_kind) != ND_CORO {
         if words > 8 {
             mut r = error_at(line, "several results of a function take 8 words at most (a slice is 2, a struct the words of its fields)", name)
         }
@@ -17479,7 +17863,7 @@ fn ck_func(nd: i64) (r: i64)
     }
     mut g_ck_coro = 0
     mut g_ck_rets = 0
-    if ast_field(nd, g_ast_kind) == 24 {
+    if ast_field(nd, g_ast_kind) == ND_CORO {
         mut g_ck_coro = 1
         mut g_ck_rets = rets
     }
@@ -17702,11 +18086,11 @@ fn dfvm_closure_name(n: i64) (r: i64)
     let div: i64 = 0
     let m: i64 = 0
     mut buf = malloc(32)
-    __byte_store(buf, 0, 95)
-    __byte_store(buf, 1, 95)
-    __byte_store(buf, 2, 99)
-    __byte_store(buf, 3, 108)
-    __byte_store(buf, 4, 95)
+    __byte_store(buf, 0, '_')
+    __byte_store(buf, 1, '_')
+    __byte_store(buf, 2, 'c')
+    __byte_store(buf, 3, 'l')
+    __byte_store(buf, 4, '_')
     mut len = 5
     mut div = 1
     while n / div >= 10 {
@@ -17763,25 +18147,25 @@ fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_
     mut size = 8 + ncap * 8
     mut t = dfvm_temp("__dfvm_cl")
     mut r = dfvm_ins_i64(size)
-    mut r = dfvm_ins_builtin(97, 1)
-    mut r = dfvm_ins_slot(65, t, "__dfvm_cl")
+    mut r = dfvm_ins_builtin(BI_ALLOC_RECORD, 1)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__dfvm_cl")
     // the code
-    mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_cl")
     mut r = dfvm_ins_fn(cname, body_off)
     mut r = dfvm_ins_mem(1, 0)
     // the copies
     mut i = 0
     while i < ncap {
-        mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_cl")
         mut r = dfvm_ins_i64(8 + i * 8)
-        mut r = dfvm_ins(16)
-        mut r = dfvm_ins_slot(64, __mem_load(cap_off + i * 8), __mem_load(cap_name + i * 8))
+        mut r = dfvm_ins(INS_I64_ADD)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, __mem_load(cap_off + i * 8), __mem_load(cap_name + i * 8))
         mut r = dfvm_ins_mem(1, 0)
         mut i = i + 1
     }
     mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
-    mut r = dfvm_ins(17)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_cl")
+    mut r = dfvm_ins(INS_I64_SUB)
     mut r = 0
 }
 
@@ -17799,45 +18183,45 @@ fn assigns_name(nd: i64, name: i64) (r: i64)
     mut s = nd
     while s > 0 {
         mut k = __mem_load(g_ast_kind + s * 8)
-        if k == 20 {
+        if k == ND_LIST {
             if assigns_name(__mem_load(g_ast_a + s * 8), name) == 1 { mut found = 1 }
             mut s = __mem_load(g_ast_b + s * 8)
         } else {
-            if k == 10 {
+            if k == ND_LET {
                 if my_str_eq(__mem_load(g_ast_val + s * 8), name) == 1 { mut found = 1 }
             }
-            if k == 32 {
+            if k == ND_LET_MULTI {
                 mut t = __mem_load(g_ast_a + s * 8)
                 while t > 0 {
                     if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + t * 8) * 8), name) == 1 { mut found = 1 }
                     mut t = __mem_load(g_ast_b + t * 8)
                 }
             }
-            if k == 9 {
+            if k == ND_ASSIGN {
                 mut t = __mem_load(g_ast_a + s * 8)
                 if t > 0 {
-                    if __mem_load(g_ast_kind + t * 8) == 3 {
+                    if __mem_load(g_ast_kind + t * 8) == ND_IDENT {
                         if my_str_eq(__mem_load(g_ast_val + t * 8), name) == 1 { mut found = 1 }
                     }
                 }
             }
-            if k == 11 {
+            if k == ND_IF {
                 if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
                 if assigns_name(__mem_load(g_ast_c + s * 8), name) == 1 { mut found = 1 }
             }
-            if k == 12 {
+            if k == ND_WHILE {
                 if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
             }
-            if k == 13 {
+            if k == ND_FOR {
                 if assigns_name(__mem_load(g_ast_c + s * 8), name) == 1 { mut found = 1 }
             }
-            if k == 17 {
+            if k == ND_MATCH {
                 if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
             }
-            if k == 18 {
+            if k == ND_CASE {
                 if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
             }
-            if k == 42 {
+            if k == ND_REGION {
                 if assigns_name(__mem_load(g_ast_a + s * 8), name) == 1 { mut found = 1 }
             }
             mut s = 0
@@ -17963,8 +18347,8 @@ fn dfvm_closure(nd: i64) (r: i64)
         while q > 0 {
             mut fnm = __mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8)
             mut ok = 1
-            if __byte_load(fnm, 0) == 95 {
-                if __byte_load(fnm, 1) == 95 { mut ok = 0 }
+            if __byte_load(fnm, 0) == '_' {
+                if __byte_load(fnm, 1) == '_' { mut ok = 0 }
             }
             if ok == 1 {
                 if var_lookup(fnm) < 0 { mut ok = 0 }
@@ -17998,7 +18382,7 @@ fn dfvm_closure(nd: i64) (r: i64)
         mut ncap = 250
     }
     // Branch over the closure body
-    mut br_pos = dfvm_br_fwd(80)
+    mut br_pos = dfvm_br_fwd(INS_BR)
     // Every closure gets a name of its own, "__cl_N", in a buffer of its
     // own (dfvm_closure_name).
     let cn: i64 = 0
@@ -18212,7 +18596,7 @@ fn dfvm_closure(nd: i64) (r: i64)
 fn dfvm_slice_base(nd: i64) (r: i64)
 {
     mut r = code_is_slice(dfvm_type(nd))
-    if ast_field(nd, g_ast_kind) == 31 { mut r = 1 }
+    if ast_field(nd, g_ast_kind) == ND_SUBSLICE { mut r = 1 }
 }
 
 fn dfvm_expr(nd: i64) (r: i64)
@@ -18241,7 +18625,7 @@ fn dfvm_change(a: i64, t: i64) (r: i64)
         if g_dfvm_kern == 1 {
             mut r = error_at(ast_line(a), "a kernel fn does not convert a float to a u64 (i64(x) is a number that it can make)", 0)
         }
-        mut r = dfvm_ins_builtin(146, 1)
+        mut r = dfvm_ins_builtin(BI_F2U, 1)
     } else {
         mut r = dfvm_expr_to(a, type_code(t))
     }
@@ -18278,12 +18662,12 @@ fn dfvm_cut(t: i64) (r: i64)
     mut n = 64 - ty_bits(t)
     if ty_unsigned(t) == 1 {
         mut r = dfvm_ins_i64((1 << (64 - n)) - 1)
-        mut r = dfvm_ins(48)
+        mut r = dfvm_ins(INS_I64_AND)
     } else {
         mut r = dfvm_ins_i64(n)
-        mut r = dfvm_ins(52)
+        mut r = dfvm_ins(INS_I64_SHL)
         mut r = dfvm_ins_i64(n)
-        mut r = dfvm_ins(53)
+        mut r = dfvm_ins(INS_I64_SHR)
     }
 }
 
@@ -18303,22 +18687,22 @@ fn dfvm_expr_s(nd: i64) (r: i64)
     if ty_at(nd) >= 17 {
         if code_is_wide(dfvm_type(nd)) == 1 {
             mut r = dfvm_wide_error(nd, dfvm_type(nd))
-            mut k = 1
+            mut k = ND_INT
             mut v = 0
         }
     }
-    if k == 31 {
+    if k == ND_SUBSLICE {
         mut r = error_at(ast_line(nd), "expected a slice", 0)
-        mut k = 1
+        mut k = ND_INT
         mut v = 0
     }
-    if k == 1 {
+    if k == ND_INT {
         mut r = dfvm_ins_i64(v)
     } else {
-        if k == 2 {
+        if k == ND_STR {
             mut r = dfvm_ins_str(v)
         } else {
-            if k == 3 {
+            if k == ND_IDENT {
                 let off: i64 = 0
                 if enum_lookup(v) >= 0 {
                     // a variant without a value: its number, where one
@@ -18327,12 +18711,12 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                 } else {
                 mut off = var_lookup(v)
                 if off >= 0 {
-                    mut r = dfvm_ins_slot(64, off, v)
+                    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, off, v)
                 } else {
                     let goff: i64 = 0
                     mut goff = glob_lookup(v)
                     if goff >= 0 {
-                        mut r = dfvm_ins_slot(66, goff, v)
+                        mut r = dfvm_ins_slot(INS_PUSH_GLOBAL, goff, v)
                     } else {
                         if dfvm_fn_lookup(g_dfvm, v) < 0 {
                             if dfvm_outer_var(v) == 1 {
@@ -18346,18 +18730,18 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                 }
                 }
             } else {
-                if k == 5 {
+                if k == ND_BINOP {
                     let sa: i64 = 0
                     let sb: i64 = 0
                     let sv: i64 = 0
                     mut sa = a
                     mut sb = b
                     mut sv = v
-                    if g_dfvm_kern == 0 && (sv == 9798 || sv == 31870) {
+                    if g_dfvm_kern == 0 && (sv == OP_AND_AND || sv == OP_OR_OR) {
                         mut r = dfvm_short_circuit(sv, sa, sb)
                     } else {
                     if dfvm_float_binop(sv, sa, sb) == 0 {
-                        if sv == 47 || sv == 37 {
+                        if sv == '/' || sv == '%' {
                             mut r = dfvm_divide(nd, sa, sb)
                         } else {
                             mut r = dfvm_expr(sa)
@@ -18371,13 +18755,13 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                     }
                     }
                 } else {
-                    if k == 4 {
+                    if k == ND_CALL {
                         mut r = dfvm_call(v, a)
                     } else {
-                        if k == 6 {
+                        if k == ND_UNOP {
                             let fneg: i64 = 0
                             mut fneg = 0
-                            if v == 45 {
+                            if v == '-' {
                                 mut fneg = dfvm_is_float(a)
                             }
                             if fneg == 1 {
@@ -18388,50 +18772,50 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                                 mut r = dfvm_unop(v)
                             }
                         } else {
-                            if k == 9 {
+                            if k == ND_ASSIGN {
                                 mut r = dfvm_set(a, b)
                             } else {
-                                if k == 26 {
+                                if k == ND_FLOAT {
                                     // the bits of the nearest f64, found
                                     // by the lexer (fl_bits)
                                     mut r = dfvm_ins_i64(v)
                                 } else {
-                                    if k == 27 {
+                                    if k == ND_CLOSURE {
                                         mut r = dfvm_closure(nd)
                                     } else {
-                                        if k == 8 {
+                                        if k == ND_INDEX {
                                             if dfvm_slice_base(a) == 1 {
                                                 mut r = dfvm_slice_index(nd, 0, 0)
                                             } else {
                                                 mut r = dfvm_load(nd)
                                             }
                                         } else {
-                                            if k == 7 || k == 34 {
+                                            if k == ND_FIELD || k == ND_DEREF {
                                                 mut r = dfvm_load(nd)
                                             } else {
-                                                if k == 25 {
+                                                if k == ND_AWAIT {
                                                     mut r = dfvm_await(a)
                                                 } else {
-                                                    if k == 33 {
+                                                    if k == ND_CONV {
                                                         mut r = dfvm_change(a, v)
                                                     } else {
-                                                        if k == 35 {
+                                                        if k == ND_ADDR {
                                                             mut r = dfvm_place_addr(a)
                                                         } else {
-                                                            if k == 36 {
+                                                            if k == ND_MAKE {
                                                                 mut r = dfvm_make(v)
                                                             } else {
-                                                                if k == 39 {
+                                                                if k == ND_HEAP_COPY {
                                                                     mut r = dfvm_wide_push(a, ty_at(a))
                                                                     mut r = dfvm_box(code_words(ty_at(a)))
                                                                 } else {
-                                                                    if k == 41 {
+                                                                    if k == ND_SEND_COPY {
                                                                         mut r = dfvm_send(a)
                                                                     } else {
-                                                                        if k == 43 {
+                                                                        if k == ND_TRY {
                                                                             mut r = dfvm_load(nd)
                                                                         } else {
-                                                                            mut r = dfvm_ins(4)
+                                                                            mut r = dfvm_ins(INS_PUSH_NULL)
                                                                         }
                                                                     }
                                                                 }
@@ -18469,23 +18853,23 @@ fn dfvm_await(e: i64) (r: i64)
     mut in_coro = g_dfvm_in_coro
     mut r = dfvm_expr(e)
     if in_coro == 0 {
-        mut r = dfvm_ins_builtin(15, 1)
+        mut r = dfvm_ins_builtin(BI_CORO_RESUME, 1)
     } else {
         mut w = dfvm_temp("__dfvm_w")
         mut v = dfvm_temp("__dfvm_v")
-        mut r = dfvm_ins_slot(65, w, "__dfvm_w")
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, w, "__dfvm_w")
         mut top = dfvm_loop_head()
-        mut r = dfvm_ins_slot(64, w, "__dfvm_w")
-        mut r = dfvm_ins_builtin(15, 1)
-        mut r = dfvm_ins_slot(65, v, "__dfvm_v")
-        mut r = dfvm_ins_slot(64, w, "__dfvm_w")
-        mut r = dfvm_ins_builtin(16, 1)
-        mut out = dfvm_br_fwd(81)
-        mut r = dfvm_ins_slot(64, v, "__dfvm_v")
-        mut r = dfvm_ins(144)
-        mut r = dfvm_br_back(80, top)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, w, "__dfvm_w")
+        mut r = dfvm_ins_builtin(BI_CORO_RESUME, 1)
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, v, "__dfvm_v")
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, w, "__dfvm_w")
+        mut r = dfvm_ins_builtin(BI_CORO_DONE, 1)
+        mut out = dfvm_br_fwd(INS_BR_IF)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, v, "__dfvm_v")
+        mut r = dfvm_ins(INS_YIELD)
+        mut r = dfvm_br_back(INS_BR, top)
         mut r = dfvm_br_here(out)
-        mut r = dfvm_ins_slot(64, v, "__dfvm_v")
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, v, "__dfvm_v")
     }
     mut r = 0
 }
@@ -18498,17 +18882,17 @@ fn dfvm_short_circuit(op: i64, a: i64, b: i64) (r: i64)
     let out: i64 = 0
     mut r = dfvm_expr(a)
     mut t = dfvm_temp("__dfvm_sc")
-    mut r = dfvm_ins_slot(65, t, "__dfvm_sc")
-    mut r = dfvm_ins_slot(64, t, "__dfvm_sc")
-    if op == 9798 {
-        mut out = dfvm_br_fwd(82)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__dfvm_sc")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_sc")
+    if op == OP_AND_AND {
+        mut out = dfvm_br_fwd(INS_BR_IFZ)
     } else {
-        mut out = dfvm_br_fwd(81)
+        mut out = dfvm_br_fwd(INS_BR_IF)
     }
     mut r = dfvm_expr(b)
-    mut r = dfvm_ins_slot(65, t, "__dfvm_sc")
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__dfvm_sc")
     mut r = dfvm_br_here(out)
-    mut r = dfvm_ins_slot(64, t, "__dfvm_sc")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_sc")
     mut r = 0
 }
 
@@ -18523,8 +18907,8 @@ fn dfvm_divide(nd: i64, a: i64, b: i64) (r: i64)
     let name: string = 0
     let br: i64 = 0
     let line: i64 = 0
-    mut op = 19
-    if ast_field(nd, g_ast_val) == 37 { mut op = 20 }
+    mut op = INS_I64_DIV
+    if ast_field(nd, g_ast_val) == '%' { mut op = INS_I64_REM }
     if ty_at(nd) == TY_U64 { mut op = op + 7 }
     mut line = ast_line(nd) + (3 << 40)
     mut r = dfvm_expr(a)
@@ -18532,7 +18916,7 @@ fn dfvm_divide(nd: i64, a: i64, b: i64) (r: i64)
         mut r = dfvm_expr(b)
     } else {
         // a local is loaded twice, any other divisor waits in a hidden one
-        if ast_field(b, g_ast_kind) == 3 {
+        if ast_field(b, g_ast_kind) == ND_IDENT {
             if var_lookup(ast_field(b, g_ast_val)) >= 0 && var_cap_lookup(ast_field(b, g_ast_val)) == 0 {
                 mut name = ast_field(b, g_ast_val)
             }
@@ -18541,14 +18925,14 @@ fn dfvm_divide(nd: i64, a: i64, b: i64) (r: i64)
             mut r = dfvm_expr(b)
             mut name = "__dfvm_dv"
             mut r = dfvm_temp(name)
-            mut r = dfvm_ins_slot(65, r, name)
+            mut r = dfvm_ins_slot(INS_POP_LOCAL, r, name)
         }
         mut r = dfvm_push_name(name)
         if g_dfvm_kern == 1 {
-            mut br = dfvm_br_fwd(82)
+            mut br = dfvm_br_fwd(INS_BR_IFZ)
             mut r = dfvm_kfail_add(br, line, name, name, 0)
         } else {
-            mut br = dfvm_br_fwd(81)
+            mut br = dfvm_br_fwd(INS_BR_IF)
             mut r = dfvm_bounds_fail(line, name, name)
             mut r = dfvm_br_here(br)
         }
@@ -18563,9 +18947,9 @@ fn dfvm_string_eq(op: i64, a: i64, b: i64) (r: i64)
 {
     let done: i64 = 0
     if ty_at(a) == TY_STR && ty_at(b) == TY_STR {
-        if op == 15677 || op == 8645 {
-            mut r = dfvm_ins_builtin(29, 2)
-            if op == 8645 { mut r = dfvm_ins(51) }
+        if op == OP_EQ || op == OP_NE {
+            mut r = dfvm_ins_builtin(BI_STR_EQ, 2)
+            if op == OP_NE { mut r = dfvm_ins(INS_I64_EQZ) }
             mut done = 1
         }
     }
@@ -18577,16 +18961,16 @@ fn dfvm_string_eq(op: i64, a: i64, b: i64) (r: i64)
 fn dfvm_unsigned_op(op: i64, nd: i64, a: i64, b: i64) (r: i64)
 {
     let done: i64 = 0
-    if op == 15854 && ty_at(a) == TY_U64 {
-        mut r = dfvm_ins(54)
+    if op == OP_SHR && ty_at(a) == TY_U64 {
+        mut r = dfvm_ins(INS_I64_SHR_U)
         mut done = 1
     }
     if ty_at(a) == TY_U64 || ty_at(b) == TY_U64 {
-        if op == 60 || op == 15485 || op == 62 || op == 15997 {
+        if op == '<' || op == OP_LE || op == '>' || op == OP_GE {
             mut done = 1
             // a < b, a <= b; a > b is the opposite of a <= b
-            if op == 60 || op == 15997 { mut r = dfvm_ins(38) } else { mut r = dfvm_ins(39) }
-            if op == 62 || op == 15997 { mut r = dfvm_ins(51) }
+            if op == '<' || op == OP_GE { mut r = dfvm_ins(INS_I64_LT_U) } else { mut r = dfvm_ins(INS_I64_LE_U) }
+            if op == '>' || op == OP_GE { mut r = dfvm_ins(INS_I64_EQZ) }
         }
     }
     mut r = done
@@ -18594,26 +18978,26 @@ fn dfvm_unsigned_op(op: i64, nd: i64, a: i64, b: i64) (r: i64)
 
 fn dfvm_binop(op: i64) (r: i64)
 {
-    if op == 43 { mut r = dfvm_ins(16) } else {
-    if op == 45 { mut r = dfvm_ins(17) } else {
-    if op == 42 { mut r = dfvm_ins(18) } else {
-    if op == 47 { mut r = dfvm_ins(19) } else {
-    if op == 37 { mut r = dfvm_ins(20) } else {
-    if op == 15677 { mut r = dfvm_ins(32) } else {
-    if op == 8645 { mut r = dfvm_ins(33) } else {
-    if op == 60 { mut r = dfvm_ins(34) } else {
-    if op == 62 { mut r = dfvm_ins(36) } else {
-    if op == 15485 { mut r = dfvm_ins(35) } else {
-    if op == 15997 { mut r = dfvm_ins(37) } else {
-    if op == 38 { mut r = dfvm_ins(48) } else {
-    if op == 124 { mut r = dfvm_ins(49) } else {
-    if op == 94 { mut r = dfvm_ins(50) } else {
-    if op == 15854 { mut r = dfvm_ins(53) } else {
-    if op == 15420 { mut r = dfvm_ins(52) } else {
+    if op == '+' { mut r = dfvm_ins(INS_I64_ADD) } else {
+    if op == '-' { mut r = dfvm_ins(INS_I64_SUB) } else {
+    if op == '*' { mut r = dfvm_ins(INS_I64_MUL) } else {
+    if op == '/' { mut r = dfvm_ins(INS_I64_DIV) } else {
+    if op == '%' { mut r = dfvm_ins(INS_I64_REM) } else {
+    if op == OP_EQ { mut r = dfvm_ins(INS_I64_EQ) } else {
+    if op == OP_NE { mut r = dfvm_ins(INS_I64_NE) } else {
+    if op == '<' { mut r = dfvm_ins(INS_I64_LT) } else {
+    if op == '>' { mut r = dfvm_ins(INS_I64_GT) } else {
+    if op == OP_LE { mut r = dfvm_ins(INS_I64_LE) } else {
+    if op == OP_GE { mut r = dfvm_ins(INS_I64_GE) } else {
+    if op == '&' { mut r = dfvm_ins(INS_I64_AND) } else {
+    if op == '|' { mut r = dfvm_ins(INS_I64_OR) } else {
+    if op == '^' { mut r = dfvm_ins(INS_I64_XOR) } else {
+    if op == OP_SHR { mut r = dfvm_ins(INS_I64_SHR) } else {
+    if op == OP_SHL { mut r = dfvm_ins(INS_I64_SHL) } else {
     // && and || of a kernel fn work on the bits and evaluate both sides
     // (dfvm_short_circuit elsewhere)
-    if op == 9798 { mut r = dfvm_ins(48) } else {
-    if op == 31870 { mut r = dfvm_ins(49) }
+    if op == OP_AND_AND { mut r = dfvm_ins(INS_I64_AND) } else {
+    if op == OP_OR_OR { mut r = dfvm_ins(INS_I64_OR) }
     }
     }
     }
@@ -18636,13 +19020,13 @@ fn dfvm_binop(op: i64) (r: i64)
 
 fn dfvm_unop(op: i64) (r: i64)
 {
-    if op == 45 { mut r = dfvm_ins(25) } else {
-    if op == 33 { mut r = dfvm_ins(51) }
+    if op == '-' { mut r = dfvm_ins(INS_I64_NEG) } else {
+    if op == '!' { mut r = dfvm_ins(INS_I64_EQZ) }
     }
     // The bitwise not, ! of an integer: there is no opcode for it, so x ^ -1
-    if op == 126 {
+    if op == '~' {
         mut r = dfvm_ins_i64(0 - 1)
-        mut r = dfvm_ins(50)
+        mut r = dfvm_ins(INS_I64_XOR)
     }
     mut r = 0
 }
@@ -18678,7 +19062,7 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
         mut k = __mem_load(g_ast_kind + cur * 8)
         mut actual = cur
         mut nxt = 0
-        if k == 20 {
+        if k == ND_LIST {
             mut actual = __mem_load(g_ast_a + cur * 8)
             mut nxt = __mem_load(g_ast_b + cur * 8)
         }
@@ -18741,7 +19125,7 @@ fn dfvm_arg_node(first_arg: i64, index: i64) (r: i64)
     while cur > 0 {
         mut actual = cur
         mut nxt = 0
-        if __mem_load(g_ast_kind + cur * 8) == 20 {
+        if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
             mut actual = __mem_load(g_ast_a + cur * 8)
             mut nxt = __mem_load(g_ast_b + cur * 8)
         }
@@ -18775,12 +19159,12 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
             mut r = compile_error("wrong number of arguments", sname)
         }
     }
-    if bid != 156 && bid != 157 { mut r = dfvm_ins_builtin(bid, nargs) }
+    if bid != BI_F64_BITS && bid != BI_F64_FROM_BITS { mut r = dfvm_ins_builtin(bid, nargs) }
     // a new string in a region is the region's
     if g_dfvm_rgn > 0 {
-        if bid == 25 || bid == 26 || bid == 148 || bid == 149 || bid == 150 {
+        if bid == BI_STR_FMT_INT || bid == BI_STR_CAT || bid == BI_STR_FMT_U64 || bid == BI_STR_FMT_F64 || bid == BI_STR_FMT_F32 {
             mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn))
-            mut r = dfvm_ins_builtin(167, 2)
+            mut r = dfvm_ins_builtin(BI_ARENA_STR, 2)
         }
     }
     mut r = 0
@@ -18797,7 +19181,7 @@ fn dfvm_arg(first_arg: i64, n: i64) (r: i64)
     mut i = 0
     while cur > 0 {
         mut actual = cur
-        if __mem_load(g_ast_kind + cur * 8) == 20 {
+        if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
             mut actual = __mem_load(g_ast_a + cur * 8)
             mut cur = __mem_load(g_ast_b + cur * 8)
         } else {
@@ -18819,7 +19203,7 @@ fn dfvm_arg_count(first_arg: i64) (r: i64)
     mut cur = first_arg
     mut n = 0
     while cur > 0 {
-        if __mem_load(g_ast_kind + cur * 8) == 20 {
+        if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
             mut cur = __mem_load(g_ast_b + cur * 8)
         } else {
             mut cur = 0
@@ -18853,10 +19237,10 @@ fn dfvm_store_tail(ty: i64, want: i64) (r: i64)
         mut g_dfvm_left = 0
     } else {
         mut t = dfvm_store_temp()
-        mut r = dfvm_ins_slot(65, t, "__dfvm_t")
-        mut r = dfvm_ins_slot(64, t, "__dfvm_t")
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__dfvm_t")
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_t")
         mut r = dfvm_ins_mem(1, ty)
-        mut r = dfvm_ins_slot(64, t, "__dfvm_t")
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_t")
         mut g_dfvm_left = 1
     }
     mut r = 0
@@ -18894,8 +19278,8 @@ fn dfvm_make_slice(nd: i64, t: i64) (r: i64)
     if g_no_bounds == 0 {
         mut r = dfvm_push_name(tn)
         mut r = dfvm_ins_i64(281474976710656 / sz)
-        mut r = dfvm_ins(39)
-        mut br = dfvm_br_fwd(81)
+        mut r = dfvm_ins(INS_I64_LE_U)
+        mut br = dfvm_br_fwd(INS_BR_IF)
         mut r = dfvm_make_fail(line, tn, sz)
         mut r = dfvm_br_here(br)
     }
@@ -18903,23 +19287,23 @@ fn dfvm_make_slice(nd: i64, t: i64) (r: i64)
     mut r = dfvm_push_name(tn)
     if sz > 1 {
         mut r = dfvm_ins_i64(sz)
-        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(INS_I64_MUL)
     }
     mut r = dfvm_push_name(tn)
-    mut r = dfvm_ins(51)
-    mut r = dfvm_ins(16)
+    mut r = dfvm_ins(INS_I64_EQZ)
+    mut r = dfvm_ins(INS_I64_ADD)
     if g_dfvm_rgn > 0 {
-        mut r = dfvm_ins_builtin(165, 2)
+        mut r = dfvm_ins_builtin(BI_ARENA_TAKE, 2)
     } else {
-        mut r = dfvm_ins_builtin(31, 1)
+        mut r = dfvm_ins_builtin(BI_ALLOC, 1)
     }
     // alloc gives 0 or a negative number when there is no memory
     if g_no_bounds == 0 {
         mut r = dfvm_assign(tp)
         mut r = dfvm_push_name(tp)
         mut r = dfvm_ins_i64(4096)
-        mut r = dfvm_ins(37)
-        mut br = dfvm_br_fwd(81)
+        mut r = dfvm_ins(INS_I64_GE)
+        mut br = dfvm_br_fwd(INS_BR_IF)
         mut r = dfvm_make_fail(line, tn, sz)
         mut r = dfvm_br_here(br)
         mut r = dfvm_push_name(tp)
@@ -18962,16 +19346,16 @@ fn dfvm_slice_lit(nd: i64, t: i64) (r: i64)
     // n * size bytes, as free(xs) gives them back
     mut r = dfvm_ins_i64(n * sz)
     if g_dfvm_rgn > 0 {
-        mut r = dfvm_ins_builtin(165, 2)
+        mut r = dfvm_ins_builtin(BI_ARENA_TAKE, 2)
     } else {
-        mut r = dfvm_ins_builtin(31, 1)
+        mut r = dfvm_ins_builtin(BI_ALLOC, 1)
     }
     mut r = dfvm_assign(tp)
     if g_no_bounds == 0 {
         mut r = dfvm_push_name(tp)
         mut r = dfvm_ins_i64(4096)
-        mut r = dfvm_ins(37)
-        mut br = dfvm_br_fwd(81)
+        mut r = dfvm_ins(INS_I64_GE)
+        mut br = dfvm_br_fwd(INS_BR_IF)
         mut r = dfvm_make_fail(line, tn, sz)
         mut r = dfvm_br_here(br)
     }
@@ -19008,8 +19392,8 @@ fn dfvm_make_fail(line: i64, nname: string, sz: i64) (r: i64)
     mut r = dfvm_ins_i64(line_of(line) + (4 << 32))
     mut r = dfvm_push_name(nname)
     mut r = dfvm_ins_i64(sz)
-    mut r = dfvm_ins_builtin(142, 4)
-    mut r = dfvm_ins(68)
+    mut r = dfvm_ins_builtin(BI_BOUNDS_FAIL, 4)
+    mut r = dfvm_ins(INS_POP)
     mut r = 0
 }
 
@@ -19030,14 +19414,14 @@ fn dfvm_free_slice(nd: i64) (r: i64)
     mut sz = slice_elem_size(t)
     if sz > 1 {
         mut r = dfvm_ins_i64(sz)
-        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(INS_I64_MUL)
     }
     mut r = dfvm_assign(tn)
     mut r = dfvm_push_name(tn)
     mut r = dfvm_push_name(tn)
-    mut r = dfvm_ins(51)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_ins_builtin(37, 2)
+    mut r = dfvm_ins(INS_I64_EQZ)
+    mut r = dfvm_ins(INS_I64_ADD)
+    mut r = dfvm_ins_builtin(BI_RELEASE, 2)
 }
 
 fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
@@ -19046,8 +19430,8 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
     let n: i64 = 0
     let need: i64 = 0
     mut kind = 0
-    if __byte_load(name, 0) == 95 {
-        if __byte_load(name, 1) == 95 {
+    if __byte_load(name, 0) == '_' {
+        if __byte_load(name, 1) == '_' {
             if my_str_eq(name, "__mem_load") == 1 { mut kind = 1 }
             if my_str_eq(name, "__mem_store") == 1 { mut kind = 2 }
             if my_str_eq(name, "__byte_load") == 1 { mut kind = 3 }
@@ -19072,7 +19456,7 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
         }
         if n != need {
             mut r = compile_error("wrong number of arguments", name)
-            mut r = dfvm_ins(4)
+            mut r = dfvm_ins(INS_PUSH_NULL)
             mut g_dfvm_left = 1
         } else {
             if kind == 1 {
@@ -19088,14 +19472,14 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
             if kind == 3 {
                 mut r = dfvm_expr(dfvm_arg(first_arg, 0))
                 mut r = dfvm_expr(dfvm_arg(first_arg, 1))
-                mut r = dfvm_ins(16)
+                mut r = dfvm_ins(INS_I64_ADD)
                 mut r = dfvm_ins_mem(0, 10)
                 mut g_dfvm_left = 1
             }
             if kind == 4 {
                 mut r = dfvm_expr(dfvm_arg(first_arg, 0))
                 mut r = dfvm_expr(dfvm_arg(first_arg, 1))
-                mut r = dfvm_ins(16)
+                mut r = dfvm_ins(INS_I64_ADD)
                 mut r = dfvm_expr(dfvm_arg(first_arg, 2))
                 mut r = dfvm_store_tail(10, want)
             }
@@ -19130,14 +19514,14 @@ fn dfvm_cv_name(n: i64) (r: i64)
     let div: i64 = 0
     let m: i64 = 0
     mut buf = malloc(32)
-    __byte_store(buf, 0, 95)
-    __byte_store(buf, 1, 95)
-    __byte_store(buf, 2, 100)
-    __byte_store(buf, 3, 102)
-    __byte_store(buf, 4, 118)
-    __byte_store(buf, 5, 109)
-    __byte_store(buf, 6, 95)
-    __byte_store(buf, 7, 102)
+    __byte_store(buf, 0, '_')
+    __byte_store(buf, 1, '_')
+    __byte_store(buf, 2, 'd')
+    __byte_store(buf, 3, 'f')
+    __byte_store(buf, 4, 'v')
+    __byte_store(buf, 5, 'm')
+    __byte_store(buf, 6, '_')
+    __byte_store(buf, 7, 'f')
     mut len = 8
     mut div = 1
     while n / div >= 10 {
@@ -19206,7 +19590,7 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
     }
     if kind > 0 {
         if kind == 1 {
-            if __mem_load(g_ast_kind + first_arg * 8) == 20 {
+            if __mem_load(g_ast_kind + first_arg * 8) == ND_LIST {
                 mut r = dfvm_expr(__mem_load(g_ast_a + first_arg * 8))
                 mut args = __mem_load(g_ast_b + first_arg * 8)
             } else {
@@ -19214,24 +19598,24 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
                 mut args = 0
             }
         }
-        if kind == 2 { mut r = dfvm_ins_slot(64, off, name) }
-        if kind == 3 { mut r = dfvm_ins_slot(66, goff, name) }
+        if kind == 2 { mut r = dfvm_ins_slot(INS_PUSH_LOCAL, off, name) }
+        if kind == 3 { mut r = dfvm_ins_slot(INS_PUSH_GLOBAL, goff, name) }
         mut depth = g_dfvm_cv_depth
         mut tname = dfvm_cv_name(depth)
         mut t = dfvm_temp(tname)
-        mut r = dfvm_ins_slot(65, t, tname)
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, t, tname)
         // the code
-        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, tname)
         mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins(34)
-        mut b1 = dfvm_br_fwd(82)
+        mut r = dfvm_ins(INS_I64_LT)
+        mut b1 = dfvm_br_fwd(INS_BR_IFZ)
         mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_slot(64, t, tname)
-        mut r = dfvm_ins(17)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, tname)
+        mut r = dfvm_ins(INS_I64_SUB)
         mut r = dfvm_ins_mem(0, 0)
-        mut b2 = dfvm_br_fwd(80)
+        mut b2 = dfvm_br_fwd(INS_BR)
         mut r = dfvm_br_here(b1)
-        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, tname)
         mut r = dfvm_br_here(b2)
         // the arguments (every word of a slice or a struct is one)
         mut g_dfvm_cv_depth = depth + 1
@@ -19239,16 +19623,16 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
         mut n = dfvm_eval_args(args)
         mut g_dfvm_cv_depth = depth
         // the call, with the record behind the arguments when there is one
-        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, tname)
         mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins(34)
-        mut b1 = dfvm_br_fwd(82)
+        mut r = dfvm_ins(INS_I64_LT)
+        mut b1 = dfvm_br_fwd(INS_BR_IFZ)
         mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_slot(64, t, tname)
-        mut r = dfvm_ins(17)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, tname)
+        mut r = dfvm_ins(INS_I64_SUB)
         mut r = dfvm_ins_callptr(n + 2)
         mut r = dfvm_results(words)
-        mut b2 = dfvm_br_fwd(80)
+        mut b2 = dfvm_br_fwd(INS_BR)
         mut r = dfvm_br_here(b1)
         mut r = dfvm_ins_callptr(n + 1)
         mut r = dfvm_results(words)
@@ -19395,7 +19779,7 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
     // number given there becomes a float (see dfvm_eval_args).  A
     // function of the program with the name of a builtin comes first, as
     // below.
-    if __byte_load(name, 0) == 95 {
+    if __byte_load(name, 0) == '_' {
         if dfvm_fn_lookup(g_dfvm, name) < 0 {
             mut g_dfvm_float_place = bi_float_place(name)
         }
@@ -19430,8 +19814,8 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
         }
         mut r = dfvm_ins_call(fnidx, nargs)
     } else {
-        if __byte_load(name, 0) == 95 {
-            if dfvm_builtin_bid(name) == 3 {
+        if __byte_load(name, 0) == '_' {
+            if dfvm_builtin_bid(name) == BI_UNKNOWN {
                 mut r = compile_error("unknown builtin function", name)
             }
             mut r = dfvm_emit_builtin(name, nargs)
@@ -19447,7 +19831,7 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
             // sign (0), an f64 (1), an f32 (2), or any other number
             let arg_ty: i64 = 0
             mut arg_ty = dfvm_arg_node(first_arg, 0)
-            if ast_field(arg_ty, g_ast_kind) == 1 && ast_field(arg_ty, g_ast_val) < 0 {
+            if ast_field(arg_ty, g_ast_kind) == ND_INT && ast_field(arg_ty, g_ast_val) < 0 {
                 // a number from 2^63 on
                 mut arg_ty = TY_U64
             } else {
@@ -19462,10 +19846,10 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
                 if pkind == 2 { mut pbid = 4 } else { mut pbid = 5 }
                 let hf: i64 = 0
                 let he: i64 = 0
-                mut hf = dfvm_br_fwd(82)
+                mut hf = dfvm_br_fwd(INS_BR_IFZ)
                 mut r = dfvm_ins_str("true" + 0)
                 mut r = dfvm_ins_builtin(pbid, 1)
-                mut he = dfvm_br_fwd(80)
+                mut he = dfvm_br_fwd(INS_BR)
                 mut r = dfvm_br_here(hf)
                 mut r = dfvm_ins_str("false" + 0)
                 mut r = dfvm_ins_builtin(pbid, 1)
@@ -19477,7 +19861,7 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
                     if arg_ty == TY_F32 { mut pbid = 2 }
                     if pkind == 2 { mut pbid = pbid + 4 }
                     mut r = dfvm_ins_i64(pbid)
-                    mut r = dfvm_ins_builtin(147, nargs + 1)
+                    mut r = dfvm_ins_builtin(BI_PRINT_NUM, nargs + 1)
                 } else {
                     if pkind == 2 { mut pbid = 1 } else { mut pbid = 2 }
                     mut r = dfvm_ins_builtin(pbid, nargs)
@@ -19517,7 +19901,7 @@ fn dfvm_break() (r: i64)
             mut r = compile_error("more than 1024 break statements pending in nested loops", 0)
         } else {
             mut r = dfvm_rgn_free(g_dfvm_loop_rgn)
-            mut h = dfvm_br_fwd(80)
+            mut h = dfvm_br_fwd(INS_BR)
             __mem_store(g_dfvm_brk + g_dfvm_brk_n * 8, h)
             mut g_dfvm_brk_n = g_dfvm_brk_n + 1
         }
@@ -19535,12 +19919,12 @@ fn dfvm_continue() (r: i64)
     } else {
         mut r = dfvm_rgn_free(g_dfvm_loop_rgn)
         if g_dfvm_loop == 1 {
-            mut r = dfvm_br_back(80, g_dfvm_loop_head)
+            mut r = dfvm_br_back(INS_BR, g_dfvm_loop_head)
         } else {
             if g_dfvm_cont_n >= 1024 {
                 mut r = compile_error("more than 1024 continue statements pending in nested loops", 0)
             } else {
-                mut h = dfvm_br_fwd(80)
+                mut h = dfvm_br_fwd(INS_BR)
                 __mem_store(g_dfvm_cont + g_dfvm_cont_n * 8, h)
                 mut g_dfvm_cont_n = g_dfvm_cont_n + 1
             }
@@ -19576,11 +19960,11 @@ fn dfvm_while(nd: i64) (r: i64)
     if g_dfvm_kern == 1 {
         mut r = dfvm_kbce(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
     }
-    mut r = dfvm_contracts(inv, 3)
+    mut r = dfvm_contracts(inv, CONTRACT_INVARIANT)
     mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
-    mut brp = dfvm_br_fwd(82)
+    mut brp = dfvm_br_fwd(INS_BR_IFZ)
     mut r = dfvm_stmt(__mem_load(g_ast_b + nd * 8))
-    mut r = dfvm_br_back(80, ls)
+    mut r = dfvm_br_back(INS_BR, ls)
     mut r = dfvm_br_here(brp)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
     mut g_dfvm_loop = saved_loop
@@ -19643,17 +20027,17 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     mut ls = dfvm_loop_head()
     mut r = dfvm_push_name(iname)
     mut r = dfvm_push_name(nn)
-    mut r = dfvm_ins(34)
-    mut brp = dfvm_br_fwd(82)
+    mut r = dfvm_ins(INS_I64_LT)
+    mut brp = dfvm_br_fwd(INS_BR_IFZ)
     // x = the element at __for_p + __for_i * size
     mut sz = slice_elem_size(c)
     mut r = dfvm_push_name(pn)
     mut r = dfvm_push_name(iname)
     if sz > 1 {
         mut r = dfvm_ins_i64(sz)
-        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(INS_I64_MUL)
     }
-    mut r = dfvm_ins(16)
+    mut r = dfvm_ins(INS_I64_ADD)
     mut g_pl_off = 0
     mut r = dfvm_mem_push(code_words(slice_elem_code(c)), slice_elem_mem(c, 0))
     mut r = dfvm_words_pop(name, 0, code_words(slice_elem_code(c)))
@@ -19661,9 +20045,9 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
     mut r = dfvm_push_name(iname)
     mut r = dfvm_ins_i64(1)
-    mut r = dfvm_ins(16)
+    mut r = dfvm_ins(INS_I64_ADD)
     mut r = dfvm_assign(iname)
-    mut r = dfvm_br_back(80, ls)
+    mut r = dfvm_br_back(INS_BR, ls)
     mut r = dfvm_br_here(brp)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
     mut g_dfvm_loop = saved_loop
@@ -19711,7 +20095,7 @@ fn dfvm_for_range(nd: i64) (r: i64)
         mut r = dfvm_slot_decl("local", name)
     }
     mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
-    mut r = dfvm_ins_slot(65, off, name)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, off, name)
     mut saved_loop = g_dfvm_loop
     mut saved_lrgn = g_dfvm_loop_rgn
     mut g_dfvm_loop_rgn = g_dfvm_rgn
@@ -19719,21 +20103,21 @@ fn dfvm_for_range(nd: i64) (r: i64)
     mut cont_base = g_dfvm_cont_n
     mut g_dfvm_loop = 2
     mut ls = dfvm_loop_head()
-    mut r = dfvm_ins_slot(64, off, name)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, off, name)
     if endv > 0 {
         mut r = dfvm_expr(endv)
     } else {
         mut r = dfvm_ins_i64(0)
     }
-    mut r = dfvm_ins(34)
-    mut brp = dfvm_br_fwd(82)
+    mut r = dfvm_ins(INS_I64_LT)
+    mut brp = dfvm_br_fwd(INS_BR_IFZ)
     mut r = dfvm_stmt(__mem_load(g_ast_c + nd * 8))
     mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
-    mut r = dfvm_ins_slot(64, off, name)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, off, name)
     mut r = dfvm_ins_i64(1)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_ins_slot(65, off, name)
-    mut r = dfvm_br_back(80, ls)
+    mut r = dfvm_ins(INS_I64_ADD)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, off, name)
+    mut r = dfvm_br_back(INS_BR, ls)
     mut r = dfvm_br_here(brp)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
     mut g_dfvm_loop = saved_loop
@@ -19785,7 +20169,7 @@ fn dfvm_field_slot_name(base: string, off: i64) (r: string)
             __byte_store(buf, i, __byte_load(base, i))
             mut i = i + 1
         }
-        __byte_store(buf, len, 46)
+        __byte_store(buf, len, '.')
         mut len = len + 1
         mut div = 1
         while off / div >= 10 {
@@ -19862,9 +20246,9 @@ fn dfvm_mem_push(n: i64, ty: i64) (r: i64)
         mut r = dfvm_ins_mem(0, ty)
     } else {
         mut t = dfvm_temp("__pl")
-        mut r = dfvm_ins_slot(65, t, "__pl")
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__pl")
         while i < n {
-            mut r = dfvm_ins_slot(64, t, "__pl")
+            mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__pl")
             mut r = dfvm_add_off(g_pl_off + i * 8)
             mut r = dfvm_ins_mem(0, 0)
             mut i = i + 1
@@ -19881,10 +20265,10 @@ fn dfvm_mem_pop(at: string, off: i64, n: i64) (r: i64)
     mut t = dfvm_temp("__pv")
     while n > 0 {
         mut n = n - 1
-        mut r = dfvm_ins_slot(65, t, "__pv")
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__pv")
         mut r = dfvm_push_name(at)
         mut r = dfvm_add_off(off + n * 8)
-        mut r = dfvm_ins_slot(64, t, "__pv")
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__pv")
         mut r = dfvm_ins_mem(1, 0)
     }
     mut r = 0
@@ -19895,7 +20279,7 @@ fn dfvm_add_off(off: i64) (r: i64)
 {
     if off != 0 {
         mut r = dfvm_ins_i64(off)
-        mut r = dfvm_ins(16)
+        mut r = dfvm_ins(INS_I64_ADD)
     }
     mut r = 0
 }
@@ -19911,9 +20295,9 @@ fn dfvm_results(n: i64) (r: i64)
     }
     while i <= n {
         if n == 2 {
-            mut r = dfvm_ins(86)
+            mut r = dfvm_ins(INS_PUSH_RET2)
         } else {
-            mut r = dfvm_ins_n(88, i)
+            mut r = dfvm_ins_n(INS_PUSH_RETN, i)
         }
         mut i = i + 1
     }
@@ -19924,12 +20308,12 @@ fn dfvm_results(n: i64) (r: i64)
 // More than 8 words go through the heap.
 fn dfvm_ret(n: i64) (r: i64)
 {
-    if n == 1 { mut r = dfvm_ins(84) }
-    if n == 2 { mut r = dfvm_ins(85) }
-    if n > 2 && n <= 8 { mut r = dfvm_ins_n(87, n) }
+    if n == 1 { mut r = dfvm_ins(INS_RET) }
+    if n == 2 { mut r = dfvm_ins(INS_RET2) }
+    if n > 2 && n <= 8 { mut r = dfvm_ins_n(INS_RETN, n) }
     if n > 8 {
         mut r = dfvm_box(n)
-        mut r = dfvm_ins(84)
+        mut r = dfvm_ins(INS_RET)
     }
     mut r = 0
 }
@@ -19941,7 +20325,7 @@ fn dfvm_drop(n: i64) (r: i64)
     if n > 8 {
         mut r = dfvm_box_free(n)
     } else {
-        mut r = dfvm_ins(68)
+        mut r = dfvm_ins(INS_POP)
     }
     mut r = 0
 }
@@ -20000,7 +20384,7 @@ fn dfvm_place(nd: i64) (r: i64)
     mut v = ast_field(nd, g_ast_val)
     mut a = ast_field(nd, g_ast_a)
     mut r = 0
-    if k == 3 {
+    if k == ND_IDENT {
         if enum_lookup(v) < 0 {
             if var_lookup(v) >= 0 || glob_lookup(v) >= 0 {
                 mut g_pl_name = v
@@ -20010,7 +20394,7 @@ fn dfvm_place(nd: i64) (r: i64)
             }
         }
     }
-    if k == 7 {
+    if k == ND_FIELD {
         mut t = ty_at(a)
         if ty_kind(t) == TYK_PTR {
             mut r = dfvm_expr(a)
@@ -20023,7 +20407,7 @@ fn dfvm_place(nd: i64) (r: i64)
             mut g_pl_off = g_pl_off + off
         }
     }
-    if k == 8 {
+    if k == ND_INDEX {
         if dfvm_slice_base(a) == 1 {
             mut r = dfvm_slice_index(nd, 2, 0)
         } else {
@@ -20032,12 +20416,12 @@ fn dfvm_place(nd: i64) (r: i64)
         mut g_pl_off = 0
         mut r = 2
     }
-    if k == 34 {
+    if k == ND_DEREF {
         mut r = dfvm_expr(a)
         mut g_pl_off = 0
         mut r = 2
     }
-    if k == 43 {
+    if k == ND_TRY {
         // e?: what Ok holds, in the words of the Result behind the first
         mut r = dfvm_try(nd)
         mut g_pl_name = "__dfvm_q"
@@ -20086,7 +20470,7 @@ fn dfvm_place_mem(nd: i64, store: i64) (r: i64)
     let t: i64 = 0
     mut r = 0
     mut k = ast_field(nd, g_ast_kind)
-    if k == 8 || k == 34 {
+    if k == ND_INDEX || k == ND_DEREF {
         mut t = ty_at(ast_field(nd, g_ast_a))
         if code_is_slice(t) == 1 || ty_kind(t) == TYK_PTR {
             mut t = ty_of(t)
@@ -20122,10 +20506,10 @@ fn dfvm_make(t: i64) (r: i64)
     if g_dfvm_rgn > 0 {
         mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn))
         mut r = dfvm_ins_i64(type_words(t) * 8)
-        mut r = dfvm_ins_builtin(165, 2)
+        mut r = dfvm_ins_builtin(BI_ARENA_TAKE, 2)
     } else {
         mut r = dfvm_ins_i64(type_words(t) * 8)
-        mut r = dfvm_ins_builtin(158, 1)
+        mut r = dfvm_ins_builtin(BI_HEAP_ALLOC, 1)
     }
 }
 
@@ -20145,7 +20529,7 @@ fn dfvm_region(nd: i64) (r: i64)
     mut d = g_dfvm_rgn + 1
     mut name = dfvm_rgn_name(d)
     mut r = dfvm_temp(name)
-    mut r = dfvm_ins_builtin(164, 0)
+    mut r = dfvm_ins_builtin(BI_ARENA_NEW, 0)
     mut r = dfvm_assign(name)
     mut g_dfvm_rgn = d
     mut r = dfvm_stmt(ast_field(nd, g_ast_a))
@@ -20161,8 +20545,8 @@ fn dfvm_rgn_free(to: i64) (r: i64)
     mut d = g_dfvm_rgn
     while d > to {
         mut r = dfvm_push_name(dfvm_rgn_name(d))
-        mut r = dfvm_ins_builtin(166, 1)
-        mut r = dfvm_ins(68)
+        mut r = dfvm_ins_builtin(BI_ARENA_FREE, 1)
+        mut r = dfvm_ins(INS_POP)
         mut d = d - 1
     }
     mut r = 0
@@ -20174,10 +20558,10 @@ fn dfvm_box(n: i64) (r: i64)
     let t: i64 = 0
     mut t = dfvm_temp("__bx")
     mut r = dfvm_ins_i64(n * 8)
-    mut r = dfvm_ins_builtin(158, 1)
-    mut r = dfvm_ins_slot(65, t, "__bx")
+    mut r = dfvm_ins_builtin(BI_HEAP_ALLOC, 1)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__bx")
     mut r = dfvm_mem_pop("__bx", 0, n)
-    mut r = dfvm_ins_slot(64, t, "__bx")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__bx")
 }
 
 // The other way: for the address of n words on the heap the words are left,
@@ -20188,17 +20572,17 @@ fn dfvm_unbox(n: i64) (r: i64)
     let t: i64 = 0
     let br: i64 = 0
     mut t = dfvm_temp("__bx")
-    mut r = dfvm_ins_slot(65, t, "__bx")
-    mut r = dfvm_ins_slot(64, t, "__bx")
-    mut br = dfvm_br_fwd(81)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__bx")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__bx")
+    mut br = dfvm_br_fwd(INS_BR_IF)
     mut r = dfvm_ins_i64(n * 8)
-    mut r = dfvm_ins_builtin(158, 1)
-    mut r = dfvm_ins_slot(65, t, "__bx")
+    mut r = dfvm_ins_builtin(BI_HEAP_ALLOC, 1)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, "__bx")
     mut r = dfvm_br_here(br)
-    mut r = dfvm_ins_slot(64, t, "__bx")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__bx")
     mut g_pl_off = 0
     mut r = dfvm_mem_push(n, 0)
-    mut r = dfvm_ins_slot(64, t, "__bx")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__bx")
     mut r = dfvm_box_free(n)
 }
 
@@ -20206,13 +20590,13 @@ fn dfvm_unbox(n: i64) (r: i64)
 fn dfvm_box_free(n: i64) (r: i64)
 {
     mut r = dfvm_ins_i64(n * 8)
-    mut r = dfvm_ins_builtin(159, 2)
-    mut r = dfvm_ins(68)
+    mut r = dfvm_ins_builtin(BI_HEAP_FREE, 2)
+    mut r = dfvm_ins(INS_POP)
     mut r = 0
 }
 
 // __chan_send(c, v) and __chan_send_b(c, v) for a slice or a struct v (node
-// kind 41 around the call nd): when the channel did not take the copy (it
+// ND_SEND_COPY around the call nd): when the channel did not take the copy (it
 // is full, or closed), it goes back to the heap.
 fn dfvm_send(nd: i64) (r: i64)
 {
@@ -20233,15 +20617,15 @@ fn dfvm_send(nd: i64) (r: i64)
     mut r = dfvm_assign(box)
     mut r = dfvm_push_name(box)
     if my_str_eq(ast_field(nd, g_ast_val), "__chan_send") == 1 {
-        mut r = dfvm_ins_builtin(18, 2)
+        mut r = dfvm_ins_builtin(BI_CHAN_SEND, 2)
     } else {
-        mut r = dfvm_ins_builtin(23, 2)
+        mut r = dfvm_ins_builtin(BI_CHAN_SEND_B, 2)
     }
     mut r = dfvm_assign(res)
     mut r = dfvm_push_name(res)
     mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins(36)
-    mut br = dfvm_br_fwd(81)
+    mut r = dfvm_ins(INS_I64_GT)
+    mut br = dfvm_br_fwd(INS_BR_IF)
     mut r = dfvm_push_name(box)
     mut r = dfvm_box_free(code_words(ty_at(ast_field(v, g_ast_a))))
     mut r = dfvm_br_here(br)
@@ -20249,7 +20633,7 @@ fn dfvm_send(nd: i64) (r: i64)
     mut g_pl_depth = d
 }
 
-// The address a + i * SIZE of the place a[i] (node nd, kind 8) behind an
+// The address a + i * SIZE of the place a[i] (node nd, ND_INDEX) behind an
 // address: SIZE is that of the type T of a *T, and 8 for an i64.
 fn dfvm_index_addr(nd: i64) (r: i64)
 {
@@ -20262,16 +20646,16 @@ fn dfvm_index_addr(nd: i64) (r: i64)
     mut r = dfvm_expr(ast_field(nd, g_ast_b))
     if n > 1 {
         mut r = dfvm_ins_i64(n)
-        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(INS_I64_MUL)
     }
-    mut r = dfvm_ins(16)
+    mut r = dfvm_ins(INS_I64_ADD)
     mut r = 0
 }
 
 // target = value, for a variable and for any other place.
 fn dfvm_set(target: i64, value: i64) (r: i64)
 {
-    if ast_field(target, g_ast_kind) == 3 {
+    if ast_field(target, g_ast_kind) == ND_IDENT {
         mut r = dfvm_name_set(ast_field(target, g_ast_val), value)
     } else {
         mut r = dfvm_place_set(target, value)
@@ -20289,7 +20673,7 @@ fn dfvm_place_set(target: i64, value: i64) (r: i64)
     let one: i64 = 0
     mut c = dfvm_type(target)
     mut n = code_words(c)
-    if ast_field(target, g_ast_kind) == 8 && code_is_wide(c) == 0 {
+    if ast_field(target, g_ast_kind) == ND_INDEX && code_is_wide(c) == 0 {
         mut one = dfvm_slice_base(ast_field(target, g_ast_a))
     }
     if one == 1 {
@@ -20326,7 +20710,7 @@ fn dfvm_place_set(target: i64, value: i64) (r: i64)
 
 // --- struct values ------------------------------------------------------------
 
-// 1 when the struct value nd (kind 37) gives every field of the struct
+// 1 when the struct value nd (ND_STRUCT_LIT) gives every field of the struct
 // number st a value, in the order of the struct.
 fn dfvm_lit_whole(nd: i64, st: i64) (r: i64)
 {
@@ -20403,7 +20787,7 @@ fn dfvm_lit_fill(nd: i64, t: i64, name: string, off: i64) (r: i64)
         mut w = ast_field(w, g_ast_b)
         if i >= 0 {
             mut ft = __mem_load(g_sf_ty + i * 8)
-            if ast_field(v, g_ast_kind) == 37 {
+            if ast_field(v, g_ast_kind) == ND_STRUCT_LIT {
                 mut r = dfvm_lit_fill(v, ft, name, off + __mem_load(g_sf_off + i * 8))
             } else {
                 mut r = dfvm_value(v, type_code(ft))
@@ -20437,11 +20821,11 @@ fn dfvm_push_name(name: string) (r: i64)
     let off: i64 = 0
     mut off = var_lookup(name)
     if off >= 0 {
-        mut r = dfvm_ins_slot(64, off, name)
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, off, name)
     } else {
         mut off = glob_lookup(name)
         if off >= 0 {
-            mut r = dfvm_ins_slot(66, off, name)
+            mut r = dfvm_ins_slot(INS_PUSH_GLOBAL, off, name)
         } else {
             mut r = compile_error("undefined variable", name)
             mut r = dfvm_ins_i64(0)
@@ -20472,8 +20856,8 @@ fn dfvm_bounds_fail(line: i64, iname: string, nname: string) (r: i64)
     mut r = dfvm_ins_i64(line_of(line) + ((line >> 40) << 32))
     mut r = dfvm_push_name(iname)
     mut r = dfvm_push_name(nname)
-    mut r = dfvm_ins_builtin(142, 4)
-    mut r = dfvm_ins(68)
+    mut r = dfvm_ins_builtin(BI_BOUNDS_FAIL, 4)
+    mut r = dfvm_ins(INS_POP)
     mut r = 0
 }
 
@@ -20494,10 +20878,10 @@ fn dfvm_bounds_check(op: i64, line: i64, a: string, b: string) (r: i64)
             // a kernel jumps to the call after its body
             // (dfvm_kfail_blocks): the check costs one branch that is not
             // taken
-            mut br = dfvm_br_fwd(82)
+            mut br = dfvm_br_fwd(INS_BR_IFZ)
             mut r = dfvm_kfail_add(br, line, a, b, 0)
         } else {
-            mut br = dfvm_br_fwd(81)
+            mut br = dfvm_br_fwd(INS_BR_IF)
             mut r = dfvm_bounds_fail(line, a, b)
             mut r = dfvm_br_here(br)
         }
@@ -20569,32 +20953,32 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             mut r = error_at(ast_line(nd), "the types differ; expected", slice_code_name(want))
         }
     }
-    if (k == 3 || k == 4) && code_is_enum(t) == 1 && enum_lookup(v) >= 0 {
+    if (k == ND_IDENT || k == ND_CALL) && code_is_enum(t) == 1 && enum_lookup(v) >= 0 {
         // a variant, with its value or without
         mut r = 0
-        if k == 4 { mut r = ast_field(nd, g_ast_a) }
+        if k == ND_CALL { mut r = ast_field(nd, g_ast_a) }
         mut r = dfvm_enum_push(v, r, 0)
     } else {
-    if k == 3 || k == 7 || k == 8 || k == 34 || k == 43 {
+    if k == ND_IDENT || k == ND_FIELD || k == ND_INDEX || k == ND_DEREF || k == ND_TRY {
         mut p = dfvm_place(nd)
         if p == 0 { mut r = compile_error("undefined variable", v) }
         if p == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, n) }
         if p == 2 { mut r = dfvm_mem_push(n, 0) }
     } else {
-    if k == 37 || k == 40 {
-        if k == 37 {
+    if k == ND_STRUCT_LIT || k == ND_HEAP_VALUE {
+        if k == ND_STRUCT_LIT {
             mut r = dfvm_lit_push(nd, t)
         } else {
             mut r = dfvm_expr(ast_field(nd, g_ast_a))
             mut r = dfvm_unbox(n)
         }
     } else {
-    if k == 4 && my_str_eq(v, "__os_args") == 1 {
+    if k == ND_CALL && my_str_eq(v, "__os_args") == 1 {
         // os_args(): the vector and the count that main keeps
         mut r = dfvm_push_name("os.argv")
         mut r = dfvm_push_name("os.argc")
     } else {
-    if k == 4 {
+    if k == ND_CALL {
         // a call of a function of the program that gives a slice or a
         // struct
         if dfvm_fn_lookup(g_dfvm, v) >= 0 || my_str_eq(v, "__call_fn") == 1 {
@@ -20621,10 +21005,10 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             }
         }
     } else {
-    if k == 29 || k == 44 {
-        if k == 29 { mut r = dfvm_make_slice(nd, t) } else { mut r = dfvm_slice_lit(nd, t) }
+    if k == ND_MAKE_SLICE || k == ND_SLICE_LIT {
+        if k == ND_MAKE_SLICE { mut r = dfvm_make_slice(nd, t) } else { mut r = dfvm_slice_lit(nd, t) }
     } else {
-    if k == 30 {
+    if k == ND_VIEW {
         // view([T], address, n)
         mut d = g_dfvm_sl_depth
         mut g_dfvm_sl_depth = d + 1
@@ -20632,7 +21016,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         mut r = dfvm_expr_to(ast_field(nd, g_ast_b), 0)
         mut g_dfvm_sl_depth = d
     } else {
-    if k == 31 {
+    if k == ND_SUBSLICE {
         mut r = dfvm_slice_range(nd)
     } else {
         if k > 0 && code_is_wide(t) == 1 {
@@ -20653,7 +21037,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
     mut r = 0
 }
 
-// s[a..b] (node kind 31; a and b may be missing: 0 and s.len): the
+// s[a..b] (node ND_SUBSLICE; a and b may be missing: 0 and s.len): the
 // elements a to b - 1, without a copy.  Checks b <= s.len and a <= b.
 fn dfvm_slice_range(nd: i64) (r: i64)
 {
@@ -20702,19 +21086,19 @@ fn dfvm_slice_range(nd: i64) (r: i64)
         mut r = dfvm_push_name(tl)
         if sz > 1 {
             mut r = dfvm_ins_i64(sz)
-            mut r = dfvm_ins(18)
+            mut r = dfvm_ins(INS_I64_MUL)
         }
-        mut r = dfvm_ins(16)
+        mut r = dfvm_ins(INS_I64_ADD)
     }
     mut r = dfvm_push_name(th)
     if lo > 0 {
         mut r = dfvm_push_name(tl)
-        mut r = dfvm_ins(17)
+        mut r = dfvm_ins(INS_I64_SUB)
     }
     mut r = 0
 }
 
-// s[i] (node kind 8 on a slice): its value (store 0), its address (store
+// s[i] (node ND_INDEX on a slice): its value (store 0), its address (store
 // 2), or, for store 1,
 // the value of the expression value stored there, converted to the type
 // of the elements (an f32 element is rounded to f32, a bf16 element to
@@ -20757,7 +21141,7 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     // the index: a variable of a whole number as it is, else in a hidden
     // local (it is used twice)
     mut iname = 0
-    if ast_field(idx, g_ast_kind) == 3 {
+    if ast_field(idx, g_ast_kind) == ND_IDENT {
         if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
             mut iname = ast_field(idx, g_ast_val)
             if var_lookup(iname) < 0 {
@@ -20779,9 +21163,9 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     mut r = dfvm_push_name(iname)
     if sz > 1 {
         mut r = dfvm_ins_i64(sz)
-        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(INS_I64_MUL)
     }
-    mut r = dfvm_ins(16)
+    mut r = dfvm_ins(INS_I64_ADD)
     if store == 1 {
         mut r = dfvm_expr_to(value, slice_elem_code(c))
         mut r = dfvm_ins_mem(1, slice_elem_mem(c, 1))
@@ -20839,14 +21223,14 @@ fn dfvm_enum_push(name: i64, first_arg: i64, one: i64) (r: i64)
     }
     if one == 1 {
         while w > 1 {
-            mut r = dfvm_ins(68)
+            mut r = dfvm_ins(INS_POP)
             mut w = w - 1
         }
     }
     mut r = 0
 }
 
-// e? (node 43; ck_try): the words of the Result e go into the hidden
+// e? (node ND_TRY; ck_try): the words of the Result e go into the hidden
 // locals __dfvm_q, __dfvm_q.8, ..., and when it is Err (the number of the
 // variant, in the first word, is the value of the node) the function
 // returns them, as return e does.  Nothing is left on the stack; what Ok
@@ -20885,15 +21269,15 @@ fn dfvm_try(nd: i64) (r: i64)
     mut r = dfvm_words_pop("__dfvm_q", 0, w)
     mut r = dfvm_push_name("__dfvm_q")
     mut r = dfvm_ins_i64(ast_field(nd, g_ast_val))
-    mut r = dfvm_ins(32)
-    mut h = dfvm_br_fwd(82)
+    mut r = dfvm_ins(INS_I64_EQ)
+    mut h = dfvm_br_fwd(INS_BR_IFZ)
     if g_dfvm_ens > 0 {
         // the Err is the result that the ensures see
         if dfvm_res_slot() >= 0 {
             mut r = dfvm_try_push(w, wr, ew)
             mut r = dfvm_words_pop(extract_name(g_dfvm_rets), 0, wr)
         }
-        mut r = dfvm_contracts(g_dfvm_ens, 2)
+        mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES)
     }
     mut r = dfvm_try_push(w, wr, ew)
     mut r = dfvm_rgn_free(0)
@@ -20934,7 +21318,7 @@ fn enum_of_variant(name: i64) (r: i64)
     }
 }
 
-// 1 when the cases c1 and c2 (node kind 18) have the same pattern.
+// 1 when the cases c1 and c2 (node ND_CASE) have the same pattern.
 fn same_pattern(c1: i64, c2: i64) (r: i64)
 {
     let p1: i64 = 0
@@ -20949,8 +21333,8 @@ fn same_pattern(c1: i64, c2: i64) (r: i64)
     if p1 > 0 && p2 > 0 {
         mut k = __mem_load(g_ast_kind + p1 * 8)
         if k == __mem_load(g_ast_kind + p2 * 8) {
-            if k == 1 && __mem_load(g_ast_val + p1 * 8) == __mem_load(g_ast_val + p2 * 8) { mut r = 1 }
-            if k == 2 { mut r = my_str_eq(__mem_load(g_ast_val + p1 * 8), __mem_load(g_ast_val + p2 * 8)) }
+            if k == ND_INT && __mem_load(g_ast_val + p1 * 8) == __mem_load(g_ast_val + p2 * 8) { mut r = 1 }
+            if k == ND_STR { mut r = my_str_eq(__mem_load(g_ast_val + p1 * 8), __mem_load(g_ast_val + p2 * 8)) }
         }
     }
 }
@@ -21002,7 +21386,7 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
             } else {
                 mut kind = __mem_load(g_ast_kind + k * 8) + 1
                 // true (2) and false (1) of a match of a bool
-                if __mem_load(g_ast_kind + k * 8) == 1 && __mem_load(g_ast_a + k * 8) == 1 {
+                if __mem_load(g_ast_kind + k * 8) == ND_INT && __mem_load(g_ast_a + k * 8) == 1 {
                     mut bools = bools | (1 + __mem_load(g_ast_val + k * 8))
                 } else {
                     mut bools = bools | 4
@@ -21107,8 +21491,8 @@ fn dfvm_match(nd: i64) (r: i64)
             // the number of the variant is the first word
             mut r = dfvm_push_name(mname)
             mut r = dfvm_ins_i64(enum_lookup(pat))
-            mut r = dfvm_ins(32)
-            mut nextp = dfvm_br_fwd(82)
+            mut r = dfvm_ins(INS_I64_EQ)
+            mut nextp = dfvm_br_fwd(INS_BR_IFZ)
             if bind > 0 {
                 mut n = type_words(ty_at(c))
                 mut r = dfvm_words_push(mname, 8, n)
@@ -21118,19 +21502,19 @@ fn dfvm_match(nd: i64) (r: i64)
             }
         }
         if what > 0 {
-            if __mem_load(g_ast_kind + what * 8) == 2 {
+            if __mem_load(g_ast_kind + what * 8) == ND_STR {
                 mut r = dfvm_expr(emit_call("__str_eq", gp_args(emit_ident(mname), what, 0)))
             } else {
                 mut r = dfvm_push_name(mname)
                 mut r = dfvm_expr(what)
-                mut r = dfvm_ins(32)
+                mut r = dfvm_ins(INS_I64_EQ)
             }
-            mut nextp = dfvm_br_fwd(82)
+            mut nextp = dfvm_br_fwd(INS_BR_IFZ)
         }
         if body > 0 { mut r = dfvm_stmt(body) }
         if nextp >= 0 {
             if cases > 0 {
-                mut h = dfvm_br_fwd(80)
+                mut h = dfvm_br_fwd(INS_BR)
                 __mem_store(ends + ends_n * 8, h)
                 mut ends_n = ends_n + 1
             }
@@ -21148,14 +21532,14 @@ fn dfvm_assign(name: string) (r: i64)
     let goff: i64 = 0
     mut off = var_lookup(name)
     if off >= 0 {
-        mut r = dfvm_ins_slot(65, off, name)
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, off, name)
     } else {
         mut goff = glob_lookup(name)
         if goff >= 0 {
-            mut r = dfvm_ins_slot(67, goff, name)
+            mut r = dfvm_ins_slot(INS_POP_GLOBAL, goff, name)
         } else {
             // nothing takes the value: drop it, or the stack would grow
-            mut r = dfvm_ins(68)
+            mut r = dfvm_ins(INS_POP)
             mut r = compile_error("there is no variable of this name here (let makes a new one)", name)
         }
     }
@@ -21169,18 +21553,18 @@ fn dfvm_assign(name: string) (r: i64)
 fn dfvm_value_stmt(k: i64) (r: i64)
 {
     mut r = 1
-    if k == 32 { mut r = 0 }
-    if k == 14 { mut r = 0 }
-    if k == 10 { mut r = 0 }
-    if k == 9 { mut r = 0 }
-    if k == 12 { mut r = 0 }
-    if k == 11 { mut r = 0 }
-    if k == 13 { mut r = 0 }
-    if k == 17 { mut r = 0 }
-    if k == 15 { mut r = 0 }
-    if k == 16 { mut r = 0 }
-    if k == 42 { mut r = 0 }
-    if k == 45 { mut r = 0 }
+    if k == ND_LET_MULTI { mut r = 0 }
+    if k == ND_RETURN { mut r = 0 }
+    if k == ND_LET { mut r = 0 }
+    if k == ND_ASSIGN { mut r = 0 }
+    if k == ND_WHILE { mut r = 0 }
+    if k == ND_IF { mut r = 0 }
+    if k == ND_FOR { mut r = 0 }
+    if k == ND_MATCH { mut r = 0 }
+    if k == ND_BREAK { mut r = 0 }
+    if k == ND_CONTINUE { mut r = 0 }
+    if k == ND_REGION { mut r = 0 }
+    if k == ND_CONTRACT { mut r = 0 }
 }
 
 // The last statement of a function with a result (see dfvm_func_body):
@@ -21194,10 +21578,10 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
     mut off = g_dfvm_last_off
     mut name = g_dfvm_last_name
     mut plain = 0
-    if k == 20 { mut plain = 1 }
-    if k == 23 { mut plain = 1 }
-    if k == 19 { mut plain = 1 }
-    if k == 42 { mut plain = 1 }
+    if k == ND_LIST { mut plain = 1 }
+    if k == ND_YIELD { mut plain = 1 }
+    if k == ND_FUNC { mut plain = 1 }
+    if k == ND_REGION { mut plain = 1 }
     if code_is_wide(var_type_lookup(name)) == 1 {
         if plain == 1 {
             mut r = dfvm_stmt_plain(nd, k)
@@ -21211,7 +21595,7 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
         } else {
             mut r = dfvm_expr_to(nd, var_type_lookup(name))
         }
-        mut r = dfvm_ins_slot(65, off, name)
+        mut r = dfvm_ins_slot(INS_POP_LOCAL, off, name)
     }
     mut r = 0
 }
@@ -21224,7 +21608,7 @@ fn dfvm_contracts(c: i64, what: i64) (r: i64)
 {
     while c > 0 {
         if ast_field(c, g_ast_val) == what && vc_drop(c) == 0 {
-            if what == 6 {
+            if what == CONTRACT_OLD {
                 mut r = dfvm_stmt(ast_field(c, g_ast_a))
             } else {
                 mut r = dfvm_contract_check(ast_field(c, g_ast_a), ast_line(c), what)
@@ -21244,10 +21628,10 @@ fn dfvm_contract_check(e: i64, line: i64, what: i64) (r: i64)
     let br: i64 = 0
     mut r = dfvm_expr(e)
     if g_dfvm_kern == 1 {
-        mut br = dfvm_br_fwd(82)
+        mut br = dfvm_br_fwd(INS_BR_IFZ)
         mut r = dfvm_kfail_add(br, line, what, 0, 0 - 1)
     } else {
-        mut br = dfvm_br_fwd(81)
+        mut br = dfvm_br_fwd(INS_BR_IF)
         mut r = dfvm_contract_fail(line, what)
         mut r = dfvm_br_here(br)
     }
@@ -21263,8 +21647,8 @@ fn dfvm_contract_fail(line: i64, what: i64) (r: i64)
     mut r = dfvm_ins_i64(line_of(line) + (5 << 32))
     mut r = dfvm_ins_i64(what)
     mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins_builtin(142, 4)
-    mut r = dfvm_ins(68)
+    mut r = dfvm_ins_builtin(BI_BOUNDS_FAIL, 4)
+    mut r = dfvm_ins(INS_POP)
     mut r = 0
 }
 
@@ -21284,11 +21668,11 @@ fn dfvm_ens_return(va: i64) (r: i64)
 {
     if dfvm_res_slot() >= 0 {
         mut r = dfvm_name_set(extract_name(g_dfvm_rets), va)
-        mut r = dfvm_contracts(g_dfvm_ens, 2)
+        mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES)
         mut r = dfvm_retval(g_dfvm_rets, code_words(g_dfvm_ret_code))
     } else {
         mut r = dfvm_value(va, g_dfvm_ret_code)
-        mut r = dfvm_contracts(g_dfvm_ens, 2)
+        mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES)
     }
     mut r = 0
 }
@@ -21300,7 +21684,7 @@ fn dfvm_stmt(nd: i64) (r: i64)
     mut k = __mem_load(g_ast_kind + nd * 8)
     // the line of the statement, for the messages about it and for the
     // place of its code
-    if k != 20 {
+    if k != ND_LIST {
         mut g_dfvm_stmt_line = ast_line(nd)
         mut r = dfvm_line(ast_start(nd))
     }
@@ -21322,12 +21706,12 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
 {
     let cur: i64 = 0
     let one: i64 = 0
-    if k == 20 {
+    if k == ND_LIST {
         // The statements of a block, one after the other.  (Going down the
         // list by recursion overflowed the stack at about 1,900 statements.)
         mut cur = nd
         while cur > 0 {
-            if __mem_load(g_ast_kind + cur * 8) == 20 {
+            if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
                 mut one = __mem_load(g_ast_a + cur * 8)
                 mut cur = __mem_load(g_ast_b + cur * 8)
             } else {
@@ -21339,7 +21723,7 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
             }
         }
     } else {
-        if k == 10 {
+        if k == ND_LET {
             mut g_dfvm_stmt_line = ast_line(nd)
             if __mem_load(g_ast_c + nd * 8) == 1 {
                 if var_lookup(__mem_load(g_ast_val + nd * 8)) < 0 && glob_lookup(__mem_load(g_ast_val + nd * 8)) < 0 {
@@ -21348,28 +21732,28 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
             }
             mut r = dfvm_let_stmt(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
         } else {
-            if k == 9 {
+            if k == ND_ASSIGN {
                 mut r = dfvm_set(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
             } else {
-                if k == 4 {
+                if k == ND_CALL {
                     // a call statement: the value of the call is dropped (a
                     // store whose value nobody uses leaves none)
                     mut g_dfvm_discard = 1
                     mut r = dfvm_call(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8))
                     if g_dfvm_left == 1 { mut r = dfvm_drop(code_words(ty_at(nd))) }
                 } else {
-                    if k == 11 {
+                    if k == ND_IF {
                         let brp: i64 = 0
                         let eb: i64 = 0
                         let elb: i64 = 0
                         let bendp: i64 = 0
                         mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
-                        mut brp = dfvm_br_fwd(82)
+                        mut brp = dfvm_br_fwd(INS_BR_IFZ)
                         mut eb = __mem_load(g_ast_b + nd * 8)
                         if eb > 0 { mut r = dfvm_stmt(eb) }
                         mut elb = __mem_load(g_ast_c + nd * 8)
                         if elb > 0 {
-                            mut bendp = dfvm_br_fwd(80)
+                            mut bendp = dfvm_br_fwd(INS_BR)
                             mut r = dfvm_br_here(brp)
                             mut r = dfvm_stmt(elb)
                             mut r = dfvm_br_here(bendp)
@@ -21377,13 +21761,13 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                             mut r = dfvm_br_here(brp)
                         }
                     } else {
-                        if k == 42 {
+                        if k == ND_REGION {
                             mut r = dfvm_region(nd)
                         } else {
-                        if k == 45 {
+                        if k == ND_CONTRACT {
                             // assert(E), or a check of a decreases (its
                             // contract in c), unless the prover proved it
-                            if __mem_load(g_ast_val + nd * 8) == 9 {
+                            if __mem_load(g_ast_val + nd * 8) == CONTRACT_DEC_CHECK {
                                 if g_no_contracts == 0 && vc_drop(__mem_load(g_ast_c + nd * 8)) == 0 {
                                     mut r = dfvm_contract_check(__mem_load(g_ast_a + nd * 8), ast_line(nd), 5)
                                 }
@@ -21408,29 +21792,29 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
 fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
 {
     let va: i64 = 0
-    if k == 32 {
+    if k == ND_LET_MULTI {
         mut g_dfvm_stmt_line = ast_line(nd)
         mut r = dfvm_multi_let(nd)
     } else {
-    if k == 12 {
+    if k == ND_WHILE {
         mut r = dfvm_while(nd)
     } else {
-        if k == 13 {
+        if k == ND_FOR {
             mut r = dfvm_for(nd)
         } else {
-            if k == 15 {
+            if k == ND_BREAK {
                 mut r = dfvm_break()
             } else {
-                if k == 16 {
+                if k == ND_CONTINUE {
                     mut r = dfvm_continue()
                 } else {
-                    if k == 14 {
+                    if k == ND_RETURN {
                         mut va = __mem_load(g_ast_a + nd * 8)
                         if g_dfvm_multi > 0 {
                             if va > 0 {
                                 mut r = error_at(ast_line(nd), "a function with several results returns them with return alone, after it has set them", 0)
                             }
-                            mut r = dfvm_contracts(g_dfvm_ens, 2)
+                            mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES)
                             mut r = dfvm_rgn_free(0)
                             mut r = dfvm_multi_ret()
                         } else {
@@ -21443,37 +21827,37 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                                 mut r = dfvm_value(va, g_dfvm_ret_code)
                             }
                         } else {
-                            mut r = dfvm_contracts(g_dfvm_ens, 2)
+                            mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES)
                             mut r = dfvm_retval(g_dfvm_rets, code_words(g_dfvm_ret_code))
                         }
                         mut r = dfvm_rgn_free(0)
                         mut r = dfvm_ret(code_words(g_dfvm_ret_code))
                         }
                     } else {
-                        if k == 23 {
+                        if k == ND_YIELD {
                             mut va = __mem_load(g_ast_a + nd * 8)
-                            if va > 0 { mut r = dfvm_expr(va) } else { mut r = dfvm_ins(4) }
-                            mut r = dfvm_ins(144)
+                            if va > 0 { mut r = dfvm_expr(va) } else { mut r = dfvm_ins(INS_PUSH_NULL) }
+                            mut r = dfvm_ins(INS_YIELD)
                         } else {
-                            if k == 19 {
+                            if k == ND_FUNC {
                                 mut r = dfvm_func_body(nd)
                             } else {
-                                if k == 17 {
+                                if k == ND_MATCH {
                                     mut r = dfvm_match(nd)
                                 } else {
                                     // any other expression, such as
                                     // a && f(): its value is dropped
-                                    if k == 40 {
+                                    if k == ND_HEAP_VALUE {
                                         // __chan_recv(c) of a struct
                                         mut r = dfvm_expr(ast_field(nd, g_ast_a))
                                         mut r = dfvm_box_free(code_words(ty_at(nd)))
                                     } else {
-                                        if k == 43 {
+                                        if k == ND_TRY {
                                             // e? whose value is dropped
                                             mut r = dfvm_try(nd)
                                         } else {
                                             mut r = dfvm_expr(nd)
-                                            mut r = dfvm_ins(68)
+                                            mut r = dfvm_ins(INS_POP)
                                         }
                                     }
                                 }
@@ -21553,7 +21937,7 @@ fn dfvm_multi_value_check(name: i64) (r: i64)
     if var_lookup(name) < 0 {
         mut nd = dfvm_fn_node(name)
         if nd > 0 {
-            if ast_field(nd, g_ast_kind) == 19 {
+            if ast_field(nd, g_ast_kind) == ND_FUNC {
                 mut n = dfvm_res_count(ast_field(nd, g_ast_b))
                 if n > 1 {
                     mut r = error_at(g_dfvm_stmt_line, "the function gives several results, not one value: take them with let (a, b) = f(...)", name)
@@ -21563,7 +21947,7 @@ fn dfvm_multi_value_check(name: i64) (r: i64)
     }
 }
 
-// let (a, b) = f(...) or mut (a, b) = f(...) (node kind 32).
+// let (a, b) = f(...) or mut (a, b) = f(...) (node ND_LET_MULTI).
 fn dfvm_multi_let(nd: i64) (r: i64)
 {
     let is_decl: i64 = 0
@@ -21591,7 +21975,7 @@ fn dfvm_multi_let(nd: i64) (r: i64)
     mut line = ast_line(nd)
     mut ok = 1
     if init > 0 {
-        if ast_field(init, g_ast_kind) == 4 {
+        if ast_field(init, g_ast_kind) == ND_CALL {
             mut fname = ast_field(init, g_ast_val)
             if var_lookup(fname) < 0 {
                 mut fnd = dfvm_fn_node(fname)
@@ -21602,7 +21986,7 @@ fn dfvm_multi_let(nd: i64) (r: i64)
         mut ok = 0
         mut r = error_at(line, "let (a, b) = CALL takes the results of a call of a function of the program by its name", 0)
     } else {
-        if ast_field(fnd, g_ast_kind) != 19 || ast_field(fnd, g_ast_c) == 0 {
+        if ast_field(fnd, g_ast_kind) != ND_FUNC || ast_field(fnd, g_ast_c) == 0 {
             mut ok = 0
             mut r = error_at(line, "let (a, b) = CALL takes the results of a function of the program (not of a coroutine or an extern fn)", fname)
         }
@@ -21667,7 +22051,7 @@ fn dfvm_multi_let(nd: i64) (r: i64)
             if my_str_eq(nm, "_") == 1 {
                 mut w = code_words(c)
                 while w > 0 {
-                    mut r = dfvm_ins(68)
+                    mut r = dfvm_ins(INS_POP)
                     mut w = w - 1
                 }
             } else {
@@ -21681,7 +22065,7 @@ fn dfvm_multi_let(nd: i64) (r: i64)
                         }
                         mut w = code_words(c)
                         while w > 0 {
-                            mut r = dfvm_ins(68)
+                            mut r = dfvm_ins(INS_POP)
                             mut w = w - 1
                         }
                     } else {
@@ -21690,7 +22074,7 @@ fn dfvm_multi_let(nd: i64) (r: i64)
                 } else {
                     if code_is_wide(vc) == 1 {
                         mut r = error_at(line, "the result is one word and the variable is not", nm)
-                        mut r = dfvm_ins(68)
+                        mut r = dfvm_ins(INS_POP)
                     } else {
                         mut r = dfvm_conv_code(vc, c)
                         mut r = dfvm_assign(nm)
@@ -21753,7 +22137,7 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             mut r = dfvm_words_zero(v, 0, code_words(c))
         }
     } else {
-        if new == 1 && ast_field(b, g_ast_kind) == 37 && ty_at(b) == c {
+        if new == 1 && ast_field(b, g_ast_kind) == ND_STRUCT_LIT && ty_at(b) == c {
             // a struct value goes straight into its slots
             mut r = dfvm_lit_fill(b, c, v, 0)
         } else {
@@ -21761,7 +22145,7 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
         }
         // A closure as the value: a call of the variable gives what the
         // closure gives, a float or not.
-        if ast_field(b, g_ast_kind) == 27 { mut fret = g_dfvm_clo_fret }
+        if ast_field(b, g_ast_kind) == ND_CLOSURE { mut fret = g_dfvm_clo_fret }
     }
     if var_lookup(v) >= 0 { mut r = var_fret_add(v, fret) }
     mut g_dfvm_let_new = 0
@@ -21817,7 +22201,7 @@ fn dfvm_kern_begin(name: i64) (r: i64)
     if g_dfvm_text == 1 {
         mut r = da_str(".kernel @")
         mut r = da_str(name)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     }
     mut r = 0
 }
@@ -21870,14 +22254,14 @@ fn dfvm_kfail_blocks() (r: i64)
         if lanes > 0 {
             mut r = dfvm_push_name(a)
             mut r = dfvm_push_name(b)
-            mut r = dfvm_ins(38)
-            mut h2 = dfvm_br_fwd(81)
+            mut r = dfvm_ins(INS_I64_LT_U)
+            mut h2 = dfvm_br_fwd(INS_BR_IF)
             mut r = dfvm_bounds_fail(line, a, b)
             mut r = dfvm_br_here(h2)
             mut en = dfvm_sl_temp("__sl_e", 0)
             mut r = dfvm_push_name(a)
             mut r = dfvm_ins_i64(lanes)
-            mut r = dfvm_ins(16)
+            mut r = dfvm_ins(INS_I64_ADD)
             mut r = dfvm_assign(en)
             // "range end I + LANES out of range for length N"
             mut r = dfvm_bounds_fail(line + (1 << 40), en, b)
@@ -21887,7 +22271,7 @@ fn dfvm_kfail_blocks() (r: i64)
         }
         mut r = da_ins_start("br L")
         mut r = da_int(h)
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
         mut i = i + 1
     }
     mut g_kfail_n = 0
@@ -21905,15 +22289,15 @@ fn dfvm_kcheck(iname: string, nn: string, lanes: i64, line: i64) (r: i64)
         // branch on every processor), to the same message
         mut r = dfvm_push_name(iname)
         mut r = dfvm_push_name(nn)
-        mut r = dfvm_ins(38)
-        mut h = dfvm_br_fwd(82)
+        mut r = dfvm_ins(INS_I64_LT_U)
+        mut h = dfvm_br_fwd(INS_BR_IFZ)
         mut r = dfvm_kfail_add(h, line, iname, nn, lanes)
         mut r = dfvm_push_name(iname)
         mut r = dfvm_ins_i64(lanes)
-        mut r = dfvm_ins(16)
+        mut r = dfvm_ins(INS_I64_ADD)
         mut r = dfvm_push_name(nn)
-        mut r = dfvm_ins(39)
-        mut h = dfvm_br_fwd(82)
+        mut r = dfvm_ins(INS_I64_LE_U)
+        mut h = dfvm_br_fwd(INS_BR_IFZ)
         mut r = dfvm_kfail_add(h, line, iname, nn, lanes)
     }
     mut r = 0
@@ -21924,13 +22308,13 @@ fn dfvm_kcheck(iname: string, nn: string, lanes: i64, line: i64) (r: i64)
 fn dfvm_vins(t: i64, op: string, off: i64) (r: i64)
 {
     mut r = da_ins_start(vec_code_name(t))
-    mut r = da_ch(46)
+    mut r = da_ch('.')
     mut r = da_str(op)
     if off != 0 {
-        mut r = da_ch(32)
+        mut r = da_ch(' ')
         mut r = da_int(off)
     }
-    mut r = da_ch(10)
+    mut r = da_ch('\n')
     mut r = 0
 }
 
@@ -21954,7 +22338,7 @@ fn dfvm_ktype(name: i64, fa: i64) (r: i64)
         mut a0 = dfvm_arg_node(fa, 0)
         if my_str_eq(name, "load") == 1 {
             mut r = 40
-            if ast_field(a0, g_ast_kind) == 3 {
+            if ast_field(a0, g_ast_kind) == ND_IDENT {
                 mut ta = vec_code(ast_field(a0, g_ast_val))
                 if ta > 0 { mut r = ta }
             }
@@ -21997,7 +22381,7 @@ fn dfvm_kexpr(nd: i64) (r: i64)
         mut r = dfvm_vtop(nd, t)
         mut r = 1
     } else {
-        if k == 5 {
+        if k == ND_BINOP {
             if code_is_vec(dfvm_type(ast_field(nd, g_ast_a))) + code_is_vec(dfvm_type(ast_field(nd, g_ast_b))) > 0 {
                 mut r = error_at(ast_line(nd), "vectors have + - * / and ^ only; compare them with min and max", 0)
                 mut r = dfvm_ins_i64(0)
@@ -22022,7 +22406,7 @@ fn dfvm_loop_hint(cond: i64, body: i64) (r: i64)
             if dfvm_hint_body(body) == 1 {
                 mut r = da_str("    .loop L")
                 mut r = da_int(g_da_labels + 1)
-                mut r = da_ch(10)
+                mut r = da_ch('\n')
                 mut r = dfvm_hint_cond(cond, 1)
             }
         }
@@ -22039,13 +22423,13 @@ fn dfvm_hint_body(nd: i64) (r: i64)
     mut s = nd
     while s > 0 {
         mut k = ast_field(s, g_ast_kind)
-        if k == 20 {
+        if k == ND_LIST {
             if dfvm_hint_body(ast_field(s, g_ast_a)) == 0 { mut r = 0 }
             mut s = ast_field(s, g_ast_b)
         } else {
-            if k != 4 {
-                if k < 9 { mut r = 0 }
-                if k > 10 { mut r = 0 }
+            if k != ND_CALL {
+                if k < ND_ASSIGN { mut r = 0 }
+                if k > ND_LET { mut r = 0 }
             }
             mut s = 0
         }
@@ -22066,31 +22450,31 @@ fn dfvm_hint_cond(cond: i64, put: i64) (r: i64)
     let lt: i64 = 0
     mut r = 0
     if cond > 0 {
-        if ast_field(cond, g_ast_kind) == 5 {
+        if ast_field(cond, g_ast_kind) == ND_BINOP {
             mut op = ast_field(cond, g_ast_val)
             mut a = ast_field(cond, g_ast_a)
             mut b = ast_field(cond, g_ast_b)
-            if op == 9798 {
+            if op == OP_AND_AND {
                 mut r = dfvm_hint_cond(a, put)
                 if r == 1 { mut r = dfvm_hint_cond(b, put) }
             } else {
                 // a < b, a <= b, b > a and b >= a
                 mut lt = 0 - 1
-                if op == 15485 { mut lt = 0 }
-                if op == 60 { mut lt = 1 }
-                if op == 15997 || op == 62 {
+                if op == OP_LE { mut lt = 0 }
+                if op == '<' { mut lt = 1 }
+                if op == OP_GE || op == '>' {
                     mut lt = 0
-                    if op == 62 { mut lt = 1 }
+                    if op == '>' { mut lt = 1 }
                     mut k = a
                     mut a = b
                     mut b = k
                 }
                 if lt >= 0 {
                     mut c = 0
-                    if ast_field(a, g_ast_kind) == 5 {
-                        if ast_field(a, g_ast_val) == 43 {
+                    if ast_field(a, g_ast_kind) == ND_BINOP {
+                        if ast_field(a, g_ast_val) == '+' {
                             mut k = ast_field(a, g_ast_b)
-                            if ast_field(k, g_ast_kind) == 1 {
+                            if ast_field(k, g_ast_kind) == ND_INT {
                                 mut c = ast_field(k, g_ast_val)
                                 mut a = ast_field(a, g_ast_a)
                             }
@@ -22109,7 +22493,7 @@ fn dfvm_hint_cond(cond: i64, put: i64) (r: i64)
                         if put == 1 {
                             mut r = da_str("    .bound ")
                             mut r = da_str(v)
-                            mut r = da_ch(32)
+                            mut r = da_ch(' ')
                             mut r = da_int(c)
                             if lt == 1 {
                                 mut r = da_str(" lt ")
@@ -22117,7 +22501,7 @@ fn dfvm_hint_cond(cond: i64, put: i64) (r: i64)
                                 mut r = da_str(" le ")
                             }
                             mut r = da_str(lim)
-                            mut r = da_ch(10)
+                            mut r = da_ch('\n')
                             mut r = 1
                         }
                     }
@@ -22136,16 +22520,16 @@ fn dfvm_hint_local(nd: i64) (r: string)
     let t: i64 = 0
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 3 {
+        if ast_field(nd, g_ast_kind) == ND_IDENT {
             mut s = ast_field(nd, g_ast_val)
             if var_lookup(s) >= 0 {
                 if dfvm_name_type(s) == 0 { mut r = s }
             }
         }
-        if ast_field(nd, g_ast_kind) == 7 {
+        if ast_field(nd, g_ast_kind) == ND_FIELD {
             if my_str_eq(ast_field(nd, g_ast_val), "len") == 1 {
                 mut t = ast_field(nd, g_ast_a)
-                if ast_field(t, g_ast_kind) == 3 {
+                if ast_field(t, g_ast_kind) == ND_IDENT {
                     mut s = ast_field(t, g_ast_val)
                     if var_lookup(s) >= 0 {
                         if code_is_slice(dfvm_name_type(s)) == 1 { mut r = sl_len_name(s) }
@@ -22176,22 +22560,22 @@ fn dfvm_kbce(cond: i64, body: i64) (r: i64)
         mut op = ast_field(cond, g_ast_val)
         mut a = ast_field(cond, g_ast_a)
         mut b = ast_field(cond, g_ast_b)
-        if k == 5 {
-            if op == 9798 {
+        if k == ND_BINOP {
+            if op == OP_AND_AND {
                 mut r = dfvm_kbce(a, body)
                 mut r = dfvm_kbce(b, body)
             }
             // a < b is a + 1 <= b; b >= a and b > a are the same
             mut c = 0 - 1
-            if op == 15485 { mut c = 0 }
-            if op == 60 { mut c = 1 }
-            if op == 15997 {
+            if op == OP_LE { mut c = 0 }
+            if op == '<' { mut c = 1 }
+            if op == OP_GE {
                 mut c = 0
                 mut k = a
                 mut a = b
                 mut b = k
             }
-            if op == 62 {
+            if op == '>' {
                 mut c = 1
                 mut k = a
                 mut a = b
@@ -22218,11 +22602,11 @@ fn dfvm_kbce_fact(lhs: i64, rhs: i64, c: i64, body: i64) (r: i64)
     // lhs: V or V + K
     mut v = dfvm_kbce_var(lhs)
     if v == 0 {
-        if ast_field(lhs, g_ast_kind) == 5 {
-            if ast_field(lhs, g_ast_val) == 43 {
+        if ast_field(lhs, g_ast_kind) == ND_BINOP {
+            if ast_field(lhs, g_ast_val) == '+' {
                 mut v = dfvm_kbce_var(ast_field(lhs, g_ast_a))
                 mut one = ast_field(lhs, g_ast_b)
-                if ast_field(one, g_ast_kind) != 1 { mut v = 0 }
+                if ast_field(one, g_ast_kind) != ND_INT { mut v = 0 }
                 if ast_field(one, g_ast_val) < 0 { mut v = 0 }
                 mut cc = cc + ast_field(one, g_ast_val)
             }
@@ -22230,10 +22614,10 @@ fn dfvm_kbce_fact(lhs: i64, rhs: i64, c: i64, body: i64) (r: i64)
     }
     // rhs: S.len
     mut sname = 0
-    if ast_field(rhs, g_ast_kind) == 7 {
+    if ast_field(rhs, g_ast_kind) == ND_FIELD {
         if my_str_eq(ast_field(rhs, g_ast_val), "len") == 1 {
             mut one = ast_field(rhs, g_ast_a)
-            if ast_field(one, g_ast_kind) == 3 {
+            if ast_field(one, g_ast_kind) == ND_IDENT {
                 mut sname = ast_field(one, g_ast_val)
                 if code_is_slice(dfvm_name_type(sname)) == 0 { mut sname = 0 }
                 if var_lookup(sname) < 0 { mut sname = 0 }
@@ -22248,7 +22632,7 @@ fn dfvm_kbce_fact(lhs: i64, rhs: i64, c: i64, body: i64) (r: i64)
                     // change V or S
                     mut cur = body
                     while cur > 0 {
-                        if ast_field(cur, g_ast_kind) == 20 {
+                        if ast_field(cur, g_ast_kind) == ND_LIST {
                             mut one = ast_field(cur, g_ast_a)
                             mut cur = ast_field(cur, g_ast_b)
                         } else {
@@ -22275,7 +22659,7 @@ fn dfvm_kbce_var(nd: i64) (r: i64)
     let p: i64 = 0
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 3 {
+        if ast_field(nd, g_ast_kind) == ND_IDENT {
             mut r = ast_field(nd, g_ast_val)
             if var_lookup(r) < 0 { mut r = 0 }
         }
@@ -22306,36 +22690,36 @@ fn dfvm_knonneg(nd: i64, v: i64) (r: i64)
     mut s = nd
     while s > 0 {
         mut k = ast_field(s, g_ast_kind)
-        if k == 20 {
+        if k == ND_LIST {
             if dfvm_knonneg(ast_field(s, g_ast_a), v) == 0 { mut r = 0 }
             mut s = ast_field(s, g_ast_b)
         } else {
-            if k == 10 {
+            if k == ND_LET {
                 if my_str_eq(ast_field(s, g_ast_val), v) == 1 {
                     if dfvm_knonneg_val(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
                 }
             }
-            if k == 9 {
+            if k == ND_ASSIGN {
                 mut t = ast_field(s, g_ast_a)
-                if ast_field(t, g_ast_kind) == 3 {
+                if ast_field(t, g_ast_kind) == ND_IDENT {
                     if my_str_eq(ast_field(t, g_ast_val), v) == 1 {
                         if dfvm_knonneg_val(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
                     }
                 }
             }
-            if k == 11 {
+            if k == ND_IF {
                 if dfvm_knonneg(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
                 if dfvm_knonneg(ast_field(s, g_ast_c), v) == 0 { mut r = 0 }
             }
-            if k == 12 {
+            if k == ND_WHILE {
                 if dfvm_knonneg(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
             }
-            if k == 13 {
+            if k == ND_FOR {
                 if my_str_eq(ast_field(s, g_ast_val), v) == 1 { mut r = 0 }
                 if dfvm_knonneg(ast_field(s, g_ast_c), v) == 0 { mut r = 0 }
             }
-            if k >= 17 {
-                if k <= 18 {
+            if k >= ND_MATCH {
+                if k <= ND_CASE {
                     if assigns_name(s, v) == 1 { mut r = 0 }
                 }
             }
@@ -22366,22 +22750,22 @@ fn dfvm_klet(nd: i64, name: i64) (r: i64)
     mut s = nd
     while s > 0 {
         mut k = ast_field(s, g_ast_kind)
-        if k == 20 {
+        if k == ND_LIST {
             if dfvm_klet(ast_field(s, g_ast_a), name) == 1 { mut r = 1 }
             mut s = ast_field(s, g_ast_b)
         } else {
-            if k == 10 {
+            if k == ND_LET {
                 if my_str_eq(ast_field(s, g_ast_val), name) == 1 {
                     if ast_field(s, g_ast_a) > 0 {
                         if type_code(ast_field(s, g_ast_a)) == 0 { mut r = 1 }
                     }
                 }
             }
-            if k == 11 {
+            if k == ND_IF {
                 if dfvm_klet(ast_field(s, g_ast_b), name) == 1 { mut r = 1 }
                 if dfvm_klet(ast_field(s, g_ast_c), name) == 1 { mut r = 1 }
             }
-            if k == 12 {
+            if k == ND_WHILE {
                 if dfvm_klet(ast_field(s, g_ast_b), name) == 1 { mut r = 1 }
             }
             mut s = 0
@@ -22401,10 +22785,10 @@ fn dfvm_knonneg_val(nd: i64, v: i64) (r: i64)
     let i: i64 = 0
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 1 {
+        if ast_field(nd, g_ast_kind) == ND_INT {
             if ast_field(nd, g_ast_val) >= 0 { mut r = 1 }
         }
-        if ast_field(nd, g_ast_kind) == 3 {
+        if ast_field(nd, g_ast_kind) == ND_IDENT {
             mut a = dfvm_kbce_var(nd)
             if a == 0 { mut a = dfvm_knn_later(ast_field(nd, g_ast_val)) }
             if a != 0 {
@@ -22424,17 +22808,17 @@ fn dfvm_knonneg_val(nd: i64, v: i64) (r: i64)
                 }
             }
         }
-        if ast_field(nd, g_ast_kind) == 5 {
-            if ast_field(nd, g_ast_val) == 43 {
+        if ast_field(nd, g_ast_kind) == ND_BINOP {
+            if ast_field(nd, g_ast_val) == '+' {
                 mut a = ast_field(nd, g_ast_a)
                 mut b = ast_field(nd, g_ast_b)
-                if ast_field(b, g_ast_kind) == 3 {
+                if ast_field(b, g_ast_kind) == ND_IDENT {
                     mut a = b
                     mut b = ast_field(nd, g_ast_a)
                 }
-                if ast_field(a, g_ast_kind) == 3 {
+                if ast_field(a, g_ast_kind) == ND_IDENT {
                     if my_str_eq(ast_field(a, g_ast_val), v) == 1 {
-                        if ast_field(b, g_ast_kind) == 1 {
+                        if ast_field(b, g_ast_kind) == ND_INT {
                             if ast_field(b, g_ast_val) >= 0 { mut r = 1 }
                         }
                     }
@@ -22452,20 +22836,20 @@ fn dfvm_kbce_off(nd: i64, v: i64) (r: i64)
     let b: i64 = 0
     mut r = 0 - 1
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 3 {
+        if ast_field(nd, g_ast_kind) == ND_IDENT {
             if my_str_eq(ast_field(nd, g_ast_val), v) == 1 { mut r = 0 }
         }
-        if ast_field(nd, g_ast_kind) == 5 {
-            if ast_field(nd, g_ast_val) == 43 {
+        if ast_field(nd, g_ast_kind) == ND_BINOP {
+            if ast_field(nd, g_ast_val) == '+' {
                 mut a = ast_field(nd, g_ast_a)
                 mut b = ast_field(nd, g_ast_b)
-                if ast_field(b, g_ast_kind) == 3 {
+                if ast_field(b, g_ast_kind) == ND_IDENT {
                     mut a = b
                     mut b = ast_field(nd, g_ast_a)
                 }
-                if ast_field(a, g_ast_kind) == 3 {
+                if ast_field(a, g_ast_kind) == ND_IDENT {
                     if my_str_eq(ast_field(a, g_ast_val), v) == 1 {
-                        if ast_field(b, g_ast_kind) == 1 {
+                        if ast_field(b, g_ast_kind) == ND_INT {
                             if ast_field(b, g_ast_val) >= 0 {
                                 if ast_field(b, g_ast_val) < 1048576 {
                                     mut r = ast_field(b, g_ast_val)
@@ -22486,7 +22870,7 @@ fn dfvm_load_lanes(fa: i64) (r: i64)
     let a0: i64 = 0
     mut r = 8
     mut a0 = dfvm_arg_node(fa, 0)
-    if ast_field(a0, g_ast_kind) == 3 {
+    if ast_field(a0, g_ast_kind) == ND_IDENT {
         if vec_code(ast_field(a0, g_ast_val)) > 0 {
             mut r = vec_lanes(vec_code(ast_field(a0, g_ast_val)))
         }
@@ -22498,7 +22882,7 @@ fn dfvm_kbce_is(nd: i64, s: i64) (r: i64)
 {
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 3 {
+        if ast_field(nd, g_ast_kind) == ND_IDENT {
             mut r = my_str_eq(ast_field(nd, g_ast_val), s)
         }
     }
@@ -22517,7 +22901,7 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
     if nd > 0 {
         if nd < g_ast_cap {
             mut k = ast_field(nd, g_ast_kind)
-            if k == 4 {
+            if k == ND_CALL {
                 mut fa = ast_field(nd, g_ast_a)
                 if my_str_eq(ast_field(nd, g_ast_val), "load") == 1 {
                     if dfvm_kbce_is(dfvm_arg_node(fa, 1), s) == 1 {
@@ -22541,7 +22925,7 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                 }
                 mut cur = fa
                 while cur > 0 {
-                    if ast_field(cur, g_ast_kind) == 20 {
+                    if ast_field(cur, g_ast_kind) == ND_LIST {
                         mut one = ast_field(cur, g_ast_a)
                         mut cur = ast_field(cur, g_ast_b)
                     } else {
@@ -22551,7 +22935,7 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                     mut r = dfvm_kbce_mark(one, v, s, c)
                 }
             }
-            if k == 8 {
+            if k == ND_INDEX {
                 if dfvm_kbce_is(ast_field(nd, g_ast_a), s) == 1 {
                     mut off = dfvm_kbce_off(ast_field(nd, g_ast_b), v)
                     if off >= 0 {
@@ -22560,26 +22944,26 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                 }
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
-            if k == 20 {
+            if k == ND_LIST {
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
-            if k == 5 {
+            if k == ND_BINOP {
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
-            if k == 6 { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c) }
-            if k == 9 {
+            if k == ND_UNOP { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c) }
+            if k == ND_ASSIGN {
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
-            if k == 10 { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c) }
-            if k == 11 {
+            if k == ND_LET { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c) }
+            if k == ND_IF {
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_c), v, s, c)
             }
-            if k == 12 {
+            if k == ND_WHILE {
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
                 mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
@@ -22631,13 +23015,13 @@ fn dfvm_vchecks(nd: i64) (r: i64)
     let one: i64 = 0
     if nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
-        if k == 4 {
+        if k == ND_CALL {
             if my_str_eq(ast_field(nd, g_ast_val), "load") == 1 {
                 mut r = dfvm_vcheck_load(nd)
             } else {
                 mut cur = ast_field(nd, g_ast_a)
                 while cur > 0 {
-                    if ast_field(cur, g_ast_kind) == 20 {
+                    if ast_field(cur, g_ast_kind) == ND_LIST {
                         mut one = ast_field(cur, g_ast_a)
                         mut cur = ast_field(cur, g_ast_b)
                     } else {
@@ -22648,14 +23032,14 @@ fn dfvm_vchecks(nd: i64) (r: i64)
                 }
             }
         }
-        if k == 5 {
+        if k == ND_BINOP {
             mut r = dfvm_vchecks(ast_field(nd, g_ast_a))
             mut r = dfvm_vchecks(ast_field(nd, g_ast_b))
         }
-        if k == 6 {
+        if k == ND_UNOP {
             mut r = dfvm_vchecks(ast_field(nd, g_ast_a))
         }
-        if k == 8 {
+        if k == ND_INDEX {
             mut r = dfvm_vcheck_index(nd)
         }
     }
@@ -22685,7 +23069,7 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
     mut idx = dfvm_arg_node(fa, 2)
     mut ok = 0
     if dfvm_arg_count(fa) == 3 {
-        if ast_field(a0, g_ast_kind) == 3 {
+        if ast_field(a0, g_ast_kind) == ND_IDENT {
             mut t = vec_code(ast_field(a0, g_ast_val))
         }
         mut c = dfvm_type(sn)
@@ -22717,7 +23101,7 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
         }
         __mem_store(g_kvlo + k * 8, g_kv_off)
         if iname == 0 {
-        if ast_field(idx, g_ast_kind) == 3 {
+        if ast_field(idx, g_ast_kind) == ND_IDENT {
             if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
                 mut iname = ast_field(idx, g_ast_val)
                 if var_lookup(iname) < 0 {
@@ -22741,7 +23125,7 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
     mut r = 0
 }
 
-// The same for s[i] (node nd, kind 8) on a slice in a kernel: the check
+// The same for s[i] (node nd, ND_INDEX) on a slice in a kernel: the check
 // before the expression, so that it branches while the stacks are empty.
 // An index that needs no check (dfvm_kbce) stays where it is.
 fn dfvm_vcheck_index(nd: i64) (r: i64)
@@ -22765,7 +23149,7 @@ fn dfvm_vcheck_index(nd: i64) (r: i64)
                 mut pn = g_sl_p
                 mut nn = g_sl_n
                 mut iname = 0
-                if ast_field(idx, g_ast_kind) == 3 {
+                if ast_field(idx, g_ast_kind) == ND_IDENT {
                     if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
                         mut iname = ast_field(idx, g_ast_val)
                         if var_lookup(iname) < 0 {
@@ -22873,30 +23257,30 @@ fn dfvm_vexpr(nd: i64) (r: i64)
     mut a = ast_field(nd, g_ast_a)
     mut b = ast_field(nd, g_ast_b)
     mut done = 0
-    if k == 3 {
+    if k == ND_IDENT {
         mut r = dfvm_push_name(v)
         mut done = 1
     }
-    if k == 5 {
+    if k == ND_BINOP {
         mut op = 0
-        if v == 43 { mut op = "add" }
-        if v == 45 { mut op = "sub" }
-        if v == 42 { mut op = "mul" }
-        if v == 47 { mut op = "div" }
-        if v == 94 { mut op = "xor" }
+        if v == '+' { mut op = "add" }
+        if v == '-' { mut op = "sub" }
+        if v == '*' { mut op = "mul" }
+        if v == '/' { mut op = "div" }
+        if v == '^' { mut op = "xor" }
         if op != 0 {
             if t != 40 {
                 if t != 41 {
                     mut r = error_at(ast_line(nd), "this vector type has no arithmetic", vec_code_name(t))
                 }
-                if v == 42 {
+                if v == '*' {
                     mut r = error_at(ast_line(nd), "an i32x8 has + - and ^ only", 0)
                 }
-                if v == 47 {
+                if v == '/' {
                     mut r = error_at(ast_line(nd), "an i32x8 has + - and ^ only", 0)
                 }
             } else {
-                if v == 94 {
+                if v == '^' {
                     mut r = error_at(ast_line(nd), "an f32x8 has + - * / only", 0)
                 }
             }
@@ -22906,8 +23290,8 @@ fn dfvm_vexpr(nd: i64) (r: i64)
             mut done = 1
         }
     }
-    if k == 6 {
-        if v == 45 {
+    if k == ND_UNOP {
+        if v == '-' {
             if t > 41 {
                 mut r = error_at(ast_line(nd), "this vector type has no arithmetic", vec_code_name(t))
             }
@@ -22917,7 +23301,7 @@ fn dfvm_vexpr(nd: i64) (r: i64)
             mut done = 1
         }
     }
-    if k == 4 {
+    if k == ND_CALL {
         mut done = dfvm_kvcall(nd, v, a, t)
     }
     if done == 0 {
@@ -22950,7 +23334,7 @@ fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
     if my_str_eq(name, "load") == 1 {
         if dfvm_kargs(nd, fa, 3, name) == 1 {
             mut ok = 0
-            if ast_field(a0, g_ast_kind) == 3 {
+            if ast_field(a0, g_ast_kind) == ND_IDENT {
                 if vec_code(ast_field(a0, g_ast_val)) > 0 { mut ok = 1 }
             }
             if ok == 0 {
@@ -23004,7 +23388,7 @@ fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
             if dfvm_kargs(nd, fa, 2, name) == 1 {
                 let kn: i64 = 0
                 mut kn = dfvm_arg_node(fa, 1)
-                if ast_field(kn, g_ast_kind) == 1 {
+                if ast_field(kn, g_ast_kind) == ND_INT {
                     let bits: i64 = 0
                     mut bits = ast_field(kn, g_ast_val)
                     if bits >= 1 {
@@ -23121,7 +23505,7 @@ fn dfvm_kcall(name: i64, fa: i64, want: i64) (r: i64)
         }
     }
     if r == 0 {
-        if __byte_load(name, 0) != 95 {
+        if __byte_load(name, 0) != '_' {
             mut r = error_at(line, "a kernel fn calls no function", name)
             mut g_dfvm_left = 0
             if want == 1 {
@@ -23143,16 +23527,16 @@ fn dfvm_kidx_split(idx: i64) (r: i64)
     let b: i64 = 0
     mut r = 0
     mut g_kv_off = 0
-    if ast_field(idx, g_ast_kind) == 5 {
-        if ast_field(idx, g_ast_val) == 43 {
+    if ast_field(idx, g_ast_kind) == ND_BINOP {
+        if ast_field(idx, g_ast_val) == '+' {
             mut a = ast_field(idx, g_ast_a)
             mut b = ast_field(idx, g_ast_b)
-            if ast_field(a, g_ast_kind) == 1 {
+            if ast_field(a, g_ast_kind) == ND_INT {
                 mut a = b
                 mut b = ast_field(idx, g_ast_a)
             }
-            if ast_field(b, g_ast_kind) == 1 {
-                if ast_field(a, g_ast_kind) == 3 {
+            if ast_field(b, g_ast_kind) == ND_INT {
+                if ast_field(a, g_ast_kind) == ND_IDENT {
                     if dfvm_name_type(ast_field(a, g_ast_val)) == 0 {
                         if ast_field(b, g_ast_val) >= 0 {
                             if ast_field(b, g_ast_val) < 65536 {
@@ -23184,7 +23568,7 @@ fn dfvm_kindex(idx: i64, d: i64, nn: string, lanes: i64, line: i64, safe: i64) (
         mut iname = dfvm_kidx_split(idx)
     }
     if iname == 0 {
-    if ast_field(idx, g_ast_kind) == 3 {
+    if ast_field(idx, g_ast_kind) == ND_IDENT {
         if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
             mut iname = ast_field(idx, g_ast_val)
             if var_lookup(iname) < 0 {
@@ -23255,8 +23639,8 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
         mut r = dfvm_push_name(__mem_load(g_kvl + k * 24 + 8))
         mut r = dfvm_push_name(__mem_load(g_kvl + k * 24 + 16))
         mut r = dfvm_ins_i64(sz)
-        mut r = dfvm_ins(18)
-        mut r = dfvm_ins(16)
+        mut r = dfvm_ins(INS_I64_MUL)
+        mut r = dfvm_ins(INS_I64_ADD)
         mut r = dfvm_vins(t, op, __mem_load(g_kvlo + k * 8) * sz)
     } else {
         mut d = g_dfvm_sl_depth
@@ -23268,8 +23652,8 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
         mut r = dfvm_push_name(pn)
         mut r = dfvm_push_name(iname)
         mut r = dfvm_ins_i64(sz)
-        mut r = dfvm_ins(18)
-        mut r = dfvm_ins(16)
+        mut r = dfvm_ins(INS_I64_MUL)
+        mut r = dfvm_ins(INS_I64_ADD)
         mut r = dfvm_vins(t, op, g_kv_off * sz)
         mut g_dfvm_sl_depth = d
     }
@@ -23316,8 +23700,8 @@ fn dfvm_vstore(fa: i64) (r: i64)
         mut r = dfvm_push_name(pn)
         mut r = dfvm_push_name(iname)
         mut r = dfvm_ins_i64(sz)
-        mut r = dfvm_ins(18)
-        mut r = dfvm_ins(16)
+        mut r = dfvm_ins(INS_I64_MUL)
+        mut r = dfvm_ins(INS_I64_ADD)
         mut r = dfvm_vexpr_to(dfvm_arg_node(fa, 2), t)
         mut r = dfvm_vpre_end(st)
         mut r = dfvm_vins(t, "store", off)
@@ -23340,7 +23724,7 @@ fn dfvm_is_coro(name: i64) (r: i64)
         mut nd = __mem_load(g_ast_a + list * 8)
         if nd > 0 {
             if my_str_eq(__mem_load(g_ast_val + nd * 8), name) == 1 {
-                if __mem_load(g_ast_kind + nd * 8) == 24 {
+                if __mem_load(g_ast_kind + nd * 8) == ND_CORO {
                     mut found = 1
                 }
             }
@@ -23356,7 +23740,7 @@ fn dfvm_hl_push(name: string) (r: i64)
 {
     let t: i64 = 0
     mut t = dfvm_temp(name)
-    mut r = dfvm_ins_slot(64, t, name)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, name)
     mut r = 0
 }
 
@@ -23364,7 +23748,7 @@ fn dfvm_hl_pop(name: string) (r: i64)
 {
     let t: i64 = 0
     mut t = dfvm_temp(name)
-    mut r = dfvm_ins_slot(65, t, name)
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, name)
     mut r = 0
 }
 
@@ -23374,7 +23758,7 @@ fn dfvm_route_var(name: i64) (r: i64)
     mut r = 0
     if name != 0 {
         mut r = 1
-        if __byte_load(name, 0) == 95 {
+        if __byte_load(name, 0) == '_' {
             if __byte_load(name, 1) == 0 {
                 mut r = 0
             }
@@ -23456,11 +23840,11 @@ fn dfvm_route_body(i: i64) (r: i64)
                     }
                 }
                 mut r = dfvm_expr(cond)
-                mut next = dfvm_br_fwd(82)
+                mut next = dfvm_br_fwd(INS_BR_IFZ)
             }
             mut r = dfvm_words_push(bind, 0, code_words(code))
             mut r = dfvm_ins_call(fnidx, code_words(code))
-            mut r = dfvm_ins(84)
+            mut r = dfvm_ins(INS_RET)
             if cond > 0 {
                 mut r = dfvm_br_here(next)
             }
@@ -23468,7 +23852,7 @@ fn dfvm_route_body(i: i64) (r: i64)
         mut j = j + 1
     }
     mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins(84)
+    mut r = dfvm_ins(INS_RET)
     mut r = dfvm_func_end()
     mut r = 0
 }
@@ -23500,7 +23884,7 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     mut gi = 0
     if g_dfvm_text == 1 {
         mut r = da_str(";; DFVM assembly written by the alang compiler (see dfvm/ASSEMBLY.md)")
-        mut r = da_ch(10)
+        mut r = da_ch('\n')
     }
     while gi < g_glob_count {
         let gval: i64 = 0
@@ -23509,9 +23893,9 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
             mut r = dfvm_global_decl(__mem_load(g_glob_name + gi * 8), gval)
         } else {
             if gval != 0 {
-                mut r = dfvm_byte(g_dfvm, 1)
+                mut r = dfvm_byte(g_dfvm, INS_PUSH_I64)
                 mut r = dfvm_i64(g_dfvm, gval)
-                mut r = dfvm_byte(g_dfvm, 67)
+                mut r = dfvm_byte(g_dfvm, INS_POP_GLOBAL)
                 mut r = dfvm_u16(g_dfvm, gi)
             }
         }
@@ -23521,7 +23905,7 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     let br_pos: i64 = 0
     mut br_pos = dfvm_pos(g_dfvm)
     if g_dfvm_text == 0 {
-        mut r = dfvm_byte(g_dfvm, 80)
+        mut r = dfvm_byte(g_dfvm, INS_BR)
         mut r = dfvm_u32(g_dfvm, 0)
     }
     // Pass 1: register all function names (with placeholder offset)
@@ -23623,7 +24007,7 @@ fn dfvm_host_decl(word: string, nd: i64) (r: i64)
     mut p = __mem_load(g_ast_a + nd * 8)
     while p > 0 {
         if extract_name(p) > 0 {
-            mut r = da_ch(32)
+            mut r = da_ch(' ')
             mut r = da_str(host_type(extract_type(p)))
         }
         mut p = extract_next(p)
@@ -23635,7 +24019,7 @@ fn dfvm_host_decl(word: string, nd: i64) (r: i64)
             mut r = da_str(host_type(extract_type(p)))
         }
     }
-    mut r = da_ch(10)
+    mut r = da_ch('\n')
     mut r = 0
 }
 
@@ -23706,7 +24090,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     if g_dfvm_kern == 1 {
         mut r = dfvm_kern_begin(name)
     } else {
-    if ast_field(nd, g_ast_kind) == 24 {
+    if ast_field(nd, g_ast_kind) == ND_CORO {
         mut r = dfvm_coro_begin(name)
     } else {
         mut r = dfvm_func_begin(name)
@@ -23714,7 +24098,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     }
     mut p = params
     let is_main: i64 = 0
-    if g_dfvm_kern == 0 && ast_field(nd, g_ast_kind) == 19 { mut is_main = my_str_eq(name, "main") }
+    if g_dfvm_kern == 0 && ast_field(nd, g_ast_kind) == ND_FUNC { mut is_main = my_str_eq(name, "main") }
     if is_main == 1 {
         mut lvc = dfvm_main_params(params)
         mut p = 0
@@ -23735,7 +24119,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     }
     mut rc = g_dfvm_ret_code
     if code_is_wide(rc) == 1 {
-        if ast_field(nd, g_ast_kind) == 24 {
+        if ast_field(nd, g_ast_kind) == ND_CORO {
             mut r = error_at(ast_line(nd), "a coroutine cannot give a slice or a struct as its result; it can yield one (stream<T>)", name)
             mut rc = 0
             mut g_dfvm_ret_code = 0
@@ -23760,7 +24144,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_rets = g_dfvm_rets
     mut g_dfvm_multi = 0
     mut g_dfvm_rets = rets
-    if ast_field(nd, g_ast_kind) == 19 {
+    if ast_field(nd, g_ast_kind) == ND_FUNC {
         if extract_next(rets) > 0 {
             mut g_dfvm_multi = rets
         }
@@ -23796,7 +24180,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_lrgn = g_dfvm_loop_rgn
     mut g_dfvm_rgn = 0
     mut g_dfvm_loop_rgn = 0
-    if ast_field(nd, g_ast_kind) == 24 {
+    if ast_field(nd, g_ast_kind) == ND_CORO {
         mut g_dfvm_in_coro = 1
     }
     if rets > 0 && g_dfvm_multi == 0 {
@@ -23823,12 +24207,12 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_ens = g_dfvm_ens
     mut g_dfvm_ens = 0
     if g_no_contracts == 0 && nd < g_ast_cap { mut g_dfvm_ens = __mem_load(g_fn_contract + nd * 8) }
-    mut r = dfvm_contracts(g_dfvm_ens, 1)
-    mut r = dfvm_contracts(g_dfvm_ens, 6)
+    mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_REQUIRES)
+    mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_OLD)
     if body > 0 {
         mut r = dfvm_stmt(body)
     }
-    if ast_field(nd, g_ast_kind) != 24 { mut r = dfvm_contracts(g_dfvm_ens, 2) }
+    if ast_field(nd, g_ast_kind) != ND_CORO { mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES) }
     mut g_dfvm_ens = saved_ens
     mut g_dfvm_last = saved_last
     mut g_dfvm_last_off = saved_last_off
@@ -23845,8 +24229,8 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut r = dfvm_multi_ret()
     } else {
     mut r = dfvm_retval(rets, code_words(rc))
-    if fkind == 24 {
-        mut r = dfvm_ins(145)
+    if fkind == ND_CORO {
+        mut r = dfvm_ins(INS_CORO_RET)
     } else {
         mut r = dfvm_ret(code_words(rc))
     }
@@ -23977,7 +24361,7 @@ fn dfvm_retval(rets: i64, n: i64) (r: i64)
     if name > 0 {
         mut r = dfvm_words_push(name, 0, n)
     } else {
-        mut r = dfvm_ins(4)
+        mut r = dfvm_ins(INS_PUSH_NULL)
         while n > 1 {
             mut r = dfvm_ins_i64(0)
             mut n = n - 1
@@ -24616,10 +25000,10 @@ fn dfvm_print_int(val: i64, nl: i64) (r: i64)
     mut pos = 30
     mut neg = 0
     if nl == 1 {
-        __byte_store(buf, 31, 10)
+        __byte_store(buf, 31, '\n')
     }
     if v == 0 {
-        __byte_store(buf, pos, 48)
+        __byte_store(buf, pos, '0')
     } else {
         // the digits of a negative number from its negative remainders,
         // so that -2^63 prints too
@@ -24633,7 +25017,7 @@ fn dfvm_print_int(val: i64, nl: i64) (r: i64)
         }
         // from the last character written
         if neg == 1 {
-            __byte_store(buf, pos, 45)
+            __byte_store(buf, pos, '-')
         } else {
             mut pos = pos + 1
         }
@@ -24654,7 +25038,7 @@ fn dfvm_print_str(sptr: i64) (r: i64)
     while __byte_load(sptr, len) != 0 {
         mut len = len + 1
     }
-    __byte_store(sptr, len, 10)
+    __byte_store(sptr, len, '\n')
     mut r = sys_write(1, sptr, len + 1)
     __byte_store(sptr, len, 0)
     mut r = 0
@@ -24766,19 +25150,19 @@ fn dfvm_op_arith(op: i64) (r: i64)
 {
     let b: i64 = 0
     let a: i64 = 0
-    if op == 25 {
+    if op == INS_I64_NEG {
         mut b = dfvm_pop()
         mut r = dfvm_push(0 - b)
     } else {
         mut b = dfvm_pop()
         mut a = dfvm_pop()
-        if op == 16 { mut r = dfvm_push(a + b) }
-        if op == 17 { mut r = dfvm_push(a - b) }
-        if op == 18 { mut r = dfvm_push(a * b) }
-        if op == 19 { mut r = dfvm_push(a / b) }
-        if op == 20 { mut r = dfvm_push(a % b) }
-        if op == 26 { mut r = dfvm_push(dfvm_div_u(a, b)) }
-        if op == 27 { mut r = dfvm_push(a - dfvm_div_u(a, b) * b) }
+        if op == INS_I64_ADD { mut r = dfvm_push(a + b) }
+        if op == INS_I64_SUB { mut r = dfvm_push(a - b) }
+        if op == INS_I64_MUL { mut r = dfvm_push(a * b) }
+        if op == INS_I64_DIV { mut r = dfvm_push(a / b) }
+        if op == INS_I64_REM { mut r = dfvm_push(a % b) }
+        if op == INS_I64_DIV_U { mut r = dfvm_push(dfvm_div_u(a, b)) }
+        if op == INS_I64_REM_U { mut r = dfvm_push(a - dfvm_div_u(a, b) * b) }
     }
     mut r = 0
 }
@@ -24790,19 +25174,19 @@ fn dfvm_op_cmp(op: i64) (r: i64)
     let a: i64 = 0
     mut b = dfvm_pop()
     mut a = dfvm_pop()
-    if op == 32 { if a == b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
-    if op == 33 { if a != b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
-    if op == 34 { if a < b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
-    if op == 35 { if a <= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
-    if op == 36 { if a > b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
-    if op == 37 { if a >= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == INS_I64_EQ { if a == b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == INS_I64_NE { if a != b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == INS_I64_LT { if a < b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == INS_I64_LE { if a <= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == INS_I64_GT { if a > b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == INS_I64_GE { if a >= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
     // the unsigned comparisons: with the sign bits flipped, the order of
     // the signed numbers is that of the unsigned ones
-    if op >= 38 {
+    if op >= INS_I64_LT_U {
         mut a = a ^ (1 << 63)
         mut b = b ^ (1 << 63)
-        if op == 38 { if a < b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
-        if op == 39 { if a <= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+        if op == INS_I64_LT_U { if a < b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+        if op == INS_I64_LE_U { if a <= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
     }
     mut r = 0
 }
@@ -24812,18 +25196,18 @@ fn dfvm_op_logic(op: i64) (r: i64)
 {
     let b: i64 = 0
     let a: i64 = 0
-    if op == 51 {
+    if op == INS_I64_EQZ {
         mut a = dfvm_pop()
         if a == 0 { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) }
     } else {
         mut b = dfvm_pop()
         mut a = dfvm_pop()
-        if op == 48 { mut r = dfvm_push(a & b) }
-        if op == 49 { mut r = dfvm_push(a | b) }
-        if op == 50 { mut r = dfvm_push(a ^ b) }
-        if op == 52 { mut r = dfvm_push(a << b) }
-        if op == 53 { mut r = dfvm_push(a >> b) }
-        if op == 54 {
+        if op == INS_I64_AND { mut r = dfvm_push(a & b) }
+        if op == INS_I64_OR { mut r = dfvm_push(a | b) }
+        if op == INS_I64_XOR { mut r = dfvm_push(a ^ b) }
+        if op == INS_I64_SHL { mut r = dfvm_push(a << b) }
+        if op == INS_I64_SHR { mut r = dfvm_push(a >> b) }
+        if op == INS_I64_SHR_U {
             mut b = b & 63
             mut a = a >> b
             if b > 0 { mut a = a & ((1 << (64 - b)) - 1) }
@@ -24837,11 +25221,11 @@ fn dfvm_op_logic(op: i64) (r: i64)
 // Inlined: does not call dfvm_ru16/dfvm_pop/dfvm_push to avoid param corruption
 fn dfvm_op_mem(op: i64) (r: i64)
 {
-    if op == 64 { mut r = dfvm_mem_load_local() }
-    if op == 65 { mut r = dfvm_mem_store_local() }
-    if op == 66 { mut r = dfvm_mem_load_global() }
-    if op == 67 { mut r = dfvm_mem_store_global() }
-    if op == 68 { mut r = dfvm_mem_drop() }
+    if op == INS_PUSH_LOCAL { mut r = dfvm_mem_load_local() }
+    if op == INS_POP_LOCAL { mut r = dfvm_mem_store_local() }
+    if op == INS_PUSH_GLOBAL { mut r = dfvm_mem_load_global() }
+    if op == INS_POP_GLOBAL { mut r = dfvm_mem_store_global() }
+    if op == INS_POP { mut r = dfvm_mem_drop() }
     mut r = 0
 }
 
@@ -24958,16 +25342,16 @@ fn dfvm_op_branch(op: i64) (r: i64)
     let a: i64 = 0
     let sg: i64 = 0
     mut sg = g_dfvm
-    if op == 80 {
+    if op == INS_BR {
         mut v = dfvm_ru32()
         __mem_store(sg + 8, v)
     } else {
         mut v = dfvm_ru32()
         mut a = dfvm_pop()
-        if op == 81 {
+        if op == INS_BR_IF {
             if a != 0 { __mem_store(sg + 8, v) }
         }
-        if op == 82 {
+        if op == INS_BR_IFZ {
             if a == 0 { __mem_store(sg + 8, v) }
         }
     }
@@ -25133,13 +25517,13 @@ fn dfvm_op_coro_builtin(bid: i64, na: i64) (r: i64)
 {
     let sg: i64 = 0
     mut sg = g_dfvm
-    if bid == 14 {
+    if bid == BI_CORO_CREATE {
         mut r = dfvm_coro_create_fn(sg, na)
     } else {
-        if bid == 15 {
+        if bid == BI_CORO_RESUME {
             mut r = dfvm_coro_resume_fn(sg)
         } else {
-            if bid == 16 {
+            if bid == BI_CORO_DONE {
                 mut r = dfvm_coro_done_fn(sg)
             } else {
                 __mem_store(sg + 16, __mem_load(sg + 16) - na)
@@ -25258,21 +25642,21 @@ fn dfvm_op_builtin_print(sg: i64, bid: i64) (r: i64)
     let v: i64 = 0
     let sptr: i64 = 0
     mut v = dfvm_pop()
-    if bid == 1 {
+    if bid == BI_PRINTLN_I64 {
         mut r = dfvm_print_int(v, 1)
     } else {
-        if bid == 2 {
+        if bid == BI_PRINT_I64 {
             mut r = dfvm_print_int(v, 0)
         } else {
-            if bid == 4 {
+            if bid == BI_PRINTLN_STR {
                 mut sptr = __mem_load(sg + 72)
                 if sptr > 0 { mut r = dfvm_print_str(sptr + v) }
             } else {
-                if bid == 5 {
+                if bid == BI_PRINT_STR {
                     mut sptr = __mem_load(sg + 72)
                     if sptr > 0 { mut r = dfvm_print_str_noln(sptr + v) }
                 } else {
-                    if bid == 12 {
+                    if bid == BI_FPRINT {
                         mut v = dfvm_f2i(v)
                         mut r = dfvm_print_int(v, 1)
                     }
@@ -25292,35 +25676,35 @@ fn dfvm_op_builtin_float(sg: i64, bid: i64) (r: i64)
     let fd: i64 = 0
     let fv: i64 = 0
     let ip: i64 = 0
-    if bid == 6 {
+    if bid == BI_FADD {
         mut b = dfvm_pop()
         mut a = dfvm_pop()
         mut v = dfvm_fadd(a, b)
     } else {
-        if bid == 7 {
+        if bid == BI_FSUB {
             mut b = dfvm_pop()
             mut a = dfvm_pop()
             mut v = dfvm_fsub(a, b)
         } else {
-            if bid == 8 {
+            if bid == BI_FMUL {
                 mut b = dfvm_pop()
                 mut a = dfvm_pop()
                 mut v = dfvm_fmul(a, b)
             } else {
-                if bid == 9 {
+                if bid == BI_FDIV {
                     mut b = dfvm_pop()
                     mut a = dfvm_pop()
                     mut v = dfvm_fdiv(a, b)
                 } else {
-                    if bid == 10 {
+                    if bid == BI_F2I {
                         mut a = dfvm_pop()
                         mut v = dfvm_f2i(a)
                     } else {
-                        if bid == 11 {
+                        if bid == BI_I2F {
                             mut a = dfvm_pop()
                             mut v = dfvm_i2f(a)
                         } else {
-                            if bid == 13 {
+                            if bid == BI_MAKE_F64 {
                                 mut fd = dfvm_pop()
                                 mut fv = dfvm_pop()
                                 mut ip = dfvm_pop()
@@ -25431,10 +25815,10 @@ fn dfvm_op_chan_builtin(bid: i64) (r: i64)
 {
     let sg: i64 = 0
     mut sg = g_dfvm
-    if bid == 17 {
+    if bid == BI_CHAN_CREATE {
         mut r = dfvm_chan_create_fn(sg)
     } else {
-        if bid == 18 {
+        if bid == BI_CHAN_SEND {
             mut r = dfvm_chan_send_fn(sg)
         } else {
             mut r = dfvm_chan_recv_fn(sg)
@@ -25685,11 +26069,11 @@ fn dfvm_op_sched_builtin(bid: i64, na: i64) (r: i64)
 {
     let sg: i64 = 0
     mut sg = g_dfvm
-    if bid == 20 { mut r = dfvm_sched_create_fn(sg) }
-    if bid == 21 { mut r = dfvm_sched_spawn_fn(sg) }
-    if bid == 22 { mut r = dfvm_sched_run_fn(sg) }
-    if bid == 23 { mut r = dfvm_chan_send_b_fn(sg) }
-    if bid == 24 { mut r = dfvm_chan_recv_b_fn(sg) }
+    if bid == BI_SCHED_CREATE { mut r = dfvm_sched_create_fn(sg) }
+    if bid == BI_SCHED_SPAWN { mut r = dfvm_sched_spawn_fn(sg) }
+    if bid == BI_SCHED_RUN { mut r = dfvm_sched_run_fn(sg) }
+    if bid == BI_CHAN_SEND_B { mut r = dfvm_chan_send_b_fn(sg) }
+    if bid == BI_CHAN_RECV_B { mut r = dfvm_chan_recv_b_fn(sg) }
     mut r = 0
 }
 
@@ -25713,14 +26097,14 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
     let done: i64 = 0
     let len: i64 = 0
     mut str_table = __mem_load(sg + 72)
-    if bid == 25 {
+    if bid == BI_STR_FMT_INT {
         mut v = dfvm_pop()
         mut buf = malloc(32)
         mut pos = 30
         mut neg = 0
         __byte_store(buf, 31, 0)
         if v == 0 {
-            __byte_store(buf, pos, 48)
+            __byte_store(buf, pos, '0')
             mut pos = pos - 1
         } else {
             if v < 0 {
@@ -25734,13 +26118,13 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
                 mut v = v / 10
             }
             if neg == 1 {
-                __byte_store(buf, pos, 45)
+                __byte_store(buf, pos, '-')
                 mut pos = pos - 1
             }
         }
         mut r = dfvm_push(dfvm_str_add(buf + pos + 1))
     }
-    if bid == 26 {
+    if bid == BI_STR_CAT {
         mut s2 = dfvm_pop()
         mut s1 = dfvm_pop()
         mut p1 = str_table + s1
@@ -25764,7 +26148,7 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
         __byte_store(buf, pos, 0)
         mut r = dfvm_push(dfvm_str_add(buf))
     }
-    if bid == 27 {
+    if bid == BI_STR_CMP {
         mut s2 = dfvm_pop()
         mut s1 = dfvm_pop()
         mut p1 = str_table + s1
@@ -25784,7 +26168,7 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
         }
         mut r = dfvm_push(result)
     }
-    if bid == 28 {
+    if bid == BI_STR_LEN {
         mut s1 = dfvm_pop()
         mut p1 = str_table + s1
         mut len = 0
@@ -25795,7 +26179,7 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
         }
         mut r = dfvm_push(len)
     }
-    if bid == 29 {
+    if bid == BI_STR_EQ {
         mut s2 = dfvm_pop()
         mut s1 = dfvm_pop()
         mut p1 = str_table + s1
@@ -25817,7 +26201,7 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
         }
         mut r = dfvm_push(result)
     }
-    if bid == 30 {
+    if bid == BI_STR_AT {
         mut i = dfvm_pop()
         mut s1 = dfvm_pop()
         mut p1 = str_table + s1
@@ -25843,11 +26227,11 @@ fn dfvm_op_fcmp(bid: i64) (r: i64)
     let c: i64 = 0
     mut b = dfvm_f_place(dfvm_pop())
     mut a = dfvm_f_place(dfvm_pop())
-    if bid == 151 && a < b { mut c = 1 }
-    if bid == 152 && a <= b { mut c = 1 }
-    if bid == 153 && a > b { mut c = 1 }
-    if bid == 154 && a >= b { mut c = 1 }
-    if bid == 155 && a == b { mut c = 1 }
+    if bid == BI_FLT && a < b { mut c = 1 }
+    if bid == BI_FLE && a <= b { mut c = 1 }
+    if bid == BI_FGT && a > b { mut c = 1 }
+    if bid == BI_FGE && a >= b { mut c = 1 }
+    if bid == BI_FEQ && a == b { mut c = 1 }
     // beyond the places of the infinities: NaN
     mut top = 9218868437227405312
     if a > top || b > top || a < 0 - top || b < 0 - top { mut c = 0 }
@@ -25865,12 +26249,12 @@ fn dfvm_op_num(bid: i64) (r: i64)
     let kind: i64 = 0
     let buf: i64 = 0
     let n: i64 = 0
-    if bid > 150 {
-        if bid > 155 { mut r = dfvm_op_native_only() } else { mut r = dfvm_op_fcmp(bid) }
+    if bid > BI_STR_FMT_F32 {
+        if bid > BI_FEQ { mut r = dfvm_op_native_only() } else { mut r = dfvm_op_fcmp(bid) }
     } else {
-    if bid == 147 { mut kind = dfvm_pop() }
+    if bid == BI_PRINT_NUM { mut kind = dfvm_pop() }
     mut v = dfvm_pop()
-    if bid == 145 {
+    if bid == BI_U2F {
         if v < 0 {
             mut v = dfvm_i2f(((v >> 1) & 9223372036854775807) | (v & 1))
             mut v = dfvm_fadd(v, v)
@@ -25878,7 +26262,7 @@ fn dfvm_op_num(bid: i64) (r: i64)
             mut v = dfvm_i2f(v)
         }
     }
-    if bid == 146 {
+    if bid == BI_F2U {
         // 2^63 is 0x43E0000000000000, infinity 0x7FF0000000000000
         if v >= 4890909195324358656 {
             if v < 4895412794951729152 {
@@ -25890,18 +26274,18 @@ fn dfvm_op_num(bid: i64) (r: i64)
             if v < 0 { mut v = 0 } else { mut v = dfvm_f2i(v) }
         }
     }
-    if bid >= 147 {
-        if bid > 147 { mut kind = bid - 148 }
+    if bid >= BI_PRINT_NUM {
+        if bid > BI_PRINT_NUM { mut kind = bid - 148 }
         if g_dfvm_num == 0 { mut g_dfvm_num = malloc(1456) }
         mut buf = g_dfvm_num
         mut n = rt_num_text(buf, v, kind & 3)
         if kind >= 4 {
-            __byte_store(buf, n, 10)
+            __byte_store(buf, n, '\n')
             mut n = n + 1
         }
         __byte_store(buf, n, 0)
         mut v = 0
-        if bid == 147 {
+        if bid == BI_PRINT_NUM {
             mut r = sys_write(1, buf, n)
         } else {
             mut v = dfvm_str_add(buf)
@@ -26174,7 +26558,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
     } else {
         mut p = buf
         if v < 0 {
-            __byte_store(p, 0, 45)
+            __byte_store(p, 0, '-')
             mut p = p + 1
         }
         mut m = v & 4503599627370495
@@ -26182,15 +26566,15 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
         if e == 2047 {
             if m == 0 {
                 // inf
-                __byte_store(p, 0, 105)
-                __byte_store(p, 1, 110)
-                __byte_store(p, 2, 102)
+                __byte_store(p, 0, 'i')
+                __byte_store(p, 1, 'n')
+                __byte_store(p, 2, 'f')
             } else {
                 // NaN, which has no sign
                 mut p = buf
-                __byte_store(p, 0, 78)
-                __byte_store(p, 1, 97)
-                __byte_store(p, 2, 78)
+                __byte_store(p, 0, 'N')
+                __byte_store(p, 1, 'a')
+                __byte_store(p, 2, 'N')
             }
             mut p = p + 3
         } else {
@@ -26221,12 +26605,12 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 // a whole number that fits: all its digits
                 mut n = rt_num_whole(t, m >> (0 - e))
                 mut k = n
-                while n > 1 && __byte_load(t, n - 1) == 48 {
+                while n > 1 && __byte_load(t, n - 1) == '0' {
                     mut n = n - 1
                 }
             } else {
                 if m == 0 {
-                    __byte_store(t, 0, 48)
+                    __byte_store(t, 0, '0')
                     mut n = 1
                     mut k = 1
                 } else {
@@ -26238,11 +26622,11 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 // 0.000DIGITS, DIG.ITS or DIGITS000.0
                 mut i = k
                 if i <= 0 {
-                    __byte_store(p, 0, 48)
-                    __byte_store(p, 1, 46)
+                    __byte_store(p, 0, '0')
+                    __byte_store(p, 1, '.')
                     mut p = p + 2
                     while i < 0 {
-                        __byte_store(p, 0, 48)
+                        __byte_store(p, 0, '0')
                         mut p = p + 1
                         mut i = i + 1
                     }
@@ -26251,20 +26635,20 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 mut i = 0
                 while i < n || i < k {
                     if i == k {
-                        __byte_store(p, 0, 46)
+                        __byte_store(p, 0, '.')
                         mut p = p + 1
                     }
                     if i < n {
                         __byte_store(p, 0, __byte_load(t, i))
                     } else {
-                        __byte_store(p, 0, 48)
+                        __byte_store(p, 0, '0')
                     }
                     mut p = p + 1
                     mut i = i + 1
                 }
                 if k >= n {
-                    __byte_store(p, 0, 46)
-                    __byte_store(p, 1, 48)
+                    __byte_store(p, 0, '.')
+                    __byte_store(p, 1, '0')
                     mut p = p + 2
                 }
             } else {
@@ -26272,18 +26656,18 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 mut i = 0
                 while i < n {
                     if i == 1 {
-                        __byte_store(p, 0, 46)
+                        __byte_store(p, 0, '.')
                         mut p = p + 1
                     }
                     __byte_store(p, 0, __byte_load(t, i))
                     mut p = p + 1
                     mut i = i + 1
                 }
-                __byte_store(p, 0, 101)
+                __byte_store(p, 0, 'e')
                 mut p = p + 1
                 mut k = k - 1
                 if k < 0 {
-                    __byte_store(p, 0, 45)
+                    __byte_store(p, 0, '-')
                     mut p = p + 1
                     mut k = 0 - k
                 }
@@ -26305,7 +26689,7 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
     mut na = __byte_load(bc, __mem_load(sg + 8))
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
-    if bid >= 31 {
+    if bid >= BI_ALLOC {
         // alloc and os_alloc give memory of the interpreter's block, and
         // release keeps it; f32_round and
         // fsqrt round the bits of a double as the machine does,
@@ -26313,39 +26697,39 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
         // memory of alloc, bounds_fail stops as in machine code;
         // coro_self, coro_switch, the vector kernels and the rest work on
         // the machine: only machine code has them
-        if bid == 31 || bid == 97 || bid == 158 || bid == 162 {
+        if bid == BI_ALLOC || bid == BI_ALLOC_RECORD || bid == BI_HEAP_ALLOC || bid == BI_OS_ALLOC {
             mut r = dfvm_op_alloc()
         } else {
-            if bid == 159 || bid == 37 || bid == 163 {
+            if bid == BI_HEAP_FREE || bid == BI_RELEASE || bid == BI_OS_RELEASE {
                 // heap_free, release, os_release: the interpreter keeps
                 // the memory
                 mut r = dfvm_pop()
                 mut r = dfvm_pop()
                 mut r = dfvm_push(0)
             } else {
-            if bid == 168 {
+            if bid == BI_CHAN_FREE {
                 // chan_free: so does it for a channel
                 mut r = dfvm_pop()
                 mut r = dfvm_push(0)
             } else {
-            if bid >= 164 && bid <= 167 {
+            if bid >= BI_ARENA_NEW && bid <= BI_ARENA_STR {
                 mut r = dfvm_op_arena(bid)
             } else {
-            if bid == 141 {
+            if bid == BI_F32_ROUND {
                 mut r = dfvm_push(dfvm_f32_to_f64(dfvm_f64_to_f32(dfvm_pop())))
             } else {
-                if bid == 142 {
+                if bid == BI_BOUNDS_FAIL {
                     mut r = dfvm_op_bounds_fail()
                 } else {
-                    if bid == 100 {
+                    if bid == BI_FSQRT {
                         mut r = dfvm_push(dfvm_fsqrt(dfvm_pop()))
                     } else {
-                        if bid >= 47 {
-                            if bid <= 49 { mut r = dfvm_op_mem_float(bid) }
+                        if bid >= BI_MEM_LOAD_F32 {
+                            if bid <= BI_MEM_LOAD_BF16 { mut r = dfvm_op_mem_float(bid) }
                         }
-                        if bid < 47 { mut r = dfvm_op_native_only() }
-                        if bid > 49 {
-                            if bid >= 145 { mut r = dfvm_op_num(bid) } else { mut r = dfvm_op_native_only() }
+                        if bid < BI_MEM_LOAD_F32 { mut r = dfvm_op_native_only() }
+                        if bid > BI_MEM_LOAD_BF16 {
+                            if bid >= BI_U2F { mut r = dfvm_op_num(bid) } else { mut r = dfvm_op_native_only() }
                         }
                     }
                 }
@@ -26359,21 +26743,21 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
     if bid == 999 {
         mut r = 0
     } else {
-    if bid <= 5 {
+    if bid <= BI_PRINT_STR {
         mut r = dfvm_op_builtin_print(sg, bid)
     } else {
-        if bid == 12 {
+        if bid == BI_FPRINT {
             mut r = dfvm_op_builtin_print(sg, bid)
         } else {
-            if bid >= 6 {
-                if bid <= 13 {
+            if bid >= BI_FADD {
+                if bid <= BI_MAKE_F64 {
                     mut r = dfvm_op_builtin_float(sg, bid)
                 } else {
-                    if bid <= 16 { mut r = dfvm_op_coro_builtin(bid, na) }
-                    if bid >= 17 {
-                        if bid <= 19 { mut r = dfvm_op_chan_builtin(bid) }
-                        if bid >= 20 { mut r = dfvm_op_sched_builtin(bid, na) }
-                        if bid >= 25 { mut r = dfvm_op_str_builtin(sg, bid) }
+                    if bid <= BI_CORO_DONE { mut r = dfvm_op_coro_builtin(bid, na) }
+                    if bid >= BI_CHAN_CREATE {
+                        if bid <= BI_CHAN_RECV { mut r = dfvm_op_chan_builtin(bid) }
+                        if bid >= BI_SCHED_CREATE { mut r = dfvm_op_sched_builtin(bid, na) }
+                        if bid >= BI_STR_FMT_INT { mut r = dfvm_op_str_builtin(sg, bid) }
                     }
                 }
             } else {
@@ -26390,16 +26774,16 @@ fn dfvm_op_call(op: i64) (r: i64)
 {
     let sg: i64 = 0
     mut sg = g_dfvm
-    if op == 84 {
+    if op == INS_RET {
         mut r = dfvm_op_ret(sg)
     } else {
-        if op == 96 {
+        if op == INS_CALL {
             mut r = dfvm_op_call_fn(sg)
         } else {
-            if op == 97 {
+            if op == INS_CALL_BUILTIN {
                 mut r = dfvm_op_call_builtin(sg)
             } else {
-                if op == 98 {
+                if op == INS_CALL_PTR {
                     mut r = dfvm_op_call_by_ptr(sg)
                 }
             }
@@ -26416,7 +26800,7 @@ fn dfvm_op_coro(op: i64) (r: i64)
     mut sg = g_dfvm
     mut fd = __mem_load(sg + 88)
     mut v = dfvm_coro_pop_val(sg)
-    if op == 145 {
+    if op == INS_CORO_RET {
         __mem_store(fd + 56, 1)
     }
     mut r = dfvm_coro_save(sg, fd, v)
@@ -26648,7 +27032,7 @@ fn dfvm_op_load_store(op: i64) (r: i64)
     mut ty = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
     __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
     mut off = (dfvm_ru32() << 32) >> 32
-    if op == 71 { mut v = dfvm_pop() }
+    if op == INS_STORE { mut v = dfvm_pop() }
     mut a = dfvm_pop() + off
     mut n = dfvm_mem_size(ty)
     if n == 0 {
@@ -26656,7 +27040,7 @@ fn dfvm_op_load_store(op: i64) (r: i64)
         __mem_store(g_dfvm + 32, 0)
     } else {
         if dfvm_mem_ok(a, n) == 1 {
-            if op == 70 {
+            if op == INS_LOAD {
                 mut v = dfvm_mem_bytes(a, n)
                 if ty == 4 { mut v = (v << 32) >> 32 }
                 if ty == 5 { mut v = (v << 48) >> 48 }
@@ -26680,13 +27064,13 @@ fn dfvm_op_mem_float(bid: i64) (r: i64)
 {
     let a: i64 = 0
     let v: i64 = 0
-    if bid == 48 { mut v = dfvm_pop() }
+    if bid == BI_MEM_STORE_F32 { mut v = dfvm_pop() }
     mut a = dfvm_pop()
-    if bid == 49 {
+    if bid == BI_MEM_LOAD_BF16 {
         if dfvm_mem_ok(a, 2) == 1 { mut v = dfvm_f32_to_f64(dfvm_mem_bytes(a, 2) << 16) }
     } else {
         if dfvm_mem_ok(a, 4) == 1 {
-            if bid == 47 {
+            if bid == BI_MEM_LOAD_F32 {
                 mut v = dfvm_f32_to_f64(dfvm_mem_bytes(a, 4))
             } else {
                 mut r = dfvm_mem_put(a, 4, dfvm_f64_to_f32(v))
@@ -26726,21 +27110,21 @@ fn dfvm_op_arena(bid: i64) (r: i64)
 {
     let n: i64 = 0
     let e: i64 = 0
-    if bid == 164 {
+    if bid == BI_ARENA_NEW {
         mut r = dfvm_push(16)
         mut r = dfvm_op_alloc()
     }
-    if bid == 165 {
+    if bid == BI_ARENA_TAKE {
         mut n = dfvm_pop()
         mut e = dfvm_pop()
         mut r = dfvm_push(n)
         mut r = dfvm_op_alloc()
     }
-    if bid == 166 {
+    if bid == BI_ARENA_FREE {
         mut e = dfvm_pop()
         mut r = dfvm_push(0)
     }
-    if bid == 167 {
+    if bid == BI_ARENA_STR {
         mut e = dfvm_pop()
     }
     mut r = 0
@@ -26847,44 +27231,44 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     while __mem_load(g_dfvm + 32) == 1 {
         mut op = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
         __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
-        if op == 1 {
+        if op == INS_PUSH_I64 {
             mut r = dfvm_push(dfvm_ri64())
         }
-        if op == 3 {
+        if op == INS_PUSH_STR {
             mut r = dfvm_push(dfvm_ru32())
         }
-        if op == 4 {
+        if op == INS_PUSH_NULL {
             mut r = dfvm_push(0)
         }
-        if op >= 16 {
-            if op <= 27 { mut r = dfvm_op_arith(op) }
+        if op >= INS_I64_ADD {
+            if op <= INS_I64_REM_U { mut r = dfvm_op_arith(op) }
         }
-        if op >= 32 {
-            if op <= 39 { mut r = dfvm_op_cmp(op) }
+        if op >= INS_I64_EQ {
+            if op <= INS_I64_LE_U { mut r = dfvm_op_cmp(op) }
         }
-        if op >= 48 {
-            if op <= 54 { mut r = dfvm_op_logic(op) }
+        if op >= INS_I64_AND {
+            if op <= INS_I64_SHR_U { mut r = dfvm_op_logic(op) }
         }
-        if op >= 64 {
-            if op <= 68 { mut r = dfvm_op_mem(op) }
+        if op >= INS_PUSH_LOCAL {
+            if op <= INS_POP { mut r = dfvm_op_mem(op) }
         }
-        if op >= 80 {
-            if op <= 82 { mut r = dfvm_op_branch(op) }
+        if op >= INS_BR {
+            if op <= INS_BR_IFZ { mut r = dfvm_op_branch(op) }
         }
-        if op == 84 { mut r = dfvm_op_call(op) }
-        if op == 96 { mut r = dfvm_op_call(op) }
-        if op == 97 { mut r = dfvm_op_call(op) }
-        if op == 98 { mut r = dfvm_op_call(op) }
-        if op == 70 { mut r = dfvm_op_load_store(op) }
-        if op == 71 { mut r = dfvm_op_load_store(op) }
-        if op == 99 { mut r = dfvm_op_native_only() }
-        if op == 85 { mut r = dfvm_op_ret2() }
-        if op == 86 { mut r = dfvm_push(g_dfvm_ret2_val) }
-        if op == 87 { mut r = dfvm_op_retn() }
-        if op == 88 { mut r = dfvm_op_push_retn() }
-        if op == 144 { mut r = dfvm_op_coro(op) }
-        if op == 145 { mut r = dfvm_op_coro(op) }
-        if op == 255 { __mem_store(g_dfvm + 32, 0) }
+        if op == INS_RET { mut r = dfvm_op_call(op) }
+        if op == INS_CALL { mut r = dfvm_op_call(op) }
+        if op == INS_CALL_BUILTIN { mut r = dfvm_op_call(op) }
+        if op == INS_CALL_PTR { mut r = dfvm_op_call(op) }
+        if op == INS_LOAD { mut r = dfvm_op_load_store(op) }
+        if op == INS_STORE { mut r = dfvm_op_load_store(op) }
+        if op == INS_SYSCALL { mut r = dfvm_op_native_only() }
+        if op == INS_RET2 { mut r = dfvm_op_ret2() }
+        if op == INS_PUSH_RET2 { mut r = dfvm_push(g_dfvm_ret2_val) }
+        if op == INS_RETN { mut r = dfvm_op_retn() }
+        if op == INS_PUSH_RETN { mut r = dfvm_op_push_retn() }
+        if op == INS_YIELD { mut r = dfvm_op_coro(op) }
+        if op == INS_CORO_RET { mut r = dfvm_op_coro(op) }
+        if op == INS_HALT { __mem_store(g_dfvm + 32, 0) }
     }
     mut r = 0
 }
@@ -27030,15 +27414,15 @@ fn eg_hex(d: i64) (r: i64)
 // escaped.
 fn eg_jch(c: i64) (r: i64)
 {
-    if c == 34 || c == 92 {
-        mut r = eg_ch(92)
+    if c == '"' || c == '\\' {
+        mut r = eg_ch('\\')
         mut r = eg_ch(c)
     } else {
-        if c < 32 {
-            mut r = eg_ch(92)
-            mut r = eg_ch(117)
-            mut r = eg_ch(48)
-            mut r = eg_ch(48)
+        if c < ' ' {
+            mut r = eg_ch('\\')
+            mut r = eg_ch('u')
+            mut r = eg_ch('0')
+            mut r = eg_ch('0')
             mut r = eg_hex(c >> 4)
             mut r = eg_hex(c & 15)
         } else {
@@ -27055,12 +27439,12 @@ fn eg_str(s: string) (r: i64)
     if s == 0 {
         mut r = eg_raw("null")
     } else {
-        mut r = eg_ch(34)
+        mut r = eg_ch('"')
         while __byte_load(s, i) != 0 {
             mut r = eg_jch(__byte_load(s, i))
             mut i = i + 1
         }
-        mut r = eg_ch(34)
+        mut r = eg_ch('"')
     }
     mut r = 0
 }
@@ -27077,7 +27461,7 @@ fn eg_negd(n: i64) (r: i64)
 fn eg_num(v: i64) (r: i64)
 {
     if v < 0 {
-        mut r = eg_ch(45)
+        mut r = eg_ch('-')
         mut r = eg_negd(v)
     } else {
         mut r = eg_negd(0 - v)
@@ -27088,9 +27472,9 @@ fn eg_num(v: i64) (r: i64)
 // ,"name": inside an object
 fn eg_field(name: string) (r: i64)
 {
-    mut r = eg_ch(44)
+    mut r = eg_ch(',')
     mut r = eg_str(name)
-    mut r = eg_ch(58)
+    mut r = eg_ch(':')
 }
 
 // ,"name":number
@@ -27110,7 +27494,7 @@ fn eg_field_str(name: string, s: string) (r: i64)
 // The comma before an item of an array, unless it is the first.
 fn eg_item() (r: i64)
 {
-    if g_eg_first == 0 { mut r = eg_ch(44) }
+    if g_eg_first == 0 { mut r = eg_ch(',') }
     mut g_eg_first = 0
     mut r = 0
 }
@@ -27157,7 +27541,7 @@ fn eg_tnegd(n: i64) (r: i64)
 fn eg_tnum(v: i64) (r: i64)
 {
     if v < 0 {
-        mut r = eg_tch(45)
+        mut r = eg_tch('-')
         mut r = eg_tnegd(v)
     } else {
         mut r = eg_tnegd(0 - v)
@@ -27173,16 +27557,16 @@ fn eg_top(op: i64) (r: i64)
         mut r = eg_tch(op)
     } else {
         mut w = "?"
-        if op == 15677 { mut w = "==" }
-        if op == 8645 { mut w = "!=" }
-        if op == 15485 { mut w = "<=" }
-        if op == 15997 { mut w = ">=" }
-        if op == 11822 { mut w = ".." }
-        if op == 31870 { mut w = "||" }
-        if op == 9798 { mut w = "&&" }
-        if op == 15854 { mut w = ">>" }
-        if op == 15420 { mut w = "<<" }
-        if op == 31862 { mut w = "|>" }
+        if op == OP_EQ { mut w = "==" }
+        if op == OP_NE { mut w = "!=" }
+        if op == OP_LE { mut w = "<=" }
+        if op == OP_GE { mut w = ">=" }
+        if op == OP_DOT_DOT { mut w = ".." }
+        if op == OP_OR_OR { mut w = "||" }
+        if op == OP_AND_AND { mut w = "&&" }
+        if op == OP_SHR { mut w = ">>" }
+        if op == OP_SHL { mut w = "<<" }
+        if op == OP_PIPE { mut w = "|>" }
         mut r = eg_ts(w)
     }
     mut r = 0
@@ -27191,10 +27575,10 @@ fn eg_top(op: i64) (r: i64)
 // An operand of a binary operation, in parentheses when it is one itself.
 fn eg_tsub(nd: i64) (r: i64)
 {
-    if __mem_load(g_ast_kind + nd * 8) == 5 {
-        mut r = eg_tch(40)
+    if __mem_load(g_ast_kind + nd * 8) == ND_BINOP {
+        mut r = eg_tch('(')
         mut r = eg_tx(nd)
-        mut r = eg_tch(41)
+        mut r = eg_tch(')')
     } else {
         mut r = eg_tx(nd)
     }
@@ -27208,7 +27592,7 @@ fn eg_targs(l: i64) (r: i64)
     while l > 0 {
         if first == 0 { mut r = eg_ts(", ") }
         mut first = 0
-        if __mem_load(g_ast_kind + l * 8) == 20 {
+        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
             mut r = eg_tx(__mem_load(g_ast_a + l * 8))
             mut l = __mem_load(g_ast_b + l * 8)
         } else {
@@ -27232,70 +27616,70 @@ fn eg_tx(nd: i64) (r: i64)
         mut v = __mem_load(g_ast_val + nd * 8)
         mut a = __mem_load(g_ast_a + nd * 8)
         mut b = __mem_load(g_ast_b + nd * 8)
-        if k == 1 {
+        if k == ND_INT {
             if a == 1 {
                 if v == 1 { mut r = eg_ts("true") } else { mut r = eg_ts("false") }
             } else {
                 mut r = eg_tnum(v)
             }
         }
-        if k == 2 {
-            mut r = eg_tch(34)
+        if k == ND_STR {
+            mut r = eg_tch('"')
             while __byte_load(v, i) != 0 && i < 24 {
                 mut r = eg_tch(__byte_load(v, i))
                 mut i = i + 1
             }
             if __byte_load(v, i) != 0 { mut r = eg_ts("...") }
-            mut r = eg_tch(34)
+            mut r = eg_tch('"')
         }
-        if k == 3 { mut r = eg_ts(v) }
-        if k == 4 {
+        if k == ND_IDENT { mut r = eg_ts(v) }
+        if k == ND_CALL {
             mut r = eg_ts(v)
-            mut r = eg_tch(40)
+            mut r = eg_tch('(')
             mut r = eg_targs(a)
-            mut r = eg_tch(41)
+            mut r = eg_tch(')')
         }
-        if k == 5 {
+        if k == ND_BINOP {
             mut r = eg_tsub(a)
-            mut r = eg_tch(32)
+            mut r = eg_tch(' ')
             mut r = eg_top(v)
-            mut r = eg_tch(32)
+            mut r = eg_tch(' ')
             mut r = eg_tsub(b)
         }
-        if k == 6 {
+        if k == ND_UNOP {
             mut r = eg_top(v)
             mut r = eg_tsub(a)
         }
-        if k == 7 {
+        if k == ND_FIELD {
             mut r = eg_tx(a)
-            mut r = eg_tch(46)
+            mut r = eg_tch('.')
             mut r = eg_ts(v)
         }
-        if k == 8 {
+        if k == ND_INDEX {
             mut r = eg_tx(a)
-            mut r = eg_tch(91)
+            mut r = eg_tch('[')
             mut r = eg_tx(b)
-            mut r = eg_tch(93)
+            mut r = eg_tch(']')
         }
-        if k == 26 { mut r = eg_ts("(float)") }
-        if k == 27 { mut r = eg_ts("|...| ...") }
-        if k == 29 {
+        if k == ND_FLOAT { mut r = eg_ts("(float)") }
+        if k == ND_CLOSURE { mut r = eg_ts("|...| ...") }
+        if k == ND_MAKE_SLICE {
             mut r = eg_ts("make(")
             mut r = eg_tx(a)
-            mut r = eg_tch(41)
+            mut r = eg_tch(')')
         }
-        if k == 44 { mut r = eg_ts("[...]") }
-        if k == 30 { mut r = eg_ts("view(...)") }
-        if k == 34 || k == 35 {
-            if k == 34 { mut r = eg_tch(42) } else { mut r = eg_tch(38) }
+        if k == ND_SLICE_LIT { mut r = eg_ts("[...]") }
+        if k == ND_VIEW { mut r = eg_ts("view(...)") }
+        if k == ND_DEREF || k == ND_ADDR {
+            if k == ND_DEREF { mut r = eg_tch('*') } else { mut r = eg_tch('&') }
             mut r = eg_tsub(a)
         }
-        if k == 36 || k == 38 {
-            if k == 36 { mut r = eg_ts("make(") } else { mut r = eg_ts("__size_of(") }
+        if k == ND_MAKE || k == ND_SIZE_OF {
+            if k == ND_MAKE { mut r = eg_ts("make(") } else { mut r = eg_ts("__size_of(") }
             mut r = eg_ts(ty_name(v))
-            mut r = eg_tch(41)
+            mut r = eg_tch(')')
         }
-        if k == 37 {
+        if k == ND_STRUCT_LIT {
             mut r = eg_ts(v)
             mut r = eg_ts(" { ")
             while a > 0 {
@@ -27308,18 +27692,18 @@ fn eg_tx(nd: i64) (r: i64)
             }
             mut r = eg_ts(" }")
         }
-        if k == 40 || k == 33 || k == 39 { mut r = eg_tx(a) }
-        if k == 43 {
+        if k == ND_HEAP_VALUE || k == ND_CONV || k == ND_HEAP_COPY { mut r = eg_tx(a) }
+        if k == ND_TRY {
             mut r = eg_tx(a)
-            mut r = eg_tch(63)
+            mut r = eg_tch('?')
         }
-        if k == 31 {
+        if k == ND_SUBSLICE {
             mut r = eg_tx(a)
-            mut r = eg_tch(91)
+            mut r = eg_tch('[')
             mut r = eg_tx(b)
             mut r = eg_ts("..")
             mut r = eg_tx(__mem_load(g_ast_c + nd * 8))
-            mut r = eg_tch(93)
+            mut r = eg_tch(']')
         }
     }
     mut r = 0
@@ -27329,9 +27713,9 @@ fn eg_tx(nd: i64) (r: i64)
 fn eg_text(nd: i64) (r: i64)
 {
     mut g_eg_tlen = 0
-    mut r = eg_ch(34)
+    mut r = eg_ch('"')
     mut r = eg_tx(nd)
-    mut r = eg_ch(34)
+    mut r = eg_ch('"')
 }
 
 // --- maps -------------------------------------------------------------------
@@ -27381,7 +27765,7 @@ fn eg_nth(l: i64, i: i64) (r: i64)
 {
     mut r = 0
     while l > 0 && i >= 0 {
-        if __mem_load(g_ast_kind + l * 8) == 20 {
+        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
             if i == 0 { mut r = __mem_load(g_ast_a + l * 8) }
             mut l = __mem_load(g_ast_b + l * 8)
         } else {
@@ -27439,7 +27823,7 @@ fn eg_fns_collect() (r: i64)
     while i < n {
         mut nd = __mem_load(all + i * 8)
         mut kind = 0
-        if __mem_load(g_ast_kind + nd * 8) == 24 { mut kind = 1 }
+        if __mem_load(g_ast_kind + nd * 8) == ND_CORO { mut kind = 1 }
         if is_kern_node(nd) == 1 { mut kind = 2 }
         mut r = eg_fn_add(nd, kind)
         mut i = i + 1
@@ -27511,7 +27895,7 @@ fn eg_is_global(name: i64) (r: i64)
 fn eg_op(name: i64) (r: i64)
 {
     mut r = 0
-    if __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 {
+    if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
         mut r = eg_mget(g_eg_opmap, str_hash(name))
         if r < 0 { mut r = 0 }
     }
@@ -27540,23 +27924,23 @@ fn eg_cap_note(name: i64, nd: i64, t0: i64) (r: i64)
 fn eg_op_of_id(id: i64) (r: i64)
 {
     mut r = 0
-    if id == 17 { mut r = 1 }
-    if id == 18 || id == 23 { mut r = 2 }
-    if id == 19 || id == 24 || id == 96 { mut r = 3 }
-    if id == 94 { mut r = 4 }
-    if id == 14 { mut r = 5 }
-    if id == 21 { mut r = 6 }
-    if id == 22 { mut r = 7 }
-    if id == 15 { mut r = 8 }
-    if id == 34 { mut r = 9 }
-    if id == 86 { mut r = 10 }
-    if id == 91 { mut r = 11 }
-    if id == 87 { mut r = 12 }
-    if id == 88 { mut r = 13 }
-    if id == 143 { mut r = 14 }
-    if id >= 50 && id <= 53 { mut r = 14 }
-    if id == 74 { mut r = 14 }
-    if id >= 61 && id <= 65 { mut r = 14 }
+    if id == BI_CHAN_CREATE { mut r = 1 }
+    if id == BI_CHAN_SEND || id == BI_CHAN_SEND_B { mut r = 2 }
+    if id == BI_CHAN_RECV || id == BI_CHAN_RECV_B || id == BI_CHAN_WAIT_RECV { mut r = 3 }
+    if id == BI_CHAN_CLOSE { mut r = 4 }
+    if id == BI_CORO_CREATE { mut r = 5 }
+    if id == BI_SCHED_SPAWN { mut r = 6 }
+    if id == BI_SCHED_RUN { mut r = 7 }
+    if id == BI_CORO_RESUME { mut r = 8 }
+    if id == BI_YIELD_TO { mut r = 9 }
+    if id == BI_THREAD_SPAWN { mut r = 10 }
+    if id == BI_PAR_FOR { mut r = 11 }
+    if id == BI_THREAD_WAIT { mut r = 12 }
+    if id == BI_THREAD_WAKE { mut r = 13 }
+    if id == BI_IO_WAIT { mut r = 14 }
+    if id >= BI_OS_READ && id <= BI_OS_CREATE { mut r = 14 }
+    if id == BI_OS_MAP_FILE { mut r = 14 }
+    if id >= BI_SOCKET_LISTEN && id <= BI_SOCKET_RECV { mut r = 14 }
 }
 
 // The name of the kind of step op in the JSON.
@@ -27691,15 +28075,15 @@ fn eg_mem_key(a: i64) (r: i64)
     mut r = -1
     if a > 0 {
         mut k = __mem_load(g_ast_kind + a * 8)
-        if k == 3 { mut r = eg_key_of(2, 0, 0) }
-        if k == 5 {
-            if __mem_load(g_ast_val + a * 8) == 43 {
+        if k == ND_IDENT { mut r = eg_key_of(2, 0, 0) }
+        if k == ND_BINOP {
+            if __mem_load(g_ast_val + a * 8) == '+' {
                 mut x = __mem_load(g_ast_a + a * 8)
                 mut y = __mem_load(g_ast_b + a * 8)
-                if __mem_load(g_ast_kind + y * 8) == 1 {
+                if __mem_load(g_ast_kind + y * 8) == ND_INT {
                     mut r = eg_key_of(2, __mem_load(g_ast_val + y * 8), 0)
                 } else {
-                    if __mem_load(g_ast_kind + x * 8) == 1 {
+                    if __mem_load(g_ast_kind + x * 8) == ND_INT {
                         mut r = eg_key_of(2, __mem_load(g_ast_val + x * 8), 0)
                     }
                 }
@@ -27721,7 +28105,7 @@ fn eg_defs(nd: i64, v: i64, ret: i64) (r: i64)
     mut r = 0
     mut s = nd
     while s > 0 {
-        if __mem_load(g_ast_kind + s * 8) == 20 {
+        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
             mut one = __mem_load(g_ast_a + s * 8)
             mut s = __mem_load(g_ast_b + s * 8)
         } else {
@@ -27730,7 +28114,7 @@ fn eg_defs(nd: i64, v: i64, ret: i64) (r: i64)
         }
         if one > 0 && g_eg_dtop < 65536 {
             mut k = __mem_load(g_ast_kind + one * 8)
-            if k == 10 {
+            if k == ND_LET {
                 if __mem_load(g_ast_b + one * 8) != 0 {
                     if my_str_eq(__mem_load(g_ast_val + one * 8), v) == 1 {
                         __mem_store(g_eg_dbuf + g_eg_dtop * 8, __mem_load(g_ast_b + one * 8))
@@ -27739,9 +28123,9 @@ fn eg_defs(nd: i64, v: i64, ret: i64) (r: i64)
                     }
                 }
             }
-            if k == 9 {
+            if k == ND_ASSIGN {
                 mut t = __mem_load(g_ast_a + one * 8)
-                if __mem_load(g_ast_kind + t * 8) == 3 {
+                if __mem_load(g_ast_kind + t * 8) == ND_IDENT {
                     if my_str_eq(__mem_load(g_ast_val + t * 8), v) == 1 {
                         __mem_store(g_eg_dbuf + g_eg_dtop * 8, __mem_load(g_ast_b + one * 8))
                         mut g_eg_dtop = g_eg_dtop + 1
@@ -27749,24 +28133,24 @@ fn eg_defs(nd: i64, v: i64, ret: i64) (r: i64)
                     }
                 }
             }
-            if k == 14 && ret == 1 {
+            if k == ND_RETURN && ret == 1 {
                 if __mem_load(g_ast_a + one * 8) != 0 {
                     __mem_store(g_eg_dbuf + g_eg_dtop * 8, __mem_load(g_ast_a + one * 8))
                     mut g_eg_dtop = g_eg_dtop + 1
                     mut r = r + 1
                 }
             }
-            if k == 11 {
+            if k == ND_IF {
                 mut r = r + eg_defs(__mem_load(g_ast_b + one * 8), v, ret)
                 mut r = r + eg_defs(__mem_load(g_ast_c + one * 8), v, ret)
             }
-            if k == 12 { mut r = r + eg_defs(__mem_load(g_ast_b + one * 8), v, ret) }
-            if k == 13 { mut r = r + eg_defs(__mem_load(g_ast_c + one * 8), v, ret) }
-            if k == 42 { mut r = r + eg_defs(__mem_load(g_ast_a + one * 8), v, ret) }
-            if k == 17 {
+            if k == ND_WHILE { mut r = r + eg_defs(__mem_load(g_ast_b + one * 8), v, ret) }
+            if k == ND_FOR { mut r = r + eg_defs(__mem_load(g_ast_c + one * 8), v, ret) }
+            if k == ND_REGION { mut r = r + eg_defs(__mem_load(g_ast_a + one * 8), v, ret) }
+            if k == ND_MATCH {
                 mut c = __mem_load(g_ast_b + one * 8)
                 while c > 0 {
-                    if __mem_load(g_ast_kind + c * 8) == 20 {
+                    if __mem_load(g_ast_kind + c * 8) == ND_LIST {
                         mut t = __mem_load(g_ast_a + c * 8)
                         mut c = __mem_load(g_ast_b + c * 8)
                     } else {
@@ -27814,7 +28198,7 @@ fn eg_key(e: i64, fi: i64) (r: i64)
     if e > 0 && g_eg_depth < 8 {
         mut k = __mem_load(g_ast_kind + e * 8)
         mut v = __mem_load(g_ast_val + e * 8)
-        if k == 3 {
+        if k == ND_IDENT {
             mut p = eg_param_index(fi, v)
             if p >= 0 {
                 mut r = eg_key_of(6, fi, p)
@@ -27841,7 +28225,7 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                 }
             }
         }
-        if k == 4 {
+        if k == ND_CALL {
             if eg_op(v) == 1 {
                 mut r = eg_mget(g_eg_nmap, e + 262145)
                 if r < 0 { mut r = eg_key_of(4, e, 0) }
@@ -27855,7 +28239,7 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                         // parameter of the graph by its name
                         mut p = eg_nth(__mem_load(g_ast_a + e * 8), 0)
                         mut gi = eg_graph_of_fn(fi)
-                        if __mem_load(g_ast_kind + p * 8) == 3 && gi >= 0 {
+                        if __mem_load(g_ast_kind + p * 8) == ND_IDENT && gi >= 0 {
                             mut en = gp_load(gi)
                             mut en = gp_edge_of_var(__mem_load(g_ast_val + p * 8))
                             if en < 0 {
@@ -27873,7 +28257,7 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                 }
             }
         }
-        if k == 7 { mut r = eg_key_of(3, str_hash(v), 0) }
+        if k == ND_FIELD { mut r = eg_key_of(3, str_hash(v), 0) }
     }
 }
 
@@ -27903,7 +28287,7 @@ fn eg_store_add(key: i64, val: i64, fi: i64) (r: i64)
     let p: i64 = 0
     mut k = __mem_load(g_ast_kind + val * 8)
     if key >= 0 && g_eg_nst < 65536 {
-        if k == 3 || k == 4 || k == 7 {
+        if k == ND_IDENT || k == ND_CALL || k == ND_FIELD {
             mut p = g_eg_st + g_eg_nst * 32
             __mem_store(p, key)
             __mem_store(p + 8, val)
@@ -27918,7 +28302,7 @@ fn eg_store_add(key: i64, val: i64, fi: i64) (r: i64)
 
 // The key of the variable v that an assignment in the function fi writes,
 // when it is not a local: a global or the result.  (let NAME = and mut
-// NAME = are the same node, kind 10.)
+// NAME = are the same node, ND_LET.)
 fn eg_name_key(v: i64, fi: i64) (r: i64)
 {
     mut r = -1
@@ -27932,7 +28316,7 @@ fn eg_name_key(v: i64, fi: i64) (r: i64)
     }
 }
 
-// The same for the place t of mut PLACE = (kind 9): a field.
+// The same for the place t of mut PLACE = (ND_ASSIGN): a field.
 fn eg_place_key(t: i64, fi: i64) (r: i64)
 {
     let k: i64 = 0
@@ -27940,8 +28324,8 @@ fn eg_place_key(t: i64, fi: i64) (r: i64)
     mut r = -1
     mut k = __mem_load(g_ast_kind + t * 8)
     mut v = __mem_load(g_ast_val + t * 8)
-    if k == 3 { mut r = eg_name_key(v, fi) }
-    if k == 7 { mut r = eg_key_of(3, str_hash(v), 0) }
+    if k == ND_IDENT { mut r = eg_name_key(v, fi) }
+    if k == ND_FIELD { mut r = eg_key_of(3, str_hash(v), 0) }
 }
 
 fn eg_a_block(nd: i64, fi: i64) (r: i64)
@@ -27950,7 +28334,7 @@ fn eg_a_block(nd: i64, fi: i64) (r: i64)
     let one: i64 = 0
     mut s = nd
     while s > 0 {
-        if __mem_load(g_ast_kind + s * 8) == 20 {
+        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
             mut one = __mem_load(g_ast_a + s * 8)
             mut s = __mem_load(g_ast_b + s * 8)
         } else {
@@ -27976,7 +28360,7 @@ fn eg_a_stmt(s: i64, fi: i64) (r: i64)
     mut c = __mem_load(g_ast_c + s * 8)
     let done: i64 = 0
     mut r = 0
-    if k == 10 {
+    if k == ND_LET {
         mut home = eg_name_key(__mem_load(g_ast_val + s * 8), fi)
         if home >= 0 {
             if eg_key_kind(home) == 1 { mut r = eg_store_add(home, b, fi) }
@@ -27984,7 +28368,7 @@ fn eg_a_stmt(s: i64, fi: i64) (r: i64)
         mut r = eg_a_expr(b, fi, home)
         mut done = 1
     }
-    if k == 9 {
+    if k == ND_ASSIGN {
         mut home = eg_place_key(a, fi)
         if home >= 0 {
             if eg_key_kind(home) == 1 || eg_key_kind(home) == 3 { mut r = eg_store_add(home, b, fi) }
@@ -27993,31 +28377,31 @@ fn eg_a_stmt(s: i64, fi: i64) (r: i64)
         mut r = eg_a_expr(b, fi, home)
         mut done = 1
     }
-    if k == 11 {
+    if k == ND_IF {
         mut r = eg_a_expr(a, fi, -1)
         mut r = eg_a_block(b, fi)
         mut r = eg_a_block(c, fi)
         mut done = 1
     }
-    if k == 12 {
+    if k == ND_WHILE {
         mut r = eg_a_expr(a, fi, -1)
         mut r = eg_a_block(b, fi)
         mut done = 1
     }
-    if k == 13 {
+    if k == ND_FOR {
         mut r = eg_a_expr(a, fi, -1)
         mut r = eg_a_expr(b, fi, -1)
         mut r = eg_a_block(c, fi)
         mut done = 1
     }
-    if k == 14 {
+    if k == ND_RETURN {
         mut r = eg_a_expr(a, fi, eg_key_of(7, fi, 0))
         mut done = 1
     }
-    if k == 17 {
+    if k == ND_MATCH {
         mut r = eg_a_expr(a, fi, -1)
         while b > 0 {
-            if __mem_load(g_ast_kind + b * 8) == 20 {
+            if __mem_load(g_ast_kind + b * 8) == ND_LIST {
                 mut t = __mem_load(g_ast_a + b * 8)
                 mut b = __mem_load(g_ast_b + b * 8)
             } else {
@@ -28028,15 +28412,15 @@ fn eg_a_stmt(s: i64, fi: i64) (r: i64)
         }
         mut done = 1
     }
-    if k == 20 {
+    if k == ND_LIST {
         mut r = eg_a_block(s, fi)
         mut done = 1
     }
-    if k == 42 {
+    if k == ND_REGION {
         mut r = eg_a_block(a, fi)
         mut done = 1
     }
-    if k == 19 || k == 24 || k == 15 || k == 16 { mut done = 1 }
+    if k == ND_FUNC || k == ND_CORO || k == ND_BREAK || k == ND_CONTINUE { mut done = 1 }
     if done == 0 { mut r = eg_a_expr(s, fi, -1) }
     mut r = 0
 }
@@ -28060,7 +28444,7 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
         mut v = __mem_load(g_ast_val + e * 8)
         mut a = __mem_load(g_ast_a + e * 8)
         mut b = __mem_load(g_ast_b + e * 8)
-        if k == 4 {
+        if k == ND_CALL {
             mut op = eg_op(v)
             mut g = eg_fn_find(v)
             if op == 1 {
@@ -28091,7 +28475,7 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
             if g >= 0 { mut r = eg_site_add(fi, g, a, 0) }
             if op == 5 || op == 10 {
                 mut x = eg_nth(a, 0)
-                if __mem_load(g_ast_kind + x * 8) == 3 {
+                if __mem_load(g_ast_kind + x * 8) == ND_IDENT {
                     mut g = eg_fn_find(__mem_load(g_ast_val + x * 8))
                     if g >= 0 { mut r = eg_site_add(fi, g, a, 1) }
                 }
@@ -28105,7 +28489,7 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
             } else {
                 mut l = a
                 while l > 0 {
-                    if __mem_load(g_ast_kind + l * 8) == 20 {
+                    if __mem_load(g_ast_kind + l * 8) == ND_LIST {
                         mut r = eg_a_expr(__mem_load(g_ast_a + l * 8), fi, -1)
                         mut l = __mem_load(g_ast_b + l * 8)
                     } else {
@@ -28115,34 +28499,34 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
                 }
             }
         }
-        if k == 5 || k == 8 || k == 30 {
+        if k == ND_BINOP || k == ND_INDEX || k == ND_VIEW {
             mut r = eg_a_expr(a, fi, -1)
             mut r = eg_a_expr(b, fi, -1)
         }
-        if k == 6 || k == 7 || k == 25 || k == 29 || k == 43 { mut r = eg_a_expr(a, fi, -1) }
-        if k == 34 || k == 35 || k == 40 { mut r = eg_a_expr(a, fi, -1) }
-        if k == 37 {
+        if k == ND_UNOP || k == ND_FIELD || k == ND_AWAIT || k == ND_MAKE_SLICE || k == ND_TRY { mut r = eg_a_expr(a, fi, -1) }
+        if k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE { mut r = eg_a_expr(a, fi, -1) }
+        if k == ND_STRUCT_LIT {
             mut l = a
             while l > 0 {
                 mut r = eg_a_expr(ast_field(ast_field(l, g_ast_a), g_ast_b), fi, -1)
                 mut l = ast_field(l, g_ast_b)
             }
         }
-        if k == 44 {
+        if k == ND_SLICE_LIT {
             mut l = a
             while l > 0 {
                 mut r = eg_a_expr(ast_field(l, g_ast_a), fi, -1)
                 mut l = ast_field(l, g_ast_b)
             }
         }
-        if k == 31 {
+        if k == ND_SUBSLICE {
             mut r = eg_a_expr(a, fi, -1)
             mut r = eg_a_expr(b, fi, -1)
             mut r = eg_a_expr(__mem_load(g_ast_c + e * 8), fi, -1)
         }
-        if k == 9 { mut r = eg_a_stmt(e, fi) }
-        if k == 27 { mut r = eg_a_block(b, fi) }
-        if k == 32 { mut r = eg_a_expr(b, fi, -1) }
+        if k == ND_ASSIGN { mut r = eg_a_stmt(e, fi) }
+        if k == ND_CLOSURE { mut r = eg_a_block(b, fi) }
+        if k == ND_LET_MULTI { mut r = eg_a_expr(b, fi, -1) }
     }
     mut r = 0
 }
@@ -28290,13 +28674,13 @@ fn eg_coro_of(e: i64, fi: i64) (r: i64)
     mut r = -1
     if e > 0 && g_eg_depth < 8 {
         mut k = __mem_load(g_ast_kind + e * 8)
-        if k == 4 {
+        if k == ND_CALL {
             if eg_op(__mem_load(g_ast_val + e * 8)) == 5 {
                 mut x = eg_nth(__mem_load(g_ast_a + e * 8), 0)
-                if __mem_load(g_ast_kind + x * 8) == 3 { mut r = eg_fn_find(__mem_load(g_ast_val + x * 8)) }
+                if __mem_load(g_ast_kind + x * 8) == ND_IDENT { mut r = eg_fn_find(__mem_load(g_ast_val + x * 8)) }
             }
         }
-        if k == 3 {
+        if k == ND_IDENT {
             mut g_eg_depth = g_eg_depth + 1
             mut start = g_eg_dtop
             mut n = eg_defs(eg_fn_body(fi), __mem_load(g_ast_val + e * 8), 0)
@@ -28332,13 +28716,13 @@ fn eg_once(l: i64, n: i64, s: i64, max: i64) (r: i64)
 fn eg_names(l: i64, n: i64) (r: i64)
 {
     let i: i64 = 0
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     while i < n {
-        if i > 0 { mut r = eg_ch(44) }
+        if i > 0 { mut r = eg_ch(',') }
         mut r = eg_str(__mem_load(l + i * 8))
         mut i = i + 1
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
 }
 
 // A read of the variable v in the function fi: of a global, or not.
@@ -28368,11 +28752,11 @@ fn eg_root(t: i64) (r: i64)
     mut r = 0
     while t > 0 {
         mut k = __mem_load(g_ast_kind + t * 8)
-        if k == 3 {
+        if k == ND_IDENT {
             mut r = __mem_load(g_ast_val + t * 8)
             mut t = 0
         } else {
-            if k == 7 || k == 8 {
+            if k == ND_FIELD || k == ND_INDEX {
                 mut t = __mem_load(g_ast_a + t * 8)
             } else {
                 mut t = 0
@@ -28393,7 +28777,7 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
     if e > 0 {
         mut k = __mem_load(g_ast_kind + e * 8)
         mut v = __mem_load(g_ast_val + e * 8)
-        if k == 3 {
+        if k == ND_IDENT {
             if eg_param_index(fi, v) >= 0 {
                 mut g_eg_nuse = eg_once(g_eg_use, g_eg_nuse, str_hash(v), 16)
             } else {
@@ -28402,11 +28786,11 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
                 }
             }
         }
-        if k == 4 {
+        if k == ND_CALL {
             if eg_fn_find(v) < 0 && eg_op(v) == 0 {
                 mut l = __mem_load(g_ast_a + e * 8)
                 while l > 0 {
-                    if __mem_load(g_ast_kind + l * 8) == 20 {
+                    if __mem_load(g_ast_kind + l * 8) == ND_LIST {
                         mut r = eg_b_uses(__mem_load(g_ast_a + l * 8), fi)
                         mut l = __mem_load(g_ast_b + l * 8)
                     } else {
@@ -28416,27 +28800,27 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
                 }
             }
         }
-        if k == 5 || k == 8 || k == 30 {
+        if k == ND_BINOP || k == ND_INDEX || k == ND_VIEW {
             mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi)
             mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
         }
-        if k == 6 || k == 7 || k == 29 || k == 43 { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
-        if k == 34 || k == 35 || k == 40 { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
-        if k == 37 {
+        if k == ND_UNOP || k == ND_FIELD || k == ND_MAKE_SLICE || k == ND_TRY { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
+        if k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
+        if k == ND_STRUCT_LIT {
             mut l = __mem_load(g_ast_a + e * 8)
             while l > 0 {
                 mut r = eg_b_uses(ast_field(ast_field(l, g_ast_a), g_ast_b), fi)
                 mut l = ast_field(l, g_ast_b)
             }
         }
-        if k == 44 {
+        if k == ND_SLICE_LIT {
             mut l = __mem_load(g_ast_a + e * 8)
             while l > 0 {
                 mut r = eg_b_uses(ast_field(l, g_ast_a), fi)
                 mut l = ast_field(l, g_ast_b)
             }
         }
-        if k == 31 {
+        if k == ND_SUBSLICE {
             mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi)
             mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
             mut r = eg_b_uses(__mem_load(g_ast_c + e * 8), fi)
@@ -28452,14 +28836,14 @@ fn eg_b_chans(e: i64) (r: i64)
     let first: i64 = 1
     mut p = eg_mget(g_eg_nmap, e + 1)
     mut r = eg_field("chan")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     while p > 0 {
-        if first == 0 { mut r = eg_ch(44) }
+        if first == 0 { mut r = eg_ch(',') }
         mut first = 0
         mut r = eg_num(__mem_load(g_eg_cl + p * 16))
         mut p = __mem_load(g_eg_cl + p * 16 + 8)
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
 }
 
 // The step of the call e (of a function of the program, a route, or a
@@ -28482,13 +28866,13 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     if op == 0 {
         mut r = eg_raw("{")
         mut r = eg_str("call")
-        mut r = eg_ch(58)
+        mut r = eg_ch(':')
         mut r = eg_str(v)
         if eg_fn_find(v) < 0 { mut r = eg_field_num("route", 1) }
     } else {
         mut r = eg_raw("{")
         mut r = eg_str("op")
-        mut r = eg_ch(58)
+        mut r = eg_ch(':')
         mut r = eg_str(eg_op_word(op))
         mut r = eg_field_str("name", v)
     }
@@ -28497,7 +28881,7 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     if op == 5 || op == 10 || op == 11 {
         mut skip = 1
         mut x = eg_nth(a, 0)
-        if __mem_load(g_ast_kind + x * 8) == 3 {
+        if __mem_load(g_ast_kind + x * 8) == ND_IDENT {
             if eg_fn_find(__mem_load(g_ast_val + x * 8)) >= 0 {
                 mut r = eg_field_str("fn", __mem_load(g_ast_val + x * 8))
             }
@@ -28522,9 +28906,9 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
         mut key = eg_mget(g_eg_nmap, e + 262145)
         if key >= 0 {
             mut r = eg_field("chan")
-            mut r = eg_ch(91)
+            mut r = eg_ch('[')
             mut r = eg_num(__mem_load(g_eg_keys + key * 40 + 24))
-            mut r = eg_ch(93)
+            mut r = eg_ch(']')
         }
         if eg_nth(a, 0) > 0 {
             mut r = eg_field("cap")
@@ -28550,7 +28934,7 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     mut l = a
     mut n = 0
     while l > 0 {
-        if __mem_load(g_ast_kind + l * 8) == 20 {
+        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
             mut x = __mem_load(g_ast_a + l * 8)
             mut l = __mem_load(g_ast_b + l * 8)
         } else {
@@ -28567,20 +28951,20 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     mut l = a
     mut n = 0
     while l > 0 {
-        if __mem_load(g_ast_kind + l * 8) == 20 {
+        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
             mut x = __mem_load(g_ast_a + l * 8)
             mut l = __mem_load(g_ast_b + l * 8)
         } else {
             mut x = l
             mut l = 0
         }
-        if n >= skip && __mem_load(g_ast_kind + x * 8) == 3 {
+        if n >= skip && __mem_load(g_ast_kind + x * 8) == ND_IDENT {
             if eg_fn_find(__mem_load(g_ast_val + x * 8)) >= 0 {
                 if first == 1 {
                     mut r = eg_field("refs")
-                    mut r = eg_ch(91)
+                    mut r = eg_ch('[')
                 } else {
-                    mut r = eg_ch(44)
+                    mut r = eg_ch(',')
                 }
                 mut first = 0
                 mut r = eg_str(__mem_load(g_ast_val + x * 8))
@@ -28588,8 +28972,8 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
         }
         mut n = n + 1
     }
-    if first == 0 { mut r = eg_ch(93) }
-    mut r = eg_ch(125)
+    if first == 0 { mut r = eg_ch(']') }
+    mut r = eg_ch('}')
 }
 
 // The steps of the arguments in the list l, from the place skip on.
@@ -28598,7 +28982,7 @@ fn eg_b_args(l: i64, fi: i64, skip: i64) (r: i64)
     let n: i64 = 0
     let x: i64 = 0
     while l > 0 {
-        if __mem_load(g_ast_kind + l * 8) == 20 {
+        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
             mut x = __mem_load(g_ast_a + l * 8)
             mut l = __mem_load(g_ast_b + l * 8)
         } else {
@@ -28625,7 +29009,7 @@ fn eg_b_call(e: i64, fi: i64, set: i64) (r: i64)
     if op == 6 {
         // __sched_spawn(q, __coro_create(f, ...)): one step
         mut x = eg_nth(a, 1)
-        if __mem_load(g_ast_kind + x * 8) == 4 {
+        if __mem_load(g_ast_kind + x * 8) == ND_CALL {
             if eg_op(__mem_load(g_ast_val + x * 8)) == 5 {
                 mut r = eg_b_expr(eg_nth(a, 0), fi, 0)
                 mut r = eg_b_args(__mem_load(g_ast_a + x * 8), fi, 1)
@@ -28646,7 +29030,7 @@ fn eg_b_call(e: i64, fi: i64, set: i64) (r: i64)
             if eg_fn_find(v) >= 0 {
                 mut r = eg_b_step(e, fi, set, 0, 0)
             } else {
-                if __byte_load(v, 0) != 95 {
+                if __byte_load(v, 0) != '_' {
                     if eg_route_find(v) >= 0 { mut r = eg_b_step(e, fi, set, 0, 0) }
                 }
             }
@@ -28668,40 +29052,40 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
         mut k = __mem_load(g_ast_kind + e * 8)
         mut a = __mem_load(g_ast_a + e * 8)
         mut b = __mem_load(g_ast_b + e * 8)
-        if k == 3 { mut r = eg_b_read(__mem_load(g_ast_val + e * 8), fi) }
-        if k == 4 { mut r = eg_b_call(e, fi, set) }
-        if k == 5 {
+        if k == ND_IDENT { mut r = eg_b_read(__mem_load(g_ast_val + e * 8), fi) }
+        if k == ND_CALL { mut r = eg_b_call(e, fi, set) }
+        if k == ND_BINOP {
             mut r = eg_b_expr(a, fi, set)
             mut r = eg_b_expr(b, fi, set)
         }
-        if k == 6 || k == 7 || k == 29 || k == 43 { mut r = eg_b_expr(a, fi, set) }
-        if k == 34 || k == 35 || k == 40 { mut r = eg_b_expr(a, fi, set) }
-        if k == 37 {
+        if k == ND_UNOP || k == ND_FIELD || k == ND_MAKE_SLICE || k == ND_TRY { mut r = eg_b_expr(a, fi, set) }
+        if k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE { mut r = eg_b_expr(a, fi, set) }
+        if k == ND_STRUCT_LIT {
             mut l = a
             while l > 0 {
                 mut r = eg_b_expr(ast_field(ast_field(l, g_ast_a), g_ast_b), fi, set)
                 mut l = ast_field(l, g_ast_b)
             }
         }
-        if k == 44 {
+        if k == ND_SLICE_LIT {
             mut l = a
             while l > 0 {
                 mut r = eg_b_expr(ast_field(l, g_ast_a), fi, set)
                 mut l = ast_field(l, g_ast_b)
             }
         }
-        if k == 8 || k == 30 {
+        if k == ND_INDEX || k == ND_VIEW {
             mut r = eg_b_expr(a, fi, set)
             mut r = eg_b_expr(b, fi, 0)
         }
-        if k == 31 {
+        if k == ND_SUBSLICE {
             mut r = eg_b_expr(a, fi, set)
             mut r = eg_b_expr(b, fi, 0)
             mut r = eg_b_expr(__mem_load(g_ast_c + e * 8), fi, 0)
         }
-        if k == 9 { mut r = eg_b_stmt(e, fi) }
-        if k == 32 { mut r = eg_b_expr(b, fi, set) }
-        if k == 25 {
+        if k == ND_ASSIGN { mut r = eg_b_stmt(e, fi) }
+        if k == ND_LET_MULTI { mut r = eg_b_expr(b, fi, set) }
+        if k == ND_AWAIT {
             mut r = eg_b_expr(a, fi, 0)
             mut r = eg_item()
             mut r = eg_raw("{")
@@ -28712,9 +29096,9 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
             if set != 0 { mut r = eg_field_str("set", set) }
             mut x = eg_coro_of(a, fi)
             if x >= 0 { mut r = eg_field_str("fn", eg_fn_name(x)) }
-            mut r = eg_ch(125)
+            mut r = eg_ch('}')
         }
-        if k == 27 { mut r = eg_b_closure(e, fi) }
+        if k == ND_CLOSURE { mut r = eg_b_closure(e, fi) }
     }
     mut r = 0
 }
@@ -28731,7 +29115,7 @@ fn eg_b_group(key: string, tx: i64, word: string, line: i64, pre: i64, nd: i64, 
     mut r = eg_item()
     mut r = eg_raw("{")
     mut r = eg_str(key)
-    mut r = eg_ch(58)
+    mut r = eg_ch(':')
     if word != 0 {
         mut r = eg_str(word)
     } else {
@@ -28739,7 +29123,7 @@ fn eg_b_group(key: string, tx: i64, word: string, line: i64, pre: i64, nd: i64, 
     }
     mut r = eg_field_num("line", line)
     mut r = eg_field("body")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut g_eg_first = 1
     mut r = eg_b_expr(pre, fi, 0)
     mut r = eg_b_block(nd, fi)
@@ -28765,9 +29149,9 @@ fn eg_call_in(nd: i64, name: string) (r: i64)
     let c: i64 = 0
     mut r = 0
     if nd > 0 {
-        if __mem_load(g_ast_kind + nd * 8) == 5 {
+        if __mem_load(g_ast_kind + nd * 8) == ND_BINOP {
             mut c = __mem_load(g_ast_a + nd * 8)
-            if __mem_load(g_ast_kind + c * 8) == 4 {
+            if __mem_load(g_ast_kind + c * 8) == ND_CALL {
                 if my_str_eq(__mem_load(g_ast_val + c * 8), name) == 1 { mut r = c }
             }
         }
@@ -28783,10 +29167,10 @@ fn eg_for_chan(s: i64) (r: i64)
     mut r = 0
     mut c = __mem_load(g_ast_a + s * 8)
     mut b = __mem_load(g_ast_b + s * 8)
-    if __mem_load(g_ast_kind + c * 8) == 5 && b > 0 {
-        if __mem_load(g_ast_kind + __mem_load(g_ast_a + c * 8) * 8) == 1 {
+    if __mem_load(g_ast_kind + c * 8) == ND_BINOP && b > 0 {
+        if __mem_load(g_ast_kind + __mem_load(g_ast_a + c * 8) * 8) == ND_INT {
             mut b = __mem_load(g_ast_a + b * 8)
-            if __mem_load(g_ast_kind + b * 8) == 11 {
+            if __mem_load(g_ast_kind + b * 8) == ND_IF {
                 if eg_call_in(__mem_load(g_ast_a + b * 8), "__chan_take") != 0 { mut r = b }
             }
         }
@@ -28810,29 +29194,29 @@ fn eg_b_loop(s: i64, fi: i64) (r: i64)
     mut r = eg_item()
     mut r = eg_raw("{")
     mut r = eg_str("loop")
-    mut r = eg_ch(58)
-    if k == 12 { mut one = eg_for_chan(s) }
+    mut r = eg_ch(':')
+    if k == ND_WHILE { mut one = eg_for_chan(s) }
     if one > 0 {
         mut b = eg_call_in(__mem_load(g_ast_a + one * 8), "__chan_take")
         mut g_eg_tlen = 0
-        mut r = eg_ch(34)
+        mut r = eg_ch('"')
         mut r = eg_ts("in ")
         mut r = eg_tx(eg_nth(__mem_load(g_ast_a + b * 8), 0))
-        mut r = eg_ch(34)
+        mut r = eg_ch('"')
         // the wait: the condition of the if in the other arm
         mut c = __mem_load(g_ast_a + __mem_load(g_ast_c + one * 8) * 8)
         mut c = __mem_load(g_ast_a + c * 8)
         mut b = __mem_load(g_ast_b + one * 8)
-        mut k = 13
+        mut k = ND_FOR
     }
-    if k == 12 {
+    if k == ND_WHILE {
         mut c = __mem_load(g_ast_a + s * 8)
         mut r = eg_text(c)
         mut b = __mem_load(g_ast_b + s * 8)
     }
-    if k != 12 && one == 0 {
+    if k != ND_WHILE && one == 0 {
         mut g_eg_tlen = 0
-        mut r = eg_ch(34)
+        mut r = eg_ch('"')
         mut r = eg_ts(__mem_load(g_ast_val + s * 8))
         mut r = eg_ts(" in ")
         mut r = eg_tx(__mem_load(g_ast_a + s * 8))
@@ -28840,17 +29224,17 @@ fn eg_b_loop(s: i64, fi: i64) (r: i64)
             mut r = eg_ts("..")
             mut r = eg_tx(__mem_load(g_ast_b + s * 8))
         }
-        mut r = eg_ch(34)
+        mut r = eg_ch('"')
         mut c = 0
         mut b = __mem_load(g_ast_c + s * 8)
     }
-    if k == 12 {
+    if k == ND_WHILE {
         mut r = eg_field_num("line", ast_num(c))
     } else {
         mut r = eg_field_num("line", ast_num(s))
     }
     mut r = eg_field("body")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut g_eg_first = 1
     mut r = eg_b_expr(c, fi, 0)
     mut r = eg_b_block(b, fi)
@@ -28869,12 +29253,12 @@ fn eg_b_arm(nd: i64, fi: i64) (r: i64)
 {
     let first: i64 = 0
     mut first = g_eg_first
-    if first == 0 { mut r = eg_ch(44) }
-    mut r = eg_ch(91)
+    if first == 0 { mut r = eg_ch(',') }
+    mut r = eg_ch('[')
     mut g_eg_first = 1
     mut r = eg_b_block(nd, fi)
     mut first = 1 - g_eg_first
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
     mut g_eg_first = 0
     mut r = first
 }
@@ -28896,22 +29280,22 @@ fn eg_b_branch(s: i64, fi: i64) (r: i64)
     mut r = eg_item()
     mut r = eg_raw("{")
     mut r = eg_str("branch")
-    mut r = eg_ch(58)
-    if k == 11 { mut r = eg_str("if") } else { mut r = eg_str("match") }
+    mut r = eg_ch(':')
+    if k == ND_IF { mut r = eg_str("if") } else { mut r = eg_str("match") }
     mut r = eg_field("text")
     mut r = eg_text(__mem_load(g_ast_a + s * 8))
     mut r = eg_field_num("line", ast_num(__mem_load(g_ast_a + s * 8)))
     mut r = eg_field("arms")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut g_eg_first = 1
-    if k == 11 {
+    if k == ND_IF {
         mut any = eg_b_arm(__mem_load(g_ast_b + s * 8), fi)
         mut any = any + eg_b_arm(__mem_load(g_ast_c + s * 8), fi)
-        mut r = eg_ch(93)
+        mut r = eg_ch(']')
     } else {
         mut c = __mem_load(g_ast_b + s * 8)
         while c > 0 {
-            if __mem_load(g_ast_kind + c * 8) == 20 {
+            if __mem_load(g_ast_kind + c * 8) == ND_LIST {
                 mut t = __mem_load(g_ast_a + c * 8)
                 mut c = __mem_load(g_ast_b + c * 8)
             } else {
@@ -28920,13 +29304,13 @@ fn eg_b_branch(s: i64, fi: i64) (r: i64)
             }
             if t > 0 { mut any = any + eg_b_arm(__mem_load(g_ast_b + t * 8), fi) }
         }
-        mut r = eg_ch(93)
+        mut r = eg_ch(']')
         mut r = eg_field("labels")
-        mut r = eg_ch(91)
+        mut r = eg_ch('[')
         mut c = __mem_load(g_ast_b + s * 8)
         mut one = 1
         while c > 0 {
-            if __mem_load(g_ast_kind + c * 8) == 20 {
+            if __mem_load(g_ast_kind + c * 8) == ND_LIST {
                 mut t = __mem_load(g_ast_a + c * 8)
                 mut c = __mem_load(g_ast_b + c * 8)
             } else {
@@ -28934,18 +29318,18 @@ fn eg_b_branch(s: i64, fi: i64) (r: i64)
                 mut c = 0
             }
             if t > 0 {
-                if one == 0 { mut r = eg_ch(44) }
+                if one == 0 { mut r = eg_ch(',') }
                 mut one = 0
                 mut r = eg_str(__mem_load(g_ast_val + t * 8))
             }
         }
-        mut r = eg_ch(93)
+        mut r = eg_ch(']')
     }
     if any == 0 {
         mut g_eg_pos = pos
         mut g_eg_first = first
     } else {
-        mut r = eg_ch(125)
+        mut r = eg_ch('}')
         mut g_eg_first = 0
     }
     mut r = 0
@@ -28957,7 +29341,7 @@ fn eg_b_block(nd: i64, fi: i64) (r: i64)
     let one: i64 = 0
     mut s = nd
     while s > 0 {
-        if __mem_load(g_ast_kind + s * 8) == 20 {
+        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
             mut one = __mem_load(g_ast_a + s * 8)
             mut s = __mem_load(g_ast_b + s * 8)
         } else {
@@ -28977,11 +29361,11 @@ fn eg_b_target(t: i64, fi: i64) (r: i64)
     mut r = eg_b_write(eg_root(t), fi)
     while t > 0 {
         mut k = __mem_load(g_ast_kind + t * 8)
-        if k == 8 {
+        if k == ND_INDEX {
             mut r = eg_b_expr(__mem_load(g_ast_b + t * 8), fi, 0)
             mut t = __mem_load(g_ast_a + t * 8)
         } else {
-            if k == 7 {
+            if k == ND_FIELD {
                 mut t = __mem_load(g_ast_a + t * 8)
             } else {
                 mut t = 0
@@ -29001,45 +29385,45 @@ fn eg_b_stmt(s: i64, fi: i64) (r: i64)
     mut a = __mem_load(g_ast_a + s * 8)
     mut b = __mem_load(g_ast_b + s * 8)
     mut r = 0
-    if k == 10 {
+    if k == ND_LET {
         mut r = eg_b_write(__mem_load(g_ast_val + s * 8), fi)
         mut r = eg_b_expr(b, fi, __mem_load(g_ast_val + s * 8))
         mut done = 1
     }
-    if k == 9 {
+    if k == ND_ASSIGN {
         mut r = eg_b_target(a, fi)
         mut r = eg_b_expr(b, fi, eg_root(a))
         mut done = 1
     }
-    if k == 32 {
+    if k == ND_LET_MULTI {
         mut r = eg_b_expr(b, fi, extract_name(a))
         mut done = 1
     }
-    if k == 11 {
+    if k == ND_IF {
         mut r = eg_b_expr(a, fi, 0)
         mut r = eg_b_branch(s, fi)
         mut done = 1
     }
-    if k == 17 {
+    if k == ND_MATCH {
         mut r = eg_b_expr(a, fi, 0)
         mut r = eg_b_branch(s, fi)
         mut done = 1
     }
-    if k == 12 {
+    if k == ND_WHILE {
         mut r = eg_b_loop(s, fi)
         mut done = 1
     }
-    if k == 13 {
+    if k == ND_FOR {
         mut r = eg_b_expr(a, fi, 0)
         mut r = eg_b_expr(b, fi, 0)
         mut r = eg_b_loop(s, fi)
         mut done = 1
     }
-    if k == 14 {
+    if k == ND_RETURN {
         mut r = eg_b_expr(a, fi, eg_result_name(fi))
         mut done = 1
     }
-    if k == 23 {
+    if k == ND_YIELD {
         mut r = eg_b_expr(a, fi, 0)
         mut r = eg_item()
         mut r = eg_raw("{")
@@ -29047,57 +29431,57 @@ fn eg_b_stmt(s: i64, fi: i64) (r: i64)
         mut r = eg_raw(":")
         mut r = eg_str("yield")
         mut r = eg_field_num("line", ast_num(s))
-        mut r = eg_ch(125)
+        mut r = eg_ch('}')
         mut done = 1
     }
-    if k == 20 {
+    if k == ND_LIST {
         mut r = eg_b_block(s, fi)
         mut done = 1
     }
-    if k == 42 {
+    if k == ND_REGION {
         mut r = eg_b_block(a, fi)
         mut done = 1
     }
-    if k == 15 || k == 16 || k == 19 || k == 24 { mut done = 1 }
+    if k == ND_BREAK || k == ND_CONTINUE || k == ND_FUNC || k == ND_CORO { mut done = 1 }
     if done == 0 { mut r = eg_b_expr(s, fi, 0) }
     mut r = 0
 }
 
-// "name":TYPE of the parameter or result p (a node of kind 21)
+// "name":TYPE of the parameter or result p (a node ND_PARAM)
 fn eg_b_param(p: i64) (r: i64)
 {
     let t: i64 = 0
     mut r = eg_raw("{")
     mut r = eg_str("name")
-    mut r = eg_ch(58)
+    mut r = eg_ch(':')
     mut r = eg_str(__mem_load(g_ast_val + p * 8))
     mut t = __mem_load(g_ast_a + p * 8)
     if t != 0 { mut r = eg_field_str("type", ty_name(t)) }
-    mut r = eg_ch(125)
+    mut r = eg_ch('}')
 }
 
 fn eg_b_params(l: i64) (r: i64)
 {
     let first: i64 = 1
     let p: i64 = 0
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     while l > 0 {
         mut p = l
-        if __mem_load(g_ast_kind + l * 8) == 20 {
+        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
             mut p = __mem_load(g_ast_a + l * 8)
             mut l = __mem_load(g_ast_b + l * 8)
         } else {
             mut l = 0
         }
         if p > 0 {
-            if __mem_load(g_ast_kind + p * 8) == 21 {
-                if first == 0 { mut r = eg_ch(44) }
+            if __mem_load(g_ast_kind + p * 8) == ND_PARAM {
+                if first == 0 { mut r = eg_ch(',') }
                 mut first = 0
                 mut r = eg_b_param(p)
             }
         }
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
 }
 
 // ,"file":F,"line":L of where (file * 2^24 + line)
@@ -29116,7 +29500,7 @@ fn eg_b_fn(fi: i64) (r: i64)
     mut r = eg_item()
     mut r = eg_raw("{")
     mut r = eg_str("name")
-    mut r = eg_ch(58)
+    mut r = eg_ch(':')
     mut r = eg_str(__mem_load(g_ast_val + nd * 8))
     if kind == 0 { mut r = eg_field_str("kind", "fn") }
     if kind == 1 { mut r = eg_field_str("kind", "coro") }
@@ -29133,10 +29517,10 @@ fn eg_b_fn(fi: i64) (r: i64)
     mut g_eg_nwr = 0
     if kind != 3 {
         mut r = eg_field("body")
-        mut r = eg_ch(91)
+        mut r = eg_ch('[')
         mut g_eg_first = 1
         mut r = eg_b_block(eg_fn_body(fi), fi)
-        mut r = eg_ch(93)
+        mut r = eg_ch(']')
     }
     if g_eg_nrd > 0 {
         mut r = eg_field("reads")
@@ -29146,7 +29530,7 @@ fn eg_b_fn(fi: i64) (r: i64)
         mut r = eg_field("writes")
         mut r = eg_names(g_eg_wr, g_eg_nwr)
     }
-    mut r = eg_ch(125)
+    mut r = eg_ch('}')
     mut g_eg_first = 0
     mut r = 0
 }
@@ -29168,14 +29552,14 @@ fn eg_b_chan_name(c: i64) (r: i64)
     mut kind = eg_key_kind(key)
     mut a = eg_key_a(key)
     mut b = eg_key_b(key)
-    mut r = eg_ch(34)
+    mut r = eg_ch('"')
     if kind == 1 { mut r = eg_raw(a) }
     if kind == 2 {
-        mut r = eg_ch(43)
+        mut r = eg_ch('+')
         mut r = eg_num(a)
     }
     if kind == 3 {
-        mut r = eg_ch(46)
+        mut r = eg_ch('.')
         mut r = eg_raw(a)
     }
     if kind == 4 {
@@ -29200,7 +29584,7 @@ fn eg_b_chan_name(c: i64) (r: i64)
         mut r = eg_raw("()")
     }
     if kind == 8 { mut r = eg_raw(b) }
-    mut r = eg_ch(34)
+    mut r = eg_ch('"')
 }
 
 // The list entry of the parameter number i of the list l.
@@ -29225,7 +29609,7 @@ fn eg_name_of_made(nd: i64, made: i64) (r: i64)
     mut r = 0
     mut s = nd
     while s > 0 && r == 0 {
-        if __mem_load(g_ast_kind + s * 8) == 20 {
+        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
             mut one = __mem_load(g_ast_a + s * 8)
             mut s = __mem_load(g_ast_b + s * 8)
         } else {
@@ -29234,22 +29618,22 @@ fn eg_name_of_made(nd: i64, made: i64) (r: i64)
         }
         if one > 0 {
             mut k = __mem_load(g_ast_kind + one * 8)
-            if k == 10 {
+            if k == ND_LET {
                 if __mem_load(g_ast_b + one * 8) == made { mut r = __mem_load(g_ast_val + one * 8) }
             }
-            if k == 9 {
+            if k == ND_ASSIGN {
                 mut t = __mem_load(g_ast_a + one * 8)
-                if __mem_load(g_ast_b + one * 8) == made && __mem_load(g_ast_kind + t * 8) == 3 {
+                if __mem_load(g_ast_b + one * 8) == made && __mem_load(g_ast_kind + t * 8) == ND_IDENT {
                     mut r = __mem_load(g_ast_val + t * 8)
                 }
             }
-            if k == 11 {
+            if k == ND_IF {
                 mut r = eg_name_of_made(__mem_load(g_ast_b + one * 8), made)
                 if r == 0 { mut r = eg_name_of_made(__mem_load(g_ast_c + one * 8), made) }
             }
-            if k == 12 { mut r = eg_name_of_made(__mem_load(g_ast_b + one * 8), made) }
-            if k == 13 { mut r = eg_name_of_made(__mem_load(g_ast_c + one * 8), made) }
-            if k == 42 { mut r = eg_name_of_made(__mem_load(g_ast_a + one * 8), made) }
+            if k == ND_WHILE { mut r = eg_name_of_made(__mem_load(g_ast_b + one * 8), made) }
+            if k == ND_FOR { mut r = eg_name_of_made(__mem_load(g_ast_c + one * 8), made) }
+            if k == ND_REGION { mut r = eg_name_of_made(__mem_load(g_ast_a + one * 8), made) }
         }
     }
 }
@@ -29266,7 +29650,7 @@ fn eg_b_chan(c: i64) (r: i64)
     mut r = eg_item()
     mut r = eg_raw("{")
     mut r = eg_str("id")
-    mut r = eg_ch(58)
+    mut r = eg_ch(':')
     mut r = eg_num(c)
     mut r = eg_field("name")
     mut r = eg_b_chan_name(c)
@@ -29298,7 +29682,7 @@ fn eg_b_chan(c: i64) (r: i64)
         if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_gp_edge + e * 48 + 8))) }
         mut r = eg_b_edge_at(e)
     }
-    mut r = eg_ch(125)
+    mut r = eg_ch('}')
 }
 
 // ,"KEY":[FIRST,AFTER]: the place at address a (bytes of its file), unless
@@ -29308,11 +29692,11 @@ fn eg_b_place(key: string, a: i64) (r: i64)
     mut r = 0
     if __mem_load(a + 8) != 0 {
         mut r = eg_field(key)
-        mut r = eg_ch(91)
+        mut r = eg_ch('[')
         mut r = eg_num(__mem_load(a))
-        mut r = eg_ch(44)
+        mut r = eg_ch(',')
         mut r = eg_num(__mem_load(a + 8))
-        mut r = eg_ch(93)
+        mut r = eg_ch(']')
     }
 }
 
@@ -29332,17 +29716,17 @@ fn eg_b_edge_at(e: i64) (r: i64)
     mut r = eg_raw(":[")
     while i < g_gp_nuse {
         if __mem_load(g_gp_use + i * 24) == e {
-            if first == 0 { mut r = eg_ch(44) }
+            if first == 0 { mut r = eg_ch(',') }
             mut first = 0
-            mut r = eg_ch(91)
+            mut r = eg_ch('[')
             mut r = eg_num(__mem_load(g_gp_use + i * 24 + 8))
-            mut r = eg_ch(44)
+            mut r = eg_ch(',')
             mut r = eg_num(__mem_load(g_gp_use + i * 24 + 16))
-            mut r = eg_ch(93)
+            mut r = eg_ch(']')
         }
         mut i = i + 1
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
     if __mem_load(a) >= 0 {
         mut r = eg_field_num("stmt", __mem_load(a))
         mut r = eg_b_place("name", a + 8)
@@ -29350,7 +29734,7 @@ fn eg_b_edge_at(e: i64) (r: i64)
         mut r = eg_b_place("size", a + 40)
         mut r = eg_field_num("after", __mem_load(a + 56))
     }
-    mut r = eg_ch(125)
+    mut r = eg_ch('}')
 }
 
 // ,"at":{...}: where the open graph is: the whole of it, the byte
@@ -29365,25 +29749,25 @@ fn eg_b_graph_at() (r: i64)
     mut r = eg_str("span")
     mut r = eg_raw(":[")
     mut r = eg_num(__mem_load(g_tok_pos + g_gp_kw * 8))
-    mut r = eg_ch(44)
+    mut r = eg_ch(',')
     mut r = eg_num(g_gp_close + 1)
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
     mut r = eg_field_num("open", g_gp_open)
     mut r = eg_field_num("close", g_gp_close)
     mut r = eg_field("stmts")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     while i < g_gp_nst {
-        if i > 0 { mut r = eg_ch(44) }
+        if i > 0 { mut r = eg_ch(',') }
         mut k = __mem_load(g_gp_st + i * 24)
-        mut r = eg_ch(91)
+        mut r = eg_ch('[')
         if k == 1 { mut r = eg_str("let") }
         if k == 2 { mut r = eg_str("edge") }
         if k == 3 { mut r = eg_str("chain") }
-        mut r = eg_ch(44)
+        mut r = eg_ch(',')
         mut r = eg_num(__mem_load(g_gp_st + i * 24 + 8))
-        mut r = eg_ch(44)
+        mut r = eg_ch(',')
         mut r = eg_num(__mem_load(g_gp_st + i * 24 + 16))
-        mut r = eg_ch(93)
+        mut r = eg_ch(']')
         mut i = i + 1
     }
     mut r = eg_raw("]}")
@@ -29399,14 +29783,14 @@ fn eg_b_node_at(i: i64) (r: i64)
     mut r = eg_field("at")
     mut r = eg_raw("{")
     mut r = eg_str("stmt")
-    mut r = eg_ch(58)
+    mut r = eg_ch(':')
     mut r = eg_num(__mem_load(a))
     mut r = eg_b_place("span", a + 8)
     mut r = eg_b_place("host", a + 24)
     mut r = eg_b_place("name", a + 40)
     mut r = eg_b_place("copies", a + 56)
     mut r = eg_b_place("args", a + 72)
-    mut r = eg_ch(125)
+    mut r = eg_ch('}')
 }
 
 // The ports of a node of the open graph: [channels].
@@ -29414,15 +29798,15 @@ fn eg_b_ports(p: i64) (r: i64)
 {
     let first: i64 = 1
     let key: i64 = 0
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     while p > 0 {
-        if first == 0 { mut r = eg_ch(44) }
+        if first == 0 { mut r = eg_ch(',') }
         mut first = 0
         mut key = eg_key_of(5, __mem_load(g_gp_port + p * 16), g_gp_cur)
         mut r = eg_num(eg_chan_of_key(key))
         mut p = __mem_load(g_gp_port + p * 16 + 8)
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
 }
 
 // The place among the parameters of the open graph of the one named name,
@@ -29453,15 +29837,15 @@ fn eg_b_gparams() (r: i64)
     let k: i64 = 0
     let e: i64 = 0
     mut r = eg_field("params")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut p = g_gp_params
     while p > 0 {
         mut par = __mem_load(g_ast_a + p * 8)
         mut ty = __mem_load(g_ast_a + par * 8)
-        if k > 0 { mut r = eg_ch(44) }
+        if k > 0 { mut r = eg_ch(',') }
         mut r = eg_raw("{")
         mut r = eg_str("name")
-        mut r = eg_ch(58)
+        mut r = eg_ch(':')
         mut r = eg_str(__mem_load(g_ast_val + par * 8))
         if ty != 0 {
             mut r = eg_field_str("type", ty_name(ty))
@@ -29478,11 +29862,11 @@ fn eg_b_gparams() (r: i64)
             }
         }
         if k < g_gp_npat { mut r = eg_b_place("at", g_gp_pat + k * 16) }
-        mut r = eg_ch(125)
+        mut r = eg_ch('}')
         mut k = k + 1
         mut p = __mem_load(g_ast_b + p * 8)
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
 }
 
 // Every graph of the program: its parameters, its edges and its nodes,
@@ -29500,32 +29884,32 @@ fn eg_b_graphs() (r: i64)
         mut r = eg_item()
         mut r = eg_raw("{")
         mut r = eg_str("name")
-        mut r = eg_ch(58)
+        mut r = eg_ch(':')
         mut r = eg_str(g_gp_name)
         if g + 1 == g_gp_main { mut r = eg_field_num("main", 1) }
         mut r = eg_where(g_gp_where)
         if g_gp_params != 0 { mut r = eg_b_gparams() }
         mut r = eg_b_graph_at()
         mut r = eg_field("edges")
-        mut r = eg_ch(91)
+        mut r = eg_ch('[')
         mut i = 0
         while i < g_gp_edges {
-            if i > 0 { mut r = eg_ch(44) }
+            if i > 0 { mut r = eg_ch(',') }
             mut r = eg_num(eg_chan_of_key(eg_key_of(5, i, g)))
             mut i = i + 1
         }
-        mut r = eg_ch(93)
+        mut r = eg_ch(']')
         mut r = eg_field("nodes")
-        mut r = eg_ch(91)
+        mut r = eg_ch('[')
         mut i = 0
         while i < g_gp_nodes {
             mut nd = g_gp_node + i * 96
-            if i > 0 { mut r = eg_ch(44) }
+            if i > 0 { mut r = eg_ch(',') }
             mut r = eg_raw("{")
             mut r = eg_str("fn")
-            mut r = eg_ch(58)
+            mut r = eg_ch(':')
             mut r = eg_str(__mem_load(nd))
-            if __mem_load(nd + 80) == 11 {
+            if __mem_load(nd + 80) == PART_PROGRAM_ROUTE {
                 mut r = eg_field_str("kind", "route")
             } else {
                 if __mem_load(nd + 80) != 0 {
@@ -29535,7 +29919,7 @@ fn eg_b_graphs() (r: i64)
                         mut r = eg_field_str("kind", "graph")
                     } else {
                         mut f = gp_function(__mem_load(nd))
-                        if __mem_load(g_ast_kind + f * 8) == 24 {
+                        if __mem_load(g_ast_kind + f * 8) == ND_CORO {
                             mut r = eg_field_str("kind", "coro")
                         } else {
                             mut r = eg_field_str("kind", "fn")
@@ -29554,20 +29938,20 @@ fn eg_b_graphs() (r: i64)
             if __mem_load(nd + 32) != 0 {
                 mut r = eg_field("args")
                 mut g_eg_tlen = 0
-                mut r = eg_ch(34)
+                mut r = eg_ch('"')
                 mut r = eg_targs(__mem_load(nd + 32))
-                mut r = eg_ch(34)
+                mut r = eg_ch('"')
             }
             mut r = eg_field("reads")
             mut r = eg_b_ports(__mem_load(nd + 40))
             mut r = eg_field("writes")
             mut r = eg_b_ports(__mem_load(nd + 48))
             mut r = eg_b_node_at(i)
-            mut r = eg_ch(125)
+            mut r = eg_ch('}')
             mut i = i + 1
         }
         mut r = eg_raw("]}")
-        mut r = eg_ch(10)
+        mut r = eg_ch('\n')
         mut g = g + 1
     }
     mut r = 0
@@ -29590,23 +29974,23 @@ fn eg_b_routes() (r: i64)
         mut r = eg_item()
         mut r = eg_raw("{")
         mut r = eg_str("name")
-        mut r = eg_ch(58)
+        mut r = eg_ch(':')
         mut r = eg_str(__mem_load(base))
         mut r = eg_where(__mem_load(g_route_where + i * 8))
         mut r = eg_field("arms")
-        mut r = eg_ch(91)
+        mut r = eg_ch('[')
         mut j = 0
         while j < n && j < 64 {
-            if j > 0 { mut r = eg_ch(44) }
+            if j > 0 { mut r = eg_ch(',') }
             mut r = eg_raw("{")
             mut r = eg_str("to")
-            mut r = eg_ch(58)
+            mut r = eg_ch(':')
             mut r = eg_str(__mem_load(hands + j * 8))
             if __mem_load(conds + j * 8) != 0 {
                 mut r = eg_field("when")
                 mut r = eg_text(__mem_load(conds + j * 8))
             }
-            mut r = eg_ch(125)
+            mut r = eg_ch('}')
             mut j = j + 1
         }
         mut r = eg_raw("]}")
@@ -29627,18 +30011,18 @@ fn eg_b_globals() (r: i64)
         mut dot = 0
         mut j = 0
         while __byte_load(name, j) != 0 {
-            if __byte_load(name, j) == 46 { mut dot = 1 }
+            if __byte_load(name, j) == '.' { mut dot = 1 }
             mut j = j + 1
         }
         if dot == 0 {
             mut r = eg_item()
             mut r = eg_raw("{")
             mut r = eg_str("name")
-            mut r = eg_ch(58)
+            mut r = eg_ch(':')
             mut r = eg_str(name)
             if __mem_load(g_glob_ty + i * 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_glob_ty + i * 8))) }
             mut r = eg_where(__mem_load(g_glob_where + i * 8))
-            mut r = eg_ch(125)
+            mut r = eg_ch('}')
         }
         mut i = i + 1
     }
@@ -29719,42 +30103,42 @@ fn eg_build(path: i64) (r: i64)
     mut r = eg_raw(":2")
     mut r = eg_field_str("program", path)
     mut r = eg_field("files")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut i = 0
     while i < g_file_n {
-        if i > 0 { mut r = eg_ch(44) }
+        if i > 0 { mut r = eg_ch(',') }
         mut r = eg_str(__mem_load(g_files + i * 8))
         mut i = i + 1
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
     mut r = eg_raw(",")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
     mut r = eg_str("functions")
     mut r = eg_raw(":[")
     mut g_eg_first = 1
     mut i = 0
     while i < g_eg_nfn {
         mut r = eg_b_fn(i)
-        mut r = eg_ch(10)
+        mut r = eg_ch('\n')
         mut i = i + 1
     }
     mut r = eg_raw("],")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
     mut r = eg_str("globals")
     mut r = eg_raw(":[")
     mut r = eg_b_globals()
     mut r = eg_raw("],")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
     mut r = eg_str("graphs")
     mut r = eg_raw(":[")
     mut r = eg_b_graphs()
     mut r = eg_raw("],")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
     mut r = eg_str("routes")
     mut r = eg_raw(":[")
     mut r = eg_b_routes()
     mut r = eg_raw("],")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
     // last: writing the graphs may have added channels
     mut r = eg_str("channels")
     mut r = eg_raw(":[")
@@ -29762,11 +30146,11 @@ fn eg_build(path: i64) (r: i64)
     mut i = 0
     while i < g_eg_nch {
         mut r = eg_b_chan(i)
-        mut r = eg_ch(10)
+        mut r = eg_ch('\n')
         mut i = i + 1
     }
     mut r = eg_raw("]}")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
 }
 
 // --- what the checks of the compiler found ----------------------------------
@@ -29785,7 +30169,7 @@ fn eg_contract(f: i64, c: i64, what: string) (r: i64)
     mut r = eg_item()
     mut r = eg_raw("{")
     mut r = eg_str("function")
-    mut r = eg_ch(58)
+    mut r = eg_ch(':')
     mut r = eg_str(__mem_load(g_ast_val + f * 8))
     mut r = eg_field_str("kind", what)
     mut r = eg_where(ast_line(c))
@@ -29795,10 +30179,10 @@ fn eg_contract(f: i64, c: i64, what: string) (r: i64)
     } else {
         mut r = eg_text(__mem_load(g_ast_a + c * 8))
     }
-    mut r = eg_ch(125)
+    mut r = eg_ch('}')
 }
 
-// The word of the contract c (node 45), 0 for one that is not shown.
+// The word of the contract c (node ND_CONTRACT), 0 for one that is not shown.
 fn eg_contract_word(c: i64) (r: string)
 {
     let v: i64 = 0
@@ -29830,10 +30214,10 @@ fn eg_contract_walk(f: i64, nd: i64) (r: i64)
     mut r = 0
     if nd > 0 {
         mut k = __mem_load(g_ast_kind + nd * 8)
-        if k == 20 {
+        if k == ND_LIST {
             mut w = nd
             while w > 0 {
-                if __mem_load(g_ast_kind + w * 8) == 20 {
+                if __mem_load(g_ast_kind + w * 8) == ND_LIST {
                     mut r = eg_contract_walk(f, __mem_load(g_ast_a + w * 8))
                     mut w = __mem_load(g_ast_b + w * 8)
                 } else {
@@ -29842,24 +30226,24 @@ fn eg_contract_walk(f: i64, nd: i64) (r: i64)
                 }
             }
         }
-        if k == 11 {
+        if k == ND_IF {
             mut r = eg_contract_walk(f, __mem_load(g_ast_b + nd * 8))
             mut r = eg_contract_walk(f, __mem_load(g_ast_c + nd * 8))
         }
-        if k == 12 {
+        if k == ND_WHILE {
             mut r = eg_contract_list(f, __mem_load(g_ast_c + nd * 8))
             mut r = eg_contract_walk(f, __mem_load(g_ast_b + nd * 8))
         }
-        if k == 13 { mut r = eg_contract_walk(f, __mem_load(g_ast_c + nd * 8)) }
-        if k == 42 { mut r = eg_contract_walk(f, __mem_load(g_ast_a + nd * 8)) }
-        if k == 17 {
+        if k == ND_FOR { mut r = eg_contract_walk(f, __mem_load(g_ast_c + nd * 8)) }
+        if k == ND_REGION { mut r = eg_contract_walk(f, __mem_load(g_ast_a + nd * 8)) }
+        if k == ND_MATCH {
             mut w = __mem_load(g_ast_b + nd * 8)
             while w > 0 {
                 mut r = eg_contract_walk(f, __mem_load(g_ast_b + __mem_load(g_ast_a + w * 8) * 8))
                 mut w = __mem_load(g_ast_b + w * 8)
             }
         }
-        if k == 45 && __mem_load(g_ast_val + nd * 8) == 4 { mut r = eg_contract(f, nd, "assert") }
+        if k == ND_CONTRACT && __mem_load(g_ast_val + nd * 8) == 4 { mut r = eg_contract(f, nd, "assert") }
     }
 }
 
@@ -29869,18 +30253,18 @@ fn eg_param_names(f: i64, b: i64) (r: i64)
     let p: i64 = 0
     let j: i64 = 0
     let n: i64 = 0
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut p = __mem_load(g_ast_a + f * 8)
     while p > 0 && j < 31 {
         if ((b >> (j * 2)) & 3) != 0 && extract_name(p) != 0 {
-            if n > 0 { mut r = eg_ch(44) }
+            if n > 0 { mut r = eg_ch(',') }
             mut r = eg_str(extract_name(p))
             mut n = n + 1
         }
         mut j = j + 1
         mut p = extract_next(p)
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
 }
 
 fn eg_checks() (r: i64)
@@ -29895,7 +30279,7 @@ fn eg_checks() (r: i64)
     // the object goes on after "channels": its } and the line end again
     mut g_eg_pos = g_eg_pos - 2
     mut r = eg_raw(",")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
     mut r = eg_str("checks")
     mut r = eg_raw(":{")
     mut r = eg_str("contracts")
@@ -29903,17 +30287,17 @@ fn eg_checks() (r: i64)
     mut g_eg_first = 1
     while i < g_eg_nfn {
         mut f = eg_fn_node(i)
-        if __mem_load(g_ast_kind + f * 8) == 19 || __mem_load(g_ast_kind + f * 8) == 24 {
+        if __mem_load(g_ast_kind + f * 8) == ND_FUNC || __mem_load(g_ast_kind + f * 8) == ND_CORO {
             if f < g_ast_cap { mut r = eg_contract_list(f, __mem_load(g_fn_contract + f * 8)) }
             mut r = eg_contract_walk(f, __mem_load(g_ast_c + f * 8))
         }
         mut i = i + 1
     }
     mut r = eg_raw("]")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
     // the claims, when the prover was asked
     mut r = eg_field("claims")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut g_eg_first = 1
     if g_vc_on == 1 {
         mut i = 0
@@ -29921,7 +30305,7 @@ fn eg_checks() (r: i64)
             mut r = eg_item()
             mut r = eg_raw("{")
             mut r = eg_str("function")
-            mut r = eg_ch(58)
+            mut r = eg_ch(':')
             mut f = __mem_load(g_vc_cf + i * 8)
             if f > 0 {
                 mut r = eg_str(__mem_load(g_ast_val + f * 8))
@@ -29937,15 +30321,15 @@ fn eg_checks() (r: i64)
             if st == 2 && __mem_load(g_vc_cx + i * 8) != 0 {
                 if __byte_load(__mem_load(g_vc_cx + i * 8), 0) != 0 { mut r = eg_field_str("values", __mem_load(g_vc_cx + i * 8)) }
             }
-            mut r = eg_ch(125)
+            mut r = eg_ch('}')
             mut i = i + 1
         }
     }
-    mut r = eg_ch(93)
-    mut r = eg_ch(10)
+    mut r = eg_ch(']')
+    mut r = eg_ch('\n')
     // the functions that the checker of secrets follows with secrets
     mut r = eg_field("secrets")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut g_eg_first = 1
     if g_ct_on == 1 && g_ct_first != 0 {
         mut i = 0
@@ -29963,7 +30347,7 @@ fn eg_checks() (r: i64)
                 mut r = eg_item()
                 mut r = eg_raw("{")
                 mut r = eg_str("function")
-                mut r = eg_ch(58)
+                mut r = eg_ch(':')
                 mut r = eg_str(__mem_load(g_ast_val + f * 8))
                 mut r = eg_field("params")
                 mut r = eg_param_names(f, b)
@@ -29972,16 +30356,16 @@ fn eg_checks() (r: i64)
                     mut r = eg_param_names(f, ct_declared(f))
                 }
                 if res != 0 { mut r = eg_field_num("result", 1) }
-                mut r = eg_ch(125)
+                mut r = eg_ch('}')
             }
             mut i = i + 1
         }
     }
-    mut r = eg_ch(93)
-    mut r = eg_ch(10)
+    mut r = eg_ch(']')
+    mut r = eg_ch('\n')
     // the graphs that may wait for ever
     mut r = eg_field("waits")
-    mut r = eg_ch(91)
+    mut r = eg_ch('[')
     mut g_eg_first = 1
     mut i = 0
     while i < g_gw_nwait {
@@ -29989,7 +30373,7 @@ fn eg_checks() (r: i64)
         mut r = eg_item()
         mut r = eg_raw("{")
         mut r = eg_str("graph")
-        mut r = eg_ch(58)
+        mut r = eg_ch(':')
         mut r = eg_str(__mem_load(w))
         mut r = eg_where(__mem_load(w + 8))
         mut r = eg_field_str("node", __mem_load(w + 16))
@@ -30001,12 +30385,12 @@ fn eg_checks() (r: i64)
         if __mem_load(w + 32) != 0 { mut r = eg_field_str("edge", __mem_load(w + 32)) }
         if __mem_load(w + 32) == 0 && __mem_load(w + 40) != 0 { mut r = eg_field_str("from", __mem_load(w + 40)) }
         if __mem_load(w + 32) == 0 && __mem_load(w + 48) != 0 { mut r = eg_field_str("to", __mem_load(w + 48)) }
-        mut r = eg_ch(125)
+        mut r = eg_ch('}')
         mut i = i + 1
     }
-    mut r = eg_ch(93)
+    mut r = eg_ch(']')
     mut r = eg_raw("}}")
-    mut r = eg_ch(10)
+    mut r = eg_ch('\n')
 }
 
 fn eg_write(path: string) (r: i64)
@@ -30257,7 +30641,7 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
     let head: i64 = 0
     let op: i64 = 0
     mut r = 0
-    if kind == 7 && nin > 1 {
+    if kind == PART_MERGE && nin > 1 {
         // merge: a helper for every edge it reads
         while k < nin {
             mut p = gw_proc(name, 0)
@@ -30278,7 +30662,7 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
             mut r = gw_uses(p, __mem_load(outs + k * 8), 1)
             mut k = k + 1
         }
-        if kind == 1 {
+        if kind == PART_SOURCE {
             // source: any number of values
             mut head = g_gw_nop
             mut op = gw_add(GW_CHOICE, 0, 0, 0)
@@ -30290,10 +30674,10 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
             mut r = gw_add(GW_JMP, 0, head, 0)
             mut r = gw_set_t1(op, g_gw_nop)
         }
-        if kind == 2 || (kind >= 3 && nout == 0) {
+        if kind == PART_SINK || (kind >= PART_MAP && nout == 0) {
             mut r = gw_flow(__mem_load(ins), outs, 0, 1)
         }
-        if kind == 5 {
+        if kind == PART_REDUCE {
             // reduce: all it reads, then one value
             mut head = g_gw_nop
             mut op = gw_add(GW_RECVB, __mem_load(ins), 0, 0)
@@ -30302,11 +30686,11 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
             if nout > 0 { mut r = gw_add(GW_SEND, __mem_load(outs), g_gw_nop + 1, 0) }
         }
         if nout > 0 {
-            if kind == 3 || kind == 7 { mut r = gw_flow(__mem_load(ins), outs, 1, 1) }
-            if kind == 4 { mut r = gw_flow(__mem_load(ins), outs, 1, 2) }
-            if kind == 6 { mut r = gw_flow(__mem_load(ins), outs, nout, 1) }
-            if kind == 9 || kind == 10 || kind == 11 { mut r = gw_flow(__mem_load(ins), outs, nout, 2) }
-            if kind == 8 {
+            if kind == PART_MAP || kind == PART_MERGE { mut r = gw_flow(__mem_load(ins), outs, 1, 1) }
+            if kind == PART_FILTER { mut r = gw_flow(__mem_load(ins), outs, 1, 2) }
+            if kind == PART_BROADCAST { mut r = gw_flow(__mem_load(ins), outs, nout, 1) }
+            if kind == PART_SPLIT || kind == PART_ROUTE || kind == PART_PROGRAM_ROUTE { mut r = gw_flow(__mem_load(ins), outs, nout, 2) }
+            if kind == PART_CONCAT {
                 // concat: each edge it reads to the end, in turn
                 mut k = 0
                 while k < nin {
@@ -30328,7 +30712,7 @@ fn gw_chan(nd: i64) (r: i64)
     let i: i64 = 0
     mut r = 0 - 1
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 3 {
+        if ast_field(nd, g_ast_kind) == ND_IDENT {
             while i < g_gw_cn {
                 if my_str_eq(__mem_load(g_gw_cparam + i * 8), ast_field(nd, g_ast_val)) == 1 { mut r = __mem_load(g_gw_cedge + i * 8) }
                 mut i = i + 1
@@ -30347,12 +30731,12 @@ fn gw_touches(nd: i64) (r: i64)
     mut r = 0
     if nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
-        if k == 3 {
+        if k == ND_IDENT {
             if gw_chan(nd) >= 0 { mut r = 1 }
         } else {
-        if k == 4 {
+        if k == ND_CALL {
             mut name = ast_field(nd, g_ast_val)
-            if __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 {
+            if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
                 if vc_line_starts(name + 0, name + 8, "__chan_") + vc_line_starts(name + 0, name + 8, "__coro_") > 0 { mut r = 1 }
                 if vc_line_starts(name + 0, name + 9, "__yield_") + vc_line_starts(name + 0, name + 9, "__sched_") > 0 { mut r = 1 }
                 if vc_line_starts(name + 0, name + 10, "__thread_") + my_str_eq(name, "__par_for") > 0 { mut r = 1 }
@@ -30365,20 +30749,20 @@ fn gw_touches(nd: i64) (r: i64)
                 mut w = ast_field(w, g_ast_b)
             }
         } else {
-        if k == 5 || k == 8 || k == 30 {
+        if k == ND_BINOP || k == ND_INDEX || k == ND_VIEW {
             mut r = gw_touches(ast_field(nd, g_ast_a)) | gw_touches(ast_field(nd, g_ast_b))
         } else {
-        if k == 6 || k == 7 || k == 29 || k == 33 || k == 34 || k == 35 || k == 40 || k == 43 {
+        if k == ND_UNOP || k == ND_FIELD || k == ND_MAKE_SLICE || k == ND_CONV || k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE || k == ND_TRY {
             mut r = gw_touches(ast_field(nd, g_ast_a))
         } else {
-        if k == 31 {
+        if k == ND_SUBSLICE {
             mut r = gw_touches(ast_field(nd, g_ast_a)) | gw_touches(ast_field(nd, g_ast_b)) | gw_touches(ast_field(nd, g_ast_c))
         } else {
-        if k == 37 || k == 44 {
+        if k == ND_STRUCT_LIT || k == ND_SLICE_LIT {
             // a struct value (its fields, mut FIELD = VALUE) and [a, b, c]
             mut w = ast_field(nd, g_ast_a)
             while w > 0 {
-                if k == 37 {
+                if k == ND_STRUCT_LIT {
                     if gw_touches(ast_field(ast_field(w, g_ast_a), g_ast_b)) == 1 { mut r = 1 }
                 } else {
                     if gw_touches(ast_field(w, g_ast_a)) == 1 { mut r = 1 }
@@ -30386,7 +30770,7 @@ fn gw_touches(nd: i64) (r: i64)
                 mut w = ast_field(w, g_ast_b)
             }
         } else {
-            if k != 1 && k != 2 && k != 26 && k != 27 && k != 36 && k != 38 && k != 39 { mut r = 1 }
+            if k != ND_INT && k != ND_STR && k != ND_FLOAT && k != ND_CLOSURE && k != ND_MAKE && k != ND_SIZE_OF && k != ND_HEAP_COPY { mut r = 1 }
         }
         }
         }
@@ -30396,12 +30780,12 @@ fn gw_touches(nd: i64) (r: i64)
     }
 }
 
-// A send or a receive of a struct or a slice (node 41, 40): its call.
+// A send or a receive of a struct or a slice (ND_SEND_COPY, ND_HEAP_VALUE): its call.
 fn gw_unbox(nd: i64) (r: i64)
 {
     mut r = nd
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 40 || ast_field(nd, g_ast_kind) == 41 { mut r = ast_field(nd, g_ast_a) }
+        if ast_field(nd, g_ast_kind) == ND_HEAP_VALUE || ast_field(nd, g_ast_kind) == ND_SEND_COPY { mut r = ast_field(nd, g_ast_a) }
     }
 }
 
@@ -30470,10 +30854,10 @@ fn gw_stmt(nd: i64) (r: i64)
     mut r = 0
     if nd > 0 && g_gw_on == 1 {
     mut k = ast_field(nd, g_ast_kind)
-    if k == 20 {
+    if k == ND_LIST {
         mut cur = nd
         while cur > 0 {
-            if ast_field(cur, g_ast_kind) == 20 {
+            if ast_field(cur, g_ast_kind) == ND_LIST {
                 mut one = ast_field(cur, g_ast_a)
                 mut cur = ast_field(cur, g_ast_b)
             } else {
@@ -30483,50 +30867,50 @@ fn gw_stmt(nd: i64) (r: i64)
             mut r = gw_stmt(one)
         }
     } else {
-    if k == 4 || k == 40 || k == 41 {
+    if k == ND_CALL || k == ND_HEAP_VALUE || k == ND_SEND_COPY {
         mut r = gw_call(gw_unbox(nd), 0)
     } else {
-    if k == 10 || k == 9 {
+    if k == ND_LET || k == ND_ASSIGN {
         mut c = gw_unbox(ast_field(nd, g_ast_b))
-        if c > 0 && ast_field(c, g_ast_kind) == 4 {
+        if c > 0 && ast_field(c, g_ast_kind) == ND_CALL {
             mut r = gw_call(c, 0)
         } else {
             if gw_touches(c) == 1 { mut g_gw_on = 0 }
         }
-        if k == 9 && gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
+        if k == ND_ASSIGN && gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
     } else {
-    if k == 11 {
+    if k == ND_IF {
         mut r = gw_if(nd)
     } else {
-    if k == 12 {
+    if k == ND_WHILE {
         mut r = gw_while(nd)
     } else {
-    if k == 13 {
+    if k == ND_FOR {
         // for over a range or a slice: as many turns as the data say
         if gw_touches(ast_field(nd, g_ast_a)) + gw_touches(ast_field(nd, g_ast_b)) > 0 { mut g_gw_on = 0 }
         mut r = gw_loop(0 - 1, ast_field(nd, g_ast_c))
     } else {
-    if k == 14 {
+    if k == ND_RETURN {
         if gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
         mut r = gw_add(GW_JMP, 0, 0 - 2, 0)
     } else {
-    if k == 15 {
+    if k == ND_BREAK {
         mut op = gw_add(GW_JMP, 0, 0, 0)
         mut w = vc_alloc(16)
         __mem_store(w, op)
         __mem_store(w + 8, g_gw_brk)
         mut g_gw_brk = w
     } else {
-    if k == 16 {
+    if k == ND_CONTINUE {
         mut r = gw_add(GW_JMP, 0, g_gw_cont, 0)
     } else {
-    if k == 17 {
+    if k == ND_MATCH {
         mut r = gw_match(nd)
     } else {
-    if k == 42 {
+    if k == ND_REGION {
         mut r = gw_stmt(ast_field(nd, g_ast_a))
     } else {
-    if k == 23 || k == 45 || k == 19 || k == 27 {
+    if k == ND_YIELD || k == ND_CONTRACT || k == ND_FUNC || k == ND_CLOSURE {
         mut r = 0
     } else {
         if gw_touches(nd) == 1 { mut g_gw_on = 0 }
@@ -30558,12 +30942,12 @@ fn gw_if(nd: i64) (r: i64)
     let neg: i64 = 0
     mut c = ast_field(nd, g_ast_a)
     mut r = 0
-    if ast_field(c, g_ast_kind) == 5 {
-        if ast_field(c, g_ast_val) == 8645 || ast_field(c, g_ast_val) == 15677 {
+    if ast_field(c, g_ast_kind) == ND_BINOP {
+        if ast_field(c, g_ast_val) == OP_NE || ast_field(c, g_ast_val) == OP_EQ {
             mut call = gw_unbox(ast_field(c, g_ast_a))
             mut lit = ast_field(c, g_ast_b)
-            if ast_field(call, g_ast_kind) != 4 || ast_field(lit, g_ast_kind) != 1 || ast_field(lit, g_ast_val) != 1 { mut call = 0 }
-            if ast_field(c, g_ast_val) == 8645 { mut neg = 1 }
+            if ast_field(call, g_ast_kind) != ND_CALL || ast_field(lit, g_ast_kind) != ND_INT || ast_field(lit, g_ast_val) != 1 { mut call = 0 }
+            if ast_field(c, g_ast_val) == OP_NE { mut neg = 1 }
         }
     }
     if call > 0 {
@@ -30654,21 +31038,21 @@ fn gw_while(nd: i64) (r: i64)
         if e < 0 { mut g_gw_on = 0 }
         // the body: behind the let of the value in the then of the if
         mut body = ast_field(one, g_ast_b)
-        if ast_field(body, g_ast_kind) == 20 { mut body = ast_field(body, g_ast_b) }
+        if ast_field(body, g_ast_kind) == ND_LIST { mut body = ast_field(body, g_ast_b) }
         mut r = gw_loop(e, body)
     } else {
         mut c = ast_field(nd, g_ast_a)
-        if ast_field(c, g_ast_kind) == 5 && ast_field(c, g_ast_val) == 15677 && ast_field(ast_field(c, g_ast_a), g_ast_kind) == 1 && ast_field(ast_field(c, g_ast_b), g_ast_kind) == 1 {
+        if ast_field(c, g_ast_kind) == ND_BINOP && ast_field(c, g_ast_val) == OP_EQ && ast_field(ast_field(c, g_ast_a), g_ast_kind) == ND_INT && ast_field(ast_field(c, g_ast_b), g_ast_kind) == ND_INT {
             // loop { }, while 1 == 1
             mut r = gw_loop(0 - 2, ast_field(nd, g_ast_b))
         } else {
-        if ast_field(c, g_ast_kind) == 1 && ast_field(c, g_ast_val) != 0 {
+        if ast_field(c, g_ast_kind) == ND_INT && ast_field(c, g_ast_val) != 0 {
             mut r = gw_loop(0 - 2, ast_field(nd, g_ast_b))
         } else {
             mut take = 0
-            if ast_field(c, g_ast_kind) == 5 && ast_field(c, g_ast_val) == 15677 {
-                if ast_field(ast_field(c, g_ast_a), g_ast_kind) == 4 && my_str_eq(ast_field(ast_field(c, g_ast_a), g_ast_val), "__chan_wait_recv") == 1 {
-                    if ast_field(ast_field(c, g_ast_b), g_ast_kind) == 1 && ast_field(ast_field(c, g_ast_b), g_ast_val) == 1 { mut take = ast_field(c, g_ast_a) }
+            if ast_field(c, g_ast_kind) == ND_BINOP && ast_field(c, g_ast_val) == OP_EQ {
+                if ast_field(ast_field(c, g_ast_a), g_ast_kind) == ND_CALL && my_str_eq(ast_field(ast_field(c, g_ast_a), g_ast_val), "__chan_wait_recv") == 1 {
+                    if ast_field(ast_field(c, g_ast_b), g_ast_kind) == ND_INT && ast_field(ast_field(c, g_ast_b), g_ast_val) == 1 { mut take = ast_field(c, g_ast_a) }
                 }
             }
             if take > 0 {
@@ -30809,18 +31193,18 @@ fn gw_size(nd: i64, rec: i64) (r: i64)
     let w: i64 = 0
     let s: i64 = 0
     mut r = gw_const(nd, 0 - 1)
-    if r < 0 && ast_field(nd, g_ast_kind) == 3 {
+    if r < 0 && ast_field(nd, g_ast_kind) == ND_IDENT {
         mut w = __mem_load(rec + 128)
         while w > 0 {
             mut s = w
-            if ast_field(w, g_ast_kind) == 20 {
+            if ast_field(w, g_ast_kind) == ND_LIST {
                 mut s = ast_field(w, g_ast_a)
                 mut w = ast_field(w, g_ast_b)
             } else {
                 mut w = 0
             }
             if s > 0 {
-                if ast_field(s, g_ast_kind) == 10 && my_str_eq(ast_field(s, g_ast_val), ast_field(nd, g_ast_val)) == 1 {
+                if ast_field(s, g_ast_kind) == ND_LET && my_str_eq(ast_field(s, g_ast_val), ast_field(nd, g_ast_val)) == 1 {
                     mut r = gw_const(ast_field(s, g_ast_b), 0 - 1)
                 }
             }
@@ -30933,13 +31317,13 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
                 if f <= 0 {
                     mut g_gw_on = 0
                 } else {
-                    if ast_field(f, g_ast_kind) == 24 {
+                    if ast_field(f, g_ast_kind) == ND_CORO {
                         if __mem_load(nd + 88) != 0 { mut g_gw_on = 0 }
                         mut r = gw_coro(f, name, ins, nin, outs, nout)
                     } else {
                         // a function of a value: map, or sink without a result
                         if nin != 1 || nout > 1 { mut g_gw_on = 0 }
-                        mut r = gw_part(3, name, ins, nin, outs, nout)
+                        mut r = gw_part(PART_MAP, name, ins, nin, outs, nout)
                     }
                 }
             }
@@ -31422,15 +31806,15 @@ fn gw_check(g: i64) (r: i64)
     mut w = __mem_load(rec + 128)
     while w > 0 {
         mut s = w
-        if ast_field(w, g_ast_kind) == 20 {
+        if ast_field(w, g_ast_kind) == ND_LIST {
             mut s = ast_field(w, g_ast_a)
             mut w = ast_field(w, g_ast_b)
         } else {
             mut w = 0
         }
         if s > 0 {
-            if ast_field(s, g_ast_kind) == 10 && ast_field(s, g_ast_b) > 0 {
-                if ast_field(ast_field(s, g_ast_b), g_ast_kind) == 4 && my_str_eq(ast_field(ast_field(s, g_ast_b), g_ast_val), "graph_keep") == 1 { mut g_gw_on = 0 }
+            if ast_field(s, g_ast_kind) == ND_LET && ast_field(s, g_ast_b) > 0 {
+                if ast_field(ast_field(s, g_ast_b), g_ast_kind) == ND_CALL && my_str_eq(ast_field(ast_field(s, g_ast_b), g_ast_val), "graph_keep") == 1 { mut g_gw_on = 0 }
             }
         }
     }
@@ -31907,17 +32291,17 @@ fn ct_const(nd: i64) (r: i64)
     let op: i64 = 0
     mut r = g_ct_unk
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == 1 && ast_field(nd, g_ast_a) != 1 { mut r = ast_field(nd, g_ast_val) }
-        if ast_field(nd, g_ast_kind) == 33 { mut r = ct_const(ast_field(nd, g_ast_a)) }
-        if ast_field(nd, g_ast_kind) == 5 {
+        if ast_field(nd, g_ast_kind) == ND_INT && ast_field(nd, g_ast_a) != 1 { mut r = ast_field(nd, g_ast_val) }
+        if ast_field(nd, g_ast_kind) == ND_CONV { mut r = ct_const(ast_field(nd, g_ast_a)) }
+        if ast_field(nd, g_ast_kind) == ND_BINOP {
             mut op = ast_field(nd, g_ast_val)
             mut a = ct_const(ast_field(nd, g_ast_a))
             mut b = ct_const(ast_field(nd, g_ast_b))
             if a != g_ct_unk && b != g_ct_unk && a >= 0 && b >= 0 && a < 1073741824 && b < 1073741824 {
-                if op == 43 { mut r = a + b }
-                if op == 45 { mut r = a - b }
-                if op == 42 { mut r = a * b }
-                if op == 15420 && b < 32 { mut r = a << b }
+                if op == '+' { mut r = a + b }
+                if op == '-' { mut r = a - b }
+                if op == '*' { mut r = a * b }
+                if op == OP_SHL && b < 32 { mut r = a << b }
             }
         }
     }
@@ -31935,15 +32319,15 @@ fn ct_extent(nd: i64) (r: i64)
     mut r = 0 - 2
     if nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
-        if k == 30 {
+        if k == ND_VIEW {
             mut n = ct_const(ast_field(nd, g_ast_b))
             if n != g_ct_unk { mut r = n * ct_esize(ast_field(nd, g_ast_val)) }
         }
-        if k == 29 {
+        if k == ND_MAKE_SLICE {
             mut n = ct_const(ast_field(nd, g_ast_a))
             if n != g_ct_unk { mut r = n * ct_esize(ast_field(nd, g_ast_val)) }
         }
-        if k == 31 {
+        if k == ND_SUBSLICE {
             // s[a..b], s[..b], s[a..]
             mut n = ct_const(ast_field(nd, g_ast_b))
             if ast_field(nd, g_ast_b) == 0 { mut n = 0 }
@@ -31955,14 +32339,14 @@ fn ct_extent(nd: i64) (r: i64)
             }
             if n != g_ct_unk && m != g_ct_unk && m >= n { mut r = (m - n) * ct_esize(ty_at(ast_field(nd, g_ast_a))) }
         }
-        if k == 33 || k == 39 || k == 40 { mut r = ct_extent(ast_field(nd, g_ast_a)) }
-        if k == 3 {
+        if k == ND_CONV || k == ND_HEAP_COPY || k == ND_HEAP_VALUE { mut r = ct_extent(ast_field(nd, g_ast_a)) }
+        if k == ND_IDENT {
             mut i = ct_name(ast_field(nd, g_ast_val))
             if i >= 0 {
                 if __mem_load(g_ct_vl + i * 8) >= 0 { mut r = __mem_load(g_ct_vl + i * 8) }
             }
         }
-        if k == 4 {
+        if k == ND_CALL {
             mut name = ast_field(nd, g_ast_val)
             if my_str_eq(name, "__alloca") + my_str_eq(name, "__malloc") + my_str_eq(name, "__os_alloc") + my_str_eq(name, "__heap_alloc") > 0 {
                 if ast_field(nd, g_ast_a) > 0 {
@@ -32012,10 +32396,10 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
         mut k = ast_field(nd, g_ast_kind)
         mut a = ast_field(nd, g_ast_a)
         mut b = ast_field(nd, g_ast_b)
-        if k == 3 { mut r = ct_root_add(ct_name(ast_field(nd, g_ast_val)), d) }
-        if k == 5 {
+        if k == ND_IDENT { mut r = ct_root_add(ct_name(ast_field(nd, g_ast_val)), d) }
+        if k == ND_BINOP {
             // an address plus an offset: the address is the left side
-            if ast_field(nd, g_ast_val) == 43 {
+            if ast_field(nd, g_ast_val) == '+' {
                 if ct_const(b) != g_ct_unk {
                     mut r = ct_roots(a, ct_plus(d, ct_const(b)))
                 } else {
@@ -32026,7 +32410,7 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
                     }
                 }
             }
-            if ast_field(nd, g_ast_val) == 45 {
+            if ast_field(nd, g_ast_val) == '-' {
                 if ct_const(b) != g_ct_unk {
                     mut r = ct_roots(a, ct_plus(d, 0 - ct_const(b)))
                 } else {
@@ -32034,14 +32418,14 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
                 }
             }
         }
-        if k == 33 || k == 39 || k == 40 || k == 30 { mut r = ct_roots(a, d) }
-        if k == 31 {
+        if k == ND_CONV || k == ND_HEAP_COPY || k == ND_HEAP_VALUE || k == ND_VIEW { mut r = ct_roots(a, d) }
+        if k == ND_SUBSLICE {
             mut c = ct_const(b)
             if b == 0 { mut c = 0 }
             if c != g_ct_unk { mut c = c * ct_esize(ty_at(a)) }
             mut r = ct_roots(a, ct_plus(d, c))
         }
-        if k == 7 {
+        if k == ND_FIELD {
             if code_is_slice(ty_at(a)) == 1 || ty_at(a) == TY_STR {
                 if my_str_eq(ast_field(nd, g_ast_val), "ptr") == 1 { mut r = ct_roots(a, d) }
             } else {
@@ -32054,8 +32438,8 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
                 }
             }
         }
-        if k == 35 { mut r = ct_roots_of(a, d) }
-        if k == 4 && g_ct_callc != 0 {
+        if k == ND_ADDR { mut r = ct_roots_of(a, d) }
+        if k == ND_CALL && g_ct_callc != 0 {
             mut c = eg_mget(g_ct_callc, nd) - 1
             if c >= 0 {
                 mut al = __mem_load(g_ct_ca + c * 8)
@@ -32080,14 +32464,14 @@ fn ct_roots_of(nd: i64, d: i64) (r: i64)
     if nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
         mut a = ast_field(nd, g_ast_a)
-        if k == 3 { mut r = ct_roots(nd, d) }
-        if k == 34 { mut r = ct_roots(a, d) }
-        if k == 8 {
+        if k == ND_IDENT { mut r = ct_roots(nd, d) }
+        if k == ND_DEREF { mut r = ct_roots(a, d) }
+        if k == ND_INDEX {
             mut c = ct_const(ast_field(nd, g_ast_b))
             if c != g_ct_unk { mut c = c * ct_esize(ty_at(a)) }
             mut r = ct_roots(a, ct_plus(d, c))
         }
-        if k == 7 {
+        if k == ND_FIELD {
             if ty_kind(ty_at(a)) == TYK_PTR {
                 mut key = ct_fkey(ty_at(a), ast_field(nd, g_ast_val))
                 if key != 0 { mut r = ct_root_add(ct_ref(key, 1), g_ct_unk) }
@@ -32521,7 +32905,7 @@ fn ct_say_names(f: i64) (r: i64)
     mut r = 0
     if f < g_ast_cap { mut c = __mem_load(g_fn_contract + f * 8) }
     while c > 0 {
-        if ast_field(c, g_ast_val) == 7 {
+        if ast_field(c, g_ast_val) == CONTRACT_SECRET {
             if n > 0 { mut r = err_puts(", ") }
             mut r = err_puts(ast_field(ast_field(c, g_ast_a), g_ast_val))
             mut n = n + 1
@@ -32543,7 +32927,7 @@ fn ct_declared(f: i64) (r: i64)
     mut r = 0
     if f < g_ast_cap { mut c = __mem_load(g_fn_contract + f * 8) }
     while c > 0 {
-        if ast_field(c, g_ast_val) == 7 {
+        if ast_field(c, g_ast_val) == CONTRACT_SECRET {
             mut name = ast_field(ast_field(c, g_ast_a), g_ast_val)
             mut p = ast_field(f, g_ast_a)
             mut j = 0
@@ -32685,80 +33069,80 @@ fn ct_expr(nd: i64) (r: i64)
     mut k = ast_field(nd, g_ast_kind)
     mut a = ast_field(nd, g_ast_a)
     mut b = ast_field(nd, g_ast_b)
-    if k == 3 { mut r = ct_bits(ct_name(ast_field(nd, g_ast_val))) }
-    if k == 5 {
+    if k == ND_IDENT { mut r = ct_bits(ct_name(ast_field(nd, g_ast_val))) }
+    if k == ND_BINOP {
         mut op = ast_field(nd, g_ast_val)
         mut x = ct_expr(a)
-        if (op == 9798 || op == 31870) && (x & 1) == 1 && g_ct_kern == 0 {
-            if op == 9798 { mut r = ct_leak(nd, "&& on a secret (the right side runs for some values only)") }
-            if op == 31870 { mut r = ct_leak(nd, "|| on a secret (the right side runs for some values only)") }
+        if (op == OP_AND_AND || op == OP_OR_OR) && (x & 1) == 1 && g_ct_kern == 0 {
+            if op == OP_AND_AND { mut r = ct_leak(nd, "&& on a secret (the right side runs for some values only)") }
+            if op == OP_OR_OR { mut r = ct_leak(nd, "|| on a secret (the right side runs for some values only)") }
         }
         mut y = ct_expr(b)
         mut r = (x | y) & 1
-        if (op == 47 || op == 37) && r == 1 {
-            if op == 47 { mut r = ct_leak(nd, "/ on a secret (division takes longer for some numbers)") }
-            if op == 37 { mut r = ct_leak(nd, "% on a secret (division takes longer for some numbers)") }
+        if (op == '/' || op == '%') && r == 1 {
+            if op == '/' { mut r = ct_leak(nd, "/ on a secret (division takes longer for some numbers)") }
+            if op == '%' { mut r = ct_leak(nd, "% on a secret (division takes longer for some numbers)") }
             mut r = 1
         }
         if ty_at(a) == TY_STR && ty_at(b) == TY_STR && (x | y) != 0 {
             mut r = ct_leak(nd, "strings with a secret compared (the compare stops at the first difference)")
             mut r = 1
         }
-        if op == 43 || op == 45 || op == 42 || op == 38 || op == 124 || op == 94 || op == 15420 || op == 15854 {
+        if op == '+' || op == '-' || op == '*' || op == '&' || op == '|' || op == '^' || op == OP_SHL || op == OP_SHR {
             mut r = x | y
         }
     }
-    if k == 6 { mut r = ct_expr(a) }
-    if k == 4 { mut r = ct_call(nd) }
-    if k == 7 { mut r = ct_field(nd) }
-    if k == 8 { mut r = ct_index(nd) }
-    if k == 31 {
+    if k == ND_UNOP { mut r = ct_expr(a) }
+    if k == ND_CALL { mut r = ct_call(nd) }
+    if k == ND_FIELD { mut r = ct_field(nd) }
+    if k == ND_INDEX { mut r = ct_index(nd) }
+    if k == ND_SUBSLICE {
         mut x = ct_expr(a)
         mut y = ct_expr(b) | ct_expr(ast_field(nd, g_ast_c))
         if (y & 1) == 1 { mut r = ct_leak(nd, "a part of a slice with a secret bound") }
         mut r = x
     }
-    if k == 33 || k == 39 || k == 40 || k == 41 || k == 25 { mut r = ct_expr(a) }
-    if k == 34 {
+    if k == ND_CONV || k == ND_HEAP_COPY || k == ND_HEAP_VALUE || k == ND_SEND_COPY || k == ND_AWAIT { mut r = ct_expr(a) }
+    if k == ND_DEREF {
         mut x = ct_expr(a)
         if (x & 1) == 1 { mut r = ct_leak(nd, "an address from a secret") }
         mut r = ct_load(a, 0, g_ct_unk)
     }
-    if k == 35 { mut r = ct_addr(nd) }
-    if k == 37 {
+    if k == ND_ADDR { mut r = ct_addr(nd) }
+    if k == ND_STRUCT_LIT {
         mut w = a
         while w > 0 {
             mut r = r | ct_expr(ast_field(ast_field(w, g_ast_a), g_ast_b))
             mut w = ast_field(w, g_ast_b)
         }
     }
-    if k == 29 {
+    if k == ND_MAKE_SLICE {
         if (ct_expr(a) & 1) == 1 { mut r = ct_leak(nd, "memory of a secret size") }
         mut r = 0
     }
-    if k == 30 {
+    if k == ND_VIEW {
         mut x = ct_expr(a)
         if (ct_expr(b) & 1) == 1 { mut r = ct_leak(nd, "a view of a secret length") }
         mut r = x
     }
-    if k == 44 {
+    if k == ND_SLICE_LIT {
         mut w = a
         while w > 0 {
             if ct_expr(ast_field(w, g_ast_a)) != 0 { mut r = 2 }
             mut w = ast_field(w, g_ast_b)
         }
     }
-    if k == 43 {
+    if k == ND_TRY {
         mut r = ct_expr(a)
         if (r & 1) == 1 { mut r = ct_leak(nd, "? on a secret") }
         mut r = ct_expr(a)
     }
-    if k == 23 {
+    if k == ND_YIELD {
         if ct_expr(a) != 0 { mut r = ct_leak(nd, "a secret goes out with yield, which the checker does not follow") }
         mut r = 0
     }
-    if k == 27 { mut r = ct_stmt(b) }
-    if k == 9 { mut r = ct_stmt(nd) }
+    if k == ND_CLOSURE { mut r = ct_stmt(b) }
+    if k == ND_ASSIGN { mut r = ct_stmt(nd) }
     if ct_public(nd) == 1 { mut r = 0 }
     }
 }
@@ -32860,8 +33244,8 @@ fn ct_call(nd: i64) (r: i64)
     mut r = 0
     mut f = eg_mget(g_ck_fns, str_hash(name))
     if f > 0 && ct_find(str_hash(name), 0) < 0 {
-        if ast_field(f, g_ast_kind) == 19 { mut r = ct_call_fn(nd, f) }
-        if ast_field(f, g_ast_kind) != 19 {
+        if ast_field(f, g_ast_kind) == ND_FUNC { mut r = ct_call_fn(nd, f) }
+        if ast_field(f, g_ast_kind) != ND_FUNC {
             mut args = ast_field(nd, g_ast_a)
             while args > 0 {
                 if ct_expr(ast_field(args, g_ast_a)) != 0 { mut v = 1 }
@@ -33022,7 +33406,7 @@ fn ct_call_fn(nd: i64, f: i64) (r: i64)
         mut x = ct_expr(e)
         if j < n {
             // a parameter that f says is secret: the argument is one here
-            if ((dec >> (j * 2)) & 1) == 1 && ast_field(e, g_ast_kind) == 3 && ct_public(e) == 0 {
+            if ((dec >> (j * 2)) & 1) == 1 && ast_field(e, g_ast_kind) == ND_IDENT && ct_public(e) == 0 {
                 mut r = ct_put(ct_name(ast_field(e, g_ast_val)), 1)
             }
             if ((dec >> (j * 2 + 1)) & 1) == 1 && ct_public(e) == 0 {
@@ -33074,10 +33458,10 @@ fn ct_stmt(nd: i64) (r: i64)
     mut r = 0
     if nd > 0 {
     mut k = ast_field(nd, g_ast_kind)
-    if k == 20 {
+    if k == ND_LIST {
         mut cur = nd
         while cur > 0 {
-            if ast_field(cur, g_ast_kind) == 20 {
+            if ast_field(cur, g_ast_kind) == ND_LIST {
                 mut one = ast_field(cur, g_ast_a)
                 mut cur = ast_field(cur, g_ast_b)
             } else {
@@ -33087,26 +33471,26 @@ fn ct_stmt(nd: i64) (r: i64)
             if one > 0 { mut r = ct_stmt(one) }
         }
     } else {
-    if k == 10 {
+    if k == ND_LET {
         if ast_field(nd, g_ast_b) > 0 {
             mut x = ct_expr(ast_field(nd, g_ast_b))
             mut r = ct_set(ct_name(ast_field(nd, g_ast_val)), ast_field(nd, g_ast_b), x)
         }
     } else {
-    if k == 9 {
+    if k == ND_ASSIGN {
         mut r = ct_store(nd)
     } else {
-    if k == 11 {
+    if k == ND_IF {
         // (at the condition: its line is that of the if)
         if (ct_expr(ast_field(nd, g_ast_a)) & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "an if on a secret") }
         mut r = ct_stmt(ast_field(nd, g_ast_b))
         mut r = ct_stmt(ast_field(nd, g_ast_c))
     } else {
-    if k == 12 {
+    if k == ND_WHILE {
         if (ct_expr(ast_field(nd, g_ast_a)) & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "a while on a secret") }
         mut r = ct_stmt(ast_field(nd, g_ast_b))
     } else {
-    if k == 13 {
+    if k == ND_FOR {
         if ast_field(nd, g_ast_b) == 0 {
             mut x = ct_expr(ast_field(nd, g_ast_a))
             if (x & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "a for over a slice of a secret length") }
@@ -33117,13 +33501,13 @@ fn ct_stmt(nd: i64) (r: i64)
         }
         mut r = ct_stmt(ast_field(nd, g_ast_c))
     } else {
-    if k == 14 {
+    if k == ND_RETURN {
         if ast_field(nd, g_ast_a) > 0 && g_ct_rets > 0 && extract_name(g_ct_rets) != 0 {
             mut x = ct_expr(ast_field(nd, g_ast_a))
             mut r = ct_set(ct_name(extract_name(g_ct_rets)), ast_field(nd, g_ast_a), x)
         }
     } else {
-    if k == 17 {
+    if k == ND_MATCH {
         mut x = ct_expr(ast_field(nd, g_ast_a))
         if (x & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "a match on a secret") }
         mut w = ast_field(nd, g_ast_b)
@@ -33134,14 +33518,14 @@ fn ct_stmt(nd: i64) (r: i64)
             mut w = ast_field(w, g_ast_b)
         }
     } else {
-    if k == 42 {
+    if k == ND_REGION {
         mut r = ct_stmt(ast_field(nd, g_ast_a))
     } else {
-    if k == 45 {
+    if k == ND_CONTRACT {
         // a check that holds (or stops the program) tells nothing
-        if ast_field(nd, g_ast_val) == 4 { mut x = ct_expr(ast_field(nd, g_ast_a)) }
+        if ast_field(nd, g_ast_val) == CONTRACT_ASSERT { mut x = ct_expr(ast_field(nd, g_ast_a)) }
     } else {
-    if k == 32 {
+    if k == ND_LET_MULTI {
         mut x = ct_expr(ast_field(nd, g_ast_b))
         mut w = ast_field(nd, g_ast_a)
         while w > 0 {
@@ -33150,7 +33534,7 @@ fn ct_stmt(nd: i64) (r: i64)
             mut w = ast_field(w, g_ast_b)
         }
     } else {
-    if k == 15 || k == 16 || k == 19 || k == 24 {
+    if k == ND_BREAK || k == ND_CONTINUE || k == ND_FUNC || k == ND_CORO {
         mut r = 0
     } else {
         mut x = ct_expr(nd)
@@ -33185,10 +33569,10 @@ fn ct_store(nd: i64) (r: i64)
     mut k = ast_field(p, g_ast_kind)
     mut v = ct_expr(ast_field(nd, g_ast_b))
     mut r = 0
-    if k == 3 {
+    if k == ND_IDENT {
         mut r = ct_set(ct_name(ast_field(p, g_ast_val)), ast_field(nd, g_ast_b), v)
     }
-    if k == 8 {
+    if k == ND_INDEX {
         mut base = ast_field(p, g_ast_a)
         mut x = ct_expr(base)
         mut y = ct_expr(ast_field(p, g_ast_b))
@@ -33206,10 +33590,10 @@ fn ct_store(nd: i64) (r: i64)
             }
         } else {
             // a lane of a vector, a word of a struct value
-            if ast_field(base, g_ast_kind) == 3 { mut r = ct_put(ct_name(ast_field(base, g_ast_val)), v | (y & 1)) }
+            if ast_field(base, g_ast_kind) == ND_IDENT { mut r = ct_put(ct_name(ast_field(base, g_ast_val)), v | (y & 1)) }
         }
     }
-    if k == 7 {
+    if k == ND_FIELD {
         mut base = ast_field(p, g_ast_a)
         mut x = ct_expr(base)
         mut key = ct_fkey(ty_at(base), ast_field(p, g_ast_val))
@@ -33223,7 +33607,7 @@ fn ct_store(nd: i64) (r: i64)
                 if v != 0 { mut r = ct_mark(base, g_ct_unk, g_ct_unk) }
             }
         } else {
-            if ast_field(base, g_ast_kind) == 3 {
+            if ast_field(base, g_ast_kind) == ND_IDENT {
                 mut r = ct_put(ct_name(ast_field(base, g_ast_val)), v)
             } else {
                 // a field of a struct in an element, in a field, at an
@@ -33232,7 +33616,7 @@ fn ct_store(nd: i64) (r: i64)
             }
         }
     }
-    if k == 34 {
+    if k == ND_DEREF {
         mut x = ct_expr(ast_field(p, g_ast_a))
         if (x & 1) == 1 { mut r = ct_leak(p, "an address from a secret") }
         if v != 0 { mut r = ct_mark(ast_field(p, g_ast_a), 0, ct_extent_of_value(ast_field(nd, g_ast_b))) }
@@ -33261,10 +33645,10 @@ fn ct_decl(nd: i64) (r: i64)
     mut r = 0
     if nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
-        if k == 20 {
+        if k == ND_LIST {
             mut w = nd
             while w > 0 {
-                if ast_field(w, g_ast_kind) == 20 {
+                if ast_field(w, g_ast_kind) == ND_LIST {
                     mut r = ct_decl(ast_field(w, g_ast_a))
                     mut w = ast_field(w, g_ast_b)
                 } else {
@@ -33273,23 +33657,23 @@ fn ct_decl(nd: i64) (r: i64)
                 }
             }
         }
-        if k == 10 {
+        if k == ND_LET {
             if ast_field(nd, g_ast_c) != 1 || glob_lookup(ast_field(nd, g_ast_val)) < 0 {
                 mut r = ct_ref(str_hash(ast_field(nd, g_ast_val)), 0)
             }
             mut r = ct_decl(ast_field(nd, g_ast_b))
         }
-        if k == 11 {
+        if k == ND_IF {
             mut r = ct_decl(ast_field(nd, g_ast_b))
             mut r = ct_decl(ast_field(nd, g_ast_c))
         }
-        if k == 12 { mut r = ct_decl(ast_field(nd, g_ast_b)) }
-        if k == 42 { mut r = ct_decl(ast_field(nd, g_ast_a)) }
-        if k == 13 {
+        if k == ND_WHILE { mut r = ct_decl(ast_field(nd, g_ast_b)) }
+        if k == ND_REGION { mut r = ct_decl(ast_field(nd, g_ast_a)) }
+        if k == ND_FOR {
             mut r = ct_ref(str_hash(ast_field(nd, g_ast_val)), 0)
             mut r = ct_decl(ast_field(nd, g_ast_c))
         }
-        if k == 17 {
+        if k == ND_MATCH {
             mut w = ast_field(nd, g_ast_b)
             while w > 0 {
                 mut c = ast_field(w, g_ast_a)
@@ -33298,7 +33682,7 @@ fn ct_decl(nd: i64) (r: i64)
                 mut w = ast_field(w, g_ast_b)
             }
         }
-        if k == 32 {
+        if k == ND_LET_MULTI {
             mut w = ast_field(nd, g_ast_a)
             while w > 0 {
                 mut c = ast_field(w, g_ast_a)
@@ -33306,7 +33690,7 @@ fn ct_decl(nd: i64) (r: i64)
                 mut w = ast_field(w, g_ast_b)
             }
         }
-        if k == 27 {
+        if k == ND_CLOSURE {
             mut p = ast_field(nd, g_ast_a)
             while p > 0 {
                 if extract_name(p) != 0 { mut r = ct_ref(str_hash(extract_name(p)), 0) }
@@ -33314,7 +33698,7 @@ fn ct_decl(nd: i64) (r: i64)
             }
             mut r = ct_decl(ast_field(nd, g_ast_b))
         }
-        if k == 5 || k == 4 || k == 9 || k == 14 {
+        if k == ND_BINOP || k == ND_CALL || k == ND_ASSIGN || k == ND_RETURN {
             // closures in expressions
             mut r = ct_decl_in(nd)
         }
@@ -33329,13 +33713,13 @@ fn ct_decl_in(nd: i64) (r: i64)
     mut r = 0
     if nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
-        if k == 27 { mut r = ct_decl(nd) }
-        if k == 5 || k == 9 {
+        if k == ND_CLOSURE { mut r = ct_decl(nd) }
+        if k == ND_BINOP || k == ND_ASSIGN {
             mut r = ct_decl_in(ast_field(nd, g_ast_a))
             mut r = ct_decl_in(ast_field(nd, g_ast_b))
         }
-        if k == 14 { mut r = ct_decl_in(ast_field(nd, g_ast_a)) }
-        if k == 4 {
+        if k == ND_RETURN { mut r = ct_decl_in(ast_field(nd, g_ast_a)) }
+        if k == ND_CALL {
             mut w = ast_field(nd, g_ast_a)
             while w > 0 {
                 mut r = ct_decl_in(ast_field(w, g_ast_a))
@@ -33577,7 +33961,7 @@ fn ct_program() (r: i64)
     while list > 0 {
         mut nd = ast_field(list, g_ast_a)
         if nd > 0 {
-            if ast_field(nd, g_ast_kind) == 19 || ast_field(nd, g_ast_kind) == 24 {
+            if ast_field(nd, g_ast_kind) == ND_FUNC || ast_field(nd, g_ast_kind) == ND_CORO {
                 mut r = ct_desc_clear(g_ct_kb, ct_nparams(nd))
                 mut c = ct_ctx(nd, g_ct_kb, 0 - 1, 0, 0)
             }
@@ -33743,7 +34127,7 @@ fn vc_s_quoted(s: string) (r: i64)
 {
     let i: i64 = 0
     while __byte_load(s, i) != 0 {
-        if __byte_load(s, i) == 34 { mut r = vc_ch(34) }
+        if __byte_load(s, i) == '"' { mut r = vc_ch('"') }
         mut r = vc_ch(__byte_load(s, i))
         mut i = i + 1
     }
@@ -33812,8 +34196,8 @@ fn vc_lit(v: i64) (r: string)
     let i: i64 = 0
     let d: i64 = 0
     mut r = vc_alloc(24)
-    __byte_store(r, 0, 35)
-    __byte_store(r, 1, 120)
+    __byte_store(r, 0, '#')
+    __byte_store(r, 1, 'x')
     while i < 16 {
         mut d = (v >> ((15 - i) * 4)) & 15
         if d < 10 {
@@ -33849,22 +34233,22 @@ fn vc_def(s: i64, op: string, a: string, b: string, c: string) (r: string)
     mut e = vc_s(r)
     mut e = vc_s(" () ")
     mut e = vc_s(vc_sort(s))
-    mut e = vc_ch(32)
-    if a != 0 { mut e = vc_ch(40) }
+    mut e = vc_ch(' ')
+    if a != 0 { mut e = vc_ch('(') }
     mut e = vc_s(op)
     if a != 0 {
-        mut e = vc_ch(32)
+        mut e = vc_ch(' ')
         mut e = vc_s(a)
     }
     if b != 0 {
-        mut e = vc_ch(32)
+        mut e = vc_ch(' ')
         mut e = vc_s(b)
     }
     if c != 0 {
-        mut e = vc_ch(32)
+        mut e = vc_ch(' ')
         mut e = vc_s(c)
     }
-    if a != 0 { mut e = vc_ch(41) }
+    if a != 0 { mut e = vc_ch(')') }
     mut e = vc_s(")\n")
 }
 
@@ -33875,7 +34259,7 @@ fn vc_decl(s: i64) (r: string)
     mut r = vc_tname()
     mut e = vc_s("(declare-const ")
     mut e = vc_s(r)
-    mut e = vc_ch(32)
+    mut e = vc_ch(' ')
     mut e = vc_s(vc_sort(s))
     mut e = vc_s(")\n")
 }
@@ -33998,7 +34382,7 @@ fn vc_claim(t: string, line: i64, what: string, more: string, always: i64, nd: i
             mut e = vc_s(t)
             mut e = vc_s("))\n(echo \"")
             mut e = vc_s_quoted(f)
-            mut e = vc_ch(58)
+            mut e = vc_ch(':')
             mut e = vc_s(vc_dec(line_of(line)))
             mut e = vc_s(": ")
             mut e = vc_s_quoted(w)
@@ -34020,7 +34404,7 @@ fn vc_is_copy(name: string) (r: i64)
     let i: i64 = 0
     mut r = 0
     while __byte_load(name, i) != 0 && r == 0 {
-        if __byte_load(name, i) == 60 { mut r = 1 }
+        if __byte_load(name, i) == '<' { mut r = 1 }
         mut i = i + 1
     }
 }
@@ -34112,7 +34496,7 @@ fn vc_heap_entry(k: i64) (r: string)
         mut r = vc_cat3(vc_cat("|", g_vc_fname), ":mem", vc_cat(vc_dec(k), "|"))
         mut e = vc_s("(declare-const ")
         mut e = vc_s(r)
-        mut e = vc_ch(32)
+        mut e = vc_ch(' ')
         mut e = vc_s(vc_sort(4))
         mut e = vc_s(")\n")
         __mem_store(g_vc_heap0 + k * 8, r)
@@ -34326,8 +34710,8 @@ fn vc_pure(name: string) (r: i64)
     if dfvm_is_print_name(name + 0) > 0 { mut r = 1 }
     if my_str_eq(name, "__byte_load") + my_str_eq(name, "__mem_load") + my_str_eq(name, "__malloc") > 0 { mut r = 1 }
     if my_str_eq(name, "__f64_bits") + my_str_eq(name, "__f64_from_bits") + my_str_eq(name, "__clock_ns") > 0 { mut r = 1 }
-    if __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 && __byte_load(name, 2) == 115 {
-        if __byte_load(name, 3) == 116 && __byte_load(name, 4) == 114 && __byte_load(name, 5) == 95 {
+    if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' && __byte_load(name, 2) == 's' {
+        if __byte_load(name, 3) == 't' && __byte_load(name, 4) == 'r' && __byte_load(name, 5) == '_' {
             // __str_...
             mut r = 1
         }
@@ -34354,32 +34738,32 @@ fn vc_eff(nd: i64) (r: i64)
     mut r = 0
     while nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
-        if k == 20 {
+        if k == ND_LIST {
             mut r = vc_eff(ast_field(nd, g_ast_a))
             mut nd = ast_field(nd, g_ast_b)
         } else {
-            if k == 1 || k == 2 || k == 3 || k == 26 || k == 36 || k == 15 || k == 16 || k == 27 || k == 19 || k == 24 {
+            if k == ND_INT || k == ND_STR || k == ND_IDENT || k == ND_FLOAT || k == ND_MAKE || k == ND_BREAK || k == ND_CONTINUE || k == ND_CLOSURE || k == ND_FUNC || k == ND_CORO {
                 mut k = 0
             } else {
-            if k == 4 {
+            if k == ND_CALL {
                 if vc_pure(ast_field(nd, g_ast_val)) == 0 { mut g_vc_effh = 1 }
                 mut r = vc_eff(ast_field(nd, g_ast_a))
             } else {
-            if k == 10 {
+            if k == ND_LET {
                 if ast_field(nd, g_ast_c) == 1 { mut r = vc_eff_name(ast_field(nd, g_ast_val)) }
                 mut r = vc_eff(ast_field(nd, g_ast_b))
             } else {
-            if k == 13 {
+            if k == ND_FOR {
                 mut r = vc_eff_name(ast_field(nd, g_ast_val))
                 mut r = vc_eff(ast_field(nd, g_ast_a))
                 mut r = vc_eff(ast_field(nd, g_ast_b))
                 mut r = vc_eff(ast_field(nd, g_ast_c))
             } else {
-            if k == 12 {
+            if k == ND_WHILE {
                 mut r = vc_eff(ast_field(nd, g_ast_a))
                 mut r = vc_eff(ast_field(nd, g_ast_b))
             } else {
-            if k == 17 {
+            if k == ND_MATCH {
                 mut r = vc_eff(ast_field(nd, g_ast_a))
                 mut w = ast_field(nd, g_ast_b)
                 while w > 0 {
@@ -34387,7 +34771,7 @@ fn vc_eff(nd: i64) (r: i64)
                     mut w = ast_field(w, g_ast_b)
                 }
             } else {
-            if k == 32 {
+            if k == ND_LET_MULTI {
                 mut g_vc_effh = 1
                 if ast_field(nd, g_ast_val) != 1 {
                     mut w = ast_field(nd, g_ast_a)
@@ -34399,17 +34783,17 @@ fn vc_eff(nd: i64) (r: i64)
                 }
                 mut r = vc_eff(ast_field(nd, g_ast_b))
             } else {
-            if k == 5 || k == 8 || k == 30 || k == 11 || k == 31 {
+            if k == ND_BINOP || k == ND_INDEX || k == ND_VIEW || k == ND_IF || k == ND_SUBSLICE {
                 mut r = vc_eff(ast_field(nd, g_ast_a))
                 mut r = vc_eff(ast_field(nd, g_ast_b))
-                if k == 11 || k == 31 { mut r = vc_eff(ast_field(nd, g_ast_c)) }
+                if k == ND_IF || k == ND_SUBSLICE { mut r = vc_eff(ast_field(nd, g_ast_c)) }
             } else {
-            if k == 6 || k == 7 || k == 14 || k == 29 || k == 33 || k == 35 || k == 42 || k == 43 || k == 45 {
+            if k == ND_UNOP || k == ND_FIELD || k == ND_RETURN || k == ND_MAKE_SLICE || k == ND_CONV || k == ND_ADDR || k == ND_REGION || k == ND_TRY || k == ND_CONTRACT {
                 mut r = vc_eff(ast_field(nd, g_ast_a))
             } else {
                 // a store, a yield, a channel, a struct value, ...
                 mut g_vc_effh = 1
-                if k == 9 || k == 34 {
+                if k == ND_ASSIGN || k == ND_DEREF {
                     mut r = vc_eff(ast_field(nd, g_ast_a))
                     mut r = vc_eff(ast_field(nd, g_ast_b))
                 }
@@ -34468,7 +34852,7 @@ fn vc_expr(nd: i64) (r: string)
     mut k = ast_field(nd, g_ast_kind)
     mut t = ty_at(nd)
     mut a = ast_field(nd, g_ast_a)
-    if k == 1 {
+    if k == ND_INT {
         if a == 1 || t == TY_BOOL {
             mut r = "false"
             if ast_field(nd, g_ast_val) != 0 { mut r = "true" }
@@ -34476,7 +34860,7 @@ fn vc_expr(nd: i64) (r: string)
             mut r = vc_lit(ast_field(nd, g_ast_val))
         }
     }
-    if k == 3 {
+    if k == ND_IDENT {
         mut i = vc_var(ast_field(nd, g_ast_val))
         if i >= 0 {
             mut r = __mem_load(g_vc_vt + i * 8)
@@ -34485,27 +34869,27 @@ fn vc_expr(nd: i64) (r: string)
             mut r = vc_unknown(t)
         }
     }
-    if k == 5 { mut r = vc_binop(nd) }
-    if k == 6 { mut r = vc_unop(nd) }
-    if k == 4 { mut r = vc_call(nd) }
-    if k == 7 { mut r = vc_field(nd) }
-    if k == 8 { mut r = vc_index(nd) }
-    if k == 31 { mut r = vc_part(nd) }
-    if k == 33 { mut r = vc_conv(nd) }
-    if k == 43 { mut r = vc_try(nd) }
-    if k == 29 {
+    if k == ND_BINOP { mut r = vc_binop(nd) }
+    if k == ND_UNOP { mut r = vc_unop(nd) }
+    if k == ND_CALL { mut r = vc_call(nd) }
+    if k == ND_FIELD { mut r = vc_field(nd) }
+    if k == ND_INDEX { mut r = vc_index(nd) }
+    if k == ND_SUBSLICE { mut r = vc_part(nd) }
+    if k == ND_CONV { mut r = vc_conv(nd) }
+    if k == ND_TRY { mut r = vc_try(nd) }
+    if k == ND_MAKE_SLICE {
         mut r = vc_expr(a)
         mut g_vc_len = r
         mut r = vc_decl(1)
     }
-    if k == 30 {
+    if k == ND_VIEW {
         mut r = vc_expr(a)
         mut g_vc_len = vc_expr(ast_field(nd, g_ast_b))
     }
-    if k == 44 { mut r = vc_slice_lit(nd) }
+    if k == ND_SLICE_LIT { mut r = vc_slice_lit(nd) }
     if r == 0 {
         // not followed: a float, a string, a struct, an address, ...
-        if k != 26 && k != 2 && k != 27 && k != 38 { mut i = vc_havoc() }
+        if k != ND_FLOAT && k != ND_STR && k != ND_CLOSURE && k != ND_SIZE_OF { mut i = vc_havoc() }
         mut r = vc_unknown(t)
     }
     }
@@ -34547,7 +34931,7 @@ fn vc_logic(nd: i64, op: i64) (r: string)
     mut x = vc_expr(ast_field(nd, g_ast_a))
     mut pc = g_vc_pc
     if g_vc_kern == 0 {
-        if op == 9798 {
+        if op == OP_AND_AND {
             mut r = vc_assume(x)
         } else {
             mut r = vc_assume(vc_not(x))
@@ -34555,7 +34939,7 @@ fn vc_logic(nd: i64, op: i64) (r: string)
     }
     mut y = vc_expr(ast_field(nd, g_ast_b))
     mut g_vc_pc = pc
-    if op == 9798 {
+    if op == OP_AND_AND {
         mut r = vc_and(x, y)
     } else {
         mut r = vc_or(x, y)
@@ -34574,7 +34958,7 @@ fn vc_binop(nd: i64) (r: string)
     let line: i64 = 0
     mut op = ast_field(nd, g_ast_val)
     mut line = ast_line(nd)
-    if op == 9798 || op == 31870 {
+    if op == OP_AND_AND || op == OP_OR_OR {
         mut r = vc_logic(nd, op)
     } else {
     mut ta = ty_at(ast_field(nd, g_ast_a))
@@ -34587,44 +34971,44 @@ fn vc_binop(nd: i64) (r: string)
         mut g_vc_vague = g_vc_vague + 1
     } else {
     if ta == TY_BOOL || tb == TY_BOOL {
-        if op == 38 { mut r = vc_def(2, "and", x, y, 0) }
-        if op == 124 { mut r = vc_def(2, "or", x, y, 0) }
-        if op == 94 { mut r = vc_def(2, "xor", x, y, 0) }
-        if op == 15677 { mut r = vc_def(2, "=", x, y, 0) }
-        if op == 8645 { mut r = vc_def(2, "distinct", x, y, 0) }
+        if op == '&' { mut r = vc_def(2, "and", x, y, 0) }
+        if op == '|' { mut r = vc_def(2, "or", x, y, 0) }
+        if op == '^' { mut r = vc_def(2, "xor", x, y, 0) }
+        if op == OP_EQ { mut r = vc_def(2, "=", x, y, 0) }
+        if op == OP_NE { mut r = vc_def(2, "distinct", x, y, 0) }
     } else {
         if ta == TY_U64 || tb == TY_U64 { mut u = 1 }
-        if op == 43 { mut r = vc_def(1, "bvadd", x, y, 0) }
-        if op == 45 { mut r = vc_def(1, "bvsub", x, y, 0) }
-        if op == 42 { mut r = vc_def(1, "bvmul", x, y, 0) }
-        if op == 47 || op == 37 {
-            if ast_field(ast_field(nd, g_ast_b), g_ast_kind) != 1 {
+        if op == '+' { mut r = vc_def(1, "bvadd", x, y, 0) }
+        if op == '-' { mut r = vc_def(1, "bvsub", x, y, 0) }
+        if op == '*' { mut r = vc_def(1, "bvmul", x, y, 0) }
+        if op == '/' || op == '%' {
+            if ast_field(ast_field(nd, g_ast_b), g_ast_kind) != ND_INT {
                 mut e = vc_claim(vc_def(2, "distinct", y, "#x0000000000000000", 0), line, "divisor not 0", 0, 0, nd)
             }
-            if op == 47 && u == 1 { mut r = vc_def(1, "bvudiv", x, y, 0) }
-            if op == 47 && u == 0 { mut r = vc_def(1, "bvsdiv", x, y, 0) }
-            if op == 37 && u == 1 { mut r = vc_def(1, "bvurem", x, y, 0) }
-            if op == 37 && u == 0 { mut r = vc_def(1, "bvsrem", x, y, 0) }
+            if op == '/' && u == 1 { mut r = vc_def(1, "bvudiv", x, y, 0) }
+            if op == '/' && u == 0 { mut r = vc_def(1, "bvsdiv", x, y, 0) }
+            if op == '%' && u == 1 { mut r = vc_def(1, "bvurem", x, y, 0) }
+            if op == '%' && u == 0 { mut r = vc_def(1, "bvsrem", x, y, 0) }
         }
-        if op == 38 { mut r = vc_def(1, "bvand", x, y, 0) }
-        if op == 124 { mut r = vc_def(1, "bvor", x, y, 0) }
-        if op == 94 { mut r = vc_def(1, "bvxor", x, y, 0) }
-        if op == 15420 || op == 15854 {
+        if op == '&' { mut r = vc_def(1, "bvand", x, y, 0) }
+        if op == '|' { mut r = vc_def(1, "bvor", x, y, 0) }
+        if op == '^' { mut r = vc_def(1, "bvxor", x, y, 0) }
+        if op == OP_SHL || op == OP_SHR {
             mut y = vc_def(1, "bvand", y, "#x000000000000003f", 0)
-            if op == 15420 { mut r = vc_def(1, "bvshl", x, y, 0) }
-            if op == 15854 && ta == TY_U64 { mut r = vc_def(1, "bvlshr", x, y, 0) }
-            if op == 15854 && ta != TY_U64 { mut r = vc_def(1, "bvashr", x, y, 0) }
+            if op == OP_SHL { mut r = vc_def(1, "bvshl", x, y, 0) }
+            if op == OP_SHR && ta == TY_U64 { mut r = vc_def(1, "bvlshr", x, y, 0) }
+            if op == OP_SHR && ta != TY_U64 { mut r = vc_def(1, "bvashr", x, y, 0) }
         }
-        if op == 60 && u == 1 { mut r = vc_def(2, "bvult", x, y, 0) }
-        if op == 60 && u == 0 { mut r = vc_def(2, "bvslt", x, y, 0) }
-        if op == 62 && u == 1 { mut r = vc_def(2, "bvugt", x, y, 0) }
-        if op == 62 && u == 0 { mut r = vc_def(2, "bvsgt", x, y, 0) }
-        if op == 15485 && u == 1 { mut r = vc_def(2, "bvule", x, y, 0) }
-        if op == 15485 && u == 0 { mut r = vc_def(2, "bvsle", x, y, 0) }
-        if op == 15997 && u == 1 { mut r = vc_def(2, "bvuge", x, y, 0) }
-        if op == 15997 && u == 0 { mut r = vc_def(2, "bvsge", x, y, 0) }
-        if op == 15677 { mut r = vc_def(2, "=", x, y, 0) }
-        if op == 8645 { mut r = vc_def(2, "distinct", x, y, 0) }
+        if op == '<' && u == 1 { mut r = vc_def(2, "bvult", x, y, 0) }
+        if op == '<' && u == 0 { mut r = vc_def(2, "bvslt", x, y, 0) }
+        if op == '>' && u == 1 { mut r = vc_def(2, "bvugt", x, y, 0) }
+        if op == '>' && u == 0 { mut r = vc_def(2, "bvsgt", x, y, 0) }
+        if op == OP_LE && u == 1 { mut r = vc_def(2, "bvule", x, y, 0) }
+        if op == OP_LE && u == 0 { mut r = vc_def(2, "bvsle", x, y, 0) }
+        if op == OP_GE && u == 1 { mut r = vc_def(2, "bvuge", x, y, 0) }
+        if op == OP_GE && u == 0 { mut r = vc_def(2, "bvsge", x, y, 0) }
+        if op == OP_EQ { mut r = vc_def(2, "=", x, y, 0) }
+        if op == OP_NE { mut r = vc_def(2, "distinct", x, y, 0) }
     }
     }
     if r == 0 { mut r = vc_unknown(ty_at(nd)) }
@@ -34640,8 +35024,8 @@ fn vc_unop(nd: i64) (r: string)
     mut r = 0
     if ty_is_float(ty_at(nd)) == 1 { mut g_vc_vague = g_vc_vague + 1 }
     if ty_is_float(ty_at(nd)) == 0 {
-        if op == 45 { mut r = vc_def(1, "bvneg", x, 0, 0) }
-        if op == 33 || op == 126 {
+        if op == '-' { mut r = vc_def(1, "bvneg", x, 0, 0) }
+        if op == '!' || op == '~' {
             if ty_at(nd) == TY_BOOL {
                 mut r = vc_not(x)
             } else {
@@ -34718,7 +35102,7 @@ fn vc_part(nd: i64) (r: string)
     mut g_vc_len = vc_def(1, "bvsub", hi, lo, 0)
 }
 
-// A value on its way into a place of another type (node 33).
+// A value on its way into a place of another type (node ND_CONV).
 fn vc_conv(nd: i64) (r: string)
 {
     let x: string = 0
@@ -34772,7 +35156,7 @@ fn vc_call(nd: i64) (r: string)
     mut f = eg_mget(g_ck_fns, str_hash(name))
     mut r = 0
     if f > 0 {
-        if ast_field(f, g_ast_kind) == 19 { mut r = vc_call_fn(nd, f) }
+        if ast_field(f, g_ast_kind) == ND_FUNC { mut r = vc_call_fn(nd, f) }
     }
     if r == 0 {
         mut args = ast_field(nd, g_ast_a)
@@ -34841,7 +35225,7 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
     mut g_vc_quiet = g_vc_quiet + 1
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == 1 {
+        if ast_field(c, g_ast_val) == CONTRACT_REQUIRES {
             mut vg = g_vc_vague
             mut t = vc_expr(ast_field(c, g_ast_a))
             mut g_vc_quiet = g_vc_quiet - 1
@@ -34850,7 +35234,7 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
             mut g_vc_quiet = g_vc_quiet + 1
             mut e = vc_assume(t)
         }
-        if ast_field(c, g_ast_val) == 6 { mut e = vc_stmt(ast_field(c, g_ast_a)) }
+        if ast_field(c, g_ast_val) == CONTRACT_OLD { mut e = vc_stmt(ast_field(c, g_ast_a)) }
         mut c = ast_field(c, g_ast_b)
     }
     // a call of itself: its decreases is at least 0 here, and smaller
@@ -34892,7 +35276,7 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
     // the ensures
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == 2 { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
+        if ast_field(c, g_ast_val) == CONTRACT_ENSURES { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
         mut c = ast_field(c, g_ast_b)
     }
     mut g_vc_quiet = g_vc_quiet - 1
@@ -34941,10 +35325,10 @@ fn vc_stmt(nd: i64) (r: i64)
     mut r = 0
     if nd > 0 {
     mut k = ast_field(nd, g_ast_kind)
-    if k == 20 {
+    if k == ND_LIST {
         mut cur = nd
         while cur > 0 {
-            if ast_field(cur, g_ast_kind) == 20 {
+            if ast_field(cur, g_ast_kind) == ND_LIST {
                 mut one = ast_field(cur, g_ast_a)
                 mut cur = ast_field(cur, g_ast_b)
             } else {
@@ -34954,22 +35338,22 @@ fn vc_stmt(nd: i64) (r: i64)
             if one > 0 { mut r = vc_stmt(one) }
         }
     } else {
-    if k == 10 {
+    if k == ND_LET {
         mut r = vc_let(nd)
     } else {
-    if k == 9 {
+    if k == ND_ASSIGN {
         mut r = vc_store(nd)
     } else {
-    if k == 11 {
+    if k == ND_IF {
         mut r = vc_if(nd)
     } else {
-    if k == 12 {
+    if k == ND_WHILE {
         mut r = vc_while(nd)
     } else {
-    if k == 13 {
+    if k == ND_FOR {
         mut r = vc_for(nd)
     } else {
-    if k == 14 {
+    if k == ND_RETURN {
         if ast_field(nd, g_ast_a) > 0 && g_vc_rets > 0 {
             mut t = vc_expr(ast_field(nd, g_ast_a))
             mut r = vc_set(extract_name(g_vc_rets), extract_type(g_vc_rets), vc_cut(t, extract_type(g_vc_rets)), g_vc_len)
@@ -34977,22 +35361,22 @@ fn vc_stmt(nd: i64) (r: i64)
         mut r = vc_exit(ast_line(nd), " (at the return of line ")
         mut g_vc_pc = "false"
     } else {
-    if k == 15 {
+    if k == ND_BREAK {
         mut g_vc_brk = vc_push_state(g_vc_brk)
         mut g_vc_pc = "false"
     } else {
-    if k == 16 {
+    if k == ND_CONTINUE {
         mut g_vc_cont = vc_push_state(g_vc_cont)
         mut g_vc_pc = "false"
     } else {
-    if k == 17 {
+    if k == ND_MATCH {
         mut r = vc_match(nd)
     } else {
-    if k == 42 {
+    if k == ND_REGION {
         mut r = vc_stmt(ast_field(nd, g_ast_a))
     } else {
-    if k == 45 {
-        if ast_field(nd, g_ast_val) == 4 {
+    if k == ND_CONTRACT {
+        if ast_field(nd, g_ast_val) == CONTRACT_ASSERT {
             mut vg = g_vc_vague
             mut t = vc_expr(ast_field(nd, g_ast_a))
             if g_vc_vague > vg { mut g_vc_cv = 1 }
@@ -35000,10 +35384,10 @@ fn vc_stmt(nd: i64) (r: i64)
             mut r = vc_assume(t)
         }
     } else {
-    if k == 32 {
+    if k == ND_LET_MULTI {
         mut r = vc_multi(nd)
     } else {
-    if k == 19 || k == 24 || k == 27 {
+    if k == ND_FUNC || k == ND_CORO || k == ND_CLOSURE {
         mut r = 0
     } else {
         mut t = vc_expr(nd)
@@ -35067,7 +35451,7 @@ fn vc_store(nd: i64) (r: i64)
     let e: i64 = 0
     mut p = ast_field(nd, g_ast_a)
     mut r = 0
-    if ast_field(p, g_ast_kind) == 8 && code_is_slice(ty_at(ast_field(p, g_ast_a))) == 1 {
+    if ast_field(p, g_ast_kind) == ND_INDEX && code_is_slice(ty_at(ast_field(p, g_ast_a))) == 1 {
         mut c = ty_at(ast_field(p, g_ast_a))
         mut base = vc_expr(ast_field(p, g_ast_a))
         mut n = g_vc_len
@@ -35104,10 +35488,10 @@ fn vc_multi(nd: i64) (r: i64)
     let known: i64 = 0
     mut b = ast_field(nd, g_ast_b)
     mut r = 0
-    if ast_field(b, g_ast_kind) == 4 {
+    if ast_field(b, g_ast_kind) == ND_CALL {
         mut f = eg_mget(g_ck_fns, str_hash(ast_field(b, g_ast_val)))
         if f > 0 {
-            if ast_field(f, g_ast_kind) == 19 { mut known = 1 }
+            if ast_field(f, g_ast_kind) == ND_FUNC { mut known = 1 }
         }
     }
     mut t = vc_expr(b)
@@ -35205,7 +35589,7 @@ fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
     let q: i64 = 0
     mut r = 0
     while c > 0 {
-        if ast_field(c, g_ast_val) == 3 {
+        if ast_field(c, g_ast_val) == CONTRACT_INVARIANT {
             mut q = g_vc_quiet
             if what == 1 { mut g_vc_quiet = 1 }
             mut vg = g_vc_vague
@@ -35346,7 +35730,7 @@ fn vc_exit(line: i64, more: string) (r: i64)
     mut w = more
     if line > 0 { mut w = vc_cat3(more, vc_dec(line_of(line)), ")") }
     while c > 0 {
-        if ast_field(c, g_ast_val) == 2 {
+        if ast_field(c, g_ast_val) == CONTRACT_ENSURES {
             mut q = g_vc_quiet
             mut g_vc_quiet = 1
             mut vg = g_vc_vague
@@ -35369,24 +35753,24 @@ fn vc_has_claims(nd: i64) (r: i64)
     mut r = 0
     while nd > 0 {
         mut k = ast_field(nd, g_ast_kind)
-        if k == 20 {
+        if k == ND_LIST {
             if vc_has_claims(ast_field(nd, g_ast_a)) == 1 { mut r = 1 }
             mut nd = ast_field(nd, g_ast_b)
         } else {
-            if k == 45 { mut r = 1 }
-            if k == 4 && my_str_eq(ast_field(nd, g_ast_val), "assert") == 1 { mut r = 1 }
-            if k == 12 {
+            if k == ND_CONTRACT { mut r = 1 }
+            if k == ND_CALL && my_str_eq(ast_field(nd, g_ast_val), "assert") == 1 { mut r = 1 }
+            if k == ND_WHILE {
                 if ast_field(nd, g_ast_c) > 0 { mut r = 1 }
                 if vc_has_claims(ast_field(nd, g_ast_b)) == 1 { mut r = 1 }
             }
-            if k == 11 {
+            if k == ND_IF {
                 if vc_has_claims(ast_field(nd, g_ast_b)) + vc_has_claims(ast_field(nd, g_ast_c)) > 0 { mut r = 1 }
             }
-            if k == 13 || k == 42 {
-                if k == 13 { mut w = ast_field(nd, g_ast_c) } else { mut w = ast_field(nd, g_ast_a) }
+            if k == ND_FOR || k == ND_REGION {
+                if k == ND_FOR { mut w = ast_field(nd, g_ast_c) } else { mut w = ast_field(nd, g_ast_a) }
                 if vc_has_claims(w) == 1 { mut r = 1 }
             }
-            if k == 17 {
+            if k == ND_MATCH {
                 mut w = ast_field(nd, g_ast_b)
                 while w > 0 {
                     if vc_has_claims(ast_field(ast_field(w, g_ast_a), g_ast_b)) == 1 { mut r = 1 }
@@ -35432,7 +35816,7 @@ fn vc_func(nd: i64) (r: i64)
     // (secret is no claim: === Secrets and time ===)
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) != 7 { mut g_vc_full = 1 }
+        if ast_field(c, g_ast_val) != CONTRACT_SECRET { mut g_vc_full = 1 }
         mut c = ast_field(c, g_ast_b)
     }
     mut start = g_vc_pos
@@ -35451,7 +35835,7 @@ fn vc_func(nd: i64) (r: i64)
     }
     mut e = vc_s("; ")
     mut e = vc_s(g_vc_fname)
-    mut e = vc_ch(10)
+    mut e = vc_ch('\n')
     // the parameters: values of their own
     mut p = ast_field(nd, g_ast_a)
     while p > 0 {
@@ -35462,7 +35846,7 @@ fn vc_func(nd: i64) (r: i64)
             mut v = vc_pname(name)
             mut e = vc_s("(declare-const ")
             mut e = vc_s(v)
-            mut e = vc_ch(32)
+            mut e = vc_ch(' ')
             mut e = vc_s(vc_sort(s))
             mut e = vc_s(")\n")
             mut n = 0
@@ -35486,12 +35870,12 @@ fn vc_func(nd: i64) (r: i64)
     // the requires hold, and the old values are kept
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == 1 { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
+        if ast_field(c, g_ast_val) == CONTRACT_REQUIRES { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
         mut c = ast_field(c, g_ast_b)
     }
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == 6 { mut e = vc_stmt(ast_field(c, g_ast_a)) }
+        if ast_field(c, g_ast_val) == CONTRACT_OLD { mut e = vc_stmt(ast_field(c, g_ast_a)) }
         mut c = ast_field(c, g_ast_b)
     }
     // the decreases at the start, for the calls of itself
@@ -35561,7 +35945,7 @@ fn vc_program() (r: i64)
     while i < n {
         mut nd = __mem_load(fns + i * 8)
         if nd > 0 {
-            if ast_field(nd, g_ast_kind) == 19 { mut e = vc_func(nd) }
+            if ast_field(nd, g_ast_kind) == ND_FUNC { mut e = vc_func(nd) }
         }
         mut i = i + 1
     }
@@ -35570,7 +35954,7 @@ fn vc_program() (r: i64)
     mut hash = vc_hash()
     mut e = vc_s("(echo \"claims ")
     mut e = vc_s(vc_dec(g_vc_obs))
-    mut e = vc_ch(32)
+    mut e = vc_ch(' ')
     mut e = vc_s(hash)
     mut e = vc_s("\")\n")
     mut r = 0
@@ -35643,36 +36027,36 @@ fn vc_values(a: i64, e: i64) (r: string)
     mut i = a
     while i < e {
         mut c = __byte_load(i, 0)
-        if c == 124 {
+        if c == '|' {
             // |F:NAME|: the name behind the colon
             mut j = i + 1
-            while j < e && __byte_load(j, 0) != 124 && __byte_load(j, 0) != 58 { mut j = j + 1 }
-            if j < e && __byte_load(j, 0) == 58 { mut i = j }
+            while j < e && __byte_load(j, 0) != '|' && __byte_load(j, 0) != ':' { mut j = j + 1 }
+            if j < e && __byte_load(j, 0) == ':' { mut i = j }
             mut i = i + 1
             if n > 0 {
-                __byte_store(b, n, 44)
-                __byte_store(b, n + 1, 32)
+                __byte_store(b, n, ',')
+                __byte_store(b, n + 1, ' ')
                 mut n = n + 2
             }
-            while i < e && __byte_load(i, 0) != 124 {
+            while i < e && __byte_load(i, 0) != '|' {
                 __byte_store(b, n, __byte_load(i, 0))
                 mut n = n + 1
                 mut i = i + 1
             }
-            __byte_store(b, n, 32)
-            __byte_store(b, n + 1, 61)
-            __byte_store(b, n + 2, 32)
+            __byte_store(b, n, ' ')
+            __byte_store(b, n + 1, '=')
+            __byte_store(b, n + 2, ' ')
             mut n = n + 3
             mut i = i + 1
             // the value: a number, (- N), true or false
-            while i < e && (__byte_load(i, 0) == 41 || __byte_load(i, 0) == 32) { mut i = i + 1 }
-            if i + 1 < e && __byte_load(i, 0) == 40 && __byte_load(i, 1) == 45 {
-                __byte_store(b, n, 45)
+            while i < e && (__byte_load(i, 0) == ')' || __byte_load(i, 0) == ' ') { mut i = i + 1 }
+            if i + 1 < e && __byte_load(i, 0) == '(' && __byte_load(i, 1) == '-' {
+                __byte_store(b, n, '-')
                 mut n = n + 1
                 mut i = i + 2
-                while i < e && __byte_load(i, 0) == 32 { mut i = i + 1 }
+                while i < e && __byte_load(i, 0) == ' ' { mut i = i + 1 }
             }
-            while i < e && __byte_load(i, 0) != 41 && __byte_load(i, 0) != 32 {
+            while i < e && __byte_load(i, 0) != ')' && __byte_load(i, 0) != ' ' {
                 __byte_store(b, n, __byte_load(i, 0))
                 mut n = n + 1
                 mut i = i + 1
@@ -35712,13 +36096,13 @@ fn vc_answers(path: string) (r: i64)
     mut a = text
     while a < text + size {
         mut e = a
-        while e < text + size && __byte_load(e, 0) != 10 { mut e = e + 1 }
+        while e < text + size && __byte_load(e, 0) != '\n' { mut e = e + 1 }
         // a line from a to e; an echo may stand in quotes, and a line may
         // end with a carriage return
-        if e > a && __byte_load(e - 1, 0) == 13 { mut e = e - 1 }
-        if e > a && __byte_load(a, 0) == 34 {
+        if e > a && __byte_load(e - 1, 0) == '\r' { mut e = e - 1 }
+        if e > a && __byte_load(a, 0) == '"' {
             mut a = a + 1
-            if e > a && __byte_load(e - 1, 0) == 34 { mut e = e - 1 }
+            if e > a && __byte_load(e - 1, 0) == '"' { mut e = e - 1 }
         }
         mut st = 0
         if vc_line_is(a, e, "unsat") == 1 { mut st = 1 }
@@ -35756,7 +36140,7 @@ fn vc_answers(path: string) (r: i64)
         }
         }
         mut a = e
-        while a < text + size && __byte_load(a, 0) != 10 { mut a = a + 1 }
+        while a < text + size && __byte_load(a, 0) != '\n' { mut a = a + 1 }
         mut a = a + 1
     }
     if done == 0 || bad == 2 || k + 1 != g_vc_obs {
@@ -35854,7 +36238,7 @@ fn vc_run(name: string, argv: i64, out: string) (r: i64)
             // the solver: its output into the file
             mut e = __os_dup2(fd, 1)
             while __byte_load(name, i) != 0 {
-                if __byte_load(name, i) == 47 { mut slash = 1 }
+                if __byte_load(name, i) == '/' { mut slash = 1 }
                 mut i = i + 1
             }
             if slash == 1 {
@@ -35865,14 +36249,14 @@ fn vc_run(name: string, argv: i64, out: string) (r: i64)
                 mut a = path
                 while __byte_load(a, 0) != 0 {
                     mut b = a
-                    while __byte_load(b, 0) != 0 && __byte_load(b, 0) != 58 { mut b = b + 1 }
+                    while __byte_load(b, 0) != 0 && __byte_load(b, 0) != ':' { mut b = b + 1 }
                     mut full = malloc(b - a + i + 2)
                     mut e = 0
                     while a + e < b {
                         __byte_store(full, e, __byte_load(a, e))
                         mut e = e + 1
                     }
-                    __byte_store(full, e, 47)
+                    __byte_store(full, e, '/')
                     mut slash = 0
                     while slash <= i {
                         __byte_store(full, e + 1 + slash, __byte_load(name, slash))
@@ -35880,7 +36264,7 @@ fn vc_run(name: string, argv: i64, out: string) (r: i64)
                     }
                     mut e = __os_exec(full, argv, g_envp)
                     mut a = b
-                    if __byte_load(a, 0) == 58 { mut a = a + 1 }
+                    if __byte_load(a, 0) == ':' { mut a = a + 1 }
                 }
             }
             mut e = __os_exit(127)
@@ -35980,7 +36364,7 @@ fn vc_hash_now() (r: string)
     mut pos = g_vc_pos
     // back over the line "(echo "claims ...")" at the end
     mut i = pos - 2
-    while i > 0 && __byte_load(g_vc_buf, i) != 10 { mut i = i - 1 }
+    while i > 0 && __byte_load(g_vc_buf, i) != '\n' { mut i = i - 1 }
     mut g_vc_pos = i + 1
     mut r = vc_hash()
     mut g_vc_pos = pos
@@ -36001,13 +36385,13 @@ fn vc_requires_rule() (r: i64)
         mut f = ast_field(list, g_ast_a)
         if f > 0 && f < g_ast_cap {
             mut ok = 1
-            if ast_field(f, g_ast_kind) != 19 { mut ok = 0 }
+            if ast_field(f, g_ast_kind) != ND_FUNC { mut ok = 0 }
             if eg_mget(g_ck_taken, f) == 1 { mut ok = 0 }
             if __byte_load(g_exp_node, f) == 1 { mut ok = 0 }
             if my_str_eq(ast_field(f, g_ast_val), "main") == 1 { mut ok = 0 }
             mut c = __mem_load(g_fn_contract + f * 8)
             while c > 0 {
-                if ast_field(c, g_ast_val) == 1 && c < g_ast_cap {
+                if ast_field(c, g_ast_val) == CONTRACT_REQUIRES && c < g_ast_cap {
                     if ok == 0 || __mem_load(g_vc_cnt + c * 8) != __mem_load(g_ck_ncall + f * 8) {
                         __byte_store(g_vc_res, c, __byte_load(g_vc_res, c) | 2)
                     }
@@ -36028,7 +36412,7 @@ fn vc_drop(nd: i64) (r: i64)
     mut r = 0
     if g_vc_on == 1 && nd > 0 && nd < g_ast_cap {
         if __byte_load(g_vc_res, nd) == 1 { mut r = 1 }
-        if __byte_load(g_vc_res, nd) == 0 && ast_field(nd, g_ast_kind) == 45 && ast_field(nd, g_ast_val) == 1 { mut r = 1 }
+        if __byte_load(g_vc_res, nd) == 0 && ast_field(nd, g_ast_kind) == ND_CONTRACT && ast_field(nd, g_ast_val) == CONTRACT_REQUIRES { mut r = 1 }
     }
 }
 
@@ -36160,7 +36544,7 @@ fn public_names_all() (r: i64)
     let name: i64 = 0
     mut r = 0
     while nd < g_ast_count {
-        if __mem_load(g_ast_kind + nd * 8) == 4 {
+        if __mem_load(g_ast_kind + nd * 8) == ND_CALL {
             mut name = __mem_load(g_ast_val + nd * 8)
             if name != 0 {
                 if gp_function(name) == 0 { mut r = ck_public_name(nd, name, __mem_load(g_ast_a + nd * 8)) }
@@ -36249,7 +36633,7 @@ fn compiler_option(arg: i64) (r: i64)
     if vc_line_starts(arg, arg + 10, "--timeout=") == 1 {
         mut g_vc_timeout = 0
         mut n = arg + 10
-        while __byte_load(n, 0) >= 48 && __byte_load(n, 0) <= 57 {
+        while __byte_load(n, 0) >= '0' && __byte_load(n, 0) <= '9' {
             mut g_vc_timeout = g_vc_timeout * 10 + __byte_load(n, 0) - 48
             mut n = n + 1
         }
@@ -36315,7 +36699,7 @@ fn run_compiler(argv_ptr: i64) (r: i64)
             mut i = 100
         }
         if arg_ptr != 0 {
-            if __byte_load(arg_ptr, 0) == 45 {
+            if __byte_load(arg_ptr, 0) == '-' {
                 mut r = compiler_option(arg_ptr)
             } else {
                 if arg1_ptr == 0 {
@@ -36378,7 +36762,7 @@ fn env_value(name: string) (r: i64)
                 if __byte_load(e, i) != __byte_load(name, i) { mut same = 0 } else { mut i = i + 1 }
             }
             if same == 1 {
-                if __byte_load(e, i) == 61 { mut r = e + i + 1 }
+                if __byte_load(e, i) == '=' { mut r = e + i + 1 }
             }
             mut p = p + 8
             mut e = __mem_load(p)
@@ -36427,7 +36811,7 @@ fn tools_note() (r: i64)
         mut i = n - 1
         mut cut = 0
         while i > 0 && cut < 2 {
-            if __byte_load(comp, i) == 47 { mut cut = cut + 1 }
+            if __byte_load(comp, i) == '/' { mut cut = cut + 1 }
             if cut < 2 { mut i = i - 1 }
         }
         if cut == 2 {
@@ -36446,7 +36830,7 @@ fn tools_note() (r: i64)
                 mut i = __os_close(fd)
                 mut built = 0
                 mut i = 0
-                while i < n && __byte_load(buf, i) >= 48 && __byte_load(buf, i) <= 57 {
+                while i < n && __byte_load(buf, i) >= '0' && __byte_load(buf, i) <= '9' {
                     mut built = built * 10 + __byte_load(buf, i) - 48
                     mut i = i + 1
                 }

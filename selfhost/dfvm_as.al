@@ -46,13 +46,445 @@
 // systems" below), so the same source runs on every system that it can
 // write code for.  Like parser.al it is built first by the seed
 // (selfhost/seed.sh), so it uses only what the seed's compiler knows.
+//
+// The parts of this file, in order (each starts with a line "// === NAME"):
+//   names of numbers (the constants for formats, processors, systems,
+//   instructions, builtins and system calls); the globals of the
+//   program; the runtime; reading lines and words; symbols; instructions;
+//   operands; bytecode; machine code: common; the systems; machine code:
+//   aarch64; coroutines; threads and atomics; calls through the C
+//   library; machine code: x86-64; declarations and lines; lines and
+//   crashes; vector kernels; kernel functions; register functions; loops
+//   of a kernel; WebAssembly; the runtime written in alang; files; the
+//   bytecode file; object files; running the code from memory (--run);
+//   executable files (--exec); SHA-256; Mach-O executables; the command
+//   line; functions of the host as stubs (--host-stubs); main.
 
-// What to write: g_fmt is 1 for bytecode, 2 for an object file, 3 for
-// machine code that is run from memory (--run) and 4 for an executable
-// file (--exec).  Machine code is made for
-// the processor g_isa (0 aarch64, 1 x86-64) and the system g_os (0 macOS,
-// 1 Linux, 2 FreeBSD).  The system and the processor this program itself
-// runs on are __target_os() and __target_cpu().
+// === Names of numbers ===
+//
+// The numbers that stand for something in many places of this file, as
+// constants: where the name stands, the compiler has the number.
+
+// What the program writes (g_fmt).
+const FMT_BYTECODE = 1      // DFVM bytecode (--bytecode)
+const FMT_OBJECT = 2        // an object file (--object)
+const FMT_RUN = 3           // machine code that is run from memory (--run)
+const FMT_EXEC = 4          // an executable file (--exec)
+
+// The processor the code is for (g_isa) and the system (g_os).  A
+// WebAssembly module is both ISA_WASM and OS_WEB; iOS is OS_MACOS (see
+// g_plat).
+const ISA_AARCH64 = 0
+const ISA_X86_64 = 1
+const ISA_WASM = 2
+const OS_MACOS = 0
+const OS_LINUX = 1
+const OS_FREEBSD = 2
+const OS_WEB = 3
+// The platform that a Mach-O file names (g_plat).
+const PLAT_MACOS = 1
+const PLAT_IOS = 2
+const PLAT_IOS_SIMULATOR = 7
+
+// The instructions of DFVM by their numbers in the bytecode
+// (dfvm/ASSEMBLY.md, "Instructions"; mnemonic_op has their names).
+const INS_PUSH_I64 = 1
+const INS_PUSH_STR = 3
+const INS_PUSH_NULL = 4
+const INS_I64_ADD = 16
+const INS_I64_SUB = 17
+const INS_I64_MUL = 18
+const INS_I64_DIV = 19
+const INS_I64_REM = 20
+const INS_I64_NEG = 25
+const INS_I64_DIV_U = 26
+const INS_I64_REM_U = 27
+const INS_I64_EQ = 32
+const INS_I64_NE = 33
+const INS_I64_LT = 34
+const INS_I64_LE = 35
+const INS_I64_GT = 36
+const INS_I64_GE = 37
+const INS_I64_LT_U = 38
+const INS_I64_LE_U = 39
+const INS_I64_AND = 48
+const INS_I64_OR = 49
+const INS_I64_XOR = 50
+const INS_I64_EQZ = 51
+const INS_I64_SHL = 52
+const INS_I64_SHR = 53
+const INS_I64_SHR_U = 54
+const INS_PUSH_LOCAL = 64
+const INS_POP_LOCAL = 65
+const INS_PUSH_GLOBAL = 66
+const INS_POP_GLOBAL = 67
+const INS_POP = 68
+const INS_LOAD = 70
+const INS_STORE = 71
+const INS_BR = 80
+const INS_BR_IF = 81
+const INS_BR_IFZ = 82
+const INS_RET = 84
+const INS_RET2 = 85
+const INS_PUSH_RET2 = 86
+const INS_RETN = 87
+const INS_PUSH_RETN = 88
+const INS_CALL = 96
+const INS_CALL_BUILTIN = 97
+const INS_CALL_PTR = 98
+const INS_SYSCALL = 99
+const INS_YIELD = 144
+const INS_CORO_RET = 145
+const INS_HALT = 255
+// The instructions that the bytecode has no number of its own for:
+// push_fn and push_fn_name (INS_PUSH_I64 there), and the loads and
+// stores, which are INS_LOAD and INS_STORE with a type (mem_type), loads
+// odd and stores even.
+const INS_PUSH_FN = 300
+const INS_PUSH_FN_NAME = 305
+const INS_I64_LOAD = 301
+const INS_I64_STORE = 302
+const INS_I64_LOAD8_U = 303
+const INS_I64_STORE8 = 304
+const INS_I64_LOAD32_S = 307
+const INS_I64_STORE32 = 308
+const INS_I64_LOAD32_U = 309
+const INS_I64_LOAD16_S = 311
+const INS_I64_STORE16 = 312
+const INS_I64_LOAD16_U = 313
+const INS_I64_LOAD8_S = 315
+const INS_F32_LOAD = 317
+const INS_F32_STORE = 318
+const INS_BF16_LOAD = 319
+const INS_BF16_STORE = 320
+// The vector instructions of a .kernel (vec_mnemonic).  i32x8.load and
+// i32x8.store are INS_F32X8_LOAD and INS_F32X8_STORE: the same bytes.
+const INS_F32X8_SPLAT = 400
+const INS_F32X8_LOAD = 401
+const INS_F32X8_LOAD_BF16 = 402
+const INS_F32X8_STORE = 403
+const INS_F32X8_ADD = 404
+const INS_F32X8_SUB = 405
+const INS_F32X8_MUL = 406
+const INS_F32X8_DIV = 407
+const INS_F32X8_MIN = 408
+const INS_F32X8_MAX = 409
+const INS_F32X8_SQRT = 410
+const INS_F32X8_SUM = 411
+const INS_F32X8_HMAX = 412
+const INS_I8X32_LOAD = 413
+const INS_I8X32_DOT4 = 414
+const INS_I32X8_HADD = 415
+const INS_I32X8_ADD = 416
+const INS_I32X8_SUB = 417
+const INS_I32X8_SPLAT = 418
+const INS_I32X8_SUM = 419
+const INS_I32X8_TO_F32 = 420
+const INS_F32X8_TO_I32 = 421
+const INS_I32X8_XOR = 422
+const INS_I32X8_ROTL = 423
+
+// The types of the loads and stores: the type byte of INS_LOAD and
+// INS_STORE in the bytecode (mem_type).
+const MT_I64 = 0
+const MT_I32 = 4
+const MT_I16 = 5
+const MT_I8 = 6
+const MT_U32 = 8
+const MT_U16 = 9
+const MT_U8 = 10
+const MT_F32 = 11
+const MT_BF16 = 12
+
+// The operations of the WebAssembly writer that are no DFVM
+// instructions (wa_add, wa_pops, w_own), with their operands a and b.
+const WOP_HOST_CALL = 500   // a b: call function a of the host with b
+                            //   arguments
+const WOP_COPY = 501        // a: push a copy of the value a places below the
+                            //   top
+const WOP_DROP_BELOW = 502  // a: take away the a values below the top
+const WOP_CORO_WAIT = 503   // a b: the coroutine waits: for a (1 a full
+                            //   channel, 2 an empty one), the channel b
+                            //   places below the top
+const WOP_SUSPEND = 504     // suspend the coroutine; it goes on behind this
+const WOP_WAIT_END = 505    // the coroutine waits no longer
+const WOP_PUSH_FRAME = 506  // push the frame of the running coroutine
+const WOP_CORO_RUN = 507    // run the coroutine on top until its next yield;
+                            //   0
+const WOP_YIELD_TOP = 508   // the value on top is what the coroutine yields
+const WOP_YIELD_TO = 509    // yield_to: the port and the value; the value
+                            //   stays
+const WOP_YIELD_0 = 510     // the coroutine yields 0
+const WOP_FLOAT = 511       // a: the float instruction a on two floats
+const WOP_F2I = 512
+const WOP_I2F = 513
+const WOP_F32_ROUND = 514
+const WOP_FSQRT = 515
+const WOP_DROP_PUSH = 516   // a b: drop a values and push the number b
+const WOP_ALLOCA = 517
+const WOP_STOP = 518        // a: stop the program (a arguments)
+const WOP_ATOMIC_ADD = 519
+const WOP_ATOMIC_CAS = 520
+const WOP_ATOMIC_SWAP = 521
+const WOP_MEM_GROW = 522
+const WOP_CORO_CREATE = 523 // a b: coro_create, with b arguments, by function
+                            //   a of the runtime
+const WOP_CORO_END = 524    // the coroutine ends with the value on top
+const WOP_UNREACHABLE = 525 // the program never gets here
+const WOP_THREAD_WAIT = 526
+// A vector instruction of a .kernel there is the instruction plus 200,
+// and a push_local and a pop_local of a vector local have numbers of
+// their own (w_vec).
+const WV_F32X8_SPLAT = 600
+const WV_F32X8_LOAD = 601
+const WV_F32X8_LOAD_BF16 = 602
+const WV_F32X8_STORE = 603
+const WV_F32X8_ADD = 604
+const WV_F32X8_SUB = 605
+const WV_F32X8_MUL = 606
+const WV_F32X8_DIV = 607
+const WV_F32X8_MIN = 608
+const WV_F32X8_MAX = 609
+const WV_F32X8_SQRT = 610
+const WV_F32X8_SUM = 611
+const WV_F32X8_HMAX = 612
+const WV_I8X32_LOAD = 613
+const WV_I8X32_DOT4 = 614
+const WV_I32X8_HADD = 615
+const WV_I32X8_ADD = 616
+const WV_I32X8_SUB = 617
+const WV_I32X8_SPLAT = 618
+const WV_I32X8_SUM = 619
+const WV_I32X8_TO_F32 = 620
+const WV_F32X8_TO_I32 = 621
+const WV_I32X8_XOR = 622
+const WV_I32X8_ROTL = 623
+const WV_PUSH_LOCAL = 640
+const WV_POP_LOCAL = 641
+
+// The system calls by the numbers of this program (os_nr gives the
+// number that each has on a system, and says more about them).
+const SYS_READ = 1
+const SYS_WRITE = 2
+const SYS_OPEN = 3
+const SYS_CLOSE = 4
+const SYS_EXIT = 5
+const SYS_UNLINK = 6
+const SYS_MMAP = 7
+const SYS_MUNMAP = 8
+const SYS_MPROTECT = 9
+const SYS_LSEEK = 10
+const SYS_SOCKET = 11
+const SYS_BIND = 12
+const SYS_LISTEN = 13
+const SYS_ACCEPT = 14
+const SYS_CONNECT = 15
+const SYS_SENDTO = 16
+const SYS_RECVFROM = 17
+const SYS_SETSOCKOPT = 18
+const SYS_GETSOCKOPT = 19
+const SYS_POLL = 20
+const SYS_FCNTL = 21
+const SYS_CPU_COUNT = 22
+const SYS_WAIT = 23
+const SYS_WAKE = 24
+const SYS_YIELD = 25
+const SYS_THREAD_START = 26
+const SYS_TASK_SELF = 27
+const SYS_MACH_REPLY_PORT = 28
+const SYS_MACH_PORT_DEALLOCATE = 29
+const SYS_MACH_PORT_MOD_REFS = 30
+const SYS_WRITEV = 31
+const SYS_CLOCK_GETTIME = 32
+const SYS_SOCKETPAIR = 33
+const SYS_GETPEERNAME = 34
+const SYS_GETTIMEOFDAY = 35
+const SYS_GETENTROPY = 36
+const SYS_FSYNC = 37
+const SYS_FTRUNCATE = 38
+const SYS_GETRUSAGE = 39
+const SYS_SIGACTION = 40
+const SYS_SIGALTSTACK = 41
+const SYS_GETPID = 42
+const SYS_KILL = 43
+const SYS_SIGPROCMASK = 44
+const SYS_FORK = 45
+const SYS_EXECVE = 46
+const SYS_WAIT4 = 47
+const SYS_DUP2 = 48
+
+// The builtins of DFVM by their numbers (call_builtin; builtin_id has
+// their names in DFVM assembly).  The same numbers as in
+// selfhost/parser.al.
+const BI_PRINTLN_I64 = 1
+const BI_PRINT_I64 = 2
+const BI_UNKNOWN = 3
+const BI_PRINTLN_STR = 4
+const BI_PRINT_STR = 5
+const BI_FADD = 6
+const BI_FSUB = 7
+const BI_FMUL = 8
+const BI_FDIV = 9
+const BI_F2I = 10
+const BI_I2F = 11
+const BI_FPRINT = 12
+const BI_MAKE_F64 = 13
+const BI_CORO_CREATE = 14
+const BI_CORO_RESUME = 15
+const BI_CORO_DONE = 16
+const BI_CHAN_CREATE = 17
+const BI_CHAN_SEND = 18
+const BI_CHAN_RECV = 19
+const BI_SCHED_CREATE = 20
+const BI_SCHED_SPAWN = 21
+const BI_SCHED_RUN = 22
+const BI_CHAN_SEND_B = 23
+const BI_CHAN_RECV_B = 24
+const BI_STR_FMT_INT = 25
+const BI_STR_CAT = 26
+const BI_STR_CMP = 27
+const BI_STR_LEN = 28
+const BI_STR_EQ = 29
+const BI_STR_AT = 30
+const BI_ALLOC = 31
+const BI_CORO_SELF = 32
+const BI_CORO_SWITCH = 33
+const BI_YIELD_TO = 34
+const BI_CORO_PORT = 35
+const BI_ALLOCA = 36
+const BI_RELEASE = 37
+const BI_PREFETCH = 38
+const BI_REGION_CREATE = 39
+const BI_REGION_ALLOC = 40
+const BI_REGION_RESET = 41
+const BI_REGION_DESTROY = 42
+const BI_SLAB_CREATE = 43
+const BI_SLAB_ALLOC = 44
+const BI_SLAB_FREE = 45
+const BI_SLAB_DESTROY = 46
+const BI_MEM_LOAD_F32 = 47
+const BI_MEM_STORE_F32 = 48
+const BI_MEM_LOAD_BF16 = 49
+const BI_OS_READ = 50
+const BI_OS_WRITE = 51
+const BI_OS_OPEN = 52
+const BI_OS_CREATE = 53
+const BI_OS_CLOSE = 54
+const BI_OS_UNLINK = 55
+const BI_OS_EXIT = 56
+const BI_OS_MPROTECT = 57
+const BI_OS_SEEK = 58
+const BI_SOCKET_CREATE = 59
+const BI_SOCKET_BIND = 60
+const BI_SOCKET_LISTEN = 61
+const BI_SOCKET_ACCEPT = 62
+const BI_SOCKET_CONNECT = 63
+const BI_SOCKET_SEND = 64
+const BI_SOCKET_RECV = 65
+const BI_SOCKET_SETSOCKOPT = 66
+const BI_SOCKET_GETSOCKOPT = 67
+const BI_SOCKET_INET = 68
+const BI_OS_POLL = 69
+const BI_OS_SET_NONBLOCK = 70
+const BI_TARGET_OS = 71
+const BI_TARGET_CPU = 72
+const BI_CHAN_LEN = 73
+const BI_OS_MAP_FILE = 74
+const BI_CLOCK_NS = 75
+const BI_SOCKET_PAIR = 76
+const BI_SOCKET_PEERNAME = 77
+const BI_MEM_GROW = 78
+const BI_ATOMIC_LOAD = 80
+const BI_ATOMIC_STORE = 81
+const BI_ATOMIC_ADD = 82
+const BI_ATOMIC_CAS = 83
+const BI_ATOMIC_SWAP = 84
+const BI_FENCE = 85
+const BI_THREAD_SPAWN = 86
+const BI_THREAD_WAIT = 87
+const BI_THREAD_WAKE = 88
+const BI_THREAD_YIELD = 89
+const BI_CPU_COUNT = 90
+const BI_PAR_FOR = 91
+const BI_PAR_WORKERS = 92
+const BI_PAR_SET_WORKERS = 93
+const BI_CHAN_CLOSE = 94
+const BI_CHAN_CAN_RECV = 95
+const BI_CHAN_WAIT_RECV = 96
+const BI_ALLOC_RECORD = 97
+const BI_THREAD_START = 98
+const BI_RT_DATA = 99
+const BI_FSQRT = 100
+const BI_VEC_DOT_F32 = 101
+const BI_VEC_DOT_BF16_F32 = 102
+const BI_VEC_SUM_F32 = 103
+const BI_VEC_SUMSQ_F32 = 104
+const BI_VEC_MAX_F32 = 105
+const BI_VEC_ARGMAX_F32 = 106
+const BI_VEC_ADD_F32 = 107
+const BI_VEC_SUB_F32 = 108
+const BI_VEC_MUL_F32 = 109
+const BI_VEC_SCALE_F32 = 110
+const BI_VEC_AXPY_F32 = 111
+const BI_VEC_SQRT_F32 = 112
+const BI_VEC_BF16_TO_F32 = 113
+const BI_VEC_FILL_F32 = 114
+const BI_VEC_MATVEC_BF16_F32 = 115
+const BI_VEC_EXP_F32 = 116
+const BI_VEC_TANH_F32 = 117
+const BI_VEC_GELU_TANH_F32 = 118
+const BI_VEC_F32_TO_Q8 = 119
+const BI_VEC_BF16_TO_Q8 = 120
+const BI_VEC_MATVEC_Q8 = 121
+const BI_SCHED_SET_WORKERS = 140
+const BI_F32_ROUND = 141
+const BI_BOUNDS_FAIL = 142
+const BI_IO_WAIT = 143
+const BI_CHAN_TAKE = 144
+const BI_U2F = 145
+const BI_F2U = 146
+const BI_PRINT_NUM = 147
+const BI_STR_FMT_U64 = 148
+const BI_STR_FMT_F64 = 149
+const BI_STR_FMT_F32 = 150
+const BI_FLT = 151
+const BI_FLE = 152
+const BI_FGT = 153
+const BI_FGE = 154
+const BI_FEQ = 155
+const BI_HEAP_ALLOC = 158
+const BI_HEAP_FREE = 159
+const BI_CHAN_SEND_N = 160
+const BI_CHAN_RECV_N = 161
+const BI_OS_ALLOC = 162
+const BI_OS_RELEASE = 163
+const BI_ARENA_NEW = 164
+const BI_ARENA_TAKE = 165
+const BI_ARENA_FREE = 166
+const BI_ARENA_STR = 167
+const BI_CHAN_FREE = 168
+const BI_OS_TIME = 169
+const BI_OS_ENTROPY = 170
+const BI_OS_SYNC = 171
+const BI_OS_TRUNCATE = 172
+const BI_OS_RUSAGE = 173
+const BI_TIME_NS = 174
+const BI_RANDOM = 175
+const BI_MEM_PEAK = 176
+const BI_OS_FORK = 177
+const BI_OS_EXEC = 178
+const BI_OS_WAIT = 179
+const BI_OS_DUP2 = 180
+
+
+// === Globals ===
+
+// What to write: g_fmt (FMT_BYTECODE, FMT_OBJECT, FMT_RUN or FMT_EXEC).
+// Machine code is made for the processor g_isa (ISA_AARCH64, ISA_X86_64;
+// ISA_WASM for a WebAssembly module) and the system g_os (OS_MACOS,
+// OS_LINUX, OS_FREEBSD; OS_WEB for a module).  The system and the
+// processor this program itself runs on are __target_os() and
+// __target_cpu().
 let g_fmt: i64 = 0
 let g_isa: i64 = 0
 let g_os: i64 = 0
@@ -61,8 +493,8 @@ let g_os: i64 = 0
 // system, and the functions of .extern and .export lines with the C
 // calling convention (see "Calls through the C library"): --libc for
 // macOS, and always for iOS.  g_plat is the platform that a Mach-O file
-// names: 1 macOS, 2 iOS, 7 the iOS simulator.  iOS is g_os 0, an Apple
-// system like macOS.
+// names: PLAT_MACOS, PLAT_IOS or PLAT_IOS_SIMULATOR.  iOS is OS_MACOS, an
+// Apple system like macOS.
 let g_libc: i64 = 0
 let g_plat: i64 = 1
 
@@ -758,22 +1190,22 @@ fn next_line() (r: i64)
                 mut more = 0
             } else {
                 mut c = __byte_load(g_src, i)
-                if c == 10 {
+                if c == '\n' {
                     mut more = 0
                 } else {
                     if end < 0 {
                         if inq == 1 {
-                            if c == 92 {
+                            if c == '\\' {
                                 mut i = i + 1
                             }
-                            if c == 34 {
+                            if c == '"' {
                                 mut inq = 0
                             }
                         } else {
-                            if c == 34 {
+                            if c == '"' {
                                 mut inq = 1
                             }
-                            if c == 59 {
+                            if c == ';' {
                                 mut end = i
                             }
                         }
@@ -798,9 +1230,9 @@ fn next_line() (r: i64)
 fn is_blank(c: i64) (r: i64)
 {
     mut r = 0
-    if c == 32 { mut r = 1 }
-    if c == 9 { mut r = 1 }
-    if c == 13 { mut r = 1 }
+    if c == ' ' { mut r = 1 }
+    if c == '\t' { mut r = 1 }
+    if c == '\r' { mut r = 1 }
 }
 
 fn skip_blanks() (r: i64)
@@ -847,8 +1279,8 @@ fn scan_word() (r: i64)
         } else {
             mut c = __byte_load(g_src, g_lp)
             if is_blank(c) == 1 { mut more = 0 }
-            if c == 58 { mut more = 0 }
-            if c == 61 { mut more = 0 }
+            if c == ':' { mut more = 0 }
+            if c == '=' { mut more = 0 }
             if more == 1 {
                 mut g_lp = g_lp + 1
             }
@@ -911,7 +1343,7 @@ fn scan_int() (r: i64)
     mut r = scan_word()
     mut i = 0
     if g_wl > 0 {
-        if __byte_load(g_src, g_ws) == 45 {
+        if __byte_load(g_src, g_ws) == '-' {
             mut neg = 1
             mut i = 1
         }
@@ -919,8 +1351,8 @@ fn scan_int() (r: i64)
     mut g_num_ok = 1
     while i < g_wl {
         mut c = __byte_load(g_src, g_ws + i)
-        if c < 48 { mut g_num_ok = 0 }
-        if c > 57 { mut g_num_ok = 0 }
+        if c < '0' { mut g_num_ok = 0 }
+        if c > '9' { mut g_num_ok = 0 }
         mut v = v * 10 - (c - 48)
         mut digits = digits + 1
         mut i = i + 1
@@ -947,7 +1379,7 @@ fn scan_at_name() (r: i64)
         mut r = fail_word("expected @name")
         mut g_wl = 0
     } else {
-        if __byte_load(g_src, g_ws) != 64 {
+        if __byte_load(g_src, g_ws) != '@' {
             mut r = fail_word("expected @name")
             mut g_wl = 0
         } else {
@@ -1062,76 +1494,76 @@ fn sym_add(kind: i64, scope: i64, ptr: i64, len: i64) (r: i64)
 fn mnemonic_op() (r: i64)
 {
     mut r = 0 - 1
-    if word_is("push_local") == 1 { mut r = 64 }
-    if word_is("pop_local") == 1 { mut r = 65 }
-    if word_is("push_i64") == 1 { mut r = 1 }
-    if word_is("push_global") == 1 { mut r = 66 }
-    if word_is("pop_global") == 1 { mut r = 67 }
-    if word_is("call") == 1 { mut r = 96 }
+    if word_is("push_local") == 1 { mut r = INS_PUSH_LOCAL }
+    if word_is("pop_local") == 1 { mut r = INS_POP_LOCAL }
+    if word_is("push_i64") == 1 { mut r = INS_PUSH_I64 }
+    if word_is("push_global") == 1 { mut r = INS_PUSH_GLOBAL }
+    if word_is("pop_global") == 1 { mut r = INS_POP_GLOBAL }
+    if word_is("call") == 1 { mut r = INS_CALL }
     if r < 0 {
-        if word_is("push_str") == 1 { mut r = 3 }
-        if word_is("push_null") == 1 { mut r = 4 }
-        if word_is("push_fn") == 1 { mut r = 300 }
-        if word_is("push_fn_name") == 1 { mut r = 305 }
-        if word_is("pop") == 1 { mut r = 68 }
-        if word_is("br") == 1 { mut r = 80 }
-        if word_is("br_if") == 1 { mut r = 81 }
-        if word_is("br_ifz") == 1 { mut r = 82 }
-        if word_is("ret") == 1 { mut r = 84 }
-        if word_is("call_builtin") == 1 { mut r = 97 }
-        if word_is("call_ptr") == 1 { mut r = 98 }
-        if word_is("syscall") == 1 { mut r = 99 }
+        if word_is("push_str") == 1 { mut r = INS_PUSH_STR }
+        if word_is("push_null") == 1 { mut r = INS_PUSH_NULL }
+        if word_is("push_fn") == 1 { mut r = INS_PUSH_FN }
+        if word_is("push_fn_name") == 1 { mut r = INS_PUSH_FN_NAME }
+        if word_is("pop") == 1 { mut r = INS_POP }
+        if word_is("br") == 1 { mut r = INS_BR }
+        if word_is("br_if") == 1 { mut r = INS_BR_IF }
+        if word_is("br_ifz") == 1 { mut r = INS_BR_IFZ }
+        if word_is("ret") == 1 { mut r = INS_RET }
+        if word_is("call_builtin") == 1 { mut r = INS_CALL_BUILTIN }
+        if word_is("call_ptr") == 1 { mut r = INS_CALL_PTR }
+        if word_is("syscall") == 1 { mut r = INS_SYSCALL }
     }
     if r < 0 {
-        if word_is("i64.add") == 1 { mut r = 16 }
-        if word_is("i64.sub") == 1 { mut r = 17 }
-        if word_is("i64.mul") == 1 { mut r = 18 }
-        if word_is("i64.div") == 1 { mut r = 19 }
-        if word_is("i64.rem") == 1 { mut r = 20 }
-        if word_is("i64.neg") == 1 { mut r = 25 }
-        if word_is("i64.eq") == 1 { mut r = 32 }
-        if word_is("i64.ne") == 1 { mut r = 33 }
-        if word_is("i64.lt") == 1 { mut r = 34 }
-        if word_is("i64.le") == 1 { mut r = 35 }
-        if word_is("i64.gt") == 1 { mut r = 36 }
-        if word_is("i64.ge") == 1 { mut r = 37 }
-        if word_is("i64.and") == 1 { mut r = 48 }
-        if word_is("i64.or") == 1 { mut r = 49 }
-        if word_is("i64.xor") == 1 { mut r = 50 }
-        if word_is("i64.eqz") == 1 { mut r = 51 }
-        if word_is("i64.shl") == 1 { mut r = 52 }
-        if word_is("i64.shr") == 1 { mut r = 53 }
-        if word_is("i64.load") == 1 { mut r = 301 }
-        if word_is("i64.store") == 1 { mut r = 302 }
-        if word_is("i64.load8_u") == 1 { mut r = 303 }
-        if word_is("i64.store8") == 1 { mut r = 304 }
+        if word_is("i64.add") == 1 { mut r = INS_I64_ADD }
+        if word_is("i64.sub") == 1 { mut r = INS_I64_SUB }
+        if word_is("i64.mul") == 1 { mut r = INS_I64_MUL }
+        if word_is("i64.div") == 1 { mut r = INS_I64_DIV }
+        if word_is("i64.rem") == 1 { mut r = INS_I64_REM }
+        if word_is("i64.neg") == 1 { mut r = INS_I64_NEG }
+        if word_is("i64.eq") == 1 { mut r = INS_I64_EQ }
+        if word_is("i64.ne") == 1 { mut r = INS_I64_NE }
+        if word_is("i64.lt") == 1 { mut r = INS_I64_LT }
+        if word_is("i64.le") == 1 { mut r = INS_I64_LE }
+        if word_is("i64.gt") == 1 { mut r = INS_I64_GT }
+        if word_is("i64.ge") == 1 { mut r = INS_I64_GE }
+        if word_is("i64.and") == 1 { mut r = INS_I64_AND }
+        if word_is("i64.or") == 1 { mut r = INS_I64_OR }
+        if word_is("i64.xor") == 1 { mut r = INS_I64_XOR }
+        if word_is("i64.eqz") == 1 { mut r = INS_I64_EQZ }
+        if word_is("i64.shl") == 1 { mut r = INS_I64_SHL }
+        if word_is("i64.shr") == 1 { mut r = INS_I64_SHR }
+        if word_is("i64.load") == 1 { mut r = INS_I64_LOAD }
+        if word_is("i64.store") == 1 { mut r = INS_I64_STORE }
+        if word_is("i64.load8_u") == 1 { mut r = INS_I64_LOAD8_U }
+        if word_is("i64.store8") == 1 { mut r = INS_I64_STORE8 }
     }
     if r < 0 {
-        if word_is("i64.load32_s") == 1 { mut r = 307 }
-        if word_is("i64.store32") == 1 { mut r = 308 }
-        if word_is("i64.load32_u") == 1 { mut r = 309 }
-        if word_is("i64.load16_s") == 1 { mut r = 311 }
-        if word_is("i64.store16") == 1 { mut r = 312 }
-        if word_is("i64.load16_u") == 1 { mut r = 313 }
-        if word_is("i64.load8_s") == 1 { mut r = 315 }
-        if word_is("f32.load") == 1 { mut r = 317 }
-        if word_is("f32.store") == 1 { mut r = 318 }
-        if word_is("bf16.load") == 1 { mut r = 319 }
-        if word_is("bf16.store") == 1 { mut r = 320 }
-        if word_is("i64.lt_u") == 1 { mut r = 38 }
-        if word_is("i64.le_u") == 1 { mut r = 39 }
-        if word_is("i64.div_u") == 1 { mut r = 26 }
-        if word_is("i64.rem_u") == 1 { mut r = 27 }
-        if word_is("i64.shr_u") == 1 { mut r = 54 }
-        if word_is("ret2") == 1 { mut r = 85 }
-        if word_is("push_ret2") == 1 { mut r = 86 }
-        if word_is("retn") == 1 { mut r = 87 }
-        if word_is("push_retn") == 1 { mut r = 88 }
+        if word_is("i64.load32_s") == 1 { mut r = INS_I64_LOAD32_S }
+        if word_is("i64.store32") == 1 { mut r = INS_I64_STORE32 }
+        if word_is("i64.load32_u") == 1 { mut r = INS_I64_LOAD32_U }
+        if word_is("i64.load16_s") == 1 { mut r = INS_I64_LOAD16_S }
+        if word_is("i64.store16") == 1 { mut r = INS_I64_STORE16 }
+        if word_is("i64.load16_u") == 1 { mut r = INS_I64_LOAD16_U }
+        if word_is("i64.load8_s") == 1 { mut r = INS_I64_LOAD8_S }
+        if word_is("f32.load") == 1 { mut r = INS_F32_LOAD }
+        if word_is("f32.store") == 1 { mut r = INS_F32_STORE }
+        if word_is("bf16.load") == 1 { mut r = INS_BF16_LOAD }
+        if word_is("bf16.store") == 1 { mut r = INS_BF16_STORE }
+        if word_is("i64.lt_u") == 1 { mut r = INS_I64_LT_U }
+        if word_is("i64.le_u") == 1 { mut r = INS_I64_LE_U }
+        if word_is("i64.div_u") == 1 { mut r = INS_I64_DIV_U }
+        if word_is("i64.rem_u") == 1 { mut r = INS_I64_REM_U }
+        if word_is("i64.shr_u") == 1 { mut r = INS_I64_SHR_U }
+        if word_is("ret2") == 1 { mut r = INS_RET2 }
+        if word_is("push_ret2") == 1 { mut r = INS_PUSH_RET2 }
+        if word_is("retn") == 1 { mut r = INS_RETN }
+        if word_is("push_retn") == 1 { mut r = INS_PUSH_RETN }
     }
     if r < 0 {
-        if word_is("yield") == 1 { mut r = 144 }
-        if word_is("coro_ret") == 1 { mut r = 145 }
-        if word_is("halt") == 1 { mut r = 255 }
+        if word_is("yield") == 1 { mut r = INS_YIELD }
+        if word_is("coro_ret") == 1 { mut r = INS_CORO_RET }
+        if word_is("halt") == 1 { mut r = INS_HALT }
     }
 }
 
@@ -1143,20 +1575,20 @@ fn mnemonic_op() (r: i64)
 fn mem_type(op: i64) (r: i64)
 {
     mut r = 0 - 1
-    if op >= 301 {
-        if op <= 320 {
-            if op <= 302 { mut r = 0 }
-            if op == 303 { mut r = 10 }
-            if op == 304 { mut r = 10 }
-            if op == 307 { mut r = 4 }
-            if op == 308 { mut r = 4 }
-            if op == 309 { mut r = 8 }
-            if op == 311 { mut r = 5 }
-            if op == 312 { mut r = 5 }
-            if op == 313 { mut r = 9 }
-            if op == 315 { mut r = 6 }
-            if op >= 317 { mut r = 11 }
-            if op >= 319 { mut r = 12 }
+    if op >= INS_I64_LOAD {
+        if op <= INS_BF16_STORE {
+            if op <= INS_I64_STORE { mut r = MT_I64 }
+            if op == INS_I64_LOAD8_U { mut r = MT_U8 }
+            if op == INS_I64_STORE8 { mut r = MT_U8 }
+            if op == INS_I64_LOAD32_S { mut r = MT_I32 }
+            if op == INS_I64_STORE32 { mut r = MT_I32 }
+            if op == INS_I64_LOAD32_U { mut r = MT_U32 }
+            if op == INS_I64_LOAD16_S { mut r = MT_I16 }
+            if op == INS_I64_STORE16 { mut r = MT_I16 }
+            if op == INS_I64_LOAD16_U { mut r = MT_U16 }
+            if op == INS_I64_LOAD8_S { mut r = MT_I8 }
+            if op >= INS_F32_LOAD { mut r = MT_F32 }
+            if op >= INS_BF16_LOAD { mut r = MT_BF16 }
         }
     }
 }
@@ -1165,43 +1597,43 @@ fn mem_type(op: i64) (r: i64)
 fn builtin_id() (r: i64)
 {
     mut r = 0 - 1
-    if word_is("println_i64") == 1 { mut r = 1 }
-    if word_is("print_i64") == 1 { mut r = 2 }
-    if word_is("unknown") == 1 { mut r = 3 }
-    if word_is("println_str") == 1 { mut r = 4 }
-    if word_is("print_str") == 1 { mut r = 5 }
-    if word_is("fadd") == 1 { mut r = 6 }
-    if word_is("fsub") == 1 { mut r = 7 }
-    if word_is("fmul") == 1 { mut r = 8 }
-    if word_is("fdiv") == 1 { mut r = 9 }
-    if word_is("f2i") == 1 { mut r = 10 }
-    if word_is("i2f") == 1 { mut r = 11 }
-    if word_is("fprint") == 1 { mut r = 12 }
-    if word_is("make_f64") == 1 { mut r = 13 }
-    if word_is("coro_create") == 1 { mut r = 14 }
-    if word_is("coro_resume") == 1 { mut r = 15 }
-    if word_is("coro_done") == 1 { mut r = 16 }
-    if word_is("chan_create") == 1 { mut r = 17 }
-    if word_is("chan_send") == 1 { mut r = 18 }
-    if word_is("chan_recv") == 1 { mut r = 19 }
-    if word_is("sched_create") == 1 { mut r = 20 }
-    if word_is("sched_spawn") == 1 { mut r = 21 }
-    if word_is("sched_run") == 1 { mut r = 22 }
-    if word_is("chan_send_b") == 1 { mut r = 23 }
-    if word_is("chan_recv_b") == 1 { mut r = 24 }
-    if word_is("str_fmt_int") == 1 { mut r = 25 }
-    if word_is("str_cat") == 1 { mut r = 26 }
-    if word_is("str_cmp") == 1 { mut r = 27 }
-    if word_is("str_len") == 1 { mut r = 28 }
-    if word_is("str_eq") == 1 { mut r = 29 }
-    if word_is("str_at") == 1 { mut r = 30 }
-    if word_is("alloc") == 1 { mut r = 31 }
-    if word_is("os_alloc") == 1 { mut r = 162 }
-    if word_is("coro_self") == 1 { mut r = 32 }
-    if word_is("coro_switch") == 1 { mut r = 33 }
-    if word_is("yield_to") == 1 { mut r = 34 }
-    if word_is("coro_port") == 1 { mut r = 35 }
-    if word_is("alloca") == 1 { mut r = 36 }
+    if word_is("println_i64") == 1 { mut r = BI_PRINTLN_I64 }
+    if word_is("print_i64") == 1 { mut r = BI_PRINT_I64 }
+    if word_is("unknown") == 1 { mut r = BI_UNKNOWN }
+    if word_is("println_str") == 1 { mut r = BI_PRINTLN_STR }
+    if word_is("print_str") == 1 { mut r = BI_PRINT_STR }
+    if word_is("fadd") == 1 { mut r = BI_FADD }
+    if word_is("fsub") == 1 { mut r = BI_FSUB }
+    if word_is("fmul") == 1 { mut r = BI_FMUL }
+    if word_is("fdiv") == 1 { mut r = BI_FDIV }
+    if word_is("f2i") == 1 { mut r = BI_F2I }
+    if word_is("i2f") == 1 { mut r = BI_I2F }
+    if word_is("fprint") == 1 { mut r = BI_FPRINT }
+    if word_is("make_f64") == 1 { mut r = BI_MAKE_F64 }
+    if word_is("coro_create") == 1 { mut r = BI_CORO_CREATE }
+    if word_is("coro_resume") == 1 { mut r = BI_CORO_RESUME }
+    if word_is("coro_done") == 1 { mut r = BI_CORO_DONE }
+    if word_is("chan_create") == 1 { mut r = BI_CHAN_CREATE }
+    if word_is("chan_send") == 1 { mut r = BI_CHAN_SEND }
+    if word_is("chan_recv") == 1 { mut r = BI_CHAN_RECV }
+    if word_is("sched_create") == 1 { mut r = BI_SCHED_CREATE }
+    if word_is("sched_spawn") == 1 { mut r = BI_SCHED_SPAWN }
+    if word_is("sched_run") == 1 { mut r = BI_SCHED_RUN }
+    if word_is("chan_send_b") == 1 { mut r = BI_CHAN_SEND_B }
+    if word_is("chan_recv_b") == 1 { mut r = BI_CHAN_RECV_B }
+    if word_is("str_fmt_int") == 1 { mut r = BI_STR_FMT_INT }
+    if word_is("str_cat") == 1 { mut r = BI_STR_CAT }
+    if word_is("str_cmp") == 1 { mut r = BI_STR_CMP }
+    if word_is("str_len") == 1 { mut r = BI_STR_LEN }
+    if word_is("str_eq") == 1 { mut r = BI_STR_EQ }
+    if word_is("str_at") == 1 { mut r = BI_STR_AT }
+    if word_is("alloc") == 1 { mut r = BI_ALLOC }
+    if word_is("os_alloc") == 1 { mut r = BI_OS_ALLOC }
+    if word_is("coro_self") == 1 { mut r = BI_CORO_SELF }
+    if word_is("coro_switch") == 1 { mut r = BI_CORO_SWITCH }
+    if word_is("yield_to") == 1 { mut r = BI_YIELD_TO }
+    if word_is("coro_port") == 1 { mut r = BI_CORO_PORT }
+    if word_is("alloca") == 1 { mut r = BI_ALLOCA }
     if r < 0 { mut r = builtin_id_mem() }
 }
 
@@ -1211,20 +1643,20 @@ fn builtin_id() (r: i64)
 fn builtin_id_mem() (r: i64)
 {
     mut r = 0 - 1
-    if word_is("release") == 1 { mut r = 37 }
-    if word_is("os_release") == 1 { mut r = 163 }
-    if word_is("prefetch") == 1 { mut r = 38 }
-    if word_is("region_create") == 1 { mut r = 39 }
-    if word_is("region_alloc") == 1 { mut r = 40 }
-    if word_is("region_reset") == 1 { mut r = 41 }
-    if word_is("region_destroy") == 1 { mut r = 42 }
-    if word_is("slab_create") == 1 { mut r = 43 }
-    if word_is("slab_alloc") == 1 { mut r = 44 }
-    if word_is("slab_free") == 1 { mut r = 45 }
-    if word_is("slab_destroy") == 1 { mut r = 46 }
-    if word_is("mem_load_f32") == 1 { mut r = 47 }
-    if word_is("mem_store_f32") == 1 { mut r = 48 }
-    if word_is("mem_load_bf16") == 1 { mut r = 49 }
+    if word_is("release") == 1 { mut r = BI_RELEASE }
+    if word_is("os_release") == 1 { mut r = BI_OS_RELEASE }
+    if word_is("prefetch") == 1 { mut r = BI_PREFETCH }
+    if word_is("region_create") == 1 { mut r = BI_REGION_CREATE }
+    if word_is("region_alloc") == 1 { mut r = BI_REGION_ALLOC }
+    if word_is("region_reset") == 1 { mut r = BI_REGION_RESET }
+    if word_is("region_destroy") == 1 { mut r = BI_REGION_DESTROY }
+    if word_is("slab_create") == 1 { mut r = BI_SLAB_CREATE }
+    if word_is("slab_alloc") == 1 { mut r = BI_SLAB_ALLOC }
+    if word_is("slab_free") == 1 { mut r = BI_SLAB_FREE }
+    if word_is("slab_destroy") == 1 { mut r = BI_SLAB_DESTROY }
+    if word_is("mem_load_f32") == 1 { mut r = BI_MEM_LOAD_F32 }
+    if word_is("mem_store_f32") == 1 { mut r = BI_MEM_STORE_F32 }
+    if word_is("mem_load_bf16") == 1 { mut r = BI_MEM_LOAD_BF16 }
     if r < 0 { mut r = builtin_id_os() }
 }
 
@@ -1233,35 +1665,35 @@ fn builtin_id_mem() (r: i64)
 fn builtin_id_os() (r: i64)
 {
     mut r = 0 - 1
-    if word_is("os_read") == 1 { mut r = 50 }
-    if word_is("os_write") == 1 { mut r = 51 }
-    if word_is("os_open") == 1 { mut r = 52 }
-    if word_is("os_create") == 1 { mut r = 53 }
-    if word_is("os_close") == 1 { mut r = 54 }
-    if word_is("os_unlink") == 1 { mut r = 55 }
-    if word_is("os_exit") == 1 { mut r = 56 }
-    if word_is("os_mprotect") == 1 { mut r = 57 }
-    if word_is("os_seek") == 1 { mut r = 58 }
-    if word_is("socket_create") == 1 { mut r = 59 }
-    if word_is("socket_bind") == 1 { mut r = 60 }
-    if word_is("socket_listen") == 1 { mut r = 61 }
-    if word_is("socket_accept") == 1 { mut r = 62 }
-    if word_is("socket_connect") == 1 { mut r = 63 }
-    if word_is("socket_send") == 1 { mut r = 64 }
-    if word_is("socket_recv") == 1 { mut r = 65 }
-    if word_is("socket_setsockopt") == 1 { mut r = 66 }
-    if word_is("socket_getsockopt") == 1 { mut r = 67 }
-    if word_is("socket_inet") == 1 { mut r = 68 }
-    if word_is("os_poll") == 1 { mut r = 69 }
-    if word_is("os_set_nonblock") == 1 { mut r = 70 }
-    if word_is("target_os") == 1 { mut r = 71 }
-    if word_is("target_cpu") == 1 { mut r = 72 }
-    if word_is("chan_len") == 1 { mut r = 73 }
-    if word_is("os_map_file") == 1 { mut r = 74 }
-    if word_is("clock_ns") == 1 { mut r = 75 }
-    if word_is("socket_pair") == 1 { mut r = 76 }
-    if word_is("socket_peername") == 1 { mut r = 77 }
-    if word_is("mem_grow") == 1 { mut r = 78 }
+    if word_is("os_read") == 1 { mut r = BI_OS_READ }
+    if word_is("os_write") == 1 { mut r = BI_OS_WRITE }
+    if word_is("os_open") == 1 { mut r = BI_OS_OPEN }
+    if word_is("os_create") == 1 { mut r = BI_OS_CREATE }
+    if word_is("os_close") == 1 { mut r = BI_OS_CLOSE }
+    if word_is("os_unlink") == 1 { mut r = BI_OS_UNLINK }
+    if word_is("os_exit") == 1 { mut r = BI_OS_EXIT }
+    if word_is("os_mprotect") == 1 { mut r = BI_OS_MPROTECT }
+    if word_is("os_seek") == 1 { mut r = BI_OS_SEEK }
+    if word_is("socket_create") == 1 { mut r = BI_SOCKET_CREATE }
+    if word_is("socket_bind") == 1 { mut r = BI_SOCKET_BIND }
+    if word_is("socket_listen") == 1 { mut r = BI_SOCKET_LISTEN }
+    if word_is("socket_accept") == 1 { mut r = BI_SOCKET_ACCEPT }
+    if word_is("socket_connect") == 1 { mut r = BI_SOCKET_CONNECT }
+    if word_is("socket_send") == 1 { mut r = BI_SOCKET_SEND }
+    if word_is("socket_recv") == 1 { mut r = BI_SOCKET_RECV }
+    if word_is("socket_setsockopt") == 1 { mut r = BI_SOCKET_SETSOCKOPT }
+    if word_is("socket_getsockopt") == 1 { mut r = BI_SOCKET_GETSOCKOPT }
+    if word_is("socket_inet") == 1 { mut r = BI_SOCKET_INET }
+    if word_is("os_poll") == 1 { mut r = BI_OS_POLL }
+    if word_is("os_set_nonblock") == 1 { mut r = BI_OS_SET_NONBLOCK }
+    if word_is("target_os") == 1 { mut r = BI_TARGET_OS }
+    if word_is("target_cpu") == 1 { mut r = BI_TARGET_CPU }
+    if word_is("chan_len") == 1 { mut r = BI_CHAN_LEN }
+    if word_is("os_map_file") == 1 { mut r = BI_OS_MAP_FILE }
+    if word_is("clock_ns") == 1 { mut r = BI_CLOCK_NS }
+    if word_is("socket_pair") == 1 { mut r = BI_SOCKET_PAIR }
+    if word_is("socket_peername") == 1 { mut r = BI_SOCKET_PEERNAME }
+    if word_is("mem_grow") == 1 { mut r = BI_MEM_GROW }
     if r < 0 { mut r = builtin_id_par() }
 }
 
@@ -1272,40 +1704,40 @@ fn builtin_id_os() (r: i64)
 fn builtin_id_par() (r: i64)
 {
     mut r = 0 - 1
-    if word_is("atomic_load") == 1 { mut r = 80 }
-    if word_is("atomic_store") == 1 { mut r = 81 }
-    if word_is("atomic_add") == 1 { mut r = 82 }
-    if word_is("atomic_cas") == 1 { mut r = 83 }
-    if word_is("atomic_swap") == 1 { mut r = 84 }
-    if word_is("fence") == 1 { mut r = 85 }
-    if word_is("thread_spawn") == 1 { mut r = 86 }
-    if word_is("thread_wait") == 1 { mut r = 87 }
-    if word_is("thread_wake") == 1 { mut r = 88 }
-    if word_is("thread_yield") == 1 { mut r = 89 }
-    if word_is("cpu_count") == 1 { mut r = 90 }
-    if word_is("par_for") == 1 { mut r = 91 }
-    if word_is("par_workers") == 1 { mut r = 92 }
-    if word_is("par_set_workers") == 1 { mut r = 93 }
-    if word_is("chan_close") == 1 { mut r = 94 }
-    if word_is("chan_free") == 1 { mut r = 168 }
-    if word_is("os_time") == 1 { mut r = 169 }
-    if word_is("os_entropy") == 1 { mut r = 170 }
-    if word_is("os_sync") == 1 { mut r = 171 }
-    if word_is("os_truncate") == 1 { mut r = 172 }
-    if word_is("os_rusage") == 1 { mut r = 173 }
-    if word_is("time_ns") == 1 { mut r = 174 }
-    if word_is("random") == 1 { mut r = 175 }
-    if word_is("mem_peak") == 1 { mut r = 176 }
-    if word_is("os_fork") == 1 { mut r = 177 }
-    if word_is("os_exec") == 1 { mut r = 178 }
-    if word_is("os_wait") == 1 { mut r = 179 }
-    if word_is("os_dup2") == 1 { mut r = 180 }
-    if word_is("chan_can_recv") == 1 { mut r = 95 }
-    if word_is("chan_wait_recv") == 1 { mut r = 96 }
-    if word_is("alloc_record") == 1 { mut r = 97 }
-    if word_is("thread_start") == 1 { mut r = 98 }
-    if word_is("rt_data") == 1 { mut r = 99 }
-    if word_is("sched_set_workers") == 1 { mut r = 140 }
+    if word_is("atomic_load") == 1 { mut r = BI_ATOMIC_LOAD }
+    if word_is("atomic_store") == 1 { mut r = BI_ATOMIC_STORE }
+    if word_is("atomic_add") == 1 { mut r = BI_ATOMIC_ADD }
+    if word_is("atomic_cas") == 1 { mut r = BI_ATOMIC_CAS }
+    if word_is("atomic_swap") == 1 { mut r = BI_ATOMIC_SWAP }
+    if word_is("fence") == 1 { mut r = BI_FENCE }
+    if word_is("thread_spawn") == 1 { mut r = BI_THREAD_SPAWN }
+    if word_is("thread_wait") == 1 { mut r = BI_THREAD_WAIT }
+    if word_is("thread_wake") == 1 { mut r = BI_THREAD_WAKE }
+    if word_is("thread_yield") == 1 { mut r = BI_THREAD_YIELD }
+    if word_is("cpu_count") == 1 { mut r = BI_CPU_COUNT }
+    if word_is("par_for") == 1 { mut r = BI_PAR_FOR }
+    if word_is("par_workers") == 1 { mut r = BI_PAR_WORKERS }
+    if word_is("par_set_workers") == 1 { mut r = BI_PAR_SET_WORKERS }
+    if word_is("chan_close") == 1 { mut r = BI_CHAN_CLOSE }
+    if word_is("chan_free") == 1 { mut r = BI_CHAN_FREE }
+    if word_is("os_time") == 1 { mut r = BI_OS_TIME }
+    if word_is("os_entropy") == 1 { mut r = BI_OS_ENTROPY }
+    if word_is("os_sync") == 1 { mut r = BI_OS_SYNC }
+    if word_is("os_truncate") == 1 { mut r = BI_OS_TRUNCATE }
+    if word_is("os_rusage") == 1 { mut r = BI_OS_RUSAGE }
+    if word_is("time_ns") == 1 { mut r = BI_TIME_NS }
+    if word_is("random") == 1 { mut r = BI_RANDOM }
+    if word_is("mem_peak") == 1 { mut r = BI_MEM_PEAK }
+    if word_is("os_fork") == 1 { mut r = BI_OS_FORK }
+    if word_is("os_exec") == 1 { mut r = BI_OS_EXEC }
+    if word_is("os_wait") == 1 { mut r = BI_OS_WAIT }
+    if word_is("os_dup2") == 1 { mut r = BI_OS_DUP2 }
+    if word_is("chan_can_recv") == 1 { mut r = BI_CHAN_CAN_RECV }
+    if word_is("chan_wait_recv") == 1 { mut r = BI_CHAN_WAIT_RECV }
+    if word_is("alloc_record") == 1 { mut r = BI_ALLOC_RECORD }
+    if word_is("thread_start") == 1 { mut r = BI_THREAD_START }
+    if word_is("rt_data") == 1 { mut r = BI_RT_DATA }
+    if word_is("sched_set_workers") == 1 { mut r = BI_SCHED_SET_WORKERS }
     if r < 0 { mut r = builtin_id_vec() }
 }
 
@@ -1314,51 +1746,51 @@ fn builtin_id_par() (r: i64)
 fn builtin_id_vec() (r: i64)
 {
     mut r = 0 - 1
-    if word_is("fsqrt") == 1 { mut r = 100 }
-    if word_is("vec_dot_f32") == 1 { mut r = 101 }
-    if word_is("vec_dot_bf16_f32") == 1 { mut r = 102 }
-    if word_is("vec_sum_f32") == 1 { mut r = 103 }
-    if word_is("vec_sumsq_f32") == 1 { mut r = 104 }
-    if word_is("vec_max_f32") == 1 { mut r = 105 }
-    if word_is("vec_argmax_f32") == 1 { mut r = 106 }
-    if word_is("vec_add_f32") == 1 { mut r = 107 }
-    if word_is("vec_sub_f32") == 1 { mut r = 108 }
-    if word_is("vec_mul_f32") == 1 { mut r = 109 }
-    if word_is("vec_scale_f32") == 1 { mut r = 110 }
-    if word_is("vec_axpy_f32") == 1 { mut r = 111 }
-    if word_is("vec_sqrt_f32") == 1 { mut r = 112 }
-    if word_is("vec_bf16_to_f32") == 1 { mut r = 113 }
-    if word_is("vec_fill_f32") == 1 { mut r = 114 }
-    if word_is("vec_matvec_bf16_f32") == 1 { mut r = 115 }
-    if word_is("vec_exp_f32") == 1 { mut r = 116 }
-    if word_is("vec_tanh_f32") == 1 { mut r = 117 }
-    if word_is("vec_gelu_tanh_f32") == 1 { mut r = 118 }
-    if word_is("vec_f32_to_q8") == 1 { mut r = 119 }
-    if word_is("vec_bf16_to_q8") == 1 { mut r = 120 }
-    if word_is("vec_matvec_q8") == 1 { mut r = 121 }
-    if word_is("f32_round") == 1 { mut r = 141 }
-    if word_is("bounds_fail") == 1 { mut r = 142 }
-    if word_is("io_wait") == 1 { mut r = 143 }
-    if word_is("u2f") == 1 { mut r = 145 }
-    if word_is("f2u") == 1 { mut r = 146 }
-    if word_is("print_num") == 1 { mut r = 147 }
-    if word_is("str_fmt_u64") == 1 { mut r = 148 }
-    if word_is("str_fmt_f64") == 1 { mut r = 149 }
-    if word_is("str_fmt_f32") == 1 { mut r = 150 }
-    if word_is("flt") == 1 { mut r = 151 }
-    if word_is("fle") == 1 { mut r = 152 }
-    if word_is("fgt") == 1 { mut r = 153 }
-    if word_is("fge") == 1 { mut r = 154 }
-    if word_is("feq") == 1 { mut r = 155 }
-    if word_is("chan_take") == 1 { mut r = 144 }
-    if word_is("heap_alloc") == 1 { mut r = 158 }
-    if word_is("heap_free") == 1 { mut r = 159 }
-    if word_is("chan_send_n") == 1 { mut r = 160 }
-    if word_is("chan_recv_n") == 1 { mut r = 161 }
-    if word_is("arena_new") == 1 { mut r = 164 }
-    if word_is("arena_take") == 1 { mut r = 165 }
-    if word_is("arena_free") == 1 { mut r = 166 }
-    if word_is("arena_str") == 1 { mut r = 167 }
+    if word_is("fsqrt") == 1 { mut r = BI_FSQRT }
+    if word_is("vec_dot_f32") == 1 { mut r = BI_VEC_DOT_F32 }
+    if word_is("vec_dot_bf16_f32") == 1 { mut r = BI_VEC_DOT_BF16_F32 }
+    if word_is("vec_sum_f32") == 1 { mut r = BI_VEC_SUM_F32 }
+    if word_is("vec_sumsq_f32") == 1 { mut r = BI_VEC_SUMSQ_F32 }
+    if word_is("vec_max_f32") == 1 { mut r = BI_VEC_MAX_F32 }
+    if word_is("vec_argmax_f32") == 1 { mut r = BI_VEC_ARGMAX_F32 }
+    if word_is("vec_add_f32") == 1 { mut r = BI_VEC_ADD_F32 }
+    if word_is("vec_sub_f32") == 1 { mut r = BI_VEC_SUB_F32 }
+    if word_is("vec_mul_f32") == 1 { mut r = BI_VEC_MUL_F32 }
+    if word_is("vec_scale_f32") == 1 { mut r = BI_VEC_SCALE_F32 }
+    if word_is("vec_axpy_f32") == 1 { mut r = BI_VEC_AXPY_F32 }
+    if word_is("vec_sqrt_f32") == 1 { mut r = BI_VEC_SQRT_F32 }
+    if word_is("vec_bf16_to_f32") == 1 { mut r = BI_VEC_BF16_TO_F32 }
+    if word_is("vec_fill_f32") == 1 { mut r = BI_VEC_FILL_F32 }
+    if word_is("vec_matvec_bf16_f32") == 1 { mut r = BI_VEC_MATVEC_BF16_F32 }
+    if word_is("vec_exp_f32") == 1 { mut r = BI_VEC_EXP_F32 }
+    if word_is("vec_tanh_f32") == 1 { mut r = BI_VEC_TANH_F32 }
+    if word_is("vec_gelu_tanh_f32") == 1 { mut r = BI_VEC_GELU_TANH_F32 }
+    if word_is("vec_f32_to_q8") == 1 { mut r = BI_VEC_F32_TO_Q8 }
+    if word_is("vec_bf16_to_q8") == 1 { mut r = BI_VEC_BF16_TO_Q8 }
+    if word_is("vec_matvec_q8") == 1 { mut r = BI_VEC_MATVEC_Q8 }
+    if word_is("f32_round") == 1 { mut r = BI_F32_ROUND }
+    if word_is("bounds_fail") == 1 { mut r = BI_BOUNDS_FAIL }
+    if word_is("io_wait") == 1 { mut r = BI_IO_WAIT }
+    if word_is("u2f") == 1 { mut r = BI_U2F }
+    if word_is("f2u") == 1 { mut r = BI_F2U }
+    if word_is("print_num") == 1 { mut r = BI_PRINT_NUM }
+    if word_is("str_fmt_u64") == 1 { mut r = BI_STR_FMT_U64 }
+    if word_is("str_fmt_f64") == 1 { mut r = BI_STR_FMT_F64 }
+    if word_is("str_fmt_f32") == 1 { mut r = BI_STR_FMT_F32 }
+    if word_is("flt") == 1 { mut r = BI_FLT }
+    if word_is("fle") == 1 { mut r = BI_FLE }
+    if word_is("fgt") == 1 { mut r = BI_FGT }
+    if word_is("fge") == 1 { mut r = BI_FGE }
+    if word_is("feq") == 1 { mut r = BI_FEQ }
+    if word_is("chan_take") == 1 { mut r = BI_CHAN_TAKE }
+    if word_is("heap_alloc") == 1 { mut r = BI_HEAP_ALLOC }
+    if word_is("heap_free") == 1 { mut r = BI_HEAP_FREE }
+    if word_is("chan_send_n") == 1 { mut r = BI_CHAN_SEND_N }
+    if word_is("chan_recv_n") == 1 { mut r = BI_CHAN_RECV_N }
+    if word_is("arena_new") == 1 { mut r = BI_ARENA_NEW }
+    if word_is("arena_take") == 1 { mut r = BI_ARENA_TAKE }
+    if word_is("arena_free") == 1 { mut r = BI_ARENA_FREE }
+    if word_is("arena_str") == 1 { mut r = BI_ARENA_STR }
 }
 
 // === Operands ===
@@ -1432,23 +1864,23 @@ fn string_byte() (r: i64)
     } else {
         mut c = __byte_load(g_src, g_lp)
         mut g_lp = g_lp + 1
-        if c == 34 {
+        if c == '"' {
             mut c = 0 - 1
         } else {
-            if c == 92 {
+            if c == '\\' {
                 mut c = __byte_load(g_src, g_lp)
                 mut g_lp = g_lp + 1
-                if c == 110 { mut c = 10 } else {
-                if c == 116 { mut c = 9 } else {
-                if c == 114 { mut c = 13 } else {
-                if c == 120 {
+                if c == 'n' { mut c = '\n' } else {
+                if c == 't' { mut c = '\t' } else {
+                if c == 'r' { mut c = '\r' } else {
+                if c == 'x' {
                     mut hi = hex_value(__byte_load(g_src, g_lp))
                     mut lo = hex_value(__byte_load(g_src, g_lp + 1))
                     mut g_lp = g_lp + 2
                     if hi < 0 { mut lo = 0 - 1 }
                     if lo < 0 {
                         mut r = fail("bad hexadecimal escape in string")
-                        mut c = 63
+                        mut c = '?'
                     } else {
                         mut c = hi * 16 + lo
                     }
@@ -1469,7 +1901,7 @@ fn scan_string() (r: i64)
     let start: i64 = 0
     let c: i64 = 0
     mut start = g_strs_pos
-    if skip_char(34) == 0 {
+    if skip_char('"') == 0 {
         mut r = fail("expected a string in double quotes")
     } else {
         mut c = string_byte()
@@ -1585,7 +2017,7 @@ fn function_operand() (r: i64)
                 mut r = __mem_load(g_sym_val + idx * 8)
             } else {
                 if g_emit == 1 {
-                    if g_fmt == 2 {
+                    if g_fmt == FMT_OBJECT {
                         mut g_ext = ext_index(g_ws, g_wl)
                     } else {
                         if is_web() == 1 {
@@ -1626,15 +2058,15 @@ fn read_operands(op: i64) (r: i64)
     mut g_b = 0
     mut g_ext = 0 - 1
     mut g_fn_idx = 0 - 1
-    if op == 1 { mut g_a = scan_int() }
-    if op == 3 { mut g_a = scan_string() }
-    if op == 300 { mut g_a = function_operand() }
-    if op == 305 { mut g_a = function_operand() }
-    if op == 96 {
+    if op == INS_PUSH_I64 { mut g_a = scan_int() }
+    if op == INS_PUSH_STR { mut g_a = scan_string() }
+    if op == INS_PUSH_FN { mut g_a = function_operand() }
+    if op == INS_PUSH_FN_NAME { mut g_a = function_operand() }
+    if op == INS_CALL {
         mut g_a = function_operand()
         mut g_b = count_operand()
     }
-    if op == 97 {
+    if op == INS_CALL_BUILTIN {
         mut r = scan_word()
         mut g_a = builtin_id()
         if g_a < 0 {
@@ -1644,13 +2076,13 @@ fn read_operands(op: i64) (r: i64)
         }
         mut g_b = count_operand()
     }
-    if op == 98 { mut g_b = count_operand() }
-    if op >= 87 {
-        if op <= 88 {
+    if op == INS_CALL_PTR { mut g_b = count_operand() }
+    if op >= INS_RETN {
+        if op <= INS_PUSH_RETN {
             // retn N: N words, 3 to 8; push_retn K: the word K, 2 to 8
             mut g_a = scan_int()
             if g_a < 2 + (88 - op) || g_a > 8 {
-                if op == 87 {
+                if op == INS_RETN {
                     mut r = fail("retn returns 3 to 8 words (ret2 two)")
                 } else {
                     mut r = fail("push_retn takes the word 2 to 8 of the results")
@@ -1659,7 +2091,7 @@ fn read_operands(op: i64) (r: i64)
             }
         }
     }
-    if op == 99 {
+    if op == INS_SYSCALL {
         // the number of arguments; the call number is below them
         mut g_b = count_operand()
         if g_b > 6 {
@@ -1681,8 +2113,8 @@ fn read_operands(op: i64) (r: i64)
             }
         }
     }
-    if op >= 64 {
-        if op <= 65 {
+    if op >= INS_PUSH_LOCAL {
+        if op <= INS_POP_LOCAL {
             if scan_word() == 0 {
                 mut r = fail("expected the name of a local")
             } else {
@@ -1694,8 +2126,8 @@ fn read_operands(op: i64) (r: i64)
             }
         }
     }
-    if op >= 66 {
-        if op <= 67 {
+    if op >= INS_PUSH_GLOBAL {
+        if op <= INS_POP_GLOBAL {
             if scan_at_name() > 0 {
                 mut idx = sym_find(1, 0, g_ws, g_wl)
                 if idx < 0 {
@@ -1706,10 +2138,10 @@ fn read_operands(op: i64) (r: i64)
             }
         }
     }
-    if op >= 80 {
-        if op <= 82 { mut g_a = label_operand() }
+    if op >= INS_BR {
+        if op <= INS_BR_IFZ { mut g_a = label_operand() }
     }
-    if op == 423 {
+    if op == INS_I32X8_ROTL {
         mut g_a = scan_int()
         if g_a < 1 || g_a > 31 {
             mut r = fail("i32x8.rotl takes a number from 1 to 31")
@@ -1740,45 +2172,45 @@ fn bc_ins(op: i64) (r: i64)
 {
     let done: i64 = 0
     mut done = 0
-    if op == 1 {
+    if op == INS_PUSH_I64 {
         mut r = code8(1)
         mut r = code64(g_a)
         mut done = 1
     }
-    if op == 300 {
+    if op == INS_PUSH_FN {
         mut r = code8(1)
         mut r = code64(g_a)
         mut done = 1
     }
-    if op == 3 {
+    if op == INS_PUSH_STR {
         mut r = code8(3)
         mut r = code32(g_a)
         mut done = 1
     }
-    if op == 96 {
+    if op == INS_CALL {
         mut r = code8(96)
         mut r = code32(g_a)
         mut r = code8(g_b)
         mut done = 1
     }
-    if op == 97 {
+    if op == INS_CALL_BUILTIN {
         mut r = code8(97)
         mut r = code8(g_a)
         mut r = code8(g_b)
         mut done = 1
     }
-    if op == 98 {
+    if op == INS_CALL_PTR {
         mut r = code8(98)
         mut r = code8(g_b)
         mut done = 1
     }
-    if op == 99 {
+    if op == INS_SYSCALL {
         mut r = code8(99)
         mut r = code8(g_b)
         mut done = 1
     }
-    if op >= 87 {
-        if op <= 88 {
+    if op >= INS_RETN {
+        if op <= INS_PUSH_RETN {
             mut r = code8(op)
             mut r = code8(g_a)
             mut done = 1
@@ -1795,15 +2227,15 @@ fn bc_ins(op: i64) (r: i64)
         mut r = code32(g_a)
         mut done = 1
     }
-    if op >= 64 {
-        if op <= 67 {
+    if op >= INS_PUSH_LOCAL {
+        if op <= INS_POP_GLOBAL {
             mut r = code8(op)
             mut r = code16(g_a)
             mut done = 1
         }
     }
-    if op >= 80 {
-        if op <= 82 {
+    if op >= INS_BR {
+        if op <= INS_BR_IFZ {
             mut r = code8(op)
             mut r = code32(g_a)
             mut done = 1
@@ -1910,10 +2342,10 @@ fn nat_unsupported(what: string) (r: i64)
     mut r = put_num(2, g_line)
     mut r = put(2, ": error: ")
     mut r = put(2, what)
-    if g_fmt == 3 {
+    if g_fmt == FMT_RUN {
         mut r = put(2, " is not supported by --run yet")
     } else {
-        if g_fmt == 4 {
+        if g_fmt == FMT_EXEC {
             mut r = put(2, " is not supported by --exec yet")
         } else {
             mut r = put(2, " is not supported in object files yet")
@@ -1939,13 +2371,13 @@ fn nat_unsupported(what: string) (r: i64)
 fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 {
     mut r = macos
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = linux_a64
-        if g_isa == 1 {
+        if g_isa == ISA_X86_64 {
             mut r = linux_x64
         }
     }
-    if g_os == 2 {
+    if g_os == OS_FREEBSD {
         mut r = freebsd
     }
 }
@@ -1993,54 +2425,54 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 fn os_nr(call: i64) (r: i64)
 {
     mut r = 0
-    if call == 1 { mut r = os_pick(3, 63, 0, 3) }
-    if call == 2 { mut r = os_pick(4, 64, 1, 4) }
-    if call == 3 { mut r = os_pick(5, 56, 2, 5) }
-    if call == 4 { mut r = os_pick(6, 57, 3, 6) }
-    if call == 5 { mut r = os_pick(1, 94, 231, 1) }
-    if call == 6 { mut r = os_pick(10, 35, 87, 10) }
-    if call == 7 { mut r = os_pick(197, 222, 9, 477) }
-    if call == 8 { mut r = os_pick(73, 215, 11, 73) }
-    if call == 9 { mut r = os_pick(74, 226, 10, 74) }
-    if call == 10 { mut r = os_pick(199, 62, 8, 478) }
-    if call == 11 { mut r = os_pick(97, 198, 41, 97) }
-    if call == 12 { mut r = os_pick(104, 200, 49, 104) }
-    if call == 13 { mut r = os_pick(106, 201, 50, 106) }
-    if call == 14 { mut r = os_pick(30, 202, 43, 30) }
-    if call == 15 { mut r = os_pick(98, 203, 42, 98) }
-    if call == 16 { mut r = os_pick(133, 206, 44, 133) }
-    if call == 17 { mut r = os_pick(29, 207, 45, 29) }
-    if call == 18 { mut r = os_pick(105, 208, 54, 105) }
-    if call == 19 { mut r = os_pick(118, 209, 55, 118) }
-    if call == 20 { mut r = os_pick(230, 73, 7, 209) }
-    if call == 21 { mut r = os_pick(92, 25, 72, 92) }
-    if call == 22 { mut r = os_pick(202, 123, 204, 202) }
-    if call == 23 { mut r = os_pick(515, 98, 202, 454) }
-    if call == 24 { mut r = os_pick(516, 98, 202, 454) }
-    if call == 25 { mut r = os_pick(0 - 59, 124, 24, 331) }
-    if call == 26 { mut r = os_pick(0 - 47, 220, 56, 455) }
-    if call == 27 { mut r = 0 - 28 }
-    if call == 28 { mut r = 0 - 26 }
-    if call == 29 { mut r = 0 - 18 }
-    if call == 30 { mut r = 0 - 19 }
-    if call == 31 { mut r = os_pick(121, 66, 20, 121) }
-    if call == 32 { mut r = os_pick(0, 113, 228, 232) }
-    if call == 33 { mut r = os_pick(135, 199, 53, 135) }
-    if call == 34 { mut r = os_pick(31, 205, 52, 31) }
-    if call == 35 { mut r = os_pick(116, 169, 96, 116) }
-    if call == 36 { mut r = os_pick(500, 278, 318, 563) }
-    if call == 37 { mut r = os_pick(95, 82, 74, 95) }
-    if call == 38 { mut r = os_pick(201, 46, 77, 480) }
-    if call == 39 { mut r = os_pick(117, 165, 98, 117) }
-    if call == 40 { mut r = os_pick(46, 134, 13, 416) }
-    if call == 41 { mut r = os_pick(53, 132, 131, 53) }
-    if call == 42 { mut r = os_pick(20, 172, 39, 20) }
-    if call == 43 { mut r = os_pick(37, 129, 62, 37) }
-    if call == 44 { mut r = os_pick(48, 135, 14, 340) }
-    if call == 45 { mut r = os_pick(2, 220, 57, 2) }
-    if call == 46 { mut r = os_pick(59, 221, 59, 59) }
-    if call == 47 { mut r = os_pick(7, 260, 61, 7) }
-    if call == 48 { mut r = os_pick(90, 24, 33, 90) }
+    if call == SYS_READ { mut r = os_pick(3, 63, 0, 3) }
+    if call == SYS_WRITE { mut r = os_pick(4, 64, 1, 4) }
+    if call == SYS_OPEN { mut r = os_pick(5, 56, 2, 5) }
+    if call == SYS_CLOSE { mut r = os_pick(6, 57, 3, 6) }
+    if call == SYS_EXIT { mut r = os_pick(1, 94, 231, 1) }
+    if call == SYS_UNLINK { mut r = os_pick(10, 35, 87, 10) }
+    if call == SYS_MMAP { mut r = os_pick(197, 222, 9, 477) }
+    if call == SYS_MUNMAP { mut r = os_pick(73, 215, 11, 73) }
+    if call == SYS_MPROTECT { mut r = os_pick(74, 226, 10, 74) }
+    if call == SYS_LSEEK { mut r = os_pick(199, 62, 8, 478) }
+    if call == SYS_SOCKET { mut r = os_pick(97, 198, 41, 97) }
+    if call == SYS_BIND { mut r = os_pick(104, 200, 49, 104) }
+    if call == SYS_LISTEN { mut r = os_pick(106, 201, 50, 106) }
+    if call == SYS_ACCEPT { mut r = os_pick(30, 202, 43, 30) }
+    if call == SYS_CONNECT { mut r = os_pick(98, 203, 42, 98) }
+    if call == SYS_SENDTO { mut r = os_pick(133, 206, 44, 133) }
+    if call == SYS_RECVFROM { mut r = os_pick(29, 207, 45, 29) }
+    if call == SYS_SETSOCKOPT { mut r = os_pick(105, 208, 54, 105) }
+    if call == SYS_GETSOCKOPT { mut r = os_pick(118, 209, 55, 118) }
+    if call == SYS_POLL { mut r = os_pick(230, 73, 7, 209) }
+    if call == SYS_FCNTL { mut r = os_pick(92, 25, 72, 92) }
+    if call == SYS_CPU_COUNT { mut r = os_pick(202, 123, 204, 202) }
+    if call == SYS_WAIT { mut r = os_pick(515, 98, 202, 454) }
+    if call == SYS_WAKE { mut r = os_pick(516, 98, 202, 454) }
+    if call == SYS_YIELD { mut r = os_pick(0 - 59, 124, 24, 331) }
+    if call == SYS_THREAD_START { mut r = os_pick(0 - 47, 220, 56, 455) }
+    if call == SYS_TASK_SELF { mut r = 0 - 28 }
+    if call == SYS_MACH_REPLY_PORT { mut r = 0 - 26 }
+    if call == SYS_MACH_PORT_DEALLOCATE { mut r = 0 - 18 }
+    if call == SYS_MACH_PORT_MOD_REFS { mut r = 0 - 19 }
+    if call == SYS_WRITEV { mut r = os_pick(121, 66, 20, 121) }
+    if call == SYS_CLOCK_GETTIME { mut r = os_pick(0, 113, 228, 232) }
+    if call == SYS_SOCKETPAIR { mut r = os_pick(135, 199, 53, 135) }
+    if call == SYS_GETPEERNAME { mut r = os_pick(31, 205, 52, 31) }
+    if call == SYS_GETTIMEOFDAY { mut r = os_pick(116, 169, 96, 116) }
+    if call == SYS_GETENTROPY { mut r = os_pick(500, 278, 318, 563) }
+    if call == SYS_FSYNC { mut r = os_pick(95, 82, 74, 95) }
+    if call == SYS_FTRUNCATE { mut r = os_pick(201, 46, 77, 480) }
+    if call == SYS_GETRUSAGE { mut r = os_pick(117, 165, 98, 117) }
+    if call == SYS_SIGACTION { mut r = os_pick(46, 134, 13, 416) }
+    if call == SYS_SIGALTSTACK { mut r = os_pick(53, 132, 131, 53) }
+    if call == SYS_GETPID { mut r = os_pick(20, 172, 39, 20) }
+    if call == SYS_KILL { mut r = os_pick(37, 129, 62, 37) }
+    if call == SYS_SIGPROCMASK { mut r = os_pick(48, 135, 14, 340) }
+    if call == SYS_FORK { mut r = os_pick(2, 220, 57, 2) }
+    if call == SYS_EXECVE { mut r = os_pick(59, 221, 59, 59) }
+    if call == SYS_WAIT4 { mut r = os_pick(7, 260, 61, 7) }
+    if call == SYS_DUP2 { mut r = os_pick(90, 24, 33, 90) }
 }
 
 // A value that the systems do not agree on:
@@ -2068,7 +2500,7 @@ fn os_value(what: i64) (r: i64)
 fn os_carry() (r: i64)
 {
     mut r = 1
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = 0
     }
 }
@@ -2128,8 +2560,8 @@ fn oc_at() (r: i64)
 {
     let i: i64 = 0
     mut r = 0
-    if g_os == 1 {
-        if g_isa == 0 {
+    if g_os == OS_LINUX {
+        if g_isa == ISA_AARCH64 {
             mut i = g_oc_n
             while i > 0 {
                 __mem_store(g_oc_src + i * 8, __mem_load(g_oc_src + (i - 1) * 8))
@@ -2151,33 +2583,33 @@ fn oc_at() (r: i64)
 fn os_call(bid: i64) (r: i64)
 {
     mut r = 1
-    if bid < 50 { mut r = 0 }
-    if bid > 67 { mut r = 0 }
+    if bid < BI_OS_READ { mut r = 0 }
+    if bid > BI_SOCKET_GETSOCKOPT { mut r = 0 }
     // os_read(fd, buffer, size), os_write(fd, buffer, size)
-    if bid == 50 { mut r = oc_plain(1, 3)  mut r = 1 }
-    if bid == 51 { mut r = oc_plain(2, 3)  mut r = 1 }
-    if bid == 52 {
+    if bid == BI_OS_READ { mut r = oc_plain(SYS_READ, 3)  mut r = 1 }
+    if bid == BI_OS_WRITE { mut r = oc_plain(SYS_WRITE, 3)  mut r = 1 }
+    if bid == BI_OS_OPEN {
         // os_open(path, access): open(path, access, 0).  The access is 0
         // to read, 1 to write and 2 for both, on every system.
-        mut r = oc_plain(3, 2)
+        mut r = oc_plain(SYS_OPEN, 2)
         mut r = oc_num(2, 0)
         mut r = oc_at()
         mut r = 1
     }
-    if bid == 53 {
+    if bid == BI_OS_CREATE {
         // os_create(path, mode): open(path, O_WRONLY | O_CREAT | O_TRUNC,
         // mode)
-        mut r = oc_plain(3, 2)
+        mut r = oc_plain(SYS_OPEN, 2)
         mut r = oc_num(1, os_value(2))
         mut r = oc_arg(2, 1)
         mut r = oc_at()
         mut r = 1
     }
     // os_close(fd)
-    if bid == 54 { mut r = oc_plain(4, 1)  mut r = 1 }
-    if bid == 55 {
+    if bid == BI_OS_CLOSE { mut r = oc_plain(SYS_CLOSE, 1)  mut r = 1 }
+    if bid == BI_OS_UNLINK {
         // os_unlink(path); unlinkat takes flags behind the path
-        mut r = oc_plain(6, 1)
+        mut r = oc_plain(SYS_UNLINK, 1)
         if oc_at() == 1 {
             mut r = oc_num(2, 0)
         }
@@ -2185,46 +2617,46 @@ fn os_call(bid: i64) (r: i64)
     }
     // os_exit(status), os_mprotect(address, size, protection),
     // os_seek(fd, offset, from)
-    if bid == 56 { mut r = oc_plain(5, 1)  mut r = 1 }
-    if bid == 57 { mut r = oc_plain(9, 3)  mut r = 1 }
-    if bid == 58 { mut r = oc_plain(10, 3)  mut r = 1 }
+    if bid == BI_OS_EXIT { mut r = oc_plain(SYS_EXIT, 1)  mut r = 1 }
+    if bid == BI_OS_MPROTECT { mut r = oc_plain(SYS_MPROTECT, 3)  mut r = 1 }
+    if bid == BI_OS_SEEK { mut r = oc_plain(SYS_LSEEK, 3)  mut r = 1 }
     // socket_create(family, kind, protocol), socket_bind(fd, address,
     // size), socket_listen(fd, waiting)
-    if bid == 59 { mut r = oc_plain(11, 3)  mut r = 1 }
-    if bid == 60 { mut r = oc_plain(12, 3)  mut r = 1 }
-    if bid == 61 { mut r = oc_plain(13, 2)  mut r = 1 }
-    if bid == 62 {
+    if bid == BI_SOCKET_CREATE { mut r = oc_plain(SYS_SOCKET, 3)  mut r = 1 }
+    if bid == BI_SOCKET_BIND { mut r = oc_plain(SYS_BIND, 3)  mut r = 1 }
+    if bid == BI_SOCKET_LISTEN { mut r = oc_plain(SYS_LISTEN, 2)  mut r = 1 }
+    if bid == BI_SOCKET_ACCEPT {
         // socket_accept(fd): accept(fd, 0, 0), the address of the other
         // side is not asked for
-        mut r = oc_plain(14, 1)
+        mut r = oc_plain(SYS_ACCEPT, 1)
         mut r = oc_num(1, 0)
         mut r = oc_num(2, 0)
         mut r = 1
     }
     // socket_connect(fd, address, size)
-    if bid == 63 { mut r = oc_plain(15, 3)  mut r = 1 }
-    if bid == 64 {
+    if bid == BI_SOCKET_CONNECT { mut r = oc_plain(SYS_CONNECT, 3)  mut r = 1 }
+    if bid == BI_SOCKET_SEND {
         // socket_send(fd, buffer, size, flags): sendto with no address
-        mut r = oc_plain(16, 4)
+        mut r = oc_plain(SYS_SENDTO, 4)
         mut r = oc_num(4, 0)
         mut r = oc_num(5, 0)
         mut r = 1
     }
-    if bid == 65 {
+    if bid == BI_SOCKET_RECV {
         // socket_recv(fd, buffer, size, flags): recvfrom with no address
-        mut r = oc_plain(17, 4)
+        mut r = oc_plain(SYS_RECVFROM, 4)
         mut r = oc_num(4, 0)
         mut r = oc_num(5, 0)
         mut r = 1
     }
     // socket_setsockopt(fd, level, name, value, size) and
     // socket_getsockopt(fd, level, name, value, size address)
-    if bid == 66 { mut r = oc_plain(18, 5)  mut r = 1 }
-    if bid == 67 { mut r = oc_plain(19, 5)  mut r = 1 }
-    if bid == 74 {
+    if bid == BI_SOCKET_SETSOCKOPT { mut r = oc_plain(SYS_SETSOCKOPT, 5)  mut r = 1 }
+    if bid == BI_SOCKET_GETSOCKOPT { mut r = oc_plain(SYS_GETSOCKOPT, 5)  mut r = 1 }
+    if bid == BI_OS_MAP_FILE {
         // os_map_file(fd, size): mmap(0, size, PROT_READ, MAP_PRIVATE, fd,
         // 0).  PROT_READ is 1 and MAP_PRIVATE is 2 on every system.
-        mut r = oc_plain(7, 0)
+        mut r = oc_plain(SYS_MMAP, 0)
         mut g_oc_args = 2
         mut r = oc_num(0, 0)
         mut r = oc_arg(1, 1)
@@ -2236,11 +2668,11 @@ fn os_call(bid: i64) (r: i64)
     }
     // socket_pair(family, kind, protocol, address of two 4-byte
     // descriptors): socketpair
-    if bid == 76 { mut r = oc_plain(33, 4)  mut r = 1 }
+    if bid == BI_SOCKET_PAIR { mut r = oc_plain(SYS_SOCKETPAIR, 4)  mut r = 1 }
     // socket_peername(fd, address, address of its 4-byte size):
     // getpeername
-    if bid == 77 { mut r = oc_plain(34, 3)  mut r = 1 }
-    if bid == 169 {
+    if bid == BI_SOCKET_PEERNAME { mut r = oc_plain(SYS_GETPEERNAME, 3)  mut r = 1 }
+    if bid == BI_OS_TIME {
         // os_time(address): the time of day into the 16 bytes at the
         // address.  gettimeofday(address, 0, 0) on macOS, the
         // microseconds in 4 bytes at +8: the system call of XNU writes
@@ -2248,58 +2680,58 @@ fn os_call(bid: i64) (r: i64)
         // it must be 0, not what the register holds; clock_gettime(
         // CLOCK_REALTIME, address) elsewhere, the nanoseconds at +8.
         // CLOCK_REALTIME is 0 on both.
-        if g_os == 0 {
-            mut r = oc_plain(35, 1)
+        if g_os == OS_MACOS {
+            mut r = oc_plain(SYS_GETTIMEOFDAY, 1)
             mut r = oc_num(1, 0)
             mut r = oc_num(2, 0)
         } else {
-            mut r = oc_plain(32, 0)
+            mut r = oc_plain(SYS_CLOCK_GETTIME, 0)
             mut g_oc_args = 1
             mut r = oc_num(0, 0)
             mut r = oc_arg(1, 0)
         }
         mut r = 1
     }
-    if bid == 170 {
+    if bid == BI_OS_ENTROPY {
         // os_entropy(address, size): at most 256 random bytes of the
         // kernel.  getentropy(address, size) on macOS gives 0,
         // getrandom(address, size, 0) gives the size.
-        mut r = oc_plain(36, 2)
-        if g_os != 0 { mut r = oc_num(2, 0) }
+        mut r = oc_plain(SYS_GETENTROPY, 2)
+        if g_os != OS_MACOS { mut r = oc_num(2, 0) }
         mut r = 1
     }
-    if bid == 171 {
+    if bid == BI_OS_SYNC {
         // os_sync(fd): what was written to the file goes to the disk.
         // On macOS fcntl(fd, F_FULLFSYNC, 0), which has the disk write
         // its cache too; fsync(fd) elsewhere.
-        if g_os == 0 {
-            mut r = oc_plain(21, 1)
+        if g_os == OS_MACOS {
+            mut r = oc_plain(SYS_FCNTL, 1)
             mut r = oc_num(1, 51)
             mut r = oc_num(2, 0)
         } else {
-            mut r = oc_plain(37, 1)
+            mut r = oc_plain(SYS_FSYNC, 1)
         }
         mut r = 1
     }
     // os_truncate(fd, size): ftruncate
-    if bid == 172 { mut r = oc_plain(38, 2)  mut r = 1 }
-    if bid == 173 {
+    if bid == BI_OS_TRUNCATE { mut r = oc_plain(SYS_FTRUNCATE, 2)  mut r = 1 }
+    if bid == BI_OS_RUSAGE {
         // os_rusage(address): getrusage(RUSAGE_SELF, address), 144 bytes
         // on every system (RUSAGE_SELF is 0)
-        mut r = oc_plain(39, 0)
+        mut r = oc_plain(SYS_GETRUSAGE, 0)
         mut g_oc_args = 1
         mut r = oc_num(0, 0)
         mut r = oc_arg(1, 0)
         mut r = 1
     }
-    if bid == 177 {
+    if bid == BI_OS_FORK {
         // os_fork(): a new process, a copy of this one with one thread.
         // fork(); on Linux on aarch64 clone(SIGCHLD, 0, 0, 0, 0), SIGCHLD
         // being 17.  The new process gets 0: on macOS a64_syscall makes
         // it so (the kernel tells the new process by x1).
-        mut r = oc_plain(45, 0)
-        if g_os == 1 {
-            if g_isa == 0 {
+        mut r = oc_plain(SYS_FORK, 0)
+        if g_os == OS_LINUX {
+            if g_isa == ISA_AARCH64 {
                 mut r = oc_num(0, 17)
                 mut r = oc_num(1, 0)
                 mut r = oc_num(2, 0)
@@ -2311,27 +2743,27 @@ fn os_call(bid: i64) (r: i64)
     }
     // os_exec(path, arguments, environment): execve, which comes back
     // only when it fails
-    if bid == 178 { mut r = oc_plain(46, 3)  mut r = 1 }
-    if bid == 179 {
+    if bid == BI_OS_EXEC { mut r = oc_plain(SYS_EXECVE, 3)  mut r = 1 }
+    if bid == BI_OS_WAIT {
         // os_wait(process, address of 4 bytes): wait4(process, address,
         // 0, 0), the status as the kernel writes it
-        mut r = oc_plain(47, 2)
+        mut r = oc_plain(SYS_WAIT4, 2)
         mut r = oc_num(2, 0)
         mut r = oc_num(3, 0)
         mut r = 1
     }
-    if bid == 180 {
+    if bid == BI_OS_DUP2 {
         // os_dup2(file, to): dup2; dup3(file, to, 0) on Linux on aarch64
-        mut r = oc_plain(48, 2)
-        if g_os == 1 {
-            if g_isa == 0 {
+        mut r = oc_plain(SYS_DUP2, 2)
+        if g_os == OS_LINUX {
+            if g_isa == ISA_AARCH64 {
                 mut r = oc_num(2, 0)
             }
         }
         mut r = 1
     }
-    if bid >= 87 {
-        if bid <= 89 {
+    if bid >= BI_THREAD_WAIT {
+        if bid <= BI_THREAD_YIELD {
             mut r = os_call_thread(bid)
         }
     }
@@ -2351,22 +2783,22 @@ fn os_call(bid: i64) (r: i64)
 fn os_call_thread(bid: i64) (r: i64)
 {
     mut r = 1
-    if bid == 87 {
-        mut r = oc_plain(23, 0)
+    if bid == BI_THREAD_WAIT {
+        mut r = oc_plain(SYS_WAIT, 0)
         mut g_oc_args = 2
-        if g_os == 0 {
+        if g_os == OS_MACOS {
             mut r = oc_num(0, 1)
             mut r = oc_arg(1, 0)
             mut r = oc_arg(2, 1)
             mut r = oc_num(3, 0)
         }
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             mut r = oc_arg(0, 0)
             mut r = oc_num(1, 128)
             mut r = oc_arg(2, 1)
             mut r = oc_num(3, 0)
         }
-        if g_os == 2 {
+        if g_os == OS_FREEBSD {
             mut r = oc_arg(0, 0)
             mut r = oc_num(1, 15)
             mut r = oc_arg(2, 1)
@@ -2375,27 +2807,27 @@ fn os_call_thread(bid: i64) (r: i64)
         }
         mut r = 1
     }
-    if bid == 88 {
-        mut r = oc_plain(24, 0)
+    if bid == BI_THREAD_WAKE {
+        mut r = oc_plain(SYS_WAKE, 0)
         mut g_oc_args = 2
         mut r = oc_arg(0, 0)
         mut r = oc_arg(2, 1)
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             mut r = oc_num(1, 129)
         }
-        if g_os == 2 {
+        if g_os == OS_FREEBSD {
             mut r = oc_num(1, 16)
             mut r = oc_num(3, 0)
             mut r = oc_num(4, 0)
         }
         mut r = 1
-        if g_os == 0 {
+        if g_os == OS_MACOS {
             mut r = 0
         }
     }
-    if bid == 89 {
-        mut r = oc_plain(25, 0)
-        if g_os == 0 {
+    if bid == BI_THREAD_YIELD {
+        mut r = oc_plain(SYS_YIELD, 0)
+        if g_os == OS_MACOS {
             mut r = oc_num(0, 0)
         }
         mut r = 1
@@ -2409,15 +2841,15 @@ fn os_call_thread(bid: i64) (r: i64)
 fn os_number(bid: i64) (r: i64)
 {
     mut r = 0
-    if bid == 68 {
+    if bid == BI_SOCKET_INET {
         __mem_store(g_oc_val, os_value(4))
         mut r = 1
     }
-    if bid == 71 {
+    if bid == BI_TARGET_OS {
         __mem_store(g_oc_val, g_os)
         mut r = 1
     }
-    if bid == 72 {
+    if bid == BI_TARGET_CPU {
         __mem_store(g_oc_val, g_isa)
         mut r = 1
     }
@@ -2820,7 +3252,7 @@ fn a64_coro_builtin() (r: i64)
     let top: i64 = 0
     let out: i64 = 0
     mut done = 0
-    if g_a == 32 {
+    if g_a == BI_CORO_SELF {
         if g_b != 0 {
             mut r = fail("this builtin takes no arguments")
         }
@@ -2828,7 +3260,7 @@ fn a64_coro_builtin() (r: i64)
         mut r = a64(0xF81F0FF4)
         mut done = 1
     }
-    if g_a == 33 {
+    if g_a == BI_CORO_SWITCH {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -2845,7 +3277,7 @@ fn a64_coro_builtin() (r: i64)
         mut r = a64(0xF90003FF)
         mut done = 1
     }
-    if g_a == 34 {
+    if g_a == BI_YIELD_TO {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
@@ -2865,7 +3297,7 @@ fn a64_coro_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 23 {
+    if g_a == BI_CHAN_SEND_B {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
@@ -2899,7 +3331,7 @@ fn a64_coro_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 24 {
+    if g_a == BI_CHAN_RECV_B {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -2917,7 +3349,7 @@ fn a64_coro_builtin() (r: i64)
         mut r = a64_push()
         mut done = 1
     }
-    if g_a == 96 {
+    if g_a == BI_CHAN_WAIT_RECV {
         if is_coro() == 1 {
             // chan_wait_recv(c) in a coroutine: wait while the channel is
             // empty and not closed (the loop of chan_recv_b), then put
@@ -2931,7 +3363,7 @@ fn a64_coro_builtin() (r: i64)
         }
         // in a .func: rt.chan_wait_recv, which lets the thread sleep
     }
-    if g_a == 143 {
+    if g_a == BI_IO_WAIT {
         if is_coro() == 1 {
             // io_wait(fd, events) in a coroutine: rt.io_ready polls the
             // descriptor without waiting; while it gives 0 it has noted
@@ -2969,7 +3401,7 @@ fn a64_coro_builtin() (r: i64)
         }
         // in a .func: rt.io_wait, which lets the thread wait in poll
     }
-    if g_a == 36 {
+    if g_a == BI_ALLOCA {
         // alloca: memory below the stack, which the function gives back
         // when it returns.  Values that lie on the stack at this point
         // would end up above that memory, so a program calls alloca with
@@ -2991,7 +3423,7 @@ fn a64_coro_builtin() (r: i64)
         mut r = a64_push()
         mut done = 1
     }
-    if g_a == 14 {
+    if g_a == BI_CORO_CREATE {
         if g_b == 0 {
             mut r = fail("coro_create takes the function of the coroutine and its arguments")
             mut g_b = 1
@@ -3022,43 +3454,43 @@ fn a64_binary(op: i64) (r: i64)
 {
     mut r = a64_pop(1)
     mut r = a64(0xF94003E0)
-    if op == 16 { mut r = a64(0x8B010000) }
-    if op == 17 { mut r = a64(0xCB010000) }
-    if op == 18 { mut r = a64(0x9B017C00) }
-    if op == 19 { mut r = a64(0x9AC10C00) }
-    if op == 20 {
+    if op == INS_I64_ADD { mut r = a64(0x8B010000) }
+    if op == INS_I64_SUB { mut r = a64(0xCB010000) }
+    if op == INS_I64_MUL { mut r = a64(0x9B017C00) }
+    if op == INS_I64_DIV { mut r = a64(0x9AC10C00) }
+    if op == INS_I64_REM {
         // sdiv x2, x0, x1 ; msub x0, x2, x1, x0
         mut r = a64(0x9AC10C02)
         mut r = a64(0x9B018040)
     }
     // udiv x0, x0, x1
-    if op == 26 { mut r = a64(0x9AC10800) }
-    if op == 27 {
+    if op == INS_I64_DIV_U { mut r = a64(0x9AC10800) }
+    if op == INS_I64_REM_U {
         // udiv x2, x0, x1 ; msub x0, x2, x1, x0
         mut r = a64(0x9AC10802)
         mut r = a64(0x9B018040)
     }
-    if op >= 32 {
-        if op <= 39 {
+    if op >= INS_I64_EQ {
+        if op <= INS_I64_LE_U {
             // cmp x0, x1 ; cset x0, <condition>
             mut r = a64(0xEB01001F)
-            if op == 32 { mut r = a64(0x9A9F17E0) }
-            if op == 33 { mut r = a64(0x9A9F07E0) }
-            if op == 34 { mut r = a64(0x9A9FA7E0) }
-            if op == 35 { mut r = a64(0x9A9FC7E0) }
-            if op == 36 { mut r = a64(0x9A9FD7E0) }
-            if op == 37 { mut r = a64(0x9A9FB7E0) }
+            if op == INS_I64_EQ { mut r = a64(0x9A9F17E0) }
+            if op == INS_I64_NE { mut r = a64(0x9A9F07E0) }
+            if op == INS_I64_LT { mut r = a64(0x9A9FA7E0) }
+            if op == INS_I64_LE { mut r = a64(0x9A9FC7E0) }
+            if op == INS_I64_GT { mut r = a64(0x9A9FD7E0) }
+            if op == INS_I64_GE { mut r = a64(0x9A9FB7E0) }
             // lo, ls: the unsigned comparisons
-            if op == 38 { mut r = a64(0x9A9F27E0) }
-            if op == 39 { mut r = a64(0x9A9F87E0) }
+            if op == INS_I64_LT_U { mut r = a64(0x9A9F27E0) }
+            if op == INS_I64_LE_U { mut r = a64(0x9A9F87E0) }
         }
     }
-    if op == 48 { mut r = a64(0x8A010000) }
-    if op == 49 { mut r = a64(0xAA010000) }
-    if op == 50 { mut r = a64(0xCA010000) }
-    if op == 52 { mut r = a64(0x9AC12000) }
-    if op == 53 { mut r = a64(0x9AC12800) }
-    if op == 54 { mut r = a64(0x9AC12400) }
+    if op == INS_I64_AND { mut r = a64(0x8A010000) }
+    if op == INS_I64_OR { mut r = a64(0xAA010000) }
+    if op == INS_I64_XOR { mut r = a64(0xCA010000) }
+    if op == INS_I64_SHL { mut r = a64(0x9AC12000) }
+    if op == INS_I64_SHR { mut r = a64(0x9AC12800) }
+    if op == INS_I64_SHR_U { mut r = a64(0x9AC12400) }
     mut r = a64(0xF90003E0)
     mut r = 0
 }
@@ -3076,8 +3508,8 @@ fn a64_float_builtin() (r: i64)
 {
     let done: i64 = 0
     mut done = 0
-    if g_a >= 151 {
-        if g_a <= 155 {
+    if g_a >= BI_FLT {
+        if g_a <= BI_FEQ {
             if g_b != 2 {
                 mut r = fail("this builtin takes 2 arguments")
             }
@@ -3095,8 +3527,8 @@ fn a64_float_builtin() (r: i64)
             mut done = 1
         }
     }
-    if g_a >= 6 {
-        if g_a <= 9 {
+    if g_a >= BI_FADD {
+        if g_a <= BI_FDIV {
             if g_b != 2 {
                 mut r = fail("this builtin takes 2 arguments")
             }
@@ -3106,10 +3538,10 @@ fn a64_float_builtin() (r: i64)
             mut r = a64(0x9E670000)
             mut r = a64(0x9E670021)
             // fadd, fsub, fmul or fdiv d0, d0, d1
-            if g_a == 6 { mut r = a64(0x1E612800) }
-            if g_a == 7 { mut r = a64(0x1E613800) }
-            if g_a == 8 { mut r = a64(0x1E610800) }
-            if g_a == 9 { mut r = a64(0x1E611800) }
+            if g_a == BI_FADD { mut r = a64(0x1E612800) }
+            if g_a == BI_FSUB { mut r = a64(0x1E613800) }
+            if g_a == BI_FMUL { mut r = a64(0x1E610800) }
+            if g_a == BI_FDIV { mut r = a64(0x1E611800) }
             // fmov x0, d0 ; add sp, sp, #16 ; str x0, [sp]
             mut r = a64(0x9E660000)
             mut r = a64(0x910043FF)
@@ -3117,7 +3549,7 @@ fn a64_float_builtin() (r: i64)
             mut done = 1
         }
     }
-    if g_a == 10 {
+    if g_a == BI_F2I {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -3128,7 +3560,7 @@ fn a64_float_builtin() (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 11 {
+    if g_a == BI_I2F {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -3139,7 +3571,7 @@ fn a64_float_builtin() (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 141 {
+    if g_a == BI_F32_ROUND {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -3170,21 +3602,21 @@ fn a64_mem_builtin() (r: i64)
 {
     let done: i64 = 0
     mut done = 0
-    if g_a == 163 {
+    if g_a == BI_OS_RELEASE {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
         // ldr x1, [sp] ; ldr x0, [sp, #16] ; system call munmap
         mut r = a64(0xF94003E1)
         mut r = a64(0xF9400BE0)
-        mut r = a64_syscall(8)
+        mut r = a64_syscall(SYS_MUNMAP)
         mut r = a64_sys_error()
         // add sp, sp, #16 ; str x0, [sp]
         mut r = a64(0x910043FF)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 38 {
+    if g_a == BI_PREFETCH {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -3194,7 +3626,7 @@ fn a64_mem_builtin() (r: i64)
         mut r = a64(0xF90003FF)
         mut done = 1
     }
-    if g_a == 47 {
+    if g_a == BI_MEM_LOAD_F32 {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -3207,7 +3639,7 @@ fn a64_mem_builtin() (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 48 {
+    if g_a == BI_MEM_STORE_F32 {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
@@ -3222,7 +3654,7 @@ fn a64_mem_builtin() (r: i64)
         mut r = a64(0xF90003FF)
         mut done = 1
     }
-    if g_a == 49 {
+    if g_a == BI_MEM_LOAD_BF16 {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -3251,15 +3683,15 @@ fn a64_os_builtin() (r: i64)
     let i: i64 = 0
     let src: i64 = 0
     mut done = 0
-    if g_a == 69 {
-        if g_os == 1 {
+    if g_a == BI_OS_POLL {
+        if g_os == OS_LINUX {
             mut done = a64_ppoll()
         }
     }
     if done == 0 {
-        if g_a == 69 {
+        if g_a == BI_OS_POLL {
             // os_poll(descriptors, count, milliseconds)
-            mut r = oc_plain(20, 3)
+            mut r = oc_plain(SYS_POLL, 3)
             mut done = 2
         } else {
             if os_call(g_a) == 1 {
@@ -3297,7 +3729,7 @@ fn a64_os_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 70 {
+    if g_a == BI_OS_SET_NONBLOCK {
         // os_set_nonblock(fd): fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) |
         // O_NONBLOCK).  F_GETFL is 3 and F_SETFL is 4 on every system.
         if g_b != 1 {
@@ -3307,7 +3739,7 @@ fn a64_os_builtin() (r: i64)
         mut r = a64(0xF94003E0)
         mut r = a64(0xD2800061)
         mut r = a64(0xD2800002)
-        mut r = a64_syscall(21)
+        mut r = a64_syscall(SYS_FCNTL)
         mut r = a64_sys_error()
         // mov x9, #O_NONBLOCK ; orr x2, x0, x9 ; ldr x0, [sp] ;
         // mov x1, #4 ; fcntl ; str x0, [sp]
@@ -3315,12 +3747,12 @@ fn a64_os_builtin() (r: i64)
         mut r = a64(0xAA090002)
         mut r = a64(0xF94003E0)
         mut r = a64(0xD2800081)
-        mut r = a64_syscall(21)
+        mut r = a64_syscall(SYS_FCNTL)
         mut r = a64_sys_error()
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 75 {
+    if g_a == BI_CLOCK_NS {
         // clock_ns(): the counter of the processor in nanoseconds, which
         // every aarch64 system lets a program read.  isb ;
         // mrs x0, cntvct_el0 ; mrs x1, cntfrq_el0 ; udiv x9, x0, x1 ;
@@ -3380,7 +3812,7 @@ fn a64_ppoll() (r: i64)
     mut r = a64(0x910003E2)     // mov x2, sp
     mut r = a64(0xD2800003)     // call: mov x3, #0
     mut r = a64(0xD2800104)     // mov x4, #8
-    mut r = a64_syscall(20)
+    mut r = a64_syscall(SYS_POLL)
     mut r = a64(0x9100C3FF)     // add sp, sp, #48
     mut r = a64(0xF90003E0)     // str x0, [sp]
     mut r = 1
@@ -3435,7 +3867,7 @@ fn a64_par_builtin() (r: i64)
     let done: i64 = 0
     let mib: i64 = 0
     mut done = 0
-    if g_a == 80 {
+    if g_a == BI_ATOMIC_LOAD {
         // atomic_load(address): ldr x0, [sp] ; ldar x0, [x0] ; str x0, [sp]
         if g_b != 1 { mut r = fail_count(1) }
         mut r = a64(0xF94003E0)
@@ -3443,7 +3875,7 @@ fn a64_par_builtin() (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 81 {
+    if g_a == BI_ATOMIC_STORE {
         // atomic_store(address, value): ldr x1, [sp] ; ldr x0, [sp, #16] ;
         // stlr x1, [x0] ; add sp, sp, #16 ; str xzr, [sp]
         if g_b != 2 { mut r = fail_count(2) }
@@ -3454,7 +3886,7 @@ fn a64_par_builtin() (r: i64)
         mut r = a64(0xF90003FF)
         mut done = 1
     }
-    if g_a == 82 {
+    if g_a == BI_ATOMIC_ADD {
         // atomic_add(address, value), the old value:
         // ldr x1, [sp] ; ldr x2, [sp, #16] ; loop: ldaxr x0, [x2] ;
         // add x3, x0, x1 ; stlxr w4, x3, [x2] ; cbnz w4, loop ;
@@ -3470,7 +3902,7 @@ fn a64_par_builtin() (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 83 {
+    if g_a == BI_ATOMIC_CAS {
         // atomic_cas(address, expected, new), the old value:
         // ldr x2, [sp] ; ldr x1, [sp, #16] ; ldr x3, [sp, #32] ;
         // loop: ldaxr x0, [x3] ; cmp x0, x1 ; b.ne differ ;
@@ -3490,7 +3922,7 @@ fn a64_par_builtin() (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 84 {
+    if g_a == BI_ATOMIC_SWAP {
         // atomic_swap(address, value), the old value:
         // ldr x1, [sp] ; ldr x2, [sp, #16] ; loop: ldaxr x0, [x2] ;
         // stlxr w4, x1, [x2] ; cbnz w4, loop ; add sp, sp, #16 ;
@@ -3505,15 +3937,15 @@ fn a64_par_builtin() (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if g_a == 85 {
+    if g_a == BI_FENCE {
         // fence(): dmb ish ; push 0
         if g_b != 0 { mut r = fail_count(0) }
         mut r = a64(0xD5033BBF)
         mut r = a64(0xF81F0FFF)
         mut done = 1
     }
-    if g_a == 88 {
-        if g_os == 0 {
+    if g_a == BI_THREAD_WAKE {
+        if g_os == OS_MACOS {
             // thread_wake(address, count) on macOS: ulock_wake(
             // UL_COMPARE_AND_WAIT, plus ULF_WAKE_ALL when count > 1,
             // address, 0).  ldr x9, [sp] ; ldr x1, [sp, #16] ;
@@ -3528,16 +3960,16 @@ fn a64_par_builtin() (r: i64)
             mut r = a64(0xF100053F)
             mut r = a64(0x9A80C140)
             mut r = a64(0xD2800002)
-            mut r = a64_syscall(24)
+            mut r = a64_syscall(SYS_WAKE)
             mut r = a64_sys_error()
             mut r = a64(0x910043FF)
             mut r = a64(0xF90003E0)
             mut done = 1
         }
     }
-    if g_a == 90 {
+    if g_a == BI_CPU_COUNT {
         if g_b != 0 { mut r = fail_count(0) }
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             // cpu_count() on Linux: the bits set in the mask of
             // sched_getaffinity(0, 128, buffer), at least 1.
             mut r = a64(0xD10203FF)     // sub sp, sp, #128
@@ -3549,7 +3981,7 @@ fn a64_par_builtin() (r: i64)
             mut r = a64(0xD2800000)     // mov x0, #0
             mut r = a64(0xD2801001)     // mov x1, #128
             mut r = a64(0x910003E2)     // mov x2, sp
-            mut r = a64_syscall(22)
+            mut r = a64_syscall(SYS_CPU_COUNT)
             mut r = a64(0xD280000B)     // mov x11, #0
             mut r = a64(0x910003E9)     // mov x9, sp
             mut r = a64(0xF840852C)     // word: ldr x12, [x9], #8
@@ -3570,7 +4002,7 @@ fn a64_par_builtin() (r: i64)
             // two 4-byte numbers at sp, the answer 4 bytes at sp + 8 and
             // its size at sp + 16.
             mut mib = 25
-            if g_os == 2 {
+            if g_os == OS_FREEBSD {
                 mut mib = 3
             }
             mut r = a64(0xD10083FF)     // sub sp, sp, #32
@@ -3585,7 +4017,7 @@ fn a64_par_builtin() (r: i64)
             mut r = a64(0x910043E3)     // add x3, sp, #16
             mut r = a64(0xD2800004)     // mov x4, #0
             mut r = a64(0xD2800005)     // mov x5, #0
-            mut r = a64_syscall(22)
+            mut r = a64_syscall(SYS_CPU_COUNT)
             mut r = a64(0xB9400BE9)     // ldr w9, [sp, #8]
             if g_libc == 1 {
                 mut r = a64(0xB6F80040) // tbz x0, #63, good
@@ -3600,19 +4032,19 @@ fn a64_par_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 98 {
+    if g_a == BI_THREAD_START {
         if g_b != 1 { mut r = fail_count(1) }
         mut g_rt_thr = 1
         if g_libc == 1 {
             mut r = a64_thread_libc()
         } else {
-            if g_os == 0 { mut r = a64_thread_mac() }
+            if g_os == OS_MACOS { mut r = a64_thread_mac() }
         }
-        if g_os == 1 { mut r = a64_thread_linux() }
-        if g_os == 2 { mut r = a64_thread_freebsd() }
+        if g_os == OS_LINUX { mut r = a64_thread_linux() }
+        if g_os == OS_FREEBSD { mut r = a64_thread_freebsd() }
         mut done = 1
     }
-    if g_a == 99 {
+    if g_a == BI_RT_DATA {
         // rt_data(): the address of the data of the runtime, in a fixed
         // number of instructions (the offset is known in phase 2 only).
         // movz x0, #low ; movk x0, #high, lsl #16 ; add x0, x19, x0 ; push
@@ -3639,7 +4071,7 @@ fn a64_thread_linux() (r: i64)
     mut r = a64(0xD2800002)     // mov x2, #0
     mut r = a64(0xD2800003)     // mov x3, #0
     mut r = a64(0xD2800004)     // mov x4, #0
-    mut r = a64_syscall(26)
+    mut r = a64_syscall(SYS_THREAD_START)
     mut r = a64(0xB5000060)     // cbnz x0, parent
     mut r = a64(0xAA0903E0)     // mov x0, x9
     mut r = a64_branch(0x14000000, g_rt_thr_off)
@@ -3668,7 +4100,7 @@ fn a64_thread_freebsd() (r: i64)
     mut r = a64(0xA9012FEA)     // stp x10, x11, [sp, #16]
     mut r = a64(0x910003E0)     // mov x0, sp
     mut r = a64(0xD2800D01)     // mov x1, #104
-    mut r = a64_syscall(26)
+    mut r = a64_syscall(SYS_THREAD_START)
     mut r = a64_sys_error()
     mut r = a64(0x9101C3FF)     // add sp, sp, #112
     mut r = a64(0xF90003E0)     // str x0, [sp]
@@ -3693,10 +4125,10 @@ fn a64_thread_mac() (r: i64)
     mut r = a64(0xEB0B015F)     // cmp x10, x11
     mut r = a64(0x54FFFFC3)     // b.lo zero
     mut r = a64(0xF900F3E9)     // str x9, [sp, #480]
-    mut r = a64_syscall(27)     // task_self
+    mut r = a64_syscall(SYS_TASK_SELF)     // task_self
     mut r = a64(0xB9000BE0)     // str w0, [sp, #8]      remote port
     mut r = a64(0xB901EBE0)     // str w0, [sp, #488]
-    mut r = a64_syscall(28)     // mach_reply_port
+    mut r = a64_syscall(SYS_MACH_REPLY_PORT)     // mach_reply_port
     mut r = a64(0xB9000FE0)     // str w0, [sp, #12]     local port
     mut r = a64(0xB901EFE0)     // str w0, [sp, #492]
     // the header: bits COPY_SEND and MAKE_SEND_ONCE, size 312; no
@@ -3726,7 +4158,7 @@ fn a64_thread_mac() (r: i64)
     mut r = a64(0xD3607CA5)     // lsl x5, x5, #32
     mut r = a64(0xD2803806)     // mov x6, #448
     mut r = a64(0xD2800007)     // mov x7, #0
-    mut r = a64_syscall(26)
+    mut r = a64_syscall(SYS_THREAD_START)
     mut r = a64(0xF900EFE0)     // str x0, [sp, #472]
     mut r = a64(0xB5000140)     // cbnz x0, ports
     mut r = a64(0xB94003EA)     // ldr w10, [sp]
@@ -3736,13 +4168,13 @@ fn a64_thread_mac() (r: i64)
     mut r = a64(0x14000005)     // b ports
     mut r = a64(0xB941EBE0)     // thread: ldr w0, [sp, #488]
     mut r = a64(0xB9401FE1)     // ldr w1, [sp, #28]      the thread port
-    mut r = a64_syscall(29)     // mach_port_deallocate
+    mut r = a64_syscall(SYS_MACH_PORT_DEALLOCATE)     // mach_port_deallocate
     // ports: mach_port_mod_refs(task, local, RECEIVE, -1)
     mut r = a64(0xB941EBE0)     // ldr w0, [sp, #488]
     mut r = a64(0xB941EFE1)     // ldr w1, [sp, #492]
     mut r = a64(0xD2800022)     // mov x2, #1
     mut r = a64(0x92800003)     // mov x3, #-1
-    mut r = a64_syscall(30)
+    mut r = a64_syscall(SYS_MACH_PORT_MOD_REFS)
     mut r = a64(0xF940EFE0)     // ldr x0, [sp, #472]
     mut r = a64(0xCB0003E0)     // neg x0, x0
     mut r = a64(0x910803FF)     // add sp, sp, #512
@@ -3753,12 +4185,12 @@ fn a64_builtin() (r: i64)
 {
     let ok: i64 = 0
     mut ok = 0
-    if g_a == 1 { mut ok = 1 }
-    if g_a == 2 { mut ok = 1 }
-    if g_a == 4 { mut ok = 2 }
-    if g_a == 5 { mut ok = 2 }
-    if g_a == 29 { mut ok = 3 }
-    if g_a == 162 { mut ok = 4 }
+    if g_a == BI_PRINTLN_I64 { mut ok = 1 }
+    if g_a == BI_PRINT_I64 { mut ok = 1 }
+    if g_a == BI_PRINTLN_STR { mut ok = 2 }
+    if g_a == BI_PRINT_STR { mut ok = 2 }
+    if g_a == BI_STR_EQ { mut ok = 3 }
+    if g_a == BI_OS_ALLOC { mut ok = 4 }
     if rtl_arity(g_a) >= 0 { mut ok = 5 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
@@ -3784,7 +4216,7 @@ fn a64_builtin() (r: i64)
         mut r = a64(0xD2800003 | (os_value(1) << 5))
         mut r = a64(0x92800004)
         mut r = a64(0xD2800005)
-        mut r = a64_syscall(7)
+        mut r = a64_syscall(SYS_MMAP)
         mut r = a64_sys_error()
         mut r = a64(0xF90003E0)
     } else {
@@ -3806,10 +4238,10 @@ fn a64_builtin() (r: i64)
         }
         // ldr x0, [sp] ; mov x1, #newline
         mut r = a64(0xF94003E0)
-        if g_a == 1 { mut r = a64(0xD2800021) }
-        if g_a == 2 { mut r = a64(0xD2800001) }
-        if g_a == 4 { mut r = a64(0xD2800021) }
-        if g_a == 5 { mut r = a64(0xD2800001) }
+        if g_a == BI_PRINTLN_I64 { mut r = a64(0xD2800021) }
+        if g_a == BI_PRINT_I64 { mut r = a64(0xD2800001) }
+        if g_a == BI_PRINTLN_STR { mut r = a64(0xD2800021) }
+        if g_a == BI_PRINT_STR { mut r = a64(0xD2800001) }
         if ok == 1 {
             mut g_rt_int = 1
             mut r = a64_branch(0x94000000, g_rt_int_off)
@@ -3846,20 +4278,20 @@ fn a64_memory(op: i64) (r: i64)
         }
         // ldr x0, [x0] ; ldrb w0 ; ldrsw x0 ; ldr w0 ; ldrsh x0 ; ldrh w0 ;
         // ldrsb x0
-        if ty == 0 { mut r = a64(0xF9400000) }
-        if ty == 10 { mut r = a64(0x39400000) }
-        if ty == 4 { mut r = a64(0xB9800000) }
-        if ty == 8 { mut r = a64(0xB9400000) }
-        if ty == 5 { mut r = a64(0x79800000) }
-        if ty == 9 { mut r = a64(0x79400000) }
-        if ty == 6 { mut r = a64(0x39800000) }
-        if ty == 11 {
+        if ty == MT_I64 { mut r = a64(0xF9400000) }
+        if ty == MT_U8 { mut r = a64(0x39400000) }
+        if ty == MT_I32 { mut r = a64(0xB9800000) }
+        if ty == MT_U32 { mut r = a64(0xB9400000) }
+        if ty == MT_I16 { mut r = a64(0x79800000) }
+        if ty == MT_U16 { mut r = a64(0x79400000) }
+        if ty == MT_I8 { mut r = a64(0x39800000) }
+        if ty == MT_F32 {
             // ldr s0, [x0] ; fcvt d0, s0 ; fmov x0, d0
             mut r = a64(0xBD400000)
             mut r = a64(0x1E22C000)
             mut r = a64(0x9E660000)
         }
-        if ty == 12 {
+        if ty == MT_BF16 {
             // ldrh w0, [x0] ; lsl w0, w0, #16 ; fmov s0, w0 ; fcvt d0, s0 ;
             // fmov x0, d0
             mut r = a64(0x79400000)
@@ -3879,20 +4311,20 @@ fn a64_memory(op: i64) (r: i64)
             mut r = a64(0x8B020000)
         }
         // str x1, [x0] ; strb w1 ; str w1 ; strh w1
-        if ty == 0 { mut r = a64(0xF9000001) }
-        if ty == 10 { mut r = a64(0x39000001) }
-        if ty == 4 { mut r = a64(0xB9000001) }
-        if ty == 5 { mut r = a64(0x79000001) }
+        if ty == MT_I64 { mut r = a64(0xF9000001) }
+        if ty == MT_U8 { mut r = a64(0x39000001) }
+        if ty == MT_I32 { mut r = a64(0xB9000001) }
+        if ty == MT_I16 { mut r = a64(0x79000001) }
         if ty >= 11 {
             // fmov d0, x1 ; fcvt s0, d0
             mut r = a64(0x9E670020)
             mut r = a64(0x1E624000)
         }
-        if ty == 11 {
+        if ty == MT_F32 {
             // str s0, [x0]
             mut r = a64(0xBD000000)
         }
-        if ty == 12 {
+        if ty == MT_BF16 {
             // The upper half of the float, rounded to nearest even; a NaN
             // keeps its sign and becomes a quiet NaN.  fmov w1, s0 ;
             // lsr w9, w1, #16 ; and w9, w9, #1 ; add w9, w9, w1 ;
@@ -3935,12 +4367,12 @@ fn a64_syscall_ins() (r: i64)
         mut i = i + 1
     }
     mut nr = 16
-    if g_os != 0 {
+    if g_os != OS_MACOS {
         mut nr = 8
     }
     // ldr x<nr>, [sp, #16 * N]
     mut r = a64(0xF94003E0 | ((2 * g_b) << 10) | nr)
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         // svc #0x80
         mut r = a64(0xD4001001)
     } else {
@@ -3968,12 +4400,12 @@ fn a64_ins(op: i64) (r: i64)
     let done: i64 = 0
     let k: i64 = 0
     mut done = 0
-    if op == 1 {
+    if op == INS_PUSH_I64 {
         mut r = a64_imm(0, g_a)
         mut r = a64_push()
         mut done = 1
     }
-    if op == 3 {
+    if op == INS_PUSH_STR {
         // the string is in the data, after the globals
         mut off = g_glob_n * 8 + g_a
         if off < 4096 {
@@ -3987,12 +4419,12 @@ fn a64_ins(op: i64) (r: i64)
         mut r = a64_push()
         mut done = 1
     }
-    if op == 4 {
+    if op == INS_PUSH_NULL {
         // str xzr, [sp, #-16]!
         mut r = a64(0xF81F0FFF)
         mut done = 1
     }
-    if op == 300 {
+    if op == INS_PUSH_FN {
         if g_ext >= 0 {
             mut r = nat_unsupported("push_fn of a function from another file")
         }
@@ -4003,39 +4435,39 @@ fn a64_ins(op: i64) (r: i64)
         mut r = a64_push()
         mut done = 1
     }
-    if op == 64 {
+    if op == INS_PUSH_LOCAL {
         mut r = a64_slot(g_a, 0)
         mut r = a64_push()
         mut done = 1
     }
-    if op == 65 {
+    if op == INS_POP_LOCAL {
         mut r = a64_pop(0)
         mut r = a64_slot(g_a, 1)
         mut done = 1
     }
-    if op == 66 {
+    if op == INS_PUSH_GLOBAL {
         mut r = a64_global(g_a, 0)
         mut r = a64_push()
         mut done = 1
     }
-    if op == 67 {
+    if op == INS_POP_GLOBAL {
         mut r = a64_pop(0)
         mut r = a64_global(g_a, 1)
         mut done = 1
     }
-    if op == 68 {
+    if op == INS_POP {
         // add sp, sp, #16
         mut r = a64(0x910043FF)
         mut done = 1
     }
-    if op == 25 {
+    if op == INS_I64_NEG {
         // ldr x0, [sp] ; neg x0, x0 ; str x0, [sp]
         mut r = a64(0xF94003E0)
         mut r = a64(0xCB0003E0)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if op == 51 {
+    if op == INS_I64_EQZ {
         // ldr x0, [sp] ; cmp x0, #0 ; cset x0, eq ; str x0, [sp]
         mut r = a64(0xF94003E0)
         mut r = a64(0xF100001F)
@@ -4043,21 +4475,21 @@ fn a64_ins(op: i64) (r: i64)
         mut r = a64(0xF90003E0)
         mut done = 1
     }
-    if op == 80 {
+    if op == INS_BR {
         mut r = a64_branch(0x14000000, g_a)
         mut done = 1
     }
-    if op == 81 {
+    if op == INS_BR_IF {
         mut r = a64_pop(0)
         mut r = a64_cond_branch(0xB5000000, g_a)
         mut done = 1
     }
-    if op == 82 {
+    if op == INS_BR_IFZ {
         mut r = a64_pop(0)
         mut r = a64_cond_branch(0xB4000000, g_a)
         mut done = 1
     }
-    if op == 84 {
+    if op == INS_RET {
         // the result ; mov sp, x29 ; ldr x19, [sp, #16] ;
         // ldp x29, x30, [sp], #32 ; ret.  In a coroutine like coro_ret.
         if is_coro() == 1 {
@@ -4068,7 +4500,7 @@ fn a64_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 85 {
+    if op == INS_RET2 {
         // ret2: two results, the first in x0 and the second in x1 (the
         // registers of a structure of two words in the C calling
         // convention).  pop x1 ; pop x0 ; the end of the function
@@ -4077,13 +4509,13 @@ fn a64_ins(op: i64) (r: i64)
         mut r = a64_epilogue()
         mut done = 1
     }
-    if op == 86 {
+    if op == INS_PUSH_RET2 {
         // push_ret2: the second result of the call just made.
         // str x1, [sp, #-16]!
         mut r = a64(0xF81F0FE1)
         mut done = 1
     }
-    if op == 87 {
+    if op == INS_RETN {
         // retn N: the words 1 to N in x0 to x(N-1); the end of the function
         mut k = g_a - 1
         while k >= 0 {
@@ -4093,12 +4525,12 @@ fn a64_ins(op: i64) (r: i64)
         mut r = a64_epilogue()
         mut done = 1
     }
-    if op == 88 {
+    if op == INS_PUSH_RETN {
         // push_retn K: str x(K-1), [sp, #-16]!
         mut r = a64(0xF81F0FE0 | (g_a - 1))
         mut done = 1
     }
-    if op == 96 {
+    if op == INS_CALL {
         if g_cext >= 0 {
             mut r = a64_ccall(g_cext)
         } else {
@@ -4114,7 +4546,7 @@ fn a64_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 97 {
+    if op == INS_CALL_BUILTIN {
         if a64_coro_builtin() == 0 {
             if a64_float_builtin() == 0 {
                 if a64_mem_builtin() == 0 {
@@ -4130,7 +4562,7 @@ fn a64_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 98 {
+    if op == INS_CALL_PTR {
         if g_b == 0 {
             mut r = fail("call_ptr counts the function value, so its count is at least 1")
             mut g_b = 1
@@ -4142,7 +4574,7 @@ fn a64_ins(op: i64) (r: i64)
         mut r = a64_push()
         mut done = 1
     }
-    if op == 144 {
+    if op == INS_YIELD {
         // yield: the value goes to the side that resumed the coroutine,
         // and that side continues.  In a function that is not a
         // coroutine nobody resumed it: the value is dropped.
@@ -4154,7 +4586,7 @@ fn a64_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 145 {
+    if op == INS_CORO_RET {
         // coro_ret: the coroutine finishes with this value.  In a
         // function that is not a coroutine it returns like ret.
         if is_coro() == 1 {
@@ -4165,7 +4597,7 @@ fn a64_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 255 {
+    if op == INS_HALT {
         mut r = a64_exit(0)
         mut done = 1
     }
@@ -4173,7 +4605,7 @@ fn a64_ins(op: i64) (r: i64)
         mut r = a64_memory(op)
         mut done = 1
     }
-    if op == 99 {
+    if op == INS_SYSCALL {
         mut r = a64_syscall_ins()
         mut done = 1
     }
@@ -4198,7 +4630,7 @@ fn a64_syscall(call: i64) (r: i64)
         mut r = a64_branch(0x94000000, __mem_load(g_os_off + call * 8))
         mut r = a64(0xF84107FE)
     } else {
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         // mov x16, #number (negative for the Mach calls) ; svc #0x80
         mut r = a64_imm(16, nr)
         mut r = a64(0xD4001001)
@@ -4237,7 +4669,7 @@ fn a64_exit(with_x0: i64) (r: i64)
     if with_x0 == 0 {
         mut r = a64(0xD2800000)
     }
-    mut r = a64_syscall(5)
+    mut r = a64_syscall(SYS_EXIT)
 }
 
 // The start of a function.
@@ -4305,10 +4737,10 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
         mut second = 0
     }
     mut returns = 0
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         mut returns = 1
     }
-    if g_fmt == 3 {
+    if g_fmt == FMT_RUN {
         mut returns = 1
     }
     if returns == 1 {
@@ -4320,7 +4752,7 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
     } else {
         // the handler of crashes first: it keeps x0 and x1
         mut r = crash_setup_call()
-        if g_os == 2 {
+        if g_os == OS_FREEBSD {
             // add x1, x0, #8 ; ldr x0, [x0] ; mov x29, #0
             mut r = a64(0x91002001)
             mut r = a64(0xF9400000)
@@ -4334,7 +4766,7 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
     }
     // no coroutine is running: mov x20, #0
     mut r = a64(0xD2800014)
-    if g_fmt == 3 {
+    if g_fmt == FMT_RUN {
         mut r = a64_imm(0, g_run_argc)
         mut r = a64_imm(1, g_run_argv)
     }
@@ -4386,7 +4818,7 @@ fn a64_runtime() (r: i64)
         mut r = a64(0xCB090042)     // sub x2, x2, x9
         mut r = a64(0xAA0903E1)     // mov x1, x9
         mut r = a64(0xD2800020)     // mov x0, #1
-        mut r = a64_syscall(2)
+        mut r = a64_syscall(SYS_WRITE)
         mut r = a64(0xA8C37BFD)     // ldp x29, x30, [sp], #48
         mut r = a64(0xD65F03C0)     // ret
     }
@@ -4414,7 +4846,7 @@ fn a64_runtime() (r: i64)
         mut r = a64(0x9A8C0582)     // cinc x2, x12, ne      parts
         mut r = a64(0x910003E1)     // mov x1, sp
         mut r = a64(0xD2800020)     // mov x0, #1
-        mut r = a64_syscall(31)     // writev
+        mut r = a64_syscall(SYS_WRITEV)     // writev
         mut r = a64(0x9100C3FF)     // add sp, sp, #48
         mut r = a64(0xD65F03C0)     // ret
     }
@@ -4496,41 +4928,41 @@ fn a64_runtime() (r: i64)
 fn os_cname(call: i64) (r: string)
 {
     mut r = 0
-    if call == 1 { mut r = "read" }
-    if call == 2 { mut r = "write" }
-    if call == 3 { mut r = "open" }
-    if call == 4 { mut r = "close" }
-    if call == 5 { mut r = "_exit" }
-    if call == 6 { mut r = "unlink" }
-    if call == 7 { mut r = "mmap" }
-    if call == 8 { mut r = "munmap" }
-    if call == 9 { mut r = "mprotect" }
-    if call == 10 { mut r = "lseek" }
-    if call == 11 { mut r = "socket" }
-    if call == 12 { mut r = "bind" }
-    if call == 13 { mut r = "listen" }
-    if call == 14 { mut r = "accept" }
-    if call == 15 { mut r = "connect" }
-    if call == 16 { mut r = "sendto" }
-    if call == 17 { mut r = "recvfrom" }
-    if call == 18 { mut r = "setsockopt" }
-    if call == 19 { mut r = "getsockopt" }
-    if call == 20 { mut r = "poll" }
-    if call == 21 { mut r = "fcntl" }
-    if call == 22 { mut r = "sysctl" }
-    if call == 25 { mut r = "sched_yield" }
-    if call == 31 { mut r = "writev" }
-    if call == 33 { mut r = "socketpair" }
-    if call == 34 { mut r = "getpeername" }
-    if call == 35 { mut r = "gettimeofday" }
-    if call == 36 { mut r = "getentropy" }
-    if call == 37 { mut r = "fsync" }
-    if call == 38 { mut r = "ftruncate" }
-    if call == 39 { mut r = "getrusage" }
-    if call == 45 { mut r = "fork" }
-    if call == 46 { mut r = "execve" }
-    if call == 47 { mut r = "wait4" }
-    if call == 48 { mut r = "dup2" }
+    if call == SYS_READ { mut r = "read" }
+    if call == SYS_WRITE { mut r = "write" }
+    if call == SYS_OPEN { mut r = "open" }
+    if call == SYS_CLOSE { mut r = "close" }
+    if call == SYS_EXIT { mut r = "_exit" }
+    if call == SYS_UNLINK { mut r = "unlink" }
+    if call == SYS_MMAP { mut r = "mmap" }
+    if call == SYS_MUNMAP { mut r = "munmap" }
+    if call == SYS_MPROTECT { mut r = "mprotect" }
+    if call == SYS_LSEEK { mut r = "lseek" }
+    if call == SYS_SOCKET { mut r = "socket" }
+    if call == SYS_BIND { mut r = "bind" }
+    if call == SYS_LISTEN { mut r = "listen" }
+    if call == SYS_ACCEPT { mut r = "accept" }
+    if call == SYS_CONNECT { mut r = "connect" }
+    if call == SYS_SENDTO { mut r = "sendto" }
+    if call == SYS_RECVFROM { mut r = "recvfrom" }
+    if call == SYS_SETSOCKOPT { mut r = "setsockopt" }
+    if call == SYS_GETSOCKOPT { mut r = "getsockopt" }
+    if call == SYS_POLL { mut r = "poll" }
+    if call == SYS_FCNTL { mut r = "fcntl" }
+    if call == SYS_CPU_COUNT { mut r = "sysctl" }
+    if call == SYS_YIELD { mut r = "sched_yield" }
+    if call == SYS_WRITEV { mut r = "writev" }
+    if call == SYS_SOCKETPAIR { mut r = "socketpair" }
+    if call == SYS_GETPEERNAME { mut r = "getpeername" }
+    if call == SYS_GETTIMEOFDAY { mut r = "gettimeofday" }
+    if call == SYS_GETENTROPY { mut r = "getentropy" }
+    if call == SYS_FSYNC { mut r = "fsync" }
+    if call == SYS_FTRUNCATE { mut r = "ftruncate" }
+    if call == SYS_GETRUSAGE { mut r = "getrusage" }
+    if call == SYS_FORK { mut r = "fork" }
+    if call == SYS_EXECVE { mut r = "execve" }
+    if call == SYS_WAIT4 { mut r = "wait4" }
+    if call == SYS_DUP2 { mut r = "dup2" }
 }
 
 // 1 when the function of C for system call "call" gives an int, 32 bits,
@@ -4538,13 +4970,13 @@ fn os_cname(call: i64) (r: string)
 fn os_cint(call: i64) (r: i64)
 {
     mut r = 1
-    if call == 1 { mut r = 0 }
-    if call == 2 { mut r = 0 }
-    if call == 7 { mut r = 0 }
-    if call == 10 { mut r = 0 }
-    if call == 16 { mut r = 0 }
-    if call == 17 { mut r = 0 }
-    if call == 31 { mut r = 0 }
+    if call == SYS_READ { mut r = 0 }
+    if call == SYS_WRITE { mut r = 0 }
+    if call == SYS_MMAP { mut r = 0 }
+    if call == SYS_LSEEK { mut r = 0 }
+    if call == SYS_SENDTO { mut r = 0 }
+    if call == SYS_RECVFROM { mut r = 0 }
+    if call == SYS_WRITEV { mut r = 0 }
 }
 
 // The number of the function of C named by len bytes at the address
@@ -4649,7 +5081,7 @@ fn os_stub(call: i64) (r: i64)
     mut r = a64(0x910003FD)
     mut r = a64_stub_regs(0)
     mut errno = 1
-    if call == 23 {
+    if call == SYS_WAIT {
         // thread_wait: os_sync_wait_on_address(address, value, 4, 0) in
         // place of ulock_wait(UL_COMPARE_AND_WAIT, address, value, 0).
         // mov x0, x1 ; mov x1, x2 ; mov x2, #4 ; mov x3, #0
@@ -4661,7 +5093,7 @@ fn os_stub(call: i64) (r: i64)
         // sxtw x0, w0
         mut r = a64(0x93407C00)
     }
-    if call == 24 {
+    if call == SYS_WAKE {
         // thread_wake: os_sync_wake_by_address_any(address, 4, 0), or
         // _all when ulock_wake was asked to wake all (ULF_WAKE_ALL, 0x100,
         // in x0).  mov x9, x0 ; mov x0, x1 ; mov x1, #4 ; mov x2, #0 ;
@@ -4677,7 +5109,7 @@ fn os_stub(call: i64) (r: i64)
         mut r = a64_bl_c("os_sync_wake_by_address_all")
         mut r = a64(0x93407C00)
     }
-    if call == 26 {
+    if call == SYS_THREAD_START {
         // thread_start: pthread_create(x0 = where the thread is kept,
         // 0, x2 = where it starts, x3 = its block), which gives 0 or the
         // error number, then pthread_detach of the thread.
@@ -4695,15 +5127,15 @@ fn os_stub(call: i64) (r: i64)
         mut r = a64(0xD2800000)
         mut errno = 0
     }
-    if call != 23 {
-        if call != 24 {
-            if call != 26 {
+    if call != SYS_WAIT {
+        if call != SYS_WAKE {
+            if call != SYS_THREAD_START {
                 mut name = os_cname(call)
                 if name == 0 {
                     mut r = fail("internal: this system call has no function of C")
                     mut name = "abort"
                 }
-                if (call == 3) | (call == 21) {
+                if (call == SYS_OPEN) | (call == SYS_FCNTL) {
                     // the third argument is one of the variable part:
                     // sub sp, sp, #16 ; str x2, [sp] ; bl ; add sp, sp, #16
                     mut r = a64(0xD10043FF)
@@ -4761,7 +5193,7 @@ fn a64_thread_libc() (r: i64)
     mut r = a64(0xD10043FF)     // sub sp, sp, #16
     mut r = a64(0x910003E0)     // mov x0, sp
     mut r = a64(0xD2800001)     // mov x1, #0
-    mut r = a64_syscall(26)
+    mut r = a64_syscall(SYS_THREAD_START)
     mut r = a64(0x910043FF)     // add sp, sp, #16
     mut r = a64(0xF90003E0)     // str x0, [sp]
 }
@@ -5279,7 +5711,7 @@ fn x64_exit0() (r: i64)
 {
     // xor edi, edi ; exit
     mut r = xb(2, 0x31FF)
-    mut r = x64_syscall(5)
+    mut r = x64_syscall(SYS_EXIT)
     mut r = 0
 }
 
@@ -5288,8 +5720,8 @@ fn x64_float_builtin() (r: i64)
 {
     let done: i64 = 0
     mut done = 0
-    if g_a >= 151 {
-        if g_a <= 155 {
+    if g_a >= BI_FLT {
+        if g_a <= BI_FEQ {
             if g_b != 2 {
                 mut r = fail("this builtin takes 2 arguments")
             }
@@ -5297,7 +5729,7 @@ fn x64_float_builtin() (r: i64)
             mut r = xb(2, 0x5958)
             mut r = xb(5, 0x66480F6EC0)
             mut r = xb(5, 0x66480F6EC9)
-            if g_a == 155 {
+            if g_a == BI_FEQ {
                 // cmpeqsd xmm0, xmm1 ; movq rax, xmm0 ; and eax, 1
                 mut r = xb(5, 0xF20FC2C100)
                 mut r = xb(5, 0x66480F7EC0)
@@ -5305,24 +5737,24 @@ fn x64_float_builtin() (r: i64)
             } else {
                 // a < b as b > a: ucomisd sets the carry for a NaN, so
                 // only above and above or equal are false then
-                if g_a <= 152 {
+                if g_a <= BI_FLE {
                     mut r = xb(4, 0x660F2EC8)       // ucomisd xmm1, xmm0
                 } else {
                     mut r = xb(4, 0x660F2EC1)       // ucomisd xmm0, xmm1
                 }
                 // seta al or setae al ; movzx eax, al
-                if g_a == 151 { mut r = xb(3, 0x0F97C0) }
-                if g_a == 152 { mut r = xb(3, 0x0F93C0) }
-                if g_a == 153 { mut r = xb(3, 0x0F97C0) }
-                if g_a == 154 { mut r = xb(3, 0x0F93C0) }
+                if g_a == BI_FLT { mut r = xb(3, 0x0F97C0) }
+                if g_a == BI_FLE { mut r = xb(3, 0x0F93C0) }
+                if g_a == BI_FGT { mut r = xb(3, 0x0F97C0) }
+                if g_a == BI_FGE { mut r = xb(3, 0x0F93C0) }
                 mut r = xb(3, 0x0FB6C0)
             }
             mut r = code8(0x50)
             mut done = 1
         }
     }
-    if g_a >= 6 {
-        if g_a <= 9 {
+    if g_a >= BI_FADD {
+        if g_a <= BI_FDIV {
             if g_b != 2 {
                 mut r = fail("this builtin takes 2 arguments")
             }
@@ -5331,17 +5763,17 @@ fn x64_float_builtin() (r: i64)
             mut r = xb(5, 0x66480F6EC0)
             mut r = xb(5, 0x66480F6EC9)
             // addsd, subsd, mulsd or divsd xmm0, xmm1
-            if g_a == 6 { mut r = xb(4, 0xF20F58C1) }
-            if g_a == 7 { mut r = xb(4, 0xF20F5CC1) }
-            if g_a == 8 { mut r = xb(4, 0xF20F59C1) }
-            if g_a == 9 { mut r = xb(4, 0xF20F5EC1) }
+            if g_a == BI_FADD { mut r = xb(4, 0xF20F58C1) }
+            if g_a == BI_FSUB { mut r = xb(4, 0xF20F5CC1) }
+            if g_a == BI_FMUL { mut r = xb(4, 0xF20F59C1) }
+            if g_a == BI_FDIV { mut r = xb(4, 0xF20F5EC1) }
             // movq rax, xmm0 ; push rax
             mut r = xb(5, 0x66480F7EC0)
             mut r = code8(0x50)
             mut done = 1
         }
     }
-    if g_a == 10 {
+    if g_a == BI_F2I {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -5363,7 +5795,7 @@ fn x64_float_builtin() (r: i64)
         mut r = code8(0x50)
         mut done = 1
     }
-    if g_a == 11 {
+    if g_a == BI_I2F {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -5374,7 +5806,7 @@ fn x64_float_builtin() (r: i64)
         mut r = code8(0x50)
         mut done = 1
     }
-    if g_a == 141 {
+    if g_a == BI_F32_ROUND {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -5396,7 +5828,7 @@ fn x64_mem_builtin() (r: i64)
 {
     let done: i64 = 0
     mut done = 0
-    if g_a == 163 {
+    if g_a == BI_OS_RELEASE {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
@@ -5404,13 +5836,13 @@ fn x64_mem_builtin() (r: i64)
         // mov [rsp], rax
         mut r = xb(4, 0x488B3424)
         mut r = xb(5, 0x488B7C2408)
-        mut r = x64_syscall(8)
+        mut r = x64_syscall(SYS_MUNMAP)
         mut r = x64_sys_error()
         mut r = xb(4, 0x4883C408)
         mut r = xb(4, 0x48890424)
         mut done = 1
     }
-    if g_a == 38 {
+    if g_a == BI_PREFETCH {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -5421,7 +5853,7 @@ fn x64_mem_builtin() (r: i64)
         mut r = code32(0)
         mut done = 1
     }
-    if g_a == 47 {
+    if g_a == BI_MEM_LOAD_F32 {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -5433,7 +5865,7 @@ fn x64_mem_builtin() (r: i64)
         mut r = xb(4, 0x48890424)
         mut done = 1
     }
-    if g_a == 48 {
+    if g_a == BI_MEM_STORE_F32 {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
@@ -5450,7 +5882,7 @@ fn x64_mem_builtin() (r: i64)
         mut r = code32(0)
         mut done = 1
     }
-    if g_a == 49 {
+    if g_a == BI_MEM_LOAD_BF16 {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -5477,9 +5909,9 @@ fn x64_os_builtin() (r: i64)
     let i: i64 = 0
     let src: i64 = 0
     mut done = 0
-    if g_a == 69 {
+    if g_a == BI_OS_POLL {
         // os_poll(descriptors, count, milliseconds)
-        mut r = oc_plain(20, 3)
+        mut r = oc_plain(SYS_POLL, 3)
         mut done = 2
     } else {
         if os_call(g_a) == 1 {
@@ -5530,7 +5962,7 @@ fn x64_os_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 70 {
+    if g_a == BI_OS_SET_NONBLOCK {
         // os_set_nonblock(fd): fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) |
         // O_NONBLOCK)
         if g_b != 1 {
@@ -5540,7 +5972,7 @@ fn x64_os_builtin() (r: i64)
         mut r = xb(4, 0x488B3C24)
         mut r = xb(5, 0xBE03000000)
         mut r = xb(2, 0x31D2)
-        mut r = x64_syscall(21)
+        mut r = x64_syscall(SYS_FCNTL)
         mut r = x64_sys_error()
         // mov rdx, rax ; or rdx, O_NONBLOCK ; mov rdi, [rsp] ; mov esi, 4 ;
         // fcntl ; mov [rsp], rax
@@ -5549,12 +5981,12 @@ fn x64_os_builtin() (r: i64)
         mut r = code32(os_value(3))
         mut r = xb(4, 0x488B3C24)
         mut r = xb(5, 0xBE04000000)
-        mut r = x64_syscall(21)
+        mut r = x64_syscall(SYS_FCNTL)
         mut r = x64_sys_error()
         mut r = xb(4, 0x48890424)
         mut done = 1
     }
-    if g_a == 75 {
+    if g_a == BI_CLOCK_NS {
         // clock_ns(): clock_gettime(CLOCK_MONOTONIC, two words on the
         // stack), seconds * 1000000000 + nanoseconds.  The clock is 1 on
         // Linux and 4 on FreeBSD.  sub rsp, 16 ; mov edi, clock ;
@@ -5567,7 +5999,7 @@ fn x64_os_builtin() (r: i64)
         mut r = code8(0xBF)
         mut r = code32(os_pick(1, 1, 1, 4))
         mut r = xb(3, 0x4889E6)
-        mut r = x64_syscall(32)
+        mut r = x64_syscall(SYS_CLOCK_GETTIME)
         mut r = xb(4, 0x48690424)
         mut r = code32(1000000000)
         mut r = xb(5, 0x4803442408)
@@ -5592,7 +6024,7 @@ fn x64_par_builtin() (r: i64)
 {
     let done: i64 = 0
     mut done = 0
-    if g_a == 80 {
+    if g_a == BI_ATOMIC_LOAD {
         // atomic_load(address): mov rax, [rsp] ; mov rax, [rax] ;
         // mov [rsp], rax
         if g_b != 1 { mut r = fail_count(1) }
@@ -5601,7 +6033,7 @@ fn x64_par_builtin() (r: i64)
         mut r = xb(4, 0x48890424)
         mut done = 1
     }
-    if g_a == 81 {
+    if g_a == BI_ATOMIC_STORE {
         // atomic_store(address, value): pop rcx ; mov rax, [rsp] ;
         // xchg [rax], rcx ; mov qword [rsp], 0
         if g_b != 2 { mut r = fail_count(2) }
@@ -5612,7 +6044,7 @@ fn x64_par_builtin() (r: i64)
         mut r = code32(0)
         mut done = 1
     }
-    if g_a == 82 {
+    if g_a == BI_ATOMIC_ADD {
         // atomic_add(address, value): pop rcx ; mov rax, [rsp] ;
         // lock xadd [rax], rcx ; mov [rsp], rcx
         if g_b != 2 { mut r = fail_count(2) }
@@ -5622,7 +6054,7 @@ fn x64_par_builtin() (r: i64)
         mut r = xb(4, 0x48890C24)
         mut done = 1
     }
-    if g_a == 83 {
+    if g_a == BI_ATOMIC_CAS {
         // atomic_cas(address, expected, new): pop rcx ; pop rax ;
         // mov rdx, [rsp] ; lock cmpxchg [rdx], rcx ; mov [rsp], rax
         if g_b != 3 { mut r = fail_count(3) }
@@ -5632,7 +6064,7 @@ fn x64_par_builtin() (r: i64)
         mut r = xb(4, 0x48890424)
         mut done = 1
     }
-    if g_a == 84 {
+    if g_a == BI_ATOMIC_SWAP {
         // atomic_swap(address, value): pop rcx ; mov rax, [rsp] ;
         // xchg [rax], rcx ; mov [rsp], rcx
         if g_b != 2 { mut r = fail_count(2) }
@@ -5642,16 +6074,16 @@ fn x64_par_builtin() (r: i64)
         mut r = xb(4, 0x48890C24)
         mut done = 1
     }
-    if g_a == 85 {
+    if g_a == BI_FENCE {
         // fence(): mfence ; push 0
         if g_b != 0 { mut r = fail_count(0) }
         mut r = xb(3, 0x0FAEF0)
         mut r = xb(2, 0x6A00)
         mut done = 1
     }
-    if g_a == 90 {
+    if g_a == BI_CPU_COUNT {
         if g_b != 0 { mut r = fail_count(0) }
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             // cpu_count() on Linux (see a64_par_builtin)
             mut r = xb(7, 0x4881EC80000000)     // sub rsp, 128
             mut r = xb(3, 0x4889E7)             // mov rdi, rsp
@@ -5661,7 +6093,7 @@ fn x64_par_builtin() (r: i64)
             mut r = xb(2, 0x31FF)               // xor edi, edi
             mut r = xb(5, 0xBE80000000)         // mov esi, 128
             mut r = xb(3, 0x4889E2)             // mov rdx, rsp
-            mut r = x64_syscall(22)
+            mut r = x64_syscall(SYS_CPU_COUNT)
             mut r = xb(2, 0x31C9)               // xor ecx, ecx
             mut r = xb(3, 0x4889E6)             // mov rsi, rsp
             mut r = xb(5, 0xBA10000000)         // mov edx, 16
@@ -5696,7 +6128,7 @@ fn x64_par_builtin() (r: i64)
             mut r = xb(5, 0x4C8D542410)         // lea r10, [rsp + 16]
             mut r = xb(3, 0x4531C0)             // xor r8d, r8d
             mut r = xb(3, 0x4531C9)             // xor r9d, r9d
-            mut r = x64_syscall(22)
+            mut r = x64_syscall(SYS_CPU_COUNT)
             mut r = xb(2, 0x7309)               // jnc good
             mut r = xb(5, 0x48C7442408)         // mov qword [rsp + 8], 0
             mut r = code32(0)
@@ -5709,10 +6141,10 @@ fn x64_par_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 98 {
+    if g_a == BI_THREAD_START {
         if g_b != 1 { mut r = fail_count(1) }
         mut g_rt_thr = 1
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             // thread_start(b) on Linux (see a64_thread_linux):
             // mov edi, flags ; mov rsi, [rsp] ; xor edx, edx ;
             // xor r10d, r10d ; xor r8d, r8d ; clone ; test rax, rax ;
@@ -5723,7 +6155,7 @@ fn x64_par_builtin() (r: i64)
             mut r = xb(2, 0x31D2)
             mut r = xb(3, 0x4531D2)
             mut r = xb(3, 0x4531C0)
-            mut r = x64_syscall(26)
+            mut r = x64_syscall(SYS_THREAD_START)
             mut r = xb(3, 0x4885C0)
             mut r = xb(2, 0x7508)
             mut r = xb(3, 0x4889F7)
@@ -5750,14 +6182,14 @@ fn x64_par_builtin() (r: i64)
             mut r = xb(5, 0x48894C2418)         // mov [rsp + 24], rcx
             mut r = xb(3, 0x4889E7)             // mov rdi, rsp
             mut r = xb(5, 0xBE68000000)         // mov esi, 104
-            mut r = x64_syscall(26)
+            mut r = x64_syscall(SYS_THREAD_START)
             mut r = x64_sys_error()
             mut r = xb(4, 0x4883C470)           // add rsp, 112
             mut r = xb(4, 0x48890424)           // mov [rsp], rax
         }
         mut done = 1
     }
-    if g_a == 99 {
+    if g_a == BI_RT_DATA {
         // rt_data(): lea rax, [rbx + offset] ; push rax
         if g_b != 0 { mut r = fail_count(0) }
         mut g_rt_dat = 1
@@ -5774,12 +6206,12 @@ fn x64_builtin() (r: i64)
     let ok: i64 = 0
     let target: i64 = 0
     mut ok = 0
-    if g_a == 1 { mut ok = 1 }
-    if g_a == 2 { mut ok = 1 }
-    if g_a == 4 { mut ok = 2 }
-    if g_a == 5 { mut ok = 2 }
-    if g_a == 29 { mut ok = 3 }
-    if g_a == 162 { mut ok = 4 }
+    if g_a == BI_PRINTLN_I64 { mut ok = 1 }
+    if g_a == BI_PRINT_I64 { mut ok = 1 }
+    if g_a == BI_PRINTLN_STR { mut ok = 2 }
+    if g_a == BI_PRINT_STR { mut ok = 2 }
+    if g_a == BI_STR_EQ { mut ok = 3 }
+    if g_a == BI_OS_ALLOC { mut ok = 4 }
     if rtl_arity(g_a) >= 0 { mut ok = 5 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
@@ -5809,7 +6241,7 @@ fn x64_builtin() (r: i64)
         mut r = code32(os_value(1))
         mut r = xb(7, 0x49C7C0FFFFFFFF)
         mut r = xb(3, 0x4531C9)
-        mut r = x64_syscall(7)
+        mut r = x64_syscall(SYS_MMAP)
         mut r = x64_sys_error()
         mut r = xb(4, 0x48890424)
     } else {
@@ -5833,10 +6265,10 @@ fn x64_builtin() (r: i64)
         // mov rdi, [rsp] ; mov esi, newline ; call routine
         mut r = xb(4, 0x488B3C24)
         mut r = code8(0xBE)
-        if g_a == 1 { mut r = code32(1) }
-        if g_a == 2 { mut r = code32(0) }
-        if g_a == 4 { mut r = code32(1) }
-        if g_a == 5 { mut r = code32(0) }
+        if g_a == BI_PRINTLN_I64 { mut r = code32(1) }
+        if g_a == BI_PRINT_I64 { mut r = code32(0) }
+        if g_a == BI_PRINTLN_STR { mut r = code32(1) }
+        if g_a == BI_PRINT_STR { mut r = code32(0) }
         mut r = code8(0xE8)
         if ok == 1 {
             mut g_rt_int = 1
@@ -6038,7 +6470,7 @@ fn x64_coro_builtin() (r: i64)
     let top: i64 = 0
     let out: i64 = 0
     mut done = 0
-    if g_a == 32 {
+    if g_a == BI_CORO_SELF {
         if g_b != 0 {
             mut r = fail("this builtin takes no arguments")
         }
@@ -6046,7 +6478,7 @@ fn x64_coro_builtin() (r: i64)
         mut r = xb(2, 0x4154)
         mut done = 1
     }
-    if g_a == 33 {
+    if g_a == BI_CORO_SWITCH {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -6060,7 +6492,7 @@ fn x64_coro_builtin() (r: i64)
         mut r = code32(0)
         mut done = 1
     }
-    if g_a == 34 {
+    if g_a == BI_YIELD_TO {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
@@ -6077,7 +6509,7 @@ fn x64_coro_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 23 {
+    if g_a == BI_CHAN_SEND_B {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
@@ -6105,7 +6537,7 @@ fn x64_coro_builtin() (r: i64)
         }
         mut done = 1
     }
-    if g_a == 24 {
+    if g_a == BI_CHAN_RECV_B {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -6117,7 +6549,7 @@ fn x64_coro_builtin() (r: i64)
         mut r = code8(0x50)
         mut done = 1
     }
-    if g_a == 96 {
+    if g_a == BI_CHAN_WAIT_RECV {
         if is_coro() == 1 {
             // chan_wait_recv(c) in a coroutine (see a64_coro_builtin):
             // the loop, then mov [rsp], rax
@@ -6129,7 +6561,7 @@ fn x64_coro_builtin() (r: i64)
             mut done = 1
         }
     }
-    if g_a == 143 {
+    if g_a == BI_IO_WAIT {
         if is_coro() == 1 {
             // io_wait(fd, events) in a coroutine (see a64_coro_builtin):
             // loop: push qword [rsp + 8] ; push qword [rsp + 8] ;
@@ -6163,7 +6595,7 @@ fn x64_coro_builtin() (r: i64)
             mut done = 1
         }
     }
-    if g_a == 36 {
+    if g_a == BI_ALLOCA {
         // alloca (see a64_coro_builtin)
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
@@ -6181,7 +6613,7 @@ fn x64_coro_builtin() (r: i64)
         mut r = xb(4, 0x4889E050)
         mut done = 1
     }
-    if g_a == 14 {
+    if g_a == BI_CORO_CREATE {
         if g_b == 0 {
             mut r = fail("coro_create takes the function of the coroutine and its arguments")
             mut g_b = 1
@@ -6207,7 +6639,7 @@ fn x64_coro_builtin() (r: i64)
 // The memory instructions (see a64_memory).
 fn x64_memory(op: i64) (r: i64)
 {
-    if op == 301 {
+    if op == INS_I64_LOAD {
         if g_a == 0 {
             // pop rax ; push qword [rax]
             mut r = xb(3, 0x58FF30)
@@ -6217,7 +6649,7 @@ fn x64_memory(op: i64) (r: i64)
             mut r = code32(g_a)
         }
     }
-    if op == 303 {
+    if op == INS_I64_LOAD8_U {
         if g_a == 0 {
             // pop rax ; movzx eax, byte [rax] ; push rax
             mut r = xb(5, 0x580FB60050)
@@ -6228,7 +6660,7 @@ fn x64_memory(op: i64) (r: i64)
             mut r = code8(0x50)
         }
     }
-    if op == 302 {
+    if op == INS_I64_STORE {
         if g_a == 0 {
             // pop rcx ; pop rax ; mov [rax], rcx
             mut r = xb(5, 0x5958488908)
@@ -6238,7 +6670,7 @@ fn x64_memory(op: i64) (r: i64)
             mut r = code32(g_a)
         }
     }
-    if op == 304 {
+    if op == INS_I64_STORE8 {
         if g_a == 0 {
             // pop rcx ; pop rax ; mov [rax], cl
             mut r = xb(4, 0x59588808)
@@ -6248,7 +6680,7 @@ fn x64_memory(op: i64) (r: i64)
             mut r = code32(g_a)
         }
     }
-    if op >= 307 {
+    if op >= INS_I64_LOAD32_S {
         if (op & 1) == 1 {
             mut r = x64_load(mem_type(op))
         } else {
@@ -6279,17 +6711,17 @@ fn x64_load(ty: i64) (r: i64)
     mut r = code8(0x58)
     // movsxd rax ; mov eax ; movsx rax, word ; movzx eax, word ;
     // movsx rax, byte
-    if ty == 4 { mut r = x64_rax_mem(2, 0x4863, 0) }
-    if ty == 8 { mut r = x64_rax_mem(1, 0x8B, 0) }
-    if ty == 5 { mut r = x64_rax_mem(3, 0x480FBF, 0) }
-    if ty == 9 { mut r = x64_rax_mem(2, 0x0FB7, 0) }
-    if ty == 6 { mut r = x64_rax_mem(3, 0x480FBE, 0) }
-    if ty == 11 {
+    if ty == MT_I32 { mut r = x64_rax_mem(2, 0x4863, 0) }
+    if ty == MT_U32 { mut r = x64_rax_mem(1, 0x8B, 0) }
+    if ty == MT_I16 { mut r = x64_rax_mem(3, 0x480FBF, 0) }
+    if ty == MT_U16 { mut r = x64_rax_mem(2, 0x0FB7, 0) }
+    if ty == MT_I8 { mut r = x64_rax_mem(3, 0x480FBE, 0) }
+    if ty == MT_F32 {
         // cvtss2sd xmm0, dword [rax] ; movq rax, xmm0
         mut r = x64_rax_mem(3, 0xF30F5A, 0)
         mut r = xb(5, 0x66480F7EC0)
     }
-    if ty == 12 {
+    if ty == MT_BF16 {
         // movzx eax, word [rax] ; shl eax, 16 ; movd xmm0, eax ;
         // cvtss2sd xmm0, xmm0 ; movq rax, xmm0
         mut r = x64_rax_mem(2, 0x0FB7, 0)
@@ -6307,18 +6739,18 @@ fn x64_store(ty: i64) (r: i64)
 {
     mut r = xb(2, 0x5958)
     // mov [rax], ecx ; mov [rax], cx
-    if ty == 4 { mut r = x64_rax_mem(1, 0x89, 1) }
-    if ty == 5 { mut r = x64_rax_mem(2, 0x6689, 1) }
+    if ty == MT_I32 { mut r = x64_rax_mem(1, 0x89, 1) }
+    if ty == MT_I16 { mut r = x64_rax_mem(2, 0x6689, 1) }
     if ty >= 11 {
         // movq xmm0, rcx ; cvtsd2ss xmm0, xmm0
         mut r = xb(5, 0x66480F6EC1)
         mut r = xb(4, 0xF20F5AC0)
     }
-    if ty == 11 {
+    if ty == MT_F32 {
         // movss [rax], xmm0
         mut r = x64_rax_mem(3, 0xF30F11, 0)
     }
-    if ty == 12 {
+    if ty == MT_BF16 {
         // The upper half rounded to nearest even, a NaN made quiet (see
         // a64_memory): movd ecx, xmm0 ; mov edx, ecx ; shr edx, 16 ;
         // and edx, 1 ; lea edx, [rcx + rdx + 0x7fff] ; shr edx, 16 ;
@@ -6376,7 +6808,7 @@ fn x64_ins(op: i64) (r: i64)
     let done: i64 = 0
     let small: i64 = 0
     mut done = 1
-    if op == 1 {
+    if op == INS_PUSH_I64 {
         mut small = 1
         if g_a > 2147483647 { mut small = 0 }
         if g_a < 0 - 2147483648 { mut small = 0 }
@@ -6391,17 +6823,17 @@ fn x64_ins(op: i64) (r: i64)
             mut r = code8(0x50)
         }
     } else {
-    if op == 3 {
+    if op == INS_PUSH_STR {
         // lea rax, [rbx + disp32] ; push rax
         mut r = xb(3, 0x488D83)
         mut r = code32(g_glob_n * 8 + g_a)
         mut r = code8(0x50)
     } else {
-    if op == 4 {
+    if op == INS_PUSH_NULL {
         // push 0
         mut r = xb(2, 0x6A00)
     } else {
-    if op == 300 {
+    if op == INS_PUSH_FN {
         if g_ext >= 0 {
             mut r = nat_unsupported("push_fn of a function from another file")
         }
@@ -6410,25 +6842,25 @@ fn x64_ins(op: i64) (r: i64)
         mut r = x64_rel32(g_a)
         mut r = code8(0x50)
     } else {
-    if op == 64 {
+    if op == INS_PUSH_LOCAL {
         // push qword [rbp + disp]
         mut r = x64_slot(g_a, 0xFF75, 0xFFB5)
     } else {
-    if op == 65 {
+    if op == INS_POP_LOCAL {
         // pop qword [rbp + disp]
         mut r = x64_slot(g_a, 0x8F45, 0x8F85)
     } else {
-    if op == 66 {
+    if op == INS_PUSH_GLOBAL {
         // push qword [rbx + disp32]
         mut r = xb(2, 0xFFB3)
         mut r = code32(g_a * 8)
     } else {
-    if op == 67 {
+    if op == INS_POP_GLOBAL {
         // pop qword [rbx + disp32]
         mut r = xb(2, 0x8F83)
         mut r = code32(g_a * 8)
     } else {
-    if op == 68 {
+    if op == INS_POP {
         // add rsp, 8
         mut r = xb(4, 0x4883C408)
     } else {
@@ -6476,78 +6908,78 @@ fn x64_ins2(op: i64) (r: i64)
 {
     let k: i64 = 0
     // pop rcx, then the operation on the top of the stack
-    if op == 16 { mut r = xb(5, 0x5948010C24) }
-    if op == 17 { mut r = xb(5, 0x5948290C24) }
-    if op == 48 { mut r = xb(5, 0x5948210C24) }
-    if op == 49 { mut r = xb(5, 0x5948090C24) }
-    if op == 50 { mut r = xb(5, 0x5948310C24) }
+    if op == INS_I64_ADD { mut r = xb(5, 0x5948010C24) }
+    if op == INS_I64_SUB { mut r = xb(5, 0x5948290C24) }
+    if op == INS_I64_AND { mut r = xb(5, 0x5948210C24) }
+    if op == INS_I64_OR { mut r = xb(5, 0x5948090C24) }
+    if op == INS_I64_XOR { mut r = xb(5, 0x5948310C24) }
     // shl / sar / shr qword [rsp], cl
-    if op == 52 { mut r = xb(5, 0x5948D32424) }
-    if op == 53 { mut r = xb(5, 0x5948D33C24) }
-    if op == 54 { mut r = xb(5, 0x5948D32C24) }
-    if op == 18 {
+    if op == INS_I64_SHL { mut r = xb(5, 0x5948D32424) }
+    if op == INS_I64_SHR { mut r = xb(5, 0x5948D33C24) }
+    if op == INS_I64_SHR_U { mut r = xb(5, 0x5948D32C24) }
+    if op == INS_I64_MUL {
         // pop rcx ; pop rax ; imul rax, rcx ; push rax
         mut r = xb(7, 0x5958480FAFC150)
     }
-    if op == 19 {
+    if op == INS_I64_DIV {
         // pop rcx ; pop rax ; idiv (x64_idiv) ; push rax
         mut r = xb(2, 0x5958)
         mut r = x64_idiv(1)
         mut r = code8(0x50)
     }
-    if op == 20 {
+    if op == INS_I64_REM {
         // the same, and push rdx
         mut r = xb(2, 0x5958)
         mut r = x64_idiv(1)
         mut r = code8(0x52)
     }
-    if op == 26 {
+    if op == INS_I64_DIV_U {
         // pop rcx ; pop rax ; xor edx, edx ; div rcx ; push rax
         mut r = xb(7, 0x595831D248F7F1)
         mut r = code8(0x50)
     }
-    if op == 27 {
+    if op == INS_I64_REM_U {
         // the same, and push rdx
         mut r = xb(7, 0x595831D248F7F1)
         mut r = code8(0x52)
     }
-    if op == 25 {
+    if op == INS_I64_NEG {
         // neg qword [rsp]
         mut r = xb(4, 0x48F71C24)
     }
-    if op == 32 { mut r = x64_compare(0x94) }
-    if op == 33 { mut r = x64_compare(0x95) }
-    if op == 34 { mut r = x64_compare(0x9C) }
-    if op == 35 { mut r = x64_compare(0x9E) }
-    if op == 36 { mut r = x64_compare(0x9F) }
-    if op == 37 { mut r = x64_compare(0x9D) }
+    if op == INS_I64_EQ { mut r = x64_compare(0x94) }
+    if op == INS_I64_NE { mut r = x64_compare(0x95) }
+    if op == INS_I64_LT { mut r = x64_compare(0x9C) }
+    if op == INS_I64_LE { mut r = x64_compare(0x9E) }
+    if op == INS_I64_GT { mut r = x64_compare(0x9F) }
+    if op == INS_I64_GE { mut r = x64_compare(0x9D) }
     // setb, setbe: the unsigned comparisons
-    if op == 38 { mut r = x64_compare(0x92) }
-    if op == 39 { mut r = x64_compare(0x96) }
-    if op == 51 {
+    if op == INS_I64_LT_U { mut r = x64_compare(0x92) }
+    if op == INS_I64_LE_U { mut r = x64_compare(0x96) }
+    if op == INS_I64_EQZ {
         // pop rax ; test rax, rax ; sete al ; movzx eax, al ; push rax
         mut r = xb(4, 0x584885C0)
         mut r = xb(3, 0x0F94C0)
         mut r = xb(4, 0x0FB6C050)
     }
-    if op == 80 {
+    if op == INS_BR {
         // jmp rel32
         mut r = code8(0xE9)
         mut r = x64_rel32(g_a)
     }
-    if op == 81 {
+    if op == INS_BR_IF {
         // pop rax ; test rax, rax ; jnz rel32
         mut r = xb(4, 0x584885C0)
         mut r = xb(2, 0x0F85)
         mut r = x64_rel32(g_a)
     }
-    if op == 82 {
+    if op == INS_BR_IFZ {
         // pop rax ; test rax, rax ; jz rel32
         mut r = xb(4, 0x584885C0)
         mut r = xb(2, 0x0F84)
         mut r = x64_rel32(g_a)
     }
-    if op == 84 {
+    if op == INS_RET {
         // pop rax ; mov rbx, [rbp - 8] ; mov rsp, rbp ; pop rbp ; ret.
         // In a coroutine like coro_ret.
         if is_coro() == 1 {
@@ -6557,16 +6989,16 @@ fn x64_ins2(op: i64) (r: i64)
             mut r = x64_epilogue()
         }
     }
-    if op == 85 {
+    if op == INS_RET2 {
         // ret2 (see a64_ins): pop rdx ; pop rax ; the end of the function
         mut r = xb(2, 0x5A58)
         mut r = x64_epilogue()
     }
-    if op == 86 {
+    if op == INS_PUSH_RET2 {
         // push_ret2: push rdx
         mut r = code8(0x52)
     }
-    if op == 87 {
+    if op == INS_RETN {
         // retn N: the words 1 to N in rax, rdx, rcx, rsi, rdi, r8, r9, r10
         // (x64_retn_reg); the end of the function
         mut k = g_a
@@ -6577,12 +7009,12 @@ fn x64_ins2(op: i64) (r: i64)
         }
         mut r = x64_epilogue()
     }
-    if op == 88 {
+    if op == INS_PUSH_RETN {
         // push_retn K: push the register of word K
         if x64_retn_reg(g_a) >= 8 { mut r = code8(0x41) }
         mut r = code8(0x50 + (x64_retn_reg(g_a) & 7))
     }
-    if op == 96 {
+    if op == INS_CALL {
         // call rel32 ; add rsp, 8 * arguments ; push rax
         mut r = code8(0xE8)
         if g_ext >= 0 {
@@ -6595,7 +7027,7 @@ fn x64_ins2(op: i64) (r: i64)
         mut r = code32(g_b * 8)
         mut r = code8(0x50)
     }
-    if op == 97 {
+    if op == INS_CALL_BUILTIN {
         if x64_coro_builtin() == 0 {
             if x64_float_builtin() == 0 {
                 if x64_mem_builtin() == 0 {
@@ -6610,7 +7042,7 @@ fn x64_ins2(op: i64) (r: i64)
             }
         }
     }
-    if op == 98 {
+    if op == INS_CALL_PTR {
         if g_b == 0 {
             mut r = fail("call_ptr counts the function value, so its count is at least 1")
             mut g_b = 1
@@ -6623,7 +7055,7 @@ fn x64_ins2(op: i64) (r: i64)
         mut r = code32(g_b * 8)
         mut r = code8(0x50)
     }
-    if op == 144 {
+    if op == INS_YIELD {
         // yield (see a64_ins): pop rax ; in a coroutine
         // mov [r12 + 24], rax ; suspend
         mut r = code8(0x58)
@@ -6632,7 +7064,7 @@ fn x64_ins2(op: i64) (r: i64)
             mut r = x64_coro_save()
         }
     }
-    if op == 145 {
+    if op == INS_CORO_RET {
         // coro_ret (see a64_ins)
         if is_coro() == 1 {
             mut r = x64_coro_end()
@@ -6641,9 +7073,9 @@ fn x64_ins2(op: i64) (r: i64)
             mut r = x64_epilogue()
         }
     }
-    if op == 255 { mut r = x64_exit0() }
+    if op == INS_HALT { mut r = x64_exit0() }
     if mem_type(op) >= 0 { mut r = x64_memory(op) }
-    if op == 99 { mut r = x64_syscall_ins() }
+    if op == INS_SYSCALL { mut r = x64_syscall_ins() }
     mut r = 0
 }
 
@@ -6696,7 +7128,7 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
 {
     // the handler of crashes first: it keeps rdi and the stack as they are
     mut r = crash_setup_call()
-    if g_fmt == 3 {
+    if g_fmt == FMT_RUN {
         // push rbp ; mov rbp, rsp ; push r12 ; mov rax, argc ;
         // mov rcx, argv
         mut r = xb(4, 0x554889E5)
@@ -6706,7 +7138,7 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = xb(2, 0x48B9)
         mut r = code64(g_run_argv)
     } else {
-        if g_os == 2 {
+        if g_os == OS_FREEBSD {
             // mov rax, [rdi] ; lea rcx, [rdi + 8]
             mut r = xb(3, 0x488B07)
             mut r = xb(4, 0x488D4F08)
@@ -6727,7 +7159,7 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
     }
     mut r = code8(0xE8)
     mut r = x64_rel32(main_off)
-    if g_fmt == 3 {
+    if g_fmt == FMT_RUN {
         // add rsp, 16 ; pop r12 ; pop rbp ; ret
         mut r = xb(4, 0x4883C410)
         mut r = xb(2, 0x415C)
@@ -6735,7 +7167,7 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
     } else {
         // mov rdi, rax ; exit
         mut r = xb(3, 0x4889C7)
-        mut r = x64_syscall(5)
+        mut r = x64_syscall(SYS_EXIT)
     }
     mut r = 0
 }
@@ -6763,7 +7195,7 @@ fn x64_runtime() (r: i64)
         mut r = xb(6, 0x4889EA4C29C2)   // write: mov rdx, rbp ; sub rdx, r8
         mut r = xb(3, 0x4C89C6)         // mov rsi, r8
         mut r = xb(5, 0xBF01000000)     // mov edi, 1
-        mut r = x64_syscall(2)          // write
+        mut r = x64_syscall(SYS_WRITE)          // write
         mut r = xb(5, 0x4889EC5DC3)     // mov rsp, rbp ; pop rbp ; ret
     }
     if g_rt_str == 1 {
@@ -6788,7 +7220,7 @@ fn x64_runtime() (r: i64)
         mut r = xb(5, 0xBA02000000)     // mov edx, 2
         mut r = xb(3, 0x4889E6)         // one: mov rsi, rsp
         mut r = xb(5, 0xBF01000000)     // mov edi, 1
-        mut r = x64_syscall(31)         // writev
+        mut r = x64_syscall(SYS_WRITEV)         // writev
         mut r = xb(5, 0x4883C430C3)     // add rsp, 48 ; ret
     }
     if g_rt_eq == 1 {
@@ -6847,16 +7279,16 @@ fn do_param(slot: i64) (r: i64)
         if g_fmt >= 2 {
             if g_kern == 1 {
                 if g_kreg == 1 {
-                    if g_isa == 0 { mut r = a64_r_param(slot) }
-                    if g_isa == 1 { mut r = x64_r_param(slot) }
+                    if g_isa == ISA_AARCH64 { mut r = a64_r_param(slot) }
+                    if g_isa == ISA_X86_64 { mut r = x64_r_param(slot) }
                 } else {
-                    if g_isa == 0 { mut r = a64_k_param(slot) }
-                    if g_isa == 1 { mut r = x64_k_param(slot) }
+                    if g_isa == ISA_AARCH64 { mut r = a64_k_param(slot) }
+                    if g_isa == ISA_X86_64 { mut r = x64_k_param(slot) }
                 }
             } else {
             if is_coro() == 0 {
-                if g_isa == 0 { mut r = a64_param(slot) }
-                if g_isa == 1 { mut r = x64_param(slot) }
+                if g_isa == ISA_AARCH64 { mut r = a64_param(slot) }
+                if g_isa == ISA_X86_64 { mut r = x64_param(slot) }
             }
             }
         }
@@ -6899,7 +7331,7 @@ fn do_slot_decl(kind: i64) (r: i64)
             }
             mut nws = g_ws
             mut nwl = g_wl
-            if skip_char(58) == 0 {
+            if skip_char(':') == 0 {
                 mut r = fail("expected ':' and a type after the name")
             } else {
                 if scan_word() == 0 {
@@ -6920,7 +7352,7 @@ fn do_slot_decl(kind: i64) (r: i64)
             }
             if added == 1 {
                 if g_kern == 1 {
-                    if g_isa != 2 {
+                    if g_isa != ISA_WASM {
                         mut r = kern_slot(vk)
                     } else {
                         mut r = wa_kern_slot(vk)
@@ -6968,30 +7400,30 @@ fn emit_ins(op: i64) (r: i64)
     let eop: i64 = 0
     let after_call: i64 = 0
     mut r = read_operands(op)
-    if op == 85 {
+    if op == INS_RET2 {
         if is_coro() == 1 {
             mut r = fail("a coroutine has one result: ret2 is for a .func")
         }
     }
-    if op == 87 {
+    if op == INS_RETN {
         if is_coro() == 1 {
             mut r = fail("a coroutine has one result: retn is for a .func")
         }
     }
-    if op == 86 {
-        if g_prev_op != 96 {
-            if g_prev_op != 98 {
+    if op == INS_PUSH_RET2 {
+        if g_prev_op != INS_CALL {
+            if g_prev_op != INS_CALL_PTR {
                 mut r = fail("push_ret2 must come right after call or call_ptr")
             }
         }
     }
-    if op == 88 {
+    if op == INS_PUSH_RETN {
         // push_retn 2, 3, ... right after a call, one after the other
-        if g_prev_op == 88 {
+        if g_prev_op == INS_PUSH_RETN {
             if g_a != g_prev_a + 1 { mut r = fail("push_retn takes the words in order: 2, 3, ...") }
         } else {
-            if g_prev_op == 96 { mut after_call = 1 }
-            if g_prev_op == 98 { mut after_call = 1 }
+            if g_prev_op == INS_CALL { mut after_call = 1 }
+            if g_prev_op == INS_CALL_PTR { mut after_call = 1 }
             if after_call == 0 {
                 mut r = fail("push_retn must come right after call or call_ptr")
             } else {
@@ -7003,43 +7435,43 @@ fn emit_ins(op: i64) (r: i64)
     mut g_prev_op = op
     mut eop = op
     // push_fn_name is another name of push_fn
-    if op == 305 { mut eop = 300 }
+    if op == INS_PUSH_FN_NAME { mut eop = INS_PUSH_FN }
     // A .kernel has a code writer of its own; vector instructions are
     // for it only.
-    if eop >= 400 {
+    if eop >= INS_F32X8_SPLAT {
         if g_kern == 0 {
             mut r = fail_word("vector instructions belong in a .kernel")
         }
     }
     if g_kern == 1 {
         if g_fmt >= 2 {
-            if g_isa == 2 {
+            if g_isa == ISA_WASM {
                 mut r = wa_k_ins(eop)
             } else {
             if g_kreg == 1 {
                 mut r = kreg_ins(eop)
             } else {
-                if g_isa == 0 { mut r = a64_k_ins(eop) }
-                if g_isa == 1 { mut r = x64_k_ins(eop) }
+                if g_isa == ISA_AARCH64 { mut r = a64_k_ins(eop) }
+                if g_isa == ISA_X86_64 { mut r = x64_k_ins(eop) }
             }
             }
         }
     } else {
-    if eop >= 400 {
+    if eop >= INS_F32X8_SPLAT {
         mut r = 0
     } else {
-    if g_fmt == 1 {
+    if g_fmt == FMT_BYTECODE {
         mut r = bc_ins(eop)
     } else {
         if g_depth == 0 {
             mut r = fail("instruction outside a function")
         }
-        if op == 96 {
+        if op == INS_CALL {
             mut r = call_check()
         }
-        if g_isa == 0 { mut r = a64_ins(eop) }
-        if g_isa == 1 { mut r = x64_ins(eop) }
-        if g_isa == 2 { mut r = wa_ins(eop) }
+        if g_isa == ISA_AARCH64 { mut r = a64_ins(eop) }
+        if g_isa == ISA_X86_64 { mut r = x64_ins(eop) }
+        if g_isa == ISA_WASM { mut r = wa_ins(eop) }
     }
     }
     }
@@ -7056,13 +7488,13 @@ fn do_global() (r: i64)
     if scan_at_name() > 0 {
         mut np = g_ws
         mut nl = g_wl
-        if skip_char(58) == 0 {
+        if skip_char(':') == 0 {
             mut r = fail("expected ':' and a type after the name")
         } else {
             mut r = scan_word()
         }
         mut v = 0
-        if skip_char(61) == 1 {
+        if skip_char('=') == 1 {
             mut v = scan_int()
         }
         mut idx = sym_add(1, 0, np, nl)
@@ -7090,7 +7522,7 @@ fn do_func(is_co: i64) (r: i64)
     let np: i64 = 0
     let nl: i64 = 0
     if is_co == 2 {
-        if g_fmt == 1 {
+        if g_fmt == FMT_BYTECODE {
             mut r = fail("a .kernel is machine code only (--object, --exec, --run)")
         }
         if g_depth > 0 {
@@ -7103,7 +7535,7 @@ fn do_func(is_co: i64) (r: i64)
     // a nested function ends the parameters of the function around it
     mut g_par_open = 0
     if is_co == 1 {
-        if (g_fmt >= 2) & (g_isa != 2) {
+        if (g_fmt >= 2) & (g_isa != ISA_WASM) {
             // the frame size and "CORO" before the entry (see
             // "Coroutines"); the function gets number g_scope_next + 1
             mut n = 0
@@ -7208,15 +7640,15 @@ fn do_func(is_co: i64) (r: i64)
             if kr == 1 {
                 mut r = kreg_begin()
             } else {
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 mut r = a64_func_begin()
                 if is_co == 1 { mut r = a64_coro_entry() }
             }
-            if g_isa == 1 {
+            if g_isa == ISA_X86_64 {
                 mut r = x64_func_begin()
                 if is_co == 1 { mut r = x64_coro_entry() }
             }
-            if g_isa == 2 { mut r = wa_func_begin() }
+            if g_isa == ISA_WASM { mut r = wa_func_begin() }
             }
         }
         }
@@ -7233,9 +7665,9 @@ fn do_endfunc() (r: i64)
         if g_fmt >= 2 {
             // Machine code must not run past the end of a function into
             // the next one: brk #1 / ud2 stop a function without "ret".
-            if g_isa == 0 { mut r = a64(0xD4200020) }
-            if g_isa == 1 { mut r = xb(2, 0x0F0B) }
-            if g_isa == 2 { mut r = wa_func_end() }
+            if g_isa == ISA_AARCH64 { mut r = a64(0xD4200020) }
+            if g_isa == ISA_X86_64 { mut r = xb(2, 0x0F0B) }
+            if g_isa == ISA_WASM { mut r = wa_func_end() }
         }
         if g_phase == 1 {
             __mem_store(g_fn_slots + g_scope * 8, g_loc_n - g_loc_base)
@@ -7248,7 +7680,7 @@ fn do_endfunc() (r: i64)
     } else {
     if g_depth > 0 {
         if g_kern == 1 {
-            if g_isa == 2 {
+            if g_isa == ISA_WASM {
                 mut g_kern = 0
             } else {
                 mut r = kern_end()
@@ -7261,7 +7693,7 @@ fn do_endfunc() (r: i64)
         mut g_loc_base = __mem_load(g_loc_stack + g_depth * 8)
         mut g_par_n = __mem_load(g_par_stack + g_depth * 8)
         mut g_par_open = 0
-        if g_isa == 2 { mut r = wa_drop() }
+        if g_isa == ISA_WASM { mut r = wa_drop() }
     }
     }
     mut r = 0
@@ -7280,7 +7712,7 @@ fn do_line() (r: i64)
     mut handled = 1
     mut is_label = 0
     if g_lp < g_le {
-        if __byte_load(g_src, g_lp) == 58 {
+        if __byte_load(g_src, g_lp) == ':' {
             mut is_label = 1
         }
     }
@@ -7302,7 +7734,7 @@ fn do_line() (r: i64)
             }
         }
     } else {
-    if __byte_load(g_src, g_ws) == 46 {
+    if __byte_load(g_src, g_ws) == '.' {
         if word_is(".func") == 1 {
             mut r = do_func(0)
         } else {
@@ -7350,10 +7782,10 @@ fn do_line() (r: i64)
         mut g_lp = g_lp + 1
         mut g_par_open = 0
         mut g_prev_op = 0
-        if (g_kern == 1) & (g_isa != 2) {
+        if (g_kern == 1) & (g_isa != ISA_WASM) {
             mut r = kern_label_sync()
         }
-        if (g_kern == 1) & (g_isa == 2) {
+        if (g_kern == 1) & (g_isa == ISA_WASM) {
             mut r = wa_kern_label()
         }
         if g_phase == 1 {
@@ -7365,7 +7797,7 @@ fn do_line() (r: i64)
                 }
             }
         }
-        if (g_kern == 1) & (g_isa != 2) {
+        if (g_kern == 1) & (g_isa != ISA_WASM) {
             mut r = kern_label()
         }
     } else {
@@ -7487,10 +7919,10 @@ fn main_symbol() (r: i64)
         if __mem_load(g_sym_kind + i * 8) == 2 {
             if __mem_load(g_sym_len + i * 8) == 4 {
                 mut p = __mem_load(g_sym_ptr + i * 8)
-                if __byte_load(g_src, p) == 109 {
-                    if __byte_load(g_src, p + 1) == 97 {
-                        if __byte_load(g_src, p + 2) == 105 {
-                            if __byte_load(g_src, p + 3) == 110 {
+                if __byte_load(g_src, p) == 'm' {
+                    if __byte_load(g_src, p + 1) == 'a' {
+                        if __byte_load(g_src, p + 2) == 'i' {
+                            if __byte_load(g_src, p + 3) == 'n' {
                                 mut r = i
                                 mut i = g_sym_count
                             }
@@ -7506,13 +7938,13 @@ fn main_symbol() (r: i64)
 // What stands in front of the functions (bytecode only).
 fn code_begin() (r: i64)
 {
-    if g_fmt == 1 {
+    if g_fmt == FMT_BYTECODE {
         mut r = bc_start()
         // the first byte of the strings belongs to none of them, so that
         // the offset 0 is the place of no string
         mut r = str8(0)
     }
-    if g_fmt == 3 {
+    if g_fmt == FMT_RUN {
         // coro_create reads the 8 bytes before a function: in memory of
         // its own the code does not start with one
         mut r = code64(0)
@@ -7528,7 +7960,7 @@ fn code_end() (r: i64)
     let idx: i64 = 0
     let np: i64 = 0
     let off: i64 = 0
-    if (g_fmt >= 2) & (g_isa != 2) {
+    if (g_fmt >= 2) & (g_isa != ISA_WASM) {
         mut g_entry_off = 0 - 1
         mut idx = main_symbol()
         if idx >= 0 {
@@ -7536,10 +7968,10 @@ fn code_end() (r: i64)
             mut np = __mem_load(g_fn_params + __mem_load(g_sym_aux + idx * 8) * 8)
             if np > 2 {
                 if g_phase == 1 {
-                    if g_fmt == 3 {
+                    if g_fmt == FMT_RUN {
                         mut r = fail_file("main takes at most 2 parameters (argc and argv) when run from memory")
                     } else {
-                        if g_fmt == 4 {
+                        if g_fmt == FMT_EXEC {
                             mut r = fail_file("main takes at most 2 parameters (argc and argv) in an executable file")
                         } else {
                             mut r = fail_file("main takes at most 2 parameters (argc and argv) in an object file")
@@ -7549,13 +7981,13 @@ fn code_end() (r: i64)
             }
             mut g_entry_off = g_code_pos
             mut r = lt_pseudo("rt.entry", 2)
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 mut r = a64_entry(off, np)
             } else {
                 mut r = x64_entry(off, np)
             }
         }
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_runtime()
         } else {
             mut r = x64_runtime()
@@ -7670,7 +8102,7 @@ fn lt_init() (r: i64)
 {
     mut g_lt_rec = 0
     if g_fmt >= 2 {
-        if g_isa != 2 {
+        if g_isa != ISA_WASM {
             if g_libc == 0 {
                 if g_w_strip == 0 { mut g_lt_rec = 1 }
             }
@@ -7892,7 +8324,7 @@ fn lt_file_read() (r: i64)
     let same: i64 = 0
     let q: i64 = 0
     mut r = 0 - 1
-    if skip_char(34) == 0 {
+    if skip_char('"') == 0 {
         mut r = fail("expected a string in double quotes")
     } else {
         mut p = g_lt_fb + g_lt_fbn
@@ -8115,7 +8547,7 @@ fn crash_signal(i: i64) (r: i64)
 fn crash_setup_call() (r: i64)
 {
     if g_lt_on == 1 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_branch(0x94000000, g_cr_setup)
         } else {
             mut r = code8(0xE8)
@@ -8129,7 +8561,7 @@ fn crash_setup_call() (r: i64)
 fn crash_code() (r: i64)
 {
     mut r = lt_pseudo("rt.crash_handler", 2)
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_crash_setup()
         mut r = a64_crash_handler()
     } else {
@@ -8174,7 +8606,7 @@ fn a64_crash_setup() (r: i64)
     mut r = a64_imm(3, os_value(1))
     mut r = a64_imm(4, 0 - 1)
     mut r = a64_imm(5, 0)
-    mut r = a64_syscall(7)
+    mut r = a64_syscall(SYS_MMAP)
     mut r = a64_sys_error()
     // tbnz x0, #63, skip
     mut r = a64(0xB7F80000 | ((((g_cr_skip - g_code_pos) >> 2) & 16383) << 5))
@@ -8182,7 +8614,7 @@ fn a64_crash_setup() (r: i64)
     // flags, then the size)
     mut r = a64(0xF90013E0)         // str x0, [sp, #32]
     mut r = a64_imm(9, 65536)
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = a64(0xF90017FF)     // str xzr, [sp, #40]
         mut r = a64(0xF9001BE9)     // str x9, [sp, #48]
     } else {
@@ -8191,12 +8623,12 @@ fn a64_crash_setup() (r: i64)
     }
     mut r = a64(0x910083E0)         // add x0, sp, #32
     mut r = a64(0xD2800001)         // mov x1, #0
-    mut r = a64_syscall(41)         // sigaltstack
+    mut r = a64_syscall(SYS_SIGALTSTACK)         // sigaltstack
     mut g_cr_skip = g_code_pos
     // the action: the handler first
     mut r = a64_adr(9, g_cr_handler)
     mut r = a64(0xF90013E9)         // str x9, [sp, #32]
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         // macOS: the handler is also the trampoline that the kernel
         // calls; the mask (4 bytes) 0, the flags (4 bytes)
         // SA_ONSTACK | SA_SIGINFO (0x41)
@@ -8204,7 +8636,7 @@ fn a64_crash_setup() (r: i64)
         mut r = a64_imm(10, 65 << 32)
         mut r = a64(0xF9001BEA)     // str x10, [sp, #48]
     } else {
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             // Linux: the flags SA_ONSTACK | SA_SIGINFO (8 bytes), no
             // restorer, the mask 0 (8 bytes)
             mut r = a64_imm(10, 0x08000004)
@@ -8222,10 +8654,10 @@ fn a64_crash_setup() (r: i64)
         mut r = a64_imm(0, crash_signal(i))
         mut r = a64(0x910083E1)     // add x1, sp, #32
         mut r = a64(0xD2800002)     // mov x2, #0
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             mut r = a64(0xD2800103) // mov x3, #8: the size of the mask
         }
-        mut r = a64_syscall(40)     // sigaction
+        mut r = a64_syscall(SYS_SIGACTION)     // sigaction
         mut i = i + 1
     }
     mut r = a64(0xA94107E0)         // ldp x0, x1, [sp, #16]
@@ -8255,12 +8687,12 @@ fn a64_crash_setup() (r: i64)
 fn a64_crash_handler() (r: i64)
 {
     mut g_cr_handler = g_code_pos
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         mut r = a64(0xAA0203E0)     // mov x0, x2
         mut r = a64(0xAA0303E1)     // mov x1, x3
         mut r = a64(0xF9401882)     // ldr x2, [x4, #48]
     }
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = a64(0x9102A042)     // add x2, x2, #168
     }
     mut r = a64(0xD10103FF)         // sub sp, sp, #64
@@ -8273,7 +8705,7 @@ fn a64_crash_handler() (r: i64)
     mut r = a64(0xF9000FE9)         // str x9, [sp, #24]
     mut r = a64(0xF9408049)         // ldr x9, [x2, #256]
     mut r = a64(0xF90013E9)         // str x9, [sp, #32]
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = a64(0xF9400829)     // ldr x9, [x1, #16]
     } else {
         mut r = a64(0xF9400C29)     // ldr x9, [x1, #24]
@@ -8295,31 +8727,31 @@ fn a64_crash_handler() (r: i64)
     mut r = a64(0xA9027FFF)         // stp xzr, xzr, [sp, #32]
     mut r = a64(0x910043E1)         // add x1, sp, #16
     mut r = a64(0xD2800002)         // mov x2, #0
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = a64(0xD2800103)     // mov x3, #8: the size of the mask
     }
-    mut r = a64_syscall(40)         // sigaction
+    mut r = a64_syscall(SYS_SIGACTION)         // sigaction
     mut r = a64(0xF94003E0)         // ldr x0, [sp]
     mut r = a64(0xD100040A)         // sub x10, x0, #1
     mut r = a64(0xD2800029)         // mov x9, #1
     mut r = a64(0x9ACA2129)         // lsl x9, x9, x10
     mut r = a64(0xA9037FE9)         // stp x9, xzr, [sp, #48]
-    mut r = a64_syscall(42)         // getpid
+    mut r = a64_syscall(SYS_GETPID)         // getpid
     mut r = a64(0xF94003E1)         // ldr x1, [sp]
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         mut r = a64(0xD2800022)     // mov x2, #1: POSIX
     }
-    mut r = a64_syscall(43)         // kill
+    mut r = a64_syscall(SYS_KILL)         // kill
     mut r = a64_sys_error()
     // cbnz x0, fail
     mut r = a64(0xB5000000 | ((((g_cr_fail - g_code_pos) >> 2) & 524287) << 5))
     mut r = a64_imm(0, os_pick(2, 1, 1, 2))
     mut r = a64(0x9100C3E1)         // add x1, sp, #48
     mut r = a64(0xD2800002)         // mov x2, #0
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = a64(0xD2800103)     // mov x3, #8
     }
-    mut r = a64_syscall(44)         // sigprocmask
+    mut r = a64_syscall(SYS_SIGPROCMASK)         // sigprocmask
     mut r = a64(0x14000000)         // b .
     mut g_cr_fail = g_code_pos
     mut r = a64(0xF94003E0)         // ldr x0, [sp]
@@ -8348,7 +8780,7 @@ fn x64_crash_setup() (r: i64)
     mut r = xb(3, 0x49C7C0)         // mov r8, -1
     mut r = code32(0 - 1)
     mut r = xb(3, 0x4531C9)         // xor r9d, r9d
-    mut r = x64_syscall(7)
+    mut r = x64_syscall(SYS_MMAP)
     mut r = x64_sys_error()
     mut r = xb(3, 0x4885C0)         // test rax, rax
     mut r = xb(2, 0x0F88)           // js skip
@@ -8357,19 +8789,19 @@ fn x64_crash_setup() (r: i64)
     // the flags, then the size)
     mut r = xb(4, 0x48890424)       // mov [rsp], rax
     mut r = xb(5, 0x48C7442408)     // mov qword [rsp + 8], ...
-    if g_os == 1 { mut r = code32(0) } else { mut r = code32(65536) }
+    if g_os == OS_LINUX { mut r = code32(0) } else { mut r = code32(65536) }
     mut r = xb(5, 0x48C7442410)     // mov qword [rsp + 16], ...
-    if g_os == 1 { mut r = code32(65536) } else { mut r = code32(0) }
+    if g_os == OS_LINUX { mut r = code32(65536) } else { mut r = code32(0) }
     mut r = xb(3, 0x4889E7)         // mov rdi, rsp
     mut r = xb(2, 0x31F6)           // xor esi, esi
-    mut r = x64_syscall(41)         // sigaltstack
+    mut r = x64_syscall(SYS_SIGALTSTACK)         // sigaltstack
     mut g_cr_skip = g_code_pos
     // the action at [rsp]: the handler first
     mut r = xb(3, 0x488D05)         // lea rax, [rip + handler]
     mut r = x64_rel32(g_cr_handler)
     mut r = xb(4, 0x48890424)       // mov [rsp], rax
     mut r = xb(5, 0x48C7442408)     // mov qword [rsp + 8], flags
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         // SA_ONSTACK | SA_SIGINFO | SA_RESTORER, the restorer
         mut r = code32(0x0C000004)
         mut r = xb(3, 0x488D05)     // lea rax, [rip + restorer]
@@ -8389,11 +8821,11 @@ fn x64_crash_setup() (r: i64)
         mut r = code32(crash_signal(i))
         mut r = xb(3, 0x4889E6)     // mov rsi, rsp
         mut r = xb(2, 0x31D2)       // xor edx, edx
-        if g_os == 1 {
+        if g_os == OS_LINUX {
             mut r = xb(2, 0x41BA)   // mov r10d, 8: the size of the mask
             mut r = code32(8)
         }
-        mut r = x64_syscall(40)     // sigaction
+        mut r = x64_syscall(SYS_SIGACTION)     // sigaction
         mut i = i + 1
     }
     mut r = xb(4, 0x4883C430)       // add rsp, 48
@@ -8448,11 +8880,11 @@ fn x64_crash_handler() (r: i64)
     mut r = xb(2, 0x89C7)           // mov edi, eax
     mut r = xb(5, 0x488D742408)     // lea rsi, [rsp + 8]
     mut r = xb(2, 0x31D2)           // xor edx, edx
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = xb(2, 0x41BA)       // mov r10d, 8: the size of the mask
         mut r = code32(8)
     }
-    mut r = x64_syscall(40)         // sigaction
+    mut r = x64_syscall(SYS_SIGACTION)         // sigaction
     mut r = xb(3, 0x8B0C24)         // mov ecx, [rsp]
     mut r = xb(2, 0xFFC9)           // dec ecx
     mut r = code8(0xB8)             // mov eax, 1
@@ -8461,10 +8893,10 @@ fn x64_crash_handler() (r: i64)
     mut r = xb(5, 0x4889442428)     // mov [rsp + 40], rax
     mut r = xb(5, 0x48C7442430)     // mov qword [rsp + 48], 0
     mut r = code32(0)
-    mut r = x64_syscall(42)         // getpid
+    mut r = x64_syscall(SYS_GETPID)         // getpid
     mut r = xb(2, 0x89C7)           // mov edi, eax
     mut r = xb(3, 0x8B3424)         // mov esi, [rsp]
-    mut r = x64_syscall(43)         // kill
+    mut r = x64_syscall(SYS_KILL)         // kill
     mut r = x64_sys_error()
     mut r = xb(3, 0x4885C0)         // test rax, rax
     mut r = xb(2, 0x0F85)           // jnz fail
@@ -8473,18 +8905,18 @@ fn x64_crash_handler() (r: i64)
     mut r = code32(os_pick(2, 1, 1, 2))
     mut r = xb(5, 0x488D742428)     // lea rsi, [rsp + 40]
     mut r = xb(2, 0x31D2)           // xor edx, edx
-    if g_os == 1 {
+    if g_os == OS_LINUX {
         mut r = xb(2, 0x41BA)       // mov r10d, 8
         mut r = code32(8)
     }
-    mut r = x64_syscall(44)         // sigprocmask
+    mut r = x64_syscall(SYS_SIGPROCMASK)         // sigprocmask
     mut r = xb(2, 0xEBFE)           // jmp .
     mut g_cr_fail = g_code_pos
     mut r = xb(3, 0x8B3C24)         // mov edi, [rsp]
     mut r = xb(2, 0x81C7)           // add edi, 128
     mut r = code32(128)
-    mut r = x64_syscall(5)
-    if g_os == 1 {
+    mut r = x64_syscall(SYS_EXIT)
+    if g_os == OS_LINUX {
         // the restorer: rt_sigreturn
         mut g_cr_restorer = g_code_pos
         mut r = code8(0xB8)         // mov eax, 15
@@ -8526,41 +8958,41 @@ fn x64_crash_handler() (r: i64)
 fn vk_id(bid: i64) (r: i64)
 {
     mut r = 0 - 1
-    if bid == 101 { mut r = 0 }     // vec_dot_f32
-    if bid == 102 { mut r = 1 }     // vec_dot_bf16_f32
-    if bid == 103 { mut r = 2 }     // vec_sum_f32
-    if bid == 104 { mut r = 0 }     // vec_sumsq_f32: the dot product of a with a
-    if bid == 105 { mut r = 3 }     // vec_max_f32
-    if bid == 106 { mut r = 4 }     // vec_argmax_f32
-    if bid == 107 { mut r = 5 }     // vec_add_f32
-    if bid == 108 { mut r = 6 }     // vec_sub_f32
-    if bid == 109 { mut r = 7 }     // vec_mul_f32
-    if bid == 110 { mut r = 8 }     // vec_scale_f32
-    if bid == 111 { mut r = 9 }     // vec_axpy_f32
-    if bid == 112 { mut r = 10 }    // vec_sqrt_f32
-    if bid == 113 { mut r = 11 }    // vec_bf16_to_f32
-    if bid == 114 { mut r = 12 }    // vec_fill_f32
-    if bid == 115 { mut r = 14 }    // vec_matvec_bf16_f32
-    if bid == 116 { mut r = 15 }    // vec_exp_f32
-    if bid == 117 { mut r = 16 }    // vec_tanh_f32
-    if bid == 118 { mut r = 17 }    // vec_gelu_tanh_f32
-    if bid == 119 { mut r = 18 }    // vec_f32_to_q8
-    if bid == 120 { mut r = 19 }    // vec_bf16_to_q8
-    if bid == 121 { mut r = 20 }    // vec_matvec_q8
+    if bid == BI_VEC_DOT_F32 { mut r = 0 }     // vec_dot_f32
+    if bid == BI_VEC_DOT_BF16_F32 { mut r = 1 }     // vec_dot_bf16_f32
+    if bid == BI_VEC_SUM_F32 { mut r = 2 }     // vec_sum_f32
+    if bid == BI_VEC_SUMSQ_F32 { mut r = 0 }     // vec_sumsq_f32: the dot product of a with a
+    if bid == BI_VEC_MAX_F32 { mut r = 3 }     // vec_max_f32
+    if bid == BI_VEC_ARGMAX_F32 { mut r = 4 }     // vec_argmax_f32
+    if bid == BI_VEC_ADD_F32 { mut r = 5 }     // vec_add_f32
+    if bid == BI_VEC_SUB_F32 { mut r = 6 }     // vec_sub_f32
+    if bid == BI_VEC_MUL_F32 { mut r = 7 }     // vec_mul_f32
+    if bid == BI_VEC_SCALE_F32 { mut r = 8 }     // vec_scale_f32
+    if bid == BI_VEC_AXPY_F32 { mut r = 9 }     // vec_axpy_f32
+    if bid == BI_VEC_SQRT_F32 { mut r = 10 }    // vec_sqrt_f32
+    if bid == BI_VEC_BF16_TO_F32 { mut r = 11 }    // vec_bf16_to_f32
+    if bid == BI_VEC_FILL_F32 { mut r = 12 }    // vec_fill_f32
+    if bid == BI_VEC_MATVEC_BF16_F32 { mut r = 14 }    // vec_matvec_bf16_f32
+    if bid == BI_VEC_EXP_F32 { mut r = 15 }    // vec_exp_f32
+    if bid == BI_VEC_TANH_F32 { mut r = 16 }    // vec_tanh_f32
+    if bid == BI_VEC_GELU_TANH_F32 { mut r = 17 }    // vec_gelu_tanh_f32
+    if bid == BI_VEC_F32_TO_Q8 { mut r = 18 }    // vec_f32_to_q8
+    if bid == BI_VEC_BF16_TO_Q8 { mut r = 19 }    // vec_bf16_to_q8
+    if bid == BI_VEC_MATVEC_Q8 { mut r = 20 }    // vec_matvec_q8
 }
 
 // The number of arguments of the kernel builtin bid.
 fn vk_args(bid: i64) (r: i64)
 {
     mut r = 3
-    if bid >= 103 {
-        if bid <= 106 { mut r = 2 }
+    if bid >= BI_VEC_SUM_F32 {
+        if bid <= BI_VEC_ARGMAX_F32 { mut r = 2 }
     }
-    if bid >= 107 {
-        if bid <= 111 { mut r = 4 }
+    if bid >= BI_VEC_ADD_F32 {
+        if bid <= BI_VEC_AXPY_F32 { mut r = 4 }
     }
-    if bid == 115 { mut r = 5 }
-    if bid == 121 { mut r = 5 }
+    if bid == BI_VEC_MATVEC_BF16_F32 { mut r = 5 }
+    if bid == BI_VEC_MATVEC_Q8 { mut r = 5 }
 }
 
 // Note that the program calls kernel routine id.  Returns the code offset
@@ -8569,7 +9001,7 @@ fn vk_args(bid: i64) (r: i64)
 fn vk_need(id: i64) (r: i64)
 {
     __mem_store(g_vk_use + id * 8, 1)
-    if g_isa == 1 {
+    if g_isa == ISA_X86_64 {
         if g_simd == 0 {
             mut g_vk_word = 1
         }
@@ -8686,7 +9118,7 @@ fn a64_vk_builtin() (r: i64)
     let i: i64 = 0
     let target: i64 = 0
     mut done = 0
-    if g_a == 100 {
+    if g_a == BI_FSQRT {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -8705,7 +9137,7 @@ fn a64_vk_builtin() (r: i64)
         if g_b != n {
             mut r = fail_count(n)
         }
-        if g_a == 104 {
+        if g_a == BI_VEC_SUMSQ_F32 {
             // the sum of squares is the dot product of a with itself:
             // ldr x2, [sp] ; ldr x0, [sp, #16] ; mov x1, x0
             mut r = a64(0xF94003E2)
@@ -8738,7 +9170,7 @@ fn x64_vk_builtin() (r: i64)
     let i: i64 = 0
     let target: i64 = 0
     mut done = 0
-    if g_a == 100 {
+    if g_a == BI_FSQRT {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -8757,7 +9189,7 @@ fn x64_vk_builtin() (r: i64)
         if g_b != n {
             mut r = fail_count(n)
         }
-        if g_a == 104 {
+        if g_a == BI_VEC_SUMSQ_F32 {
             // the sum of squares is the dot product of a with itself:
             // mov rdx, [rsp] ; mov rdi, [rsp + 8] ; mov rsi, rdi
             mut r = xb(4, 0x488B1424)
@@ -8846,7 +9278,7 @@ fn vk_routines() (r: i64)
                 mut named = 1
             }
             __mem_store(g_vk_off + id * 8, g_code_pos)
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 mut r = vk_put(vk_text(0, id))
             } else {
                 mut r = x64_vk_routine(id)
@@ -8905,32 +9337,32 @@ fn vec_type_word() (r: i64)
 fn vec_mnemonic() (r: i64)
 {
     mut r = 0 - 1
-    if word_is("f32x8.splat") == 1 { mut r = 400 }
-    if word_is("f32x8.load") == 1 { mut r = 401 }
-    if word_is("f32x8.load_bf16") == 1 { mut r = 402 }
-    if word_is("f32x8.store") == 1 { mut r = 403 }
-    if word_is("f32x8.add") == 1 { mut r = 404 }
-    if word_is("f32x8.sub") == 1 { mut r = 405 }
-    if word_is("f32x8.mul") == 1 { mut r = 406 }
-    if word_is("f32x8.div") == 1 { mut r = 407 }
-    if word_is("f32x8.min") == 1 { mut r = 408 }
-    if word_is("f32x8.max") == 1 { mut r = 409 }
-    if word_is("f32x8.sqrt") == 1 { mut r = 410 }
-    if word_is("f32x8.sum") == 1 { mut r = 411 }
-    if word_is("f32x8.hmax") == 1 { mut r = 412 }
-    if word_is("i8x32.load") == 1 { mut r = 413 }
-    if word_is("i8x32.dot4") == 1 { mut r = 414 }
-    if word_is("i32x8.hadd") == 1 { mut r = 415 }
-    if word_is("i32x8.add") == 1 { mut r = 416 }
-    if word_is("i32x8.sub") == 1 { mut r = 417 }
-    if word_is("i32x8.splat") == 1 { mut r = 418 }
-    if word_is("i32x8.sum") == 1 { mut r = 419 }
-    if word_is("i32x8.to_f32") == 1 { mut r = 420 }
-    if word_is("f32x8.to_i32") == 1 { mut r = 421 }
-    if word_is("i32x8.load") == 1 { mut r = 401 }
-    if word_is("i32x8.store") == 1 { mut r = 403 }
-    if word_is("i32x8.xor") == 1 { mut r = 422 }
-    if word_is("i32x8.rotl") == 1 { mut r = 423 }
+    if word_is("f32x8.splat") == 1 { mut r = INS_F32X8_SPLAT }
+    if word_is("f32x8.load") == 1 { mut r = INS_F32X8_LOAD }
+    if word_is("f32x8.load_bf16") == 1 { mut r = INS_F32X8_LOAD_BF16 }
+    if word_is("f32x8.store") == 1 { mut r = INS_F32X8_STORE }
+    if word_is("f32x8.add") == 1 { mut r = INS_F32X8_ADD }
+    if word_is("f32x8.sub") == 1 { mut r = INS_F32X8_SUB }
+    if word_is("f32x8.mul") == 1 { mut r = INS_F32X8_MUL }
+    if word_is("f32x8.div") == 1 { mut r = INS_F32X8_DIV }
+    if word_is("f32x8.min") == 1 { mut r = INS_F32X8_MIN }
+    if word_is("f32x8.max") == 1 { mut r = INS_F32X8_MAX }
+    if word_is("f32x8.sqrt") == 1 { mut r = INS_F32X8_SQRT }
+    if word_is("f32x8.sum") == 1 { mut r = INS_F32X8_SUM }
+    if word_is("f32x8.hmax") == 1 { mut r = INS_F32X8_HMAX }
+    if word_is("i8x32.load") == 1 { mut r = INS_I8X32_LOAD }
+    if word_is("i8x32.dot4") == 1 { mut r = INS_I8X32_DOT4 }
+    if word_is("i32x8.hadd") == 1 { mut r = INS_I32X8_HADD }
+    if word_is("i32x8.add") == 1 { mut r = INS_I32X8_ADD }
+    if word_is("i32x8.sub") == 1 { mut r = INS_I32X8_SUB }
+    if word_is("i32x8.splat") == 1 { mut r = INS_I32X8_SPLAT }
+    if word_is("i32x8.sum") == 1 { mut r = INS_I32X8_SUM }
+    if word_is("i32x8.to_f32") == 1 { mut r = INS_I32X8_TO_F32 }
+    if word_is("f32x8.to_i32") == 1 { mut r = INS_F32X8_TO_I32 }
+    if word_is("i32x8.load") == 1 { mut r = INS_F32X8_LOAD }
+    if word_is("i32x8.store") == 1 { mut r = INS_F32X8_STORE }
+    if word_is("i32x8.xor") == 1 { mut r = INS_I32X8_XOR }
+    if word_is("i32x8.rotl") == 1 { mut r = INS_I32X8_ROTL }
 }
 
 // 1 for the vector instructions that read or write memory: an offset may
@@ -8938,10 +9370,10 @@ fn vec_mnemonic() (r: i64)
 fn vec_mem_op(op: i64) (r: i64)
 {
     mut r = 0
-    if op >= 401 {
-        if op <= 403 { mut r = 1 }
+    if op >= INS_F32X8_LOAD {
+        if op <= INS_F32X8_STORE { mut r = 1 }
     }
-    if op == 413 { mut r = 1 }
+    if op == INS_I8X32_LOAD { mut r = 1 }
 }
 
 // The start of a kernel function: the code writer starts with empty
@@ -8958,7 +9390,7 @@ fn kern_begin() (r: i64)
     mut r = ks_forget()
     mut r = kern_weigh()
     if g_fmt >= 2 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_k_begin()
         } else {
             mut r = x64_k_begin()
@@ -9125,9 +9557,9 @@ fn kern_weigh_line(pass: i64) (r: i64)
     mut r = 0
     mut kind = 0
     // .loop and .bound use nothing
-    if __byte_load(g_src, g_ws) == 46 { mut kind = 3 }
+    if __byte_load(g_src, g_ws) == '.' { mut kind = 3 }
     if g_lp < g_le {
-        if __byte_load(g_src, g_lp) == 58 {
+        if __byte_load(g_src, g_lp) == ':' {
             mut kind = 2
             if pass == 0 {
                 if g_kwl_n < 4096 {
@@ -9155,7 +9587,7 @@ fn kern_weigh_line(pass: i64) (r: i64)
                     __mem_store(g_kw_vec + g_kw_n * 8, 0)
                     __mem_store(g_kw_w + g_kw_n * 8, 0)
                     __mem_store(g_kw_use + g_kw_n * 8, 0)
-                    if skip_char(58) == 1 {
+                    if skip_char(':') == 1 {
                         if scan_word() > 0 {
                             if vec_type_word() > 0 {
                                 __mem_store(g_kw_vec + g_kw_n * 8, 1)
@@ -9263,7 +9695,7 @@ fn kern_sreg(k: i64) (r: i64)
     if g_kreg == 1 {
         mut r = kreg_sreg(k)
     } else {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         if k < 7 {
             mut r = 9 + k
         } else {
@@ -9280,7 +9712,7 @@ fn kern_sreg(k: i64) (r: i64)
 fn kern_vreg(k: i64) (r: i64)
 {
     mut r = 0 - 1
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         if k < 11 { mut r = 6 + 2 * k }
     } else {
         mut r = x64_k_vreg(k)
@@ -9506,7 +9938,7 @@ fn ks_cmp() (r: i64)
         if g_kpf_d >= 0 {
             mut r = ks_cset(g_kpf_d)
         }
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_k_cmp(g_kpc_a, g_kpc_b, g_kpc_i)
         } else {
             mut r = x64_k_cmp(g_kpc_a, g_kpc_b, g_kpc_i)
@@ -9521,7 +9953,7 @@ fn ks_cmp() (r: i64)
 // The value in the flags into the register of its depth d.
 fn ks_cset(d: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_k_cset(d, g_kpf_c)
     } else {
         mut r = x64_k_cset(x64_k_treg(d), g_kpf_c)
@@ -9560,7 +9992,7 @@ fn ks_pend() (r: i64)
 fn ks_po_write(dst: i64) (r: i64)
 {
     mut g_kpo = 0
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_k_po_write(dst)
     } else {
         mut r = x64_k_po_write(dst)
@@ -9573,7 +10005,7 @@ fn ks_po_write(dst: i64) (r: i64)
 fn kv_po_write(dst: i64) (r: i64)
 {
     mut g_kvpo = 0
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_kv_po_write(dst)
     } else {
         mut r = x64_kv_po_write(dst)
@@ -9615,7 +10047,7 @@ fn ks_own(d: i64) (r: i64)
     }
     mut al = __mem_load(g_ks_al + d * 8)
     if al >= 0 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_mov(t, al)
         } else {
             mut r = x64_k_mov(t, al)
@@ -9623,7 +10055,7 @@ fn ks_own(d: i64) (r: i64)
         __mem_store(g_ks_al + d * 8, 0 - 1)
     }
     if __mem_load(g_ks_ck + d * 8) == 1 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_imm(t, __mem_load(g_ks_cv + d * 8))
         } else {
             mut r = x64_k_imm(t, __mem_load(g_ks_cv + d * 8))
@@ -9637,7 +10069,7 @@ fn ks_own(d: i64) (r: i64)
 fn kern_treg(d: i64) (r: i64)
 {
     mut r = d
-    if g_isa == 1 { mut r = x64_k_treg(d) }
+    if g_isa == ISA_X86_64 { mut r = x64_k_treg(d) }
 }
 
 // 1 when the entry at depth d is the constant c that fits an immediate
@@ -9700,7 +10132,7 @@ fn kv_own(d: i64) (r: i64)
     }
     mut al = __mem_load(g_kv_al + d * 8)
     if al >= 0 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_vmov(p, al)
             mut r = a64_vmov(p + 1, al + 1)
         } else {
@@ -9715,7 +10147,7 @@ fn kv_own(d: i64) (r: i64)
 fn kern_vtreg(d: i64) (r: i64)
 {
     mut r = 2 * d
-    if g_isa == 1 { mut r = x64_k_vtreg(d) }
+    if g_isa == ISA_X86_64 { mut r = x64_k_vtreg(d) }
 }
 
 // The vector entries that are the vector local at register reg into
@@ -9889,13 +10321,13 @@ fn ks_set(d: i64) (r: i64)
 fn k_cond(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 33 { mut r = 1 }
-    if op == 34 { mut r = 11 }
-    if op == 35 { mut r = 13 }
-    if op == 36 { mut r = 12 }
-    if op == 37 { mut r = 10 }
-    if op == 38 { mut r = 3 }
-    if op == 39 { mut r = 9 }
+    if op == INS_I64_NE { mut r = 1 }
+    if op == INS_I64_LT { mut r = 11 }
+    if op == INS_I64_LE { mut r = 13 }
+    if op == INS_I64_GT { mut r = 12 }
+    if op == INS_I64_GE { mut r = 10 }
+    if op == INS_I64_LT_U { mut r = 3 }
+    if op == INS_I64_LE_U { mut r = 9 }
 }
 
 // The flags NZCV that make condition c false.
@@ -10018,7 +10450,7 @@ fn a64_k_po_write(dst: i64) (r: i64)
     if op < 100 {
         if g_kpo_i == 1 {
             // add (sub) x<dst>, x<a>, #b
-            if op == 16 {
+            if op == INS_I64_ADD {
                 mut r = a64(0x91000000 | (b << 10) | (a << 5) | dst)
             } else {
                 mut r = a64(0xD1000000 | (b << 10) | (a << 5) | dst)
@@ -10042,25 +10474,25 @@ fn a64_kv_po_write(dst: i64) (r: i64)
     mut r = 0
     // lane by lane: the first half reads only the first halves, so dst
     // may be an operand
-    if g_kvpo_op == 404 { mut base = 0x4E20D400 }
-    if g_kvpo_op == 405 { mut base = 0x4EA0D400 }
-    if g_kvpo_op == 406 { mut base = 0x6E20DC00 }
-    if g_kvpo_op == 407 { mut base = 0x6E20FC00 }
-    if g_kvpo_op == 416 { mut base = 0x4EA08400 }
-    if g_kvpo_op == 417 { mut base = 0x6EA08400 }
-    if g_kvpo_op == 422 { mut base = 0x6E201C00 }
+    if g_kvpo_op == INS_F32X8_ADD { mut base = 0x4E20D400 }
+    if g_kvpo_op == INS_F32X8_SUB { mut base = 0x4EA0D400 }
+    if g_kvpo_op == INS_F32X8_MUL { mut base = 0x6E20DC00 }
+    if g_kvpo_op == INS_F32X8_DIV { mut base = 0x6E20FC00 }
+    if g_kvpo_op == INS_I32X8_ADD { mut base = 0x4EA08400 }
+    if g_kvpo_op == INS_I32X8_SUB { mut base = 0x6EA08400 }
+    if g_kvpo_op == INS_I32X8_XOR { mut base = 0x6E201C00 }
     if base != 0 {
         mut r = a64(base | (q << 16) | (s << 5) | dst)
         mut r = a64(base | ((q + 1) << 16) | ((s + 1) << 5) | (dst + 1))
     }
     // scvtf (fcvtzs) v<dst>.4s, v<s>.4s, both halves
-    if g_kvpo_op == 420 { mut base = 0x4E21D800 }
-    if g_kvpo_op == 421 { mut base = 0x4EA1B800 }
-    if g_kvpo_op == 420 || g_kvpo_op == 421 {
+    if g_kvpo_op == INS_I32X8_TO_F32 { mut base = 0x4E21D800 }
+    if g_kvpo_op == INS_F32X8_TO_I32 { mut base = 0x4EA1B800 }
+    if g_kvpo_op == INS_I32X8_TO_F32 || g_kvpo_op == INS_F32X8_TO_I32 {
         mut r = a64(base | (s << 5) | dst)
         mut r = a64(base | ((s + 1) << 5) | (dst + 1))
     }
-    if g_kvpo_op == 423 {
+    if g_kvpo_op == INS_I32X8_ROTL {
         // i32x8.rotl: shl v<dst>.4s, v<s>.4s, #K ;
         // sri v<dst>.4s, v<s>.4s, #(32 - K), both halves, through v28
         // when dst is s; rev32 v<dst>.8h, v<s>.8h for K = 16
@@ -10078,10 +10510,10 @@ fn a64_kv_po_write(dst: i64) (r: i64)
             mut h = h + 1
         }
     }
-    if g_kvpo_op == 414 {
+    if g_kvpo_op == INS_I8X32_DOT4 {
         // i8x32.dot4: lane k of the i32x8 is the sum of the products of
         // the bytes 4k to 4k + 3 (exact)
-        if g_os == 0 {
+        if g_os == OS_MACOS {
             // macOS runs on processors that all have sdot.  When dst is
             // not an operand: movi v<dst>.2d, #0 ; sdot v<dst>.4s,
             // v<s>.16b, v<q>.16b for each half; else the same into v28
@@ -10119,7 +10551,7 @@ fn a64_kv_po_write(dst: i64) (r: i64)
             }
         }
     }
-    if g_kvpo_op == 415 {
+    if g_kvpo_op == INS_I32X8_HADD {
         // i32x8.hadd: the neighbouring lanes added, a's then b's:
         // addp v<dst>.4s, v<s>.4s, v<s+1>.4s ;
         // addp v<dst+1>.4s, v<q>.4s, v<q+1>.4s.  When dst is b, the
@@ -10350,20 +10782,20 @@ fn a64_k_memory(op: i64) (r: i64)
         mut b = a64_k_base(ks_reg(d))
         mut t = kern_treg(d)
         // ldr x ; ldrb w ; ldrsw x ; ldr w ; ldrsh x ; ldrh w ; ldrsb x
-        if ty == 0 { mut r = a64(0xF9400000 | (b << 5) | t) }
-        if ty == 10 { mut r = a64(0x39400000 | (b << 5) | t) }
-        if ty == 4 { mut r = a64(0xB9800000 | (b << 5) | t) }
-        if ty == 8 { mut r = a64(0xB9400000 | (b << 5) | t) }
-        if ty == 5 { mut r = a64(0x79800000 | (b << 5) | t) }
-        if ty == 9 { mut r = a64(0x79400000 | (b << 5) | t) }
-        if ty == 6 { mut r = a64(0x39800000 | (b << 5) | t) }
-        if ty == 11 {
+        if ty == MT_I64 { mut r = a64(0xF9400000 | (b << 5) | t) }
+        if ty == MT_U8 { mut r = a64(0x39400000 | (b << 5) | t) }
+        if ty == MT_I32 { mut r = a64(0xB9800000 | (b << 5) | t) }
+        if ty == MT_U32 { mut r = a64(0xB9400000 | (b << 5) | t) }
+        if ty == MT_I16 { mut r = a64(0x79800000 | (b << 5) | t) }
+        if ty == MT_U16 { mut r = a64(0x79400000 | (b << 5) | t) }
+        if ty == MT_I8 { mut r = a64(0x39800000 | (b << 5) | t) }
+        if ty == MT_F32 {
             // ldr s30, [x<b>] ; fcvt d30, s30 ; fmov x<t>, d30
             mut r = a64(0xBD40001E | (b << 5))
             mut r = a64(0x1E22C3DE)
             mut r = a64(0x9E6603C0 | t)
         }
-        if ty == 12 {
+        if ty == MT_BF16 {
             // ldrh w<t>, [x<b>] ; lsl w<t>, w<t>, #16 ; fmov s30, w<t> ;
             // fcvt d30, s30 ; fmov x<t>, d30
             mut r = a64(0x79400000 | (b << 5) | t)
@@ -10374,7 +10806,7 @@ fn a64_k_memory(op: i64) (r: i64)
         }
         mut r = ks_set(d)
     } else {
-        if ty == 12 {
+        if ty == MT_BF16 {
             // the code below changes the flags and uses x<v>
             mut r = ks_flags()
             mut v = ks_own(g_kd - 1)
@@ -10385,20 +10817,20 @@ fn a64_k_memory(op: i64) (r: i64)
         mut r = k_pop()
         mut r = k_pop()
         // str x ; strb w ; str w ; strh w
-        if ty == 0 { mut r = a64(0xF9000000 | (b << 5) | v) }
-        if ty == 10 { mut r = a64(0x39000000 | (b << 5) | v) }
-        if ty == 4 { mut r = a64(0xB9000000 | (b << 5) | v) }
-        if ty == 5 { mut r = a64(0x79000000 | (b << 5) | v) }
+        if ty == MT_I64 { mut r = a64(0xF9000000 | (b << 5) | v) }
+        if ty == MT_U8 { mut r = a64(0x39000000 | (b << 5) | v) }
+        if ty == MT_I32 { mut r = a64(0xB9000000 | (b << 5) | v) }
+        if ty == MT_I16 { mut r = a64(0x79000000 | (b << 5) | v) }
         if ty >= 11 {
             // fmov d30, x<v> ; fcvt s30, d30
             mut r = a64(0x9E67001E | (v << 5))
             mut r = a64(0x1E6243DE)
         }
-        if ty == 11 {
+        if ty == MT_F32 {
             // str s30, [x<b>]
             mut r = a64(0xBD00001E | (b << 5))
         }
-        if ty == 12 {
+        if ty == MT_BF16 {
             // As a64_memory: the upper half rounded to nearest even, a
             // NaN quiet.  fmov w16, s30 ; lsr w17, w16, #16 ;
             // and w17, w17, #1 ; add w17, w17, w16 ; mov w<v>, #0x7fff ;
@@ -10427,10 +10859,10 @@ fn a64_k_memory(op: i64) (r: i64)
 fn a64_fcond(bid: i64) (r: i64)
 {
     mut r = 0
-    if bid == 151 { mut r = 4 }
-    if bid == 152 { mut r = 9 }
-    if bid == 153 { mut r = 12 }
-    if bid == 154 { mut r = 10 }
+    if bid == BI_FLT { mut r = 4 }
+    if bid == BI_FLE { mut r = 9 }
+    if bid == BI_FGT { mut r = 12 }
+    if bid == BI_FGE { mut r = 10 }
 }
 
 // The builtins a kernel may call: the float arithmetic (fadd, fsub, fmul,
@@ -10446,8 +10878,8 @@ fn a64_k_builtin() (r: i64)
     let target: i64 = 0
     mut done = 0
     mut r = ks_flags()
-    if g_a >= 6 {
-        if g_a <= 9 {
+    if g_a >= BI_FADD {
+        if g_a <= BI_FDIV {
             if g_b != 2 { mut r = fail_count(2) }
             mut u = ks_reg(g_kd - 1)
             mut d = g_kd - 2
@@ -10457,17 +10889,17 @@ fn a64_k_builtin() (r: i64)
             // fmov x<d>, d30
             mut r = a64(0x9E67001E | (t << 5))
             mut r = a64(0x9E67001F | (u << 5))
-            if g_a == 6 { mut r = a64(0x1E7F2BDE) }
-            if g_a == 7 { mut r = a64(0x1E7F3BDE) }
-            if g_a == 8 { mut r = a64(0x1E7F0BDE) }
-            if g_a == 9 { mut r = a64(0x1E7F1BDE) }
+            if g_a == BI_FADD { mut r = a64(0x1E7F2BDE) }
+            if g_a == BI_FSUB { mut r = a64(0x1E7F3BDE) }
+            if g_a == BI_FMUL { mut r = a64(0x1E7F0BDE) }
+            if g_a == BI_FDIV { mut r = a64(0x1E7F1BDE) }
             mut r = a64(0x9E6603C0 | kern_treg(d))
             mut r = ks_set(d)
             mut done = 1
         }
     }
-    if g_a >= 151 {
-        if g_a <= 155 {
+    if g_a >= BI_FLT {
+        if g_a <= BI_FEQ {
             if g_b != 2 { mut r = fail_count(2) }
             mut u = ks_reg(g_kd - 1)
             mut d = g_kd - 2
@@ -10490,7 +10922,7 @@ fn a64_k_builtin() (r: i64)
             mut u = kern_treg(d)
         }
     }
-    if g_a == 10 {
+    if g_a == BI_F2I {
         if g_b != 1 { mut r = fail_count(1) }
         // fmov d30, x<t> ; fcvtzs x<u>, d30
         mut r = a64(0x9E67001E | (t << 5))
@@ -10498,7 +10930,7 @@ fn a64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 11 {
+    if g_a == BI_I2F {
         if g_b != 1 { mut r = fail_count(1) }
         // scvtf d30, x<t> ; fmov x<u>, d30
         mut r = a64(0x9E62001E | (t << 5))
@@ -10506,7 +10938,7 @@ fn a64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 141 {
+    if g_a == BI_F32_ROUND {
         if g_b != 1 { mut r = fail_count(1) }
         // fmov d30, x<t> ; fcvt s30, d30 ; fcvt d30, s30 ; fmov x<u>, d30
         mut r = a64(0x9E67001E | (t << 5))
@@ -10516,7 +10948,7 @@ fn a64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 100 {
+    if g_a == BI_FSQRT {
         if g_b != 1 { mut r = fail_count(1) }
         // fmov d30, x<t> ; fsqrt d30, d30 ; fmov x<u>, d30
         mut r = a64(0x9E67001E | (t << 5))
@@ -10525,7 +10957,7 @@ fn a64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 142 {
+    if g_a == BI_BOUNDS_FAIL {
         // bounds_fail(file, line, i, n): the four arguments on the machine
         // stack, as for a function of the runtime, and its call, which
         // does not return.  str x<k>, [sp, #-16]! ... ; bl ;
@@ -10579,7 +11011,7 @@ fn a64_k_binary(op: i64) (r: i64)
         }
         mut g_kpo_i = 0
         if c >= 0 {
-            if op <= 17 {
+            if op <= INS_I64_SUB {
                 if c < 4096 {
                     // add (sub) x<dst>, x<t>, #c
                     mut g_kpo_a = ks_reg(d - 1)
@@ -10589,7 +11021,7 @@ fn a64_k_binary(op: i64) (r: i64)
                     mut done = 2
                 }
             }
-            if op == 18 {
+            if op == INS_I64_MUL {
                 mut k = 0
                 while k < 62 {
                     if c == (1 << k) {
@@ -10603,10 +11035,10 @@ fn a64_k_binary(op: i64) (r: i64)
                     mut k = k + 1
                 }
             }
-            if op >= 52 {
+            if op >= INS_I64_SHL {
                 if c < 64 {
                     mut t = ks_reg(d - 1)
-                    if op == 52 {
+                    if op == INS_I64_SHL {
                         // lsl x<dst>, x<t>, #c
                         mut g_kpo_a = t
                         mut g_kpo_b = c
@@ -10614,7 +11046,7 @@ fn a64_k_binary(op: i64) (r: i64)
                         mut done = 2
                     } else {
                         // asr (lsr) x<dst>, x<t>, #c
-                        if op == 53 {
+                        if op == INS_I64_SHR {
                             mut r = a64(0x9340FC00 | (c << 16) | (t << 5) | dst)
                         } else {
                             mut r = a64(0xD340FC00 | (c << 16) | (t << 5) | dst)
@@ -10681,27 +11113,27 @@ fn a64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
 {
     let ops: i64 = 0
     mut ops = (u << 16) | (t << 5) | dst
-    if op == 16 { mut r = a64(0x8B000000 | ops) }
-    if op == 17 { mut r = a64(0xCB000000 | ops) }
-    if op == 18 { mut r = a64(0x9B007C00 | ops) }
-    if op == 19 { mut r = a64(0x9AC00C00 | ops) }
-    if op == 20 {
+    if op == INS_I64_ADD { mut r = a64(0x8B000000 | ops) }
+    if op == INS_I64_SUB { mut r = a64(0xCB000000 | ops) }
+    if op == INS_I64_MUL { mut r = a64(0x9B007C00 | ops) }
+    if op == INS_I64_DIV { mut r = a64(0x9AC00C00 | ops) }
+    if op == INS_I64_REM {
         // sdiv x8, x<t>, x<u> ; msub x<dst>, x8, x<u>, x<t>
         mut r = a64(0x9AC00C08 | (u << 16) | (t << 5))
         mut r = a64(0x9B008100 | (u << 16) | (t << 10) | dst)
     }
-    if op == 26 { mut r = a64(0x9AC00800 | ops) }
-    if op == 27 {
+    if op == INS_I64_DIV_U { mut r = a64(0x9AC00800 | ops) }
+    if op == INS_I64_REM_U {
         // the same with udiv
         mut r = a64(0x9AC00808 | (u << 16) | (t << 5))
         mut r = a64(0x9B008100 | (u << 16) | (t << 10) | dst)
     }
-    if op == 48 { mut r = a64(0x8A000000 | ops) }
-    if op == 49 { mut r = a64(0xAA000000 | ops) }
-    if op == 50 { mut r = a64(0xCA000000 | ops) }
-    if op == 52 { mut r = a64(0x9AC02000 | ops) }
-    if op == 53 { mut r = a64(0x9AC02800 | ops) }
-    if op == 54 { mut r = a64(0x9AC02400 | ops) }
+    if op == INS_I64_AND { mut r = a64(0x8A000000 | ops) }
+    if op == INS_I64_OR { mut r = a64(0xAA000000 | ops) }
+    if op == INS_I64_XOR { mut r = a64(0xCA000000 | ops) }
+    if op == INS_I64_SHL { mut r = a64(0x9AC02000 | ops) }
+    if op == INS_I64_SHR { mut r = a64(0x9AC02800 | ops) }
+    if op == INS_I64_SHR_U { mut r = a64(0x9AC02400 | ops) }
     mut r = 0
 }
 
@@ -10710,14 +11142,14 @@ fn a64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
 fn k_is_binary(op: i64) (r: i64)
 {
     mut r = 0
-    if op >= 16 {
-        if op <= 20 { mut r = 1 }
+    if op >= INS_I64_ADD {
+        if op <= INS_I64_REM { mut r = 1 }
     }
-    if op >= 48 {
-        if op <= 50 { mut r = 1 }
+    if op >= INS_I64_AND {
+        if op <= INS_I64_XOR { mut r = 1 }
     }
-    if op >= 52 {
-        if op <= 54 { mut r = 1 }
+    if op >= INS_I64_SHL {
+        if op <= INS_I64_SHR_U { mut r = 1 }
     }
     if k_is_div(op) == 1 { mut r = 1 }
 }
@@ -10726,10 +11158,10 @@ fn k_is_binary(op: i64) (r: i64)
 fn k_is_div(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 19 { mut r = 1 }
-    if op == 20 { mut r = 1 }
-    if op == 26 { mut r = 1 }
-    if op == 27 { mut r = 1 }
+    if op == INS_I64_DIV { mut r = 1 }
+    if op == INS_I64_REM { mut r = 1 }
+    if op == INS_I64_DIV_U { mut r = 1 }
+    if op == INS_I64_REM_U { mut r = 1 }
 }
 
 // A comparison (32 to 39): it is not written yet (g_kpc), so that a
@@ -10798,7 +11230,7 @@ fn k_and_flags() (r: i64)
     mut r = 0
     if g_kpc == 1 {
         if g_kpf_d == g_kd - 2 {
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 // ccmp x<a>, x<b> (or #b), #nzcv, <the condition below>
                 if g_kpc_i == 1 {
                     if g_kpc_b < 32 {
@@ -10860,12 +11292,12 @@ fn a64_k_brcond(op: i64) (r: i64)
         mut r = ks_sync(g_kd)
     }
     mut r = kern_label_note(g_kd)
-    if op == 82 { mut c = c ^ 1 }
+    if op == INS_BR_IFZ { mut c = c ^ 1 }
     if kind == 1 {
         mut r = a64_k_cmp(a, b, imm)
     }
     if kind == 0 {
-        if op == 81 {
+        if op == INS_BR_IF {
             mut r = a64_k_cbr(0xB5000000, g_a, v)
         } else {
             mut r = a64_k_cbr(0xB4000000, g_a, v)
@@ -10887,28 +11319,28 @@ fn a64_k_ins(op: i64) (r: i64)
     mut done = 0
     mut prev = 0
     // the instructions that take a comparison as it is
-    if op >= 32 {
-        if op <= 39 {
+    if op >= INS_I64_EQ {
+        if op <= INS_I64_LE_U {
             mut r = k_compare(op)
             mut done = 1
         }
     }
-    if op == 51 {
+    if op == INS_I64_EQZ {
         mut r = k_eqz()
         mut done = 1
     }
-    if op == 48 {
+    if op == INS_I64_AND {
         mut done = k_and_flags()
     }
-    if op == 81 {
+    if op == INS_BR_IF {
         mut r = a64_k_brcond(op)
         mut done = 1
     }
-    if op == 82 {
+    if op == INS_BR_IFZ {
         mut r = a64_k_brcond(op)
         mut done = 1
     }
-    if op == 68 {
+    if op == INS_POP {
         mut d = g_kd - 1
         if g_kpc == 1 { mut g_kpc = 0 }
         if g_kpo == 1 { mut g_kpo = 0 }
@@ -10916,12 +11348,12 @@ fn a64_k_ins(op: i64) (r: i64)
         mut r = k_pop()
         mut done = 1
     }
-    if op == 16 {
+    if op == INS_I64_ADD {
         if done == 0 {
             mut done = k_add_shift()
         }
     }
-    if op == 65 {
+    if op == INS_POP_LOCAL {
         if done == 0 {
             if kslot_kind(g_a) == 0 {
                 if g_kvpo == 1 {
@@ -10945,20 +11377,20 @@ fn a64_k_ins(op: i64) (r: i64)
         // registers may change
         mut r = ks_pend()
     }
-    if op == 1 {
+    if op == INS_PUSH_I64 {
         mut d = k_push()
         __mem_store(g_ks_ck + d * 8, 1)
         __mem_store(g_ks_cv + d * 8, g_a)
         mut done = 1
     }
-    if op == 4 {
+    if op == INS_PUSH_NULL {
         // push_null: 0
         mut d = k_push()
         __mem_store(g_ks_ck + d * 8, 1)
         __mem_store(g_ks_cv + d * 8, 0)
         mut done = 1
     }
-    if op == 3 {
+    if op == INS_PUSH_STR {
         // the string is in the data, after the globals:
         // mov x8, #off ; add x<t>, x19, x8
         mut t = k_push()
@@ -10966,7 +11398,7 @@ fn a64_k_ins(op: i64) (r: i64)
         mut r = a64(0x8B080260 | t)
         mut done = 1
     }
-    if op == 64 {
+    if op == INS_PUSH_LOCAL {
         if kslot_kind(g_a) == 0 {
             mut r = a64_k_push_local(g_a)
         } else {
@@ -10974,7 +11406,7 @@ fn a64_k_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 66 {
+    if op == INS_PUSH_GLOBAL {
         mut t = k_push()
         if g_a < 4096 {
             // ldr x<t>, [x19, #8 * slot]
@@ -10986,7 +11418,7 @@ fn a64_k_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 67 {
+    if op == INS_POP_GLOBAL {
         mut t = ks_reg(g_kd - 1)
         if g_a < 4096 {
             mut r = a64(0xF9000260 | (g_a << 10) | t)
@@ -10997,7 +11429,7 @@ fn a64_k_ins(op: i64) (r: i64)
         mut r = k_pop()
         mut done = 1
     }
-    if op == 25 {
+    if op == INS_I64_NEG {
         // neg x<t>, x<u>
         mut d = g_kd - 1
         mut u = ks_reg(d)
@@ -11006,14 +11438,14 @@ fn a64_k_ins(op: i64) (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if op == 80 {
+    if op == INS_BR {
         mut r = ks_sync(g_kd)
         mut r = kern_label_note(g_kd)
         mut r = a64_branch(0x14000000, g_a)
         mut prev = 1
         mut done = 1
     }
-    if op == 84 {
+    if op == INS_RET {
         mut r = ks_flags()
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
@@ -11022,7 +11454,7 @@ fn a64_k_ins(op: i64) (r: i64)
         mut prev = 1
         mut done = 1
     }
-    if op == 85 {
+    if op == INS_RET2 {
         // ret2: the first result in x0, the second in x1
         mut r = ks_flags()
         mut u = ks_reg(g_kd - 1)
@@ -11035,7 +11467,7 @@ fn a64_k_ins(op: i64) (r: i64)
         mut prev = 1
         mut done = 1
     }
-    if op == 97 {
+    if op == INS_CALL_BUILTIN {
         mut r = a64_k_builtin()
         mut done = 1
     }
@@ -11043,7 +11475,7 @@ fn a64_k_ins(op: i64) (r: i64)
         mut r = a64_k_memory(op)
         mut done = 1
     }
-    if op >= 400 {
+    if op >= INS_F32X8_SPLAT {
         mut r = a64_kv_ins(op)
         mut done = 1
     }
@@ -11068,7 +11500,7 @@ fn a64_kv_ins(op: i64) (r: i64)
     let h: i64 = 0
     let b: i64 = 0
     let s: i64 = 0
-    if op == 400 {
+    if op == INS_F32X8_SPLAT {
         // f32x8.splat: fmov d30, x<t> ; fcvt s30, d30 ;
         // dup v<p>.4s, v30.s[0] ; mov v<p+1>, v<p>
         mut t = ks_reg(g_kd - 1)
@@ -11079,7 +11511,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x4E0407C0 | p)
         mut r = a64_vmov(p + 1, p)
     }
-    if op == 401 {
+    if op == INS_F32X8_LOAD {
         // f32x8.load: ldp q<p>, q<p+1>, [x<t>, #off]
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
@@ -11087,7 +11519,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64_k_qpair(1, p, t, g_a)
         mut r = a64_kv_loaded(1, p)
     }
-    if op == 402 {
+    if op == INS_F32X8_LOAD_BF16 {
         // f32x8.load_bf16: ldr q30, [x<t>, #off] ;
         // shll v<p>.4s, v30.4h, #16 ; shll2 v<p+1>.4s, v30.8h, #16
         mut t = ks_reg(g_kd - 1)
@@ -11109,7 +11541,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x6E613BC0 | (p + 1))
         mut r = a64_kv_loaded(2, p)
     }
-    if op == 403 {
+    if op == INS_F32X8_STORE {
         // f32x8.store: stp q<p>, q<p+1>, [x<t>, #off]
         mut p = kv_reg(g_kvd - 1)
         mut r = kv_pop()
@@ -11117,8 +11549,8 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = k_pop()
         mut r = a64_k_qpair(0, p, t, g_a)
     }
-    if op >= 404 {
-        if op <= 407 {
+    if op >= INS_F32X8_ADD {
+        if op <= INS_F32X8_DIV {
             // fadd, fsub, fmul or fdiv v<p>.4s, v<s>.4s, v<q>.4s, both
             // halves
             mut q = kv_reg(g_kvd - 1)
@@ -11131,8 +11563,8 @@ fn a64_kv_ins(op: i64) (r: i64)
             mut g_kvpo_b = q
         }
     }
-    if op >= 408 {
-        if op <= 409 {
+    if op >= INS_F32X8_MIN {
+        if op <= INS_F32X8_MAX {
             // min(a, b) is a < b ? a : b, max(a, b) is a > b ? a : b (the
             // rule of x86 minps and maxps, NaN and signed zeros too):
             // fcmgt v28.4s, ... ; bif v<p>.16b, v<q>.16b, v28.16b
@@ -11141,7 +11573,7 @@ fn a64_kv_ins(op: i64) (r: i64)
             mut r = kv_pop()
             mut h = 0
             while h < 2 {
-                if op == 408 {
+                if op == INS_F32X8_MIN {
                     mut r = a64(0x6EA0E41C | ((p + h) << 16) | ((q + h) << 5))
                 } else {
                     mut r = a64(0x6EA0E41C | ((q + h) << 16) | ((p + h) << 5))
@@ -11151,7 +11583,7 @@ fn a64_kv_ins(op: i64) (r: i64)
             }
         }
     }
-    if op == 410 {
+    if op == INS_F32X8_SQRT {
         // fsqrt v<p>.4s, v<s>.4s, both halves
         mut s = kv_reg(g_kvd - 1)
         mut p = kern_vtreg(g_kvd - 1)
@@ -11159,7 +11591,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x6EA1F800 | (s << 5) | p)
         mut r = a64(0x6EA1F800 | ((s + 1) << 5) | (p + 1))
     }
-    if op == 413 {
+    if op == INS_I8X32_LOAD {
         // i8x32.load: ldp q<p>, q<p+1>, [x<t>, #off]
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
@@ -11167,8 +11599,8 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64_k_qpair(1, p, t, g_a)
         mut r = a64_kv_loaded(1, p)
     }
-    if op >= 414 {
-        if op <= 417 || op == 422 {
+    if op >= INS_I8X32_DOT4 {
+        if op <= INS_I32X8_SUB || op == INS_I32X8_XOR {
             // i8x32.dot4, i32x8.hadd, i32x8.add, i32x8.sub, i32x8.xor:
             // written by a64_kv_po_write, into the local that takes the result when
             // the next instruction stores it (as f32x8.add)
@@ -11182,7 +11614,7 @@ fn a64_kv_ins(op: i64) (r: i64)
             mut g_kvpo_b = q
         }
     }
-    if op == 418 {
+    if op == INS_I32X8_SPLAT {
         // i32x8.splat: dup v<p>.4s, w<t> ; mov v<p+1>, v<p>
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
@@ -11190,7 +11622,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x4E040C00 | (t << 5) | p)
         mut r = a64_vmov(p + 1, p)
     }
-    if op == 419 {
+    if op == INS_I32X8_SUM {
         // i32x8.sum: the lanes added in 32 bits, the sign extended:
         // add v30.4s, v<p>.4s, v<p+1>.4s ; addv s30, v30.4s ;
         // smov x<t>, v30.s[0]
@@ -11201,8 +11633,8 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x4EB1BBDE)
         mut r = a64(0x4E042FC0 | t)
     }
-    if op >= 420 {
-        if op <= 421 || op == 423 {
+    if op >= INS_I32X8_TO_F32 {
+        if op <= INS_F32X8_TO_I32 || op == INS_I32X8_ROTL {
             // i32x8.to_f32, f32x8.to_i32, i32x8.rotl: written by
             // a64_kv_po_write
             mut g_kvpo_i = g_a
@@ -11214,7 +11646,7 @@ fn a64_kv_ins(op: i64) (r: i64)
             mut g_kvpo_b = s
         }
     }
-    if op == 411 {
+    if op == INS_F32X8_SUM {
         // f32x8.sum, folded in halves: lane j gets lane j + 4, then
         // j + 2, then j + 1.  fadd v30.4s, v<p>.4s, v<p+1>.4s ;
         // ext v31.16b, v30.16b, v30.16b, #8 ; fadd v30.4s, v30.4s, v31.4s ;
@@ -11229,7 +11661,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x1E22C3DE)
         mut r = a64(0x9E6603C0 | t)
     }
-    if op == 412 {
+    if op == INS_F32X8_HMAX {
         // f32x8.hmax, folded in halves like the sum, the lane with the
         // higher place taking the place of the lower one when it is
         // greater (as the maximum of vec_max_f32): mov v30, v<p> ;
@@ -11755,11 +12187,11 @@ fn x64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
     // add, or, and, xor r/m64, r64 (the commutative ones), and sub
     mut opc = 0
     mut comm = 1
-    if op == 16 { mut opc = 0x01 }
-    if op == 49 { mut opc = 0x09 }
-    if op == 48 { mut opc = 0x21 }
-    if op == 50 { mut opc = 0x31 }
-    if op == 17 {
+    if op == INS_I64_ADD { mut opc = 0x01 }
+    if op == INS_I64_OR { mut opc = 0x09 }
+    if op == INS_I64_AND { mut opc = 0x21 }
+    if op == INS_I64_XOR { mut opc = 0x31 }
+    if op == INS_I64_SUB {
         mut opc = 0x29
         mut comm = 0
     }
@@ -11777,7 +12209,7 @@ fn x64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
                     mut r = x64_k_mov(dst, 11)
                 }
             } else {
-                if op == 16 {
+                if op == INS_I64_ADD {
                     // lea dst, [t + u]
                     mut r = x64_k_lea(dst, t, u, 0, 0)
                 } else {
@@ -11787,7 +12219,7 @@ fn x64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
             }
         }
     }
-    if op == 18 {
+    if op == INS_I64_MUL {
         // imul dst, src
         if dst == t {
             mut r = x64_k_rr(0, 1, 2, 0x0FAF, dst, u)
@@ -11800,8 +12232,8 @@ fn x64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
             }
         }
     }
-    if op >= 52 {
-        if op <= 54 {
+    if op >= INS_I64_SHL {
+        if op <= INS_I64_SHR_U {
             // the count in cl: mov r11, t ; (push rcx ; mov rcx, u ;)
             // shl (sar, shr) r11, cl ; (pop rcx ;) mov dst, r11
             mut r = x64_k_mov(11, t)
@@ -11809,9 +12241,9 @@ fn x64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
                 mut r = code8(0x51)
                 mut r = x64_k_mov(1, u)
             }
-            if op == 52 { mut r = x64_k_rr(0, 1, 1, 0xD3, 4, 11) }
-            if op == 53 { mut r = x64_k_rr(0, 1, 1, 0xD3, 7, 11) }
-            if op == 54 { mut r = x64_k_rr(0, 1, 1, 0xD3, 5, 11) }
+            if op == INS_I64_SHL { mut r = x64_k_rr(0, 1, 1, 0xD3, 4, 11) }
+            if op == INS_I64_SHR { mut r = x64_k_rr(0, 1, 1, 0xD3, 7, 11) }
+            if op == INS_I64_SHR_U { mut r = x64_k_rr(0, 1, 1, 0xD3, 5, 11) }
             if u != 1 {
                 mut r = code8(0x59)
             }
@@ -11825,16 +12257,16 @@ fn x64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
         mut r = x64_k_mov(11, u)
         mut r = xb(2, 0x5052)
         mut r = x64_k_mov(0, t)
-        if op <= 20 {
+        if op <= INS_I64_REM {
             mut r = x64_idiv(11)
         } else {
             mut r = xb(2, 0x31D2)
             mut r = xb(3, 0x49F7F3)
         }
-        if op == 19 { mut r = x64_k_mov(11, 0) }
-        if op == 26 { mut r = x64_k_mov(11, 0) }
-        if op == 20 { mut r = x64_k_mov(11, 2) }
-        if op == 27 { mut r = x64_k_mov(11, 2) }
+        if op == INS_I64_DIV { mut r = x64_k_mov(11, 0) }
+        if op == INS_I64_DIV_U { mut r = x64_k_mov(11, 0) }
+        if op == INS_I64_REM { mut r = x64_k_mov(11, 2) }
+        if op == INS_I64_REM_U { mut r = x64_k_mov(11, 2) }
         mut r = xb(2, 0x5A58)
         mut r = x64_k_mov(dst, 11)
     }
@@ -11873,7 +12305,7 @@ fn x64_k_po_write(dst: i64) (r: i64)
     if op < 100 {
         if g_kpo_i == 1 {
             // lea dst, [a + b] (or a - b)
-            if op == 16 {
+            if op == INS_I64_ADD {
                 mut r = x64_k_lea(dst, a, 0 - 1, 0, b)
             } else {
                 mut r = x64_k_lea(dst, a, 0 - 1, 0, 0 - b)
@@ -11897,18 +12329,18 @@ fn x64_kv_po_write(dst: i64) (r: i64)
     let d: i64 = 0
     mut s = g_kvpo_a
     mut q = g_kvpo_b
-    if g_kvpo_op == 404 { mut opc = 0x58 }
-    if g_kvpo_op == 405 { mut opc = 0x5C }
-    if g_kvpo_op == 406 { mut opc = 0x59 }
-    if g_kvpo_op == 407 { mut opc = 0x5E }
+    if g_kvpo_op == INS_F32X8_ADD { mut opc = 0x58 }
+    if g_kvpo_op == INS_F32X8_SUB { mut opc = 0x5C }
+    if g_kvpo_op == INS_F32X8_MUL { mut opc = 0x59 }
+    if g_kvpo_op == INS_F32X8_DIV { mut opc = 0x5E }
     let pfx: i64 = 0
-    if g_kvpo_op >= 416 {
+    if g_kvpo_op >= INS_I32X8_ADD {
         mut pfx = 0x66
-        if g_kvpo_op == 416 { mut opc = 0xFE }
-        if g_kvpo_op == 417 { mut opc = 0xFA }
-        if g_kvpo_op == 422 { mut opc = 0xEF }
+        if g_kvpo_op == INS_I32X8_ADD { mut opc = 0xFE }
+        if g_kvpo_op == INS_I32X8_SUB { mut opc = 0xFA }
+        if g_kvpo_op == INS_I32X8_XOR { mut opc = 0xEF }
     }
-    if g_kvpo_op == 423 {
+    if g_kvpo_op == INS_I32X8_ROTL {
         mut r = x64_kv_rotl(dst, s, g_kvpo_i)
     } else {
     if g_kavx == 1 {
@@ -12130,19 +12562,19 @@ fn x64_k_memory(op: i64) (r: i64)
         mut t = kern_treg(d)
         // mov r64 ; movzx r32, byte ; movsxd ; mov r32 ; movsx r64, word ;
         // movzx r32, word ; movsx r64, byte
-        if ty == 0 { mut r = x64_k_rm(0, 1, 1, 0x8B, t, b, g_a) }
-        if ty == 10 { mut r = x64_k_rm(0, 0, 2, 0x0FB6, t, b, g_a) }
-        if ty == 4 { mut r = x64_k_rm(0, 1, 1, 0x63, t, b, g_a) }
-        if ty == 8 { mut r = x64_k_rm(0, 0, 1, 0x8B, t, b, g_a) }
-        if ty == 5 { mut r = x64_k_rm(0, 1, 2, 0x0FBF, t, b, g_a) }
-        if ty == 9 { mut r = x64_k_rm(0, 0, 2, 0x0FB7, t, b, g_a) }
-        if ty == 6 { mut r = x64_k_rm(0, 1, 2, 0x0FBE, t, b, g_a) }
-        if ty == 11 {
+        if ty == MT_I64 { mut r = x64_k_rm(0, 1, 1, 0x8B, t, b, g_a) }
+        if ty == MT_U8 { mut r = x64_k_rm(0, 0, 2, 0x0FB6, t, b, g_a) }
+        if ty == MT_I32 { mut r = x64_k_rm(0, 1, 1, 0x63, t, b, g_a) }
+        if ty == MT_U32 { mut r = x64_k_rm(0, 0, 1, 0x8B, t, b, g_a) }
+        if ty == MT_I16 { mut r = x64_k_rm(0, 1, 2, 0x0FBF, t, b, g_a) }
+        if ty == MT_U16 { mut r = x64_k_rm(0, 0, 2, 0x0FB7, t, b, g_a) }
+        if ty == MT_I8 { mut r = x64_k_rm(0, 1, 2, 0x0FBE, t, b, g_a) }
+        if ty == MT_F32 {
             // cvtss2sd xmm14, [b + off] ; movq t, xmm14
             mut r = x64_k_ssem(0xF3, 0, 0x5A, 14, b, g_a, 14)
             mut r = x64_k_movq_from(t, 14)
         }
-        if ty == 12 {
+        if ty == MT_BF16 {
             // movzx t32, word [b + off] ; movd xmm14, t32 ;
             // pslld xmm14, 16 ; cvtss2sd xmm14, xmm14 ; movq t, xmm14
             mut r = x64_k_rm(0, 0, 2, 0x0FB7, t, b, g_a)
@@ -12154,7 +12586,7 @@ fn x64_k_memory(op: i64) (r: i64)
         }
         mut r = ks_set(d)
     } else {
-        if ty == 12 {
+        if ty == MT_BF16 {
             // the code below changes the flags and v
             mut r = ks_flags()
             mut v = ks_own(g_kd - 1)
@@ -12165,20 +12597,20 @@ fn x64_k_memory(op: i64) (r: i64)
         mut r = k_pop()
         mut r = k_pop()
         // mov m64 ; mov m8 ; mov m32 ; mov m16
-        if ty == 0 { mut r = x64_k_rm(0, 1, 1, 0x89, v, b, g_a) }
-        if ty == 10 { mut r = x64_k_rm(0, 2, 1, 0x88, v, b, g_a) }
-        if ty == 4 { mut r = x64_k_rm(0, 0, 1, 0x89, v, b, g_a) }
-        if ty == 5 { mut r = x64_k_rm(0x66, 0, 1, 0x89, v, b, g_a) }
+        if ty == MT_I64 { mut r = x64_k_rm(0, 1, 1, 0x89, v, b, g_a) }
+        if ty == MT_U8 { mut r = x64_k_rm(0, 2, 1, 0x88, v, b, g_a) }
+        if ty == MT_I32 { mut r = x64_k_rm(0, 0, 1, 0x89, v, b, g_a) }
+        if ty == MT_I16 { mut r = x64_k_rm(0x66, 0, 1, 0x89, v, b, g_a) }
         if ty >= 11 {
             // movq xmm14, v ; cvtsd2ss xmm14, xmm14
             mut r = x64_k_movq_to(14, v)
             mut r = x64_k_sse(0xF2, 0, 0x5A, 14, 14, 14)
         }
-        if ty == 11 {
+        if ty == MT_F32 {
             // movss [b + off], xmm14
             mut r = x64_k_ssem(0xF3, 0, 0x11, 14, b, g_a, 0 - 1)
         }
-        if ty == 12 {
+        if ty == MT_BF16 {
             // As x64_store: the upper half rounded to nearest even, a NaN
             // quiet.  movd r11d, xmm14 ; mov v32, r11d ; shr v32, 16 ;
             // and v32, 1 ; lea v32, [r11 + v + 0x7fff] ; shr v32, 16 ;
@@ -12226,8 +12658,8 @@ fn x64_k_builtin() (r: i64)
     let target: i64 = 0
     mut done = 0
     mut r = ks_flags()
-    if g_a >= 6 {
-        if g_a <= 9 {
+    if g_a >= BI_FADD {
+        if g_a <= BI_FDIV {
             if g_b != 2 { mut r = fail_count(2) }
             mut u = ks_reg(g_kd - 1)
             mut d = g_kd - 2
@@ -12237,17 +12669,17 @@ fn x64_k_builtin() (r: i64)
             // movq T(d), xmm14
             mut r = x64_k_movq_to(14, t)
             mut r = x64_k_movq_to(15, u)
-            if g_a == 6 { mut r = x64_k_sse(0xF2, 0, 0x58, 14, 15, 14) }
-            if g_a == 7 { mut r = x64_k_sse(0xF2, 0, 0x5C, 14, 15, 14) }
-            if g_a == 8 { mut r = x64_k_sse(0xF2, 0, 0x59, 14, 15, 14) }
-            if g_a == 9 { mut r = x64_k_sse(0xF2, 0, 0x5E, 14, 15, 14) }
+            if g_a == BI_FADD { mut r = x64_k_sse(0xF2, 0, 0x58, 14, 15, 14) }
+            if g_a == BI_FSUB { mut r = x64_k_sse(0xF2, 0, 0x5C, 14, 15, 14) }
+            if g_a == BI_FMUL { mut r = x64_k_sse(0xF2, 0, 0x59, 14, 15, 14) }
+            if g_a == BI_FDIV { mut r = x64_k_sse(0xF2, 0, 0x5E, 14, 15, 14) }
             mut r = x64_k_movq_from(kern_treg(d), 14)
             mut r = ks_set(d)
             mut done = 1
         }
     }
-    if g_a >= 151 {
-        if g_a <= 155 {
+    if g_a >= BI_FLT {
+        if g_a <= BI_FEQ {
             if g_b != 2 { mut r = fail_count(2) }
             mut r = x64_k_clobber()
             mut u = ks_reg(g_kd - 1)
@@ -12257,7 +12689,7 @@ fn x64_k_builtin() (r: i64)
             mut r = x64_k_movq_to(14, t)
             mut r = x64_k_movq_to(15, u)
             mut u = kern_treg(d)
-            if g_a == 155 {
+            if g_a == BI_FEQ {
                 // cmpeqsd xmm14, xmm15 ; movq T(d), xmm14 ; and T(d), 1
                 mut r = x64_k_sse(0xF2, 0, 0xC2, 14, 15, 14)
                 mut r = code8(0)
@@ -12266,7 +12698,7 @@ fn x64_k_builtin() (r: i64)
                 mut r = code8(1)
             } else {
                 // as in x64_float_builtin: ucomisd ; seta or setae ; movzx
-                if g_a <= 152 {
+                if g_a <= BI_FLE {
                     mut r = x64_k_sse(0x66, 0, 0x2E, 15, 14, 0 - 1)
                 } else {
                     mut r = x64_k_sse(0x66, 0, 0x2E, 14, 15, 0 - 1)
@@ -12287,7 +12719,7 @@ fn x64_k_builtin() (r: i64)
             mut u = kern_treg(d)
         }
     }
-    if g_a == 10 {
+    if g_a == BI_F2I {
         if g_b != 1 { mut r = fail_count(1) }
         // movq xmm14, t ; cvttsd2si u, xmm14
         mut r = x64_k_clobber()
@@ -12308,7 +12740,7 @@ fn x64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 11 {
+    if g_a == BI_I2F {
         if g_b != 1 { mut r = fail_count(1) }
         // cvtsi2sd xmm14, t ; movq u, xmm14
         mut r = x64_k_sse(0xF2, 1, 0x2A, 14, t, 14)
@@ -12316,7 +12748,7 @@ fn x64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 141 {
+    if g_a == BI_F32_ROUND {
         if g_b != 1 { mut r = fail_count(1) }
         // movq xmm14, t ; cvtsd2ss xmm14, xmm14 ; cvtss2sd xmm14, xmm14 ;
         // movq u, xmm14
@@ -12327,7 +12759,7 @@ fn x64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 100 {
+    if g_a == BI_FSQRT {
         if g_b != 1 { mut r = fail_count(1) }
         // movq xmm14, t ; sqrtsd xmm14, xmm14 ; movq u, xmm14
         mut r = x64_k_movq_to(14, t)
@@ -12336,7 +12768,7 @@ fn x64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if g_a == 142 {
+    if g_a == BI_BOUNDS_FAIL {
         // bounds_fail(file, line, i, n): push the four ; call ;
         // add rsp, 32 (it does not return)
         if g_b != 4 { mut r = fail_count(4) }
@@ -12389,7 +12821,7 @@ fn x64_k_binary(op: i64) (r: i64)
         }
         mut g_kpo_i = 0
         if c >= 0 {
-            if op <= 17 {
+            if op <= INS_I64_SUB {
                 if c < 2147483647 {
                     mut g_kpo_a = ks_reg(d - 1)
                     mut g_kpo_b = c
@@ -12398,7 +12830,7 @@ fn x64_k_binary(op: i64) (r: i64)
                     mut done = 2
                 }
             }
-            if op == 18 {
+            if op == INS_I64_MUL {
                 mut k = 0
                 while k < 62 {
                     if c == (1 << k) {
@@ -12411,10 +12843,10 @@ fn x64_k_binary(op: i64) (r: i64)
                     mut k = k + 1
                 }
             }
-            if op >= 52 {
+            if op >= INS_I64_SHL {
                 if c < 64 {
                     mut t = ks_reg(d - 1)
-                    if op == 52 {
+                    if op == INS_I64_SHL {
                         mut g_kpo_a = t
                         mut g_kpo_b = c
                         mut g_kpo_op = 100
@@ -12423,7 +12855,7 @@ fn x64_k_binary(op: i64) (r: i64)
                         // mov dst, t ; sar (shr) dst, c
                         mut r = x64_k_clobber()
                         mut r = x64_k_mov(dst, t)
-                        if op == 53 {
+                        if op == INS_I64_SHR {
                             mut r = x64_k_rr(0, 1, 1, 0xC1, 7, dst)
                         } else {
                             mut r = x64_k_rr(0, 1, 1, 0xC1, 5, dst)
@@ -12492,14 +12924,14 @@ fn x64_k_brcond(op: i64) (r: i64)
     // only mov instructions here: the flags stay
     mut r = ks_sync(g_kd)
     mut r = kern_label_note(g_kd)
-    if op == 82 { mut c = c ^ 1 }
+    if op == INS_BR_IFZ { mut c = c ^ 1 }
     if kind == 1 {
         mut r = x64_k_cmp(a, b, imm)
     }
     if kind == 0 {
         // test v, v ; jnz (jz)
         mut r = x64_k_rr(0, 1, 1, 0x85, v, v)
-        if op == 81 {
+        if op == INS_BR_IF {
             mut r = x64_k_jcc(1, g_a)
         } else {
             mut r = x64_k_jcc(0, g_a)
@@ -12520,28 +12952,28 @@ fn x64_k_ins(op: i64) (r: i64)
     let prev: i64 = 0
     mut done = 0
     mut prev = 0
-    if op >= 32 {
-        if op <= 39 {
+    if op >= INS_I64_EQ {
+        if op <= INS_I64_LE_U {
             mut r = k_compare(op)
             mut done = 1
         }
     }
-    if op == 51 {
+    if op == INS_I64_EQZ {
         mut r = k_eqz()
         mut done = 1
     }
-    if op == 48 {
+    if op == INS_I64_AND {
         mut done = k_and_flags()
     }
-    if op == 81 {
+    if op == INS_BR_IF {
         mut r = x64_k_brcond(op)
         mut done = 1
     }
-    if op == 82 {
+    if op == INS_BR_IFZ {
         mut r = x64_k_brcond(op)
         mut done = 1
     }
-    if op == 68 {
+    if op == INS_POP {
         mut d = g_kd - 1
         if g_kpc == 1 { mut g_kpc = 0 }
         if g_kpo == 1 { mut g_kpo = 0 }
@@ -12549,12 +12981,12 @@ fn x64_k_ins(op: i64) (r: i64)
         mut r = k_pop()
         mut done = 1
     }
-    if op == 16 {
+    if op == INS_I64_ADD {
         if done == 0 {
             mut done = k_add_shift()
         }
     }
-    if op == 65 {
+    if op == INS_POP_LOCAL {
         if done == 0 {
             if kslot_kind(g_a) == 0 {
                 if g_kvpo == 1 {
@@ -12576,26 +13008,26 @@ fn x64_k_ins(op: i64) (r: i64)
     if done == 0 {
         mut r = ks_pend()
     }
-    if op == 1 {
+    if op == INS_PUSH_I64 {
         mut d = k_push()
         __mem_store(g_ks_ck + d * 8, 1)
         __mem_store(g_ks_cv + d * 8, g_a)
         mut done = 1
     }
-    if op == 4 {
+    if op == INS_PUSH_NULL {
         mut d = k_push()
         __mem_store(g_ks_ck + d * 8, 1)
         __mem_store(g_ks_cv + d * 8, 0)
         mut done = 1
     }
-    if op == 3 {
+    if op == INS_PUSH_STR {
         // the string is in the data, after the globals:
         // lea T, [rbx + off]
         mut t = kern_treg(k_push())
         mut r = x64_k_rm(0, 1, 1, 0x8D, t, 3, g_glob_n * 8 + g_a)
         mut done = 1
     }
-    if op == 64 {
+    if op == INS_PUSH_LOCAL {
         if kslot_kind(g_a) == 0 {
             mut r = x64_k_push_local(g_a)
         } else {
@@ -12603,20 +13035,20 @@ fn x64_k_ins(op: i64) (r: i64)
         }
         mut done = 1
     }
-    if op == 66 {
+    if op == INS_PUSH_GLOBAL {
         // mov T, [rbx + 8 * slot]
         mut t = kern_treg(k_push())
         mut r = x64_k_rm(0, 1, 1, 0x8B, t, 3, g_a * 8)
         mut done = 1
     }
-    if op == 67 {
+    if op == INS_POP_GLOBAL {
         // mov [rbx + 8 * slot], t
         mut t = ks_reg(g_kd - 1)
         mut r = x64_k_rm(0, 1, 1, 0x89, t, 3, g_a * 8)
         mut r = k_pop()
         mut done = 1
     }
-    if op == 25 {
+    if op == INS_I64_NEG {
         // mov t, u ; neg t
         mut d = g_kd - 1
         mut u = ks_reg(d)
@@ -12627,14 +13059,14 @@ fn x64_k_ins(op: i64) (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
-    if op == 80 {
+    if op == INS_BR {
         mut r = ks_sync(g_kd)
         mut r = kern_label_note(g_kd)
         mut r = x64_k_jmp(g_a)
         mut prev = 1
         mut done = 1
     }
-    if op == 84 {
+    if op == INS_RET {
         mut r = ks_flags()
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
@@ -12643,7 +13075,7 @@ fn x64_k_ins(op: i64) (r: i64)
         mut prev = 1
         mut done = 1
     }
-    if op == 85 {
+    if op == INS_RET2 {
         // ret2: the first result in rax, the second in rdx
         mut r = ks_flags()
         mut u = ks_reg(g_kd - 1)
@@ -12656,7 +13088,7 @@ fn x64_k_ins(op: i64) (r: i64)
         mut prev = 1
         mut done = 1
     }
-    if op == 97 {
+    if op == INS_CALL_BUILTIN {
         mut r = x64_k_builtin()
         mut done = 1
     }
@@ -12664,7 +13096,7 @@ fn x64_k_ins(op: i64) (r: i64)
         mut r = x64_k_memory(op)
         mut done = 1
     }
-    if op >= 400 {
+    if op >= INS_F32X8_SPLAT {
         mut r = x64_kv_ins(op)
         mut done = 1
     }
@@ -12733,7 +13165,7 @@ fn x64_kv_ins(op: i64) (r: i64)
     let s: i64 = 0
     let h: i64 = 0
     let opc: i64 = 0
-    if op == 400 {
+    if op == INS_F32X8_SPLAT {
         // f32x8.splat: movq xmm<p>, t ; cvtsd2ss xmm<p>, xmm<p> ; then
         // shufps xmm<p>, xmm<p>, 0 ; movaps xmm<p+1>, xmm<p> (SSE2) or
         // vbroadcastss ymm<p>, xmm<p> (AVX2)
@@ -12750,14 +13182,14 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut r = x64_k_rr(0, 0, 2, 0x0F28, p + 1, p)
         }
     }
-    if op == 401 {
+    if op == INS_F32X8_LOAD {
         // f32x8.load: movups (vmovups) from [t + off]
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
         mut p = kern_vtreg(kv_push())
         mut r = x64_kv_mem(1, p, t, g_a)
     }
-    if op == 402 {
+    if op == INS_F32X8_LOAD_BF16 {
         // f32x8.load_bf16: every 16 bits to the top of 32
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
@@ -12778,7 +13210,7 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut r = x64_k_rr(0x66, 0, 2, 0x0F69, p + 1, 14)
         }
     }
-    if op == 403 {
+    if op == INS_F32X8_STORE {
         // f32x8.store: movups (vmovups) to [t + off]
         mut p = kv_reg(g_kvd - 1)
         mut r = kv_pop()
@@ -12786,8 +13218,8 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut r = k_pop()
         mut r = x64_kv_mem(0, p, t, g_a)
     }
-    if op >= 404 {
-        if op <= 407 {
+    if op >= INS_F32X8_ADD {
+        if op <= INS_F32X8_DIV {
             mut q = kv_reg(g_kvd - 1)
             mut s = kv_reg(g_kvd - 2)
             mut r = kv_pop()
@@ -12798,12 +13230,12 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut g_kvpo_b = q
         }
     }
-    if op >= 408 {
-        if op <= 409 {
+    if op >= INS_F32X8_MIN {
+        if op <= INS_F32X8_MAX {
             // minps (maxps) p, q: a < b ? a : b (a > b ? a : b), as on
             // aarch64
             mut opc = 0x5D
-            if op == 409 { mut opc = 0x5F }
+            if op == INS_F32X8_MAX { mut opc = 0x5F }
             mut q = kv_reg(g_kvd - 1)
             mut p = kv_own(g_kvd - 2)
             mut r = kv_pop()
@@ -12815,7 +13247,7 @@ fn x64_kv_ins(op: i64) (r: i64)
             }
         }
     }
-    if op == 410 {
+    if op == INS_F32X8_SQRT {
         // sqrtps p, s
         mut s = kv_reg(g_kvd - 1)
         mut p = kern_vtreg(g_kvd - 1)
@@ -12827,11 +13259,11 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut r = x64_k_rr(0, 0, 2, 0x0F51, p + 1, s + 1)
         }
     }
-    if op >= 411 {
-        if op <= 412 {
+    if op >= INS_F32X8_SUM {
+        if op <= INS_F32X8_HMAX {
             // the fold, then cvtss2sd xmm14, xmm14 ; movq t, xmm14
             mut opc = 0x58
-            if op == 412 { mut opc = 0x5F }
+            if op == INS_F32X8_HMAX { mut opc = 0x5F }
             mut p = kv_reg(g_kvd - 1)
             mut r = kv_pop()
             mut t = kern_treg(k_push())
@@ -12840,20 +13272,20 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut r = x64_k_movq_from(t, 14)
         }
     }
-    if op == 413 {
+    if op == INS_I8X32_LOAD {
         // i8x32.load: movups (vmovups) from [t + off]
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
         mut p = kern_vtreg(kv_push())
         mut r = x64_kv_mem(1, p, t, g_a)
     }
-    if op == 414 {
+    if op == INS_I8X32_DOT4 {
         mut r = x64_kv_dot4()
     }
-    if op == 415 {
+    if op == INS_I32X8_HADD {
         mut r = x64_kv_hadd()
     }
-    if op == 416 || op == 417 || op == 422 {
+    if op == INS_I32X8_ADD || op == INS_I32X8_SUB || op == INS_I32X8_XOR {
         // paddd, psubd, pxor: written by x64_kv_po_write
         mut q = kv_reg(g_kvd - 1)
         mut s = kv_reg(g_kvd - 2)
@@ -12864,7 +13296,7 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut g_kvpo_a = s
         mut g_kvpo_b = q
     }
-    if op == 423 {
+    if op == INS_I32X8_ROTL {
         // i32x8.rotl: written by x64_kv_po_write
         mut s = kv_reg(g_kvd - 1)
         __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
@@ -12874,7 +13306,7 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut g_kvpo_b = s
         mut g_kvpo_i = g_a
     }
-    if op == 418 {
+    if op == INS_I32X8_SPLAT {
         // i32x8.splat: movd xmm<p>, t32 ; then vpbroadcastd ymm<p>, xmm<p>
         // (AVX2) or pshufd xmm<p>, xmm<p>, 0 ; movaps xmm<p+1>, xmm<p>
         mut t = ks_reg(g_kd - 1)
@@ -12889,7 +13321,7 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut r = x64_k_rr(0, 0, 2, 0x0F28, p + 1, p)
         }
     }
-    if op == 419 {
+    if op == INS_I32X8_SUM {
         // i32x8.sum: the lanes added in 32 bits into xmm14 (the halves,
         // then pshufd 0x4E and 0xB1), movd t32, xmm14 ; movsxd t, t32
         mut p = kv_reg(g_kvd - 1)
@@ -12912,11 +13344,11 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut r = x64_k_sse(0x66, 0, 0x7E, 14, t, 0 - 1)
         mut r = x64_k_rr(0, 1, 1, 0x63, t, t)
     }
-    if op >= 420 {
-        if op <= 421 {
+    if op >= INS_I32X8_TO_F32 {
+        if op <= INS_F32X8_TO_I32 {
             // cvtdq2ps (cvttps2dq) p, s
             mut h = 0
-            if op == 421 { mut h = 0xF3 }
+            if op == INS_F32X8_TO_I32 { mut h = 0xF3 }
             mut s = kv_reg(g_kvd - 1)
             mut p = kern_vtreg(g_kvd - 1)
             __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
@@ -13124,7 +13556,7 @@ fn kreg_tn() (r: i64)
 fn kreg_lmax() (r: i64)
 {
     mut r = 8
-    if g_isa == 1 { mut r = 3 }
+    if g_isa == ISA_X86_64 { mut r = 3 }
 }
 
 // The register of the scalar local with rank k in a register function,
@@ -13133,7 +13565,7 @@ fn kreg_sreg(k: i64) (r: i64)
 {
     if k < kreg_lmax() {
         mut r = 21 + k
-        if g_isa == 1 { mut r = 13 + k }
+        if g_isa == ISA_X86_64 { mut r = 13 + k }
     } else {
         mut r = 0 - (2 + (k - kreg_lmax()))
     }
@@ -13146,13 +13578,13 @@ fn kreg_loff(slot: i64) (r: i64)
     let j: i64 = 0
     mut j = 0 - kslot_reg(slot) - 2
     mut r = 8 * (j + 1)
-    if g_isa == 1 { mut r = r + 8 }
+    if g_isa == ISA_X86_64 { mut r = r + 8 }
 }
 
 fn kreg_hoff(d: i64) (r: i64)
 {
     mut r = 8 * g_kr_nfl + 8 * (d + 1)
-    if g_isa == 1 { mut r = r + 8 }
+    if g_isa == ISA_X86_64 { mut r = r + 8 }
 }
 
 // The bytes the function takes below its frame pointer (on x86-64 below
@@ -13160,7 +13592,7 @@ fn kreg_hoff(d: i64) (r: i64)
 // registers.  The stack pointer stays a multiple of 16 on aarch64.
 fn kreg_frame() (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = 8 * g_kr_nfl + 8 * g_kr_hn + 16 * ((g_kr_nreg + 1) / 2)
         mut r = ((r + 15) / 16) * 16
     } else {
@@ -13175,7 +13607,7 @@ fn kreg_frame() (r: i64)
 fn kreg_tmp() (r: i64)
 {
     mut r = 17
-    if g_isa == 1 { mut r = 11 }
+    if g_isa == ISA_X86_64 { mut r = 11 }
 }
 
 // ldr (load 1) or str (load 0) of x<t> and the word off bytes below
@@ -13210,7 +13642,7 @@ fn a64_r_mem(load: i64, t: i64, off: i64) (r: i64)
 // the frame pointer.
 fn kreg_mem(load: i64, reg: i64, off: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_r_mem(load, reg, off)
     } else {
         if load == 1 {
@@ -13229,7 +13661,7 @@ fn kreg_mem(load: i64, reg: i64, off: i64) (r: i64)
 // stack into register reg.  Neither changes the flags.
 fn kreg_mpush(reg: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         // str x<reg>, [sp, #-16]!
         mut r = a64(0xF81F0FE0 | reg)
     } else {
@@ -13242,7 +13674,7 @@ fn kreg_mpush(reg: i64) (r: i64)
 
 fn kreg_mpop(reg: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         // ldr x<reg>, [sp], #16
         mut r = a64_pop(reg)
     } else {
@@ -13285,8 +13717,8 @@ fn kreg_count() (r: i64)
             mut i = 0
             while i < wl {
                 mut c = __byte_load(g_src, ws + i)
-                if c < 48 { mut bad = 1 }
-                if c > 57 { mut bad = 1 }
+                if c < '0' { mut bad = 1 }
+                if c > '9' { mut bad = 1 }
                 mut r = r * 10 + (c - 48)
                 mut i = i + 1
             }
@@ -13304,44 +13736,44 @@ fn kreg_effect(op: i64, n: i64) (r: i64)
 {
     mut r = 0 - 1
     // one value more
-    if op == 1 { mut r = 2 }
-    if op == 3 { mut r = 2 }
-    if op == 4 { mut r = 2 }
-    if op == 64 { mut r = 2 }
-    if op == 66 { mut r = 2 }
-    if op == 300 { mut r = 2 }
-    if op == 305 { mut r = 2 }
-    if op == 86 { mut r = 2 }
-    if op == 88 { mut r = 2 }
+    if op == INS_PUSH_I64 { mut r = 2 }
+    if op == INS_PUSH_STR { mut r = 2 }
+    if op == INS_PUSH_NULL { mut r = 2 }
+    if op == INS_PUSH_LOCAL { mut r = 2 }
+    if op == INS_PUSH_GLOBAL { mut r = 2 }
+    if op == INS_PUSH_FN { mut r = 2 }
+    if op == INS_PUSH_FN_NAME { mut r = 2 }
+    if op == INS_PUSH_RET2 { mut r = 2 }
+    if op == INS_PUSH_RETN { mut r = 2 }
     // one value less
-    if op == 65 { mut r = 4 }
-    if op == 67 { mut r = 4 }
-    if op == 68 { mut r = 4 }
-    if op == 81 { mut r = 4 }
-    if op == 82 { mut r = 4 }
+    if op == INS_POP_LOCAL { mut r = 4 }
+    if op == INS_POP_GLOBAL { mut r = 4 }
+    if op == INS_POP { mut r = 4 }
+    if op == INS_BR_IF { mut r = 4 }
+    if op == INS_BR_IFZ { mut r = 4 }
     // one value for one, one for two
-    if op == 25 { mut r = 6 }
-    if op == 51 { mut r = 6 }
+    if op == INS_I64_NEG { mut r = 6 }
+    if op == INS_I64_EQZ { mut r = 6 }
     if k_is_binary(op) == 1 { mut r = 10 }
-    if op >= 32 {
-        if op <= 39 { mut r = 10 }
+    if op >= INS_I64_EQ {
+        if op <= INS_I64_LE_U { mut r = 10 }
     }
     if mem_type(op) >= 0 {
         mut r = 8
         if (op & 1) == 1 { mut r = 6 }
     }
     // the lines that end a path
-    if op == 80 { mut r = 1 }
-    if op == 84 { mut r = 5 }
-    if op == 85 { mut r = 9 }
+    if op == INS_BR { mut r = 1 }
+    if op == INS_RET { mut r = 5 }
+    if op == INS_RET2 { mut r = 9 }
     if n >= 0 {
-        if op == 87 { mut r = n * 4 + 1 }
-        if op == 96 { mut r = n * 4 + 2 }
-        if op == 97 { mut r = n * 4 + 2 }
-        if op == 98 {
+        if op == INS_RETN { mut r = n * 4 + 1 }
+        if op == INS_CALL { mut r = n * 4 + 2 }
+        if op == INS_CALL_BUILTIN { mut r = n * 4 + 2 }
+        if op == INS_CALL_PTR {
             if n >= 1 { mut r = n * 4 + 2 }
         }
-        if op == 99 { mut r = (n + 1) * 4 + 2 }
+        if op == INS_SYSCALL { mut r = (n + 1) * 4 + 2 }
     }
 }
 
@@ -13454,7 +13886,7 @@ fn kreg_check() (r: i64)
         } else {
             if scan_word() > 0 {
                 mut kind = 0
-                if __byte_load(g_src, g_ws) == 46 {
+                if __byte_load(g_src, g_ws) == '.' {
                     mut kind = 1
                     // the place in the source changes nothing here
                     if word_is(".line") == 1 { mut kind = 0 - 1 }
@@ -13462,7 +13894,7 @@ fn kreg_check() (r: i64)
                 }
                 if kind == 0 {
                     if g_lp < g_le {
-                        if __byte_load(g_src, g_lp) == 58 { mut kind = 2 }
+                        if __byte_load(g_src, g_lp) == ':' { mut kind = 2 }
                     }
                 }
                 if kind == 0 {
@@ -13504,7 +13936,7 @@ fn kreg_check() (r: i64)
                     if kind == 3 { mut g_kr_np = g_kr_np + 1 }
                     if g_kr_n > 4000 { mut r = kreg_no(5) }
                     if scan_word() > 0 {
-                        if skip_char(58) == 1 {
+                        if skip_char(':') == 1 {
                             if scan_word() > 0 {
                                 if vec_type_word() > 0 { mut r = kreg_no(6) }
                             }
@@ -13518,8 +13950,8 @@ fn kreg_check() (r: i64)
                     } else {
                         // i: 1 for a branch, whose operand is a label
                         mut i = 0
-                        if op >= 80 {
-                            if op <= 82 { mut i = 1 }
+                        if op >= INS_BR {
+                            if op <= INS_BR_IFZ { mut i = 1 }
                         }
                         if i == 1 {
                             mut e = kreg_effect(op, 0)
@@ -13536,7 +13968,7 @@ fn kreg_check() (r: i64)
                                 // (every builtin is taken for one that
                                 // does: its number is not read here)
                                 mut sv = 1
-                                if op != 97 { mut sv = 1 - kreg_known(op) }
+                                if op != INS_CALL_BUILTIN { mut sv = 1 - kreg_known(op) }
                                 if d > kreg_tn() { mut sv = 1 }
                                 mut d = d - (e >> 2)
                                 if d + ((e >> 1) & 1) > kreg_tn() { mut sv = 1 }
@@ -13590,7 +14022,7 @@ fn kreg_begin() (r: i64)
     mut g_kr_nreg = g_kr_n
     if g_kr_nreg > kreg_lmax() { mut g_kr_nreg = kreg_lmax() }
     mut g_kr_nfl = g_kr_n - g_kr_nreg
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_r_begin()
     } else {
         mut r = x64_r_begin()
@@ -13873,7 +14305,7 @@ fn kreg_to_stack(lo: i64) (r: i64)
                 mut i = i + 1
             }
         } else {
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 // sub sp, sp, #16k ; then for each of the m entries
                 // ldr x16, [sp, #16(k + j)] ; str x16, [sp, #16j]
                 mut r = a64(0xD10003FF | ((16 * k) << 10))
@@ -13939,14 +14371,14 @@ fn kreg_settle() (r: i64)
         if last < 0 { mut last = 0 }
         mut k = last + 1
         while k <= n {
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 mut r = kreg_mpush(k - 1)
             } else {
                 mut r = kreg_mpush(x64_retn_reg(k))
             }
             mut k = k + 1
         }
-        if g_isa == 1 {
+        if g_isa == ISA_X86_64 {
             if last >= 3 {
                 mut k = 1
                 while k <= last {
@@ -13958,7 +14390,7 @@ fn kreg_settle() (r: i64)
         mut k = last
         while k >= 1 {
             mut d = base + k - 1
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 mut r = a64_mov(d, k - 1)
             } else {
                 if last >= 3 {
@@ -13998,7 +14430,7 @@ fn kreg_call(ptr: i64) (r: i64)
     mut r = kreg_save(lo)
     mut r = kreg_to_stack(lo)
     mut g_kd = lo
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         if ptr == 1 {
             // ldr x9, [sp, #(16 * (count - 1))] ; blr x9
             mut r = a64(0xF94003E9 | (((g_b - 1) * 2) << 10))
@@ -14065,14 +14497,14 @@ fn kreg_ret(n: i64) (r: i64)
     mut g_kd = lo
     mut k = n
     while k >= 1 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = kreg_mpop(k - 1)
         } else {
             mut r = kreg_mpop(x64_retn_reg(k))
         }
         mut k = k - 1
     }
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_r_return()
     } else {
         mut r = x64_r_return()
@@ -14116,15 +14548,15 @@ fn kreg_deep_value(op: i64) (r: i64)
 {
     let t: i64 = 0
     mut t = kreg_tmp()
-    if g_isa == 0 {
-        if op == 1 { mut r = a64_imm(t, g_a) }
-        if op == 4 { mut r = a64_imm(t, 0) }
-        if op == 3 {
+    if g_isa == ISA_AARCH64 {
+        if op == INS_PUSH_I64 { mut r = a64_imm(t, g_a) }
+        if op == INS_PUSH_NULL { mut r = a64_imm(t, 0) }
+        if op == INS_PUSH_STR {
             // mov x8, #off ; add x17, x19, x8
             mut r = a64_imm(8, g_glob_n * 8 + g_a)
             mut r = a64(0x8B080260 | t)
         }
-        if op == 66 {
+        if op == INS_PUSH_GLOBAL {
             if g_a < 4096 {
                 // ldr x17, [x19, #8 * slot]
                 mut r = a64(0xF9400260 | (g_a << 10) | t)
@@ -14135,11 +14567,11 @@ fn kreg_deep_value(op: i64) (r: i64)
             }
         }
     } else {
-        if op == 1 { mut r = x64_k_imm(t, g_a) }
-        if op == 4 { mut r = x64_k_imm(t, 0) }
+        if op == INS_PUSH_I64 { mut r = x64_k_imm(t, g_a) }
+        if op == INS_PUSH_NULL { mut r = x64_k_imm(t, 0) }
         // lea r11, [rbx + off] ; mov r11, [rbx + 8 * slot]
-        if op == 3 { mut r = x64_k_rm(0, 1, 1, 0x8D, t, 3, g_glob_n * 8 + g_a) }
-        if op == 66 { mut r = x64_k_rm(0, 1, 1, 0x8B, t, 3, g_a * 8) }
+        if op == INS_PUSH_STR { mut r = x64_k_rm(0, 1, 1, 0x8D, t, 3, g_glob_n * 8 + g_a) }
+        if op == INS_PUSH_GLOBAL { mut r = x64_k_rm(0, 1, 1, 0x8B, t, 3, g_a * 8) }
     }
     mut r = kreg_mpush(t)
     mut g_kd = g_kd + 1
@@ -14149,7 +14581,7 @@ fn kreg_deep_value(op: i64) (r: i64)
 // pop when the top entry lies on the machine stack.
 fn kreg_deep_drop() (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         // add sp, sp, #16
         mut r = a64(0x910043FF)
     } else {
@@ -14168,10 +14600,10 @@ fn kreg_deep_brcond(op: i64) (r: i64)
     mut g_kd = g_kd - 1
     mut r = ks_sync(g_kd)
     mut r = kern_label_note(g_kd)
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         // ldr x16, [sp], #16 ; cbnz (cbz) x16, target
         mut r = a64_pop(16)
-        if op == 81 {
+        if op == INS_BR_IF {
             mut r = a64_k_cbr(0xB5000000, g_a, 16)
         } else {
             mut r = a64_k_cbr(0xB4000000, g_a, 16)
@@ -14180,7 +14612,7 @@ fn kreg_deep_brcond(op: i64) (r: i64)
         // pop r11 ; test r11, r11 ; jnz (jz) target
         mut r = kreg_mpop(11)
         mut r = x64_k_rr(0, 1, 1, 0x85, 11, 11)
-        if op == 81 {
+        if op == INS_BR_IF {
             mut r = x64_k_jcc(1, g_a)
         } else {
             mut r = x64_k_jcc(0, g_a)
@@ -14201,7 +14633,7 @@ fn kreg_generic(op: i64, nin: i64, nout: i64) (r: i64)
     mut r = kreg_save(lo)
     mut r = kreg_to_stack(lo)
     mut g_kd = lo
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_ins(op)
     } else {
         mut r = x64_ins(op)
@@ -14223,14 +14655,14 @@ fn kreg_generic(op: i64, nin: i64, nout: i64) (r: i64)
 fn kreg_kbuiltin(bid: i64) (r: i64)
 {
     mut r = 0
-    if bid >= 6 {
-        if bid <= 11 { mut r = 1 }
+    if bid >= BI_FADD {
+        if bid <= BI_I2F { mut r = 1 }
     }
-    if bid == 100 { mut r = 1 }
-    if bid == 141 { mut r = 1 }
-    if bid == 142 { mut r = 1 }
-    if bid >= 151 {
-        if bid <= 155 { mut r = 1 }
+    if bid == BI_FSQRT { mut r = 1 }
+    if bid == BI_F32_ROUND { mut r = 1 }
+    if bid == BI_BOUNDS_FAIL { mut r = 1 }
+    if bid >= BI_FLT {
+        if bid <= BI_FEQ { mut r = 1 }
     }
 }
 
@@ -14239,25 +14671,25 @@ fn kreg_kbuiltin(bid: i64) (r: i64)
 fn kreg_known(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 1 { mut r = 1 }
-    if op == 3 { mut r = 1 }
-    if op == 4 { mut r = 1 }
-    if op >= 64 {
-        if op <= 68 { mut r = 1 }
+    if op == INS_PUSH_I64 { mut r = 1 }
+    if op == INS_PUSH_STR { mut r = 1 }
+    if op == INS_PUSH_NULL { mut r = 1 }
+    if op >= INS_PUSH_LOCAL {
+        if op <= INS_POP { mut r = 1 }
     }
-    if op == 25 { mut r = 1 }
-    if op == 51 { mut r = 1 }
-    if op >= 80 {
-        if op <= 82 { mut r = 1 }
+    if op == INS_I64_NEG { mut r = 1 }
+    if op == INS_I64_EQZ { mut r = 1 }
+    if op >= INS_BR {
+        if op <= INS_BR_IFZ { mut r = 1 }
     }
-    if op == 84 { mut r = 1 }
-    if op == 85 { mut r = 1 }
-    if op >= 32 {
-        if op <= 39 { mut r = 1 }
+    if op == INS_RET { mut r = 1 }
+    if op == INS_RET2 { mut r = 1 }
+    if op >= INS_I64_EQ {
+        if op <= INS_I64_LE_U { mut r = 1 }
     }
     if k_is_binary(op) == 1 { mut r = 1 }
     if mem_type(op) >= 0 { mut r = 1 }
-    if op == 97 { mut r = kreg_kbuiltin(g_a) }
+    if op == INS_CALL_BUILTIN { mut r = kreg_kbuiltin(g_a) }
 }
 
 // Write one instruction of a register function.  The code writer of the
@@ -14271,7 +14703,7 @@ fn kreg_ins(op: i64) (r: i64)
     let nout: i64 = 0
     let fast: i64 = 0
     let done: i64 = 0
-    if op == 86 || op == 88 {
+    if op == INS_PUSH_RET2 || op == INS_PUSH_RETN {
         // one more word of the results of the call just made
         if g_kr_cr > 0 {
             mut g_kr_cr = g_kr_cr + 1
@@ -14281,7 +14713,7 @@ fn kreg_ins(op: i64) (r: i64)
     } else {
         mut r = kreg_settle()
         mut n = g_b
-        if op == 87 { mut n = g_a }
+        if op == INS_RETN { mut n = g_a }
         mut e = kreg_effect(op, n)
         if e < 0 {
             mut r = fail("internal: an instruction the code writer of register functions does not know")
@@ -14299,10 +14731,10 @@ fn kreg_ins(op: i64) (r: i64)
                 if g_kd - nin + nout <= kreg_tn() { mut fast = 1 }
             }
             // br moves no value
-            if op == 80 { mut fast = 1 }
+            if op == INS_BR { mut fast = 1 }
         }
         if fast == 1 {
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 mut r = a64_k_ins(op)
             } else {
                 mut r = x64_k_ins(op)
@@ -14312,44 +14744,44 @@ fn kreg_ins(op: i64) (r: i64)
             // has a register is in it, or a local or a constant
             mut r = ks_flags()
             mut done = 0
-            if op == 96 {
+            if op == INS_CALL {
                 mut r = call_check()
                 mut r = kreg_call(0)
                 mut done = 1
             }
-            if op == 98 {
+            if op == INS_CALL_PTR {
                 mut r = kreg_call(1)
                 mut done = 1
             }
-            if op == 84 {
+            if op == INS_RET {
                 mut r = kreg_ret(1)
                 mut done = 1
             }
-            if op == 85 {
+            if op == INS_RET2 {
                 mut r = kreg_ret(2)
                 mut done = 1
             }
-            if op == 87 {
+            if op == INS_RETN {
                 mut r = kreg_ret(g_a)
                 mut done = 1
             }
-            if op == 64 {
+            if op == INS_PUSH_LOCAL {
                 mut r = kreg_deep_push(g_a)
                 mut done = 1
             }
-            if op == 65 {
+            if op == INS_POP_LOCAL {
                 mut r = kreg_deep_pop(g_a)
                 mut done = 1
             }
-            if op == 81 || op == 82 {
+            if op == INS_BR_IF || op == INS_BR_IFZ {
                 mut r = kreg_deep_brcond(op)
                 mut done = 1
             }
-            if op == 68 {
+            if op == INS_POP {
                 mut r = kreg_deep_drop()
                 mut done = 1
             }
-            if op == 1 || op == 3 || op == 4 || op == 66 {
+            if op == INS_PUSH_I64 || op == INS_PUSH_STR || op == INS_PUSH_NULL || op == INS_PUSH_GLOBAL {
                 mut r = kreg_deep_value(op)
                 mut done = 1
             }
@@ -14898,7 +15330,7 @@ fn pl_read() (r: i64)
         if scan_word() > 0 {
             mut label = 0
             if g_lp < g_le {
-                if __byte_load(g_src, g_lp) == 58 { mut label = 1 }
+                if __byte_load(g_src, g_lp) == ':' { mut label = 1 }
             }
             // the place in the source is no part of the loop
             if word_is(".line") == 1 { mut label = 2 }
@@ -15120,7 +15552,7 @@ fn pl_check() (r: i64)
         mut k = k + 1
     }
     mut k = 8
-    if g_isa == 1 { mut k = 6 }
+    if g_isa == ISA_X86_64 { mut k = 6 }
     if g_plt_n > k { mut r = pl_no("too many addresses") }
     mut r = 0
 }
@@ -15142,7 +15574,7 @@ fn pl_cost(op: i64, k: i64, u: i64) (r: i64)
     let s: i64 = 0
     mut l = 0
     mut s = 0
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut v = 2
         mut lat = 3
         if op == 401 {
@@ -15171,7 +15603,7 @@ fn pl_cost(op: i64, k: i64, u: i64) (r: i64)
         if op == 410 { mut lat = 13 }
         if op == 414 {
             mut n = 4
-            if g_os != 0 {
+            if g_os != OS_MACOS {
                 mut v = 10
                 mut n = 10
                 mut lat = 8
@@ -15235,7 +15667,7 @@ fn pl_cost(op: i64, k: i64, u: i64) (r: i64)
 // The slots of unit u in a cycle.
 fn pl_unit(u: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = 3
         if u == 1 { mut r = 4 }
         if u == 2 { mut r = 2 }
@@ -15597,7 +16029,7 @@ fn pl_order(ii: i64, stages: i64) (r: i64)
 fn pl_early(i: i64) (r: i64)
 {
     mut r = 0
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         if pl_nd(i, 0) == 414 { mut r = 1 }
         if pl_nd(i, 0) == 423 { mut r = 1 }
         if pl_nd(i, 0) == 415 {
@@ -15620,7 +16052,7 @@ fn pl_pool() (r: i64)
     mut i = 0
     while i < 14 {
         mut reg = 2 * i
-        if g_isa == 1 { mut reg = i }
+        if g_isa == ISA_X86_64 { mut reg = i }
         mut free = 1
         mut k = 0
         while k < g_kw_n {
@@ -15946,7 +16378,7 @@ fn pl_search() (r: i64)
 // d = n
 fn pe_mov(d: i64, n: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_mov(d, n)
     } else {
         mut r = x64_k_mov(d, n)
@@ -15957,7 +16389,7 @@ fn pe_mov(d: i64, n: i64) (r: i64)
 // d = the constant v
 fn pe_imm(d: i64, v: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_imm(d, v)
     } else {
         mut r = x64_k_imm(d, v)
@@ -15971,7 +16403,7 @@ fn pe_slot(k: i64, t: i64) (r: i64)
 {
     mut r = kern_sreg(__mem_load(g_kw_rank + k * 8))
     if r < 0 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             // ldr x<t>, [sp, #off]
             mut r = a64(0xF94003E0 | ((kslot_off(k) / 8) << 10) | t)
         } else {
@@ -15984,7 +16416,7 @@ fn pe_slot(k: i64, t: i64) (r: i64)
 // d = a + the constant c (x8 is used for a large one on aarch64)
 fn pe_addi(d: i64, a: i64, c: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         if c == 0 {
             mut r = a64_mov(d, a)
         } else {
@@ -16020,7 +16452,7 @@ fn pe_addi(d: i64, a: i64, c: i64) (r: i64)
 // d = a + b * 2^k (on x86-64 k is 0 to 3)
 fn pe_add(d: i64, a: i64, b: i64, k: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64(0x8B000000 | (b << 16) | (k << 10) | (a << 5) | d)
     } else {
         mut r = x64_k_lea(d, a, b, k, 0)
@@ -16031,7 +16463,7 @@ fn pe_add(d: i64, a: i64, b: i64, k: i64) (r: i64)
 // d = d - b, with the flags of the comparison of d with b
 fn pe_sub(d: i64, b: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64(0xEB000000 | (b << 16) | (d << 5) | d)
     } else {
         mut r = x64_k_rr(0, 1, 1, 0x29, b, d)
@@ -16045,7 +16477,7 @@ fn pe_shift(d: i64, a: i64, k: i64) (r: i64)
     if k == 0 {
         mut r = pe_mov(d, a)
     } else {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             if k > 0 {
                 mut r = a64(0xD3400000 | (((64 - k) & 63) << 16) | ((63 - k) << 10) | (a << 5) | d)
             } else {
@@ -16068,7 +16500,7 @@ fn pe_shift(d: i64, a: i64, k: i64) (r: i64)
 // d = the smaller of d and b, with the sign or (uns 1) without
 fn pe_min(d: i64, b: i64, uns: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         // cmp x<d>, x<b> ; csel x<d>, x<d>, x<b>, le (ls)
         mut r = a64_k_cmp(d, b, 0)
         if uns == 1 {
@@ -16091,7 +16523,7 @@ fn pe_min(d: i64, b: i64, uns: i64) (r: i64)
 // A branch to target under condition c (k_cond), or always (c 14).
 fn pe_branch(c: i64, target: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_k_bcond(c, target)
     } else {
         if c == 14 {
@@ -16115,7 +16547,7 @@ fn pe_land(at: i64) (r: i64)
 {
     let d: i64 = 0
     if g_emit == 1 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut d = (g_code_pos - at) >> 2
             mut r = a64_word_put(at, (a64_word_at(at) & 0xFF00001F) | ((d & 524287) << 5))
         } else {
@@ -16128,7 +16560,7 @@ fn pe_land(at: i64) (r: i64)
 // The vector at register p and the frame of local k: load 1 or store 0.
 fn pe_vslot(load: i64, p: i64, k: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_k_qpair(load, p, 31, kslot_off(k))
     } else {
         mut r = x64_kv_mem(load, p, 5, x64_kslot_off(k))
@@ -16139,7 +16571,7 @@ fn pe_vslot(load: i64, p: i64, k: i64) (r: i64)
 // The vector at register n into register d.
 fn pe_vmov(d: i64, n: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = a64_vmov(d, n)
         mut r = a64_vmov(d + 1, n + 1)
     } else {
@@ -16163,14 +16595,14 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
             mut h = 0
             mut n = a
         }
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64_k_qpair(h, n, p, off)
         } else {
             mut r = x64_kv_mem(h, n, p, off)
         }
     }
     if op == 402 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             // ldr q30, [x<p>, #off] ; shll v<d>.4s, v30.4h, #16 ;
             // shll2 v<d+1>.4s, v30.8h, #16
             mut n = p
@@ -16193,7 +16625,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
     }
     if op == 408 || op == 409 {
         // a < b ? a : b (a > b ? a : b)
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut h = 0
             while h < 2 {
                 // fcmgt v<m>.4s, ... ; then the lanes of a where it is
@@ -16223,7 +16655,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
         }
     }
     if op == 410 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64(0x6EA1F800 | (a << 5) | d)
             mut r = a64(0x6EA1F800 | ((a + 1) << 5) | (d + 1))
         } else {
@@ -16231,7 +16663,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
         }
     }
     mut h = 0
-    if g_isa == 1 {
+    if g_isa == ISA_X86_64 {
         if op == 414 {
             mut r = x64_kv_dot4v(d, a, b)
             mut h = 1
@@ -16253,7 +16685,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
             mut g_kvpo_a = a
             mut g_kvpo_b = b
             mut g_kvpo_i = k
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 mut r = a64_kv_po_write(d)
             } else {
                 mut r = x64_kv_po_write(d)
@@ -16289,7 +16721,7 @@ fn pl_reg(x: i64, t: i64) (r: i64)
 fn pl_ptr(t: i64) (r: i64)
 {
     mut r = t
-    if g_isa == 1 {
+    if g_isa == ISA_X86_64 {
         mut r = t + 1
         if t >= 2 { mut r = t + 4 }
         if t == 5 { mut r = 0 }
@@ -16328,7 +16760,7 @@ fn pl_bias() (r: i64)
         mut lo = pl_st(i, 3) - (g_pl_s - 1) * pl_st(i, 1)
         mut hi = pl_st(i, 4) + (g_pl_k - 1) * pl_st(i, 1)
         mut b = 0
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             if pl_st(i, 6) == 1 {
                 mut b = lo
             } else {
@@ -16398,7 +16830,7 @@ fn pl_turns(orig: i64, rn: i64, ra: i64, rb: i64, rc: i64) (r: i64)
 fn pl_times(d: i64, c: i64, at: i64) (r: i64)
 {
     let k: i64 = 0
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut k = pl_log2(c)
         if k >= 0 {
             mut r = pe_shift(d, 16, k)
@@ -16450,7 +16882,7 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
                 mut r = pe_addi(x, x, 0 - d)
                 mut j0 = 0 - 1
                 if ss == st {
-                    if g_isa == 0 {
+                    if g_isa == ISA_AARCH64 {
                         mut r = a64_k_cmp(x, 0, 1)
                     } else {
                         mut r = x64_k_cmp(x, 0, 1)
@@ -16460,7 +16892,7 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
                 // t begins behind the last byte of s
                 mut r = pl_times(y, ss, at)
                 mut r = pe_addi(y, y, pl_st(s, 4) - pl_st(t, 3) - ss)
-                if g_isa == 0 {
+                if g_isa == ISA_AARCH64 {
                     mut r = a64_k_cmp(x, y, 0)
                 } else {
                     mut r = x64_k_cmp(x, y, 0)
@@ -16470,7 +16902,7 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
                 mut r = pl_times(y, st, at)
                 mut r = pe_addi(y, y, pl_st(t, 4) - pl_st(s, 3) - st)
                 mut r = pe_add(x, x, y, 0)
-                if g_isa == 0 {
+                if g_isa == ISA_AARCH64 {
                     mut r = a64_k_cmp(x, 0, 1)
                 } else {
                     mut r = x64_k_cmp(x, 0, 1)
@@ -16498,7 +16930,7 @@ fn pl_pointers() (r: i64)
     let t: i64 = 0
     let first: i64 = 0
     mut t = 8
-    if g_isa == 1 { mut t = 11 }
+    if g_isa == ISA_X86_64 { mut t = 11 }
     mut i = 0
     while i < g_plt_n {
         mut f = pl_st(i, 0)
@@ -16511,7 +16943,7 @@ fn pl_pointers() (r: i64)
             if first == 1 {
                 mut r = pe_shift(p, v, k)
             } else {
-                if g_isa == 1 && k > 3 {
+                if g_isa == ISA_X86_64 && k > 3 {
                     mut r = pe_shift(t, v, k)
                     mut v = t
                     mut k = 0
@@ -16539,7 +16971,7 @@ fn pl_steps(at: i64) (r: i64)
         mut c = pl_sl(k, 3)
         if c != 0 {
             mut reg = kern_sreg(__mem_load(g_kw_rank + k * 8))
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 if pl_log2(c) >= 0 {
                     // add x<v>, x<v>, x16, lsl #k
                     mut v = pe_slot(k, 8)
@@ -16679,7 +17111,7 @@ fn pl_invariants() (r: i64)
             }
             if op == 2 || op == 3 {
                 mut t = 8
-                if g_isa == 1 { mut t = 11 }
+                if g_isa == ISA_X86_64 { mut t = 11 }
                 mut f = pl_nd(i, 3)
                 if pl_f(f, 1) == 0 {
                     mut r = pe_imm(t, pl_f(f, 0))
@@ -16701,7 +17133,7 @@ fn pl_invariants() (r: i64)
 // f32x8.splat (op 2) or i32x8.splat (op 3) does it.
 fn pe_splat(op: i64, d: i64, t: i64) (r: i64)
 {
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         if op == 2 {
             // fmov d30, x<t> ; fcvt s30, d30 ; dup v<d>.4s, v30.s[0]
             mut r = a64(0x9E67001E | (t << 5))
@@ -16739,10 +17171,10 @@ fn pl_fits() (r: i64)
     }
     if s == 1 && g_pl_ord == 0 && g_plt_n > 1 {
         mut k = 6
-        if g_isa == 1 { mut k = 5 }
+        if g_isa == ISA_X86_64 { mut k = 5 }
         if g_plt_n > k { mut r = pl_no("too many addresses for the checks of the stores") }
     }
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut k = 0
         while k < g_kw_n {
             if pl_sl(k, 3) != 0 {
@@ -16768,7 +17200,7 @@ fn pl_emit(orig: i64) (r: i64)
     mut r = pl_bias()
     // the turns: rn = turns - 1, at least S - 1 + K of them; then the
     // passes m = (turns - (S - 1)) / K, and the turns of the counted loop
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = pl_turns(orig, 16, 0, 1, 2)
         if g_pl_s + g_pl_k > 2 {
             mut r = a64_k_cmp(16, g_pl_s + g_pl_k - 2, 1)
@@ -16794,7 +17226,7 @@ fn pl_emit(orig: i64) (r: i64)
     }
     mut r = pl_pointers()
     if g_pl_ord == 0 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = pl_apart(orig, 6, 7, 0)
         } else {
             mut r = pl_apart(orig, 11, 0, at)
@@ -16803,7 +17235,7 @@ fn pl_emit(orig: i64) (r: i64)
     mut r = pl_steps(at)
     mut r = pl_locals(1)
     mut r = pl_invariants()
-    if g_isa == 1 { mut r = x64_k_rm(0, 1, 1, 0x8B, 11, 5, at - 8) }
+    if g_isa == ISA_X86_64 { mut r = x64_k_rm(0, 1, 1, 0x8B, 11, 5, at - 8) }
     // the prologue: the pointers stand for turn S - 1
     mut c = 0
     while c < g_pl_s - 1 {
@@ -16839,7 +17271,7 @@ fn pl_emit(orig: i64) (r: i64)
         mut r = pe_addi(pl_ptr(i), pl_ptr(i), pl_st(i, 1) * g_pl_k)
         mut i = i + 1
     }
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         // subs x17, x17, #1
         mut r = a64(0xF1000631)
     } else {
@@ -16868,7 +17300,7 @@ fn pl_emit(orig: i64) (r: i64)
 fn pl_align() (r: i64)
 {
     while (g_code_pos & 31) != 0 {
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             mut r = a64(0xD503201F)
         } else {
             if (g_code_pos & 31) <= 28 {
@@ -16902,7 +17334,7 @@ fn do_loop() (r: i64)
     mut on = 0
     if g_kern == 1 && g_fmt >= 2 && g_isa < 2 && g_errors == 0 { mut on = 1 }
     // AVX2 only on x86-64: SSE2 has half the registers
-    if g_isa == 1 && g_kavx == 0 { mut on = 0 }
+    if g_isa == ISA_X86_64 && g_kavx == 0 { mut on = 0 }
     if g_pl_lvl == 0 || g_kprev == 1 { mut on = 0 }
     if on == 1 {
         mut r = kern_label_sync()
@@ -17034,7 +17466,7 @@ fn do_bound() (r: i64)
 fn is_web() (r: i64)
 {
     mut r = 0
-    if g_isa == 2 {
+    if g_isa == ISA_WASM {
         if g_fmt >= 2 { mut r = 1 }
     }
 }
@@ -17236,7 +17668,7 @@ fn host_types() (r: i64)
             }
         }
     }
-    if skip_char(58) == 1 {
+    if skip_char(':') == 1 {
         if scan_word() == 0 {
             mut r = fail("expected the type of the result after ':'")
         } else {
@@ -17533,14 +17965,14 @@ fn wa_rtl(bid: i64) (r: i64)
 fn wa_call(f: i64, n: i64) (r: i64)
 {
     mut r = wa_use(f)
-    mut r = wa_add(96, f, n)
+    mut r = wa_add(INS_CALL, f, n)
 }
 
 // A call of the function h of the host.
 fn wa_call_host(h: i64, n: i64) (r: i64)
 {
     mut r = wa_use(0 - 2 - h)
-    mut r = wa_add(500, h, n)
+    mut r = wa_add(WOP_HOST_CALL, h, n)
 }
 
 // Yield in the middle of a builtin: note why the coroutine waits (kind,
@@ -17548,10 +17980,10 @@ fn wa_call_host(h: i64, n: i64) (r: i64)
 // the note and go back to the place top.
 fn wa_wait(kind: i64, b: i64, top: i64) (r: i64)
 {
-    mut r = wa_add(503, kind, b)
-    mut r = wa_add(504, 0, 0)
-    mut r = wa_add(505, 0, 0)
-    mut r = wa_add(80, top, 0)
+    mut r = wa_add(WOP_CORO_WAIT, kind, b)
+    mut r = wa_add(WOP_SUSPEND, 0, 0)
+    mut r = wa_add(WOP_WAIT_END, 0, 0)
+    mut r = wa_add(INS_BR, top, 0)
 }
 
 // The place of the next operation in its function.
@@ -17567,13 +17999,13 @@ fn wa_chan_poll() (r: i64)
 {
     let top: i64 = 0
     mut top = wa_here()
-    mut r = wa_add(501, 0, 0)
+    mut r = wa_add(WOP_COPY, 0, 0)
     mut r = wa_call(wa_rtl(95), 1)
-    mut r = wa_add(501, 0, 0)
-    mut r = wa_add(1, 0 - 1, 0)
-    mut r = wa_add(33, 0, 0)
-    mut r = wa_add(81, top + 11, 0)
-    mut r = wa_add(68, 0, 0)
+    mut r = wa_add(WOP_COPY, 0, 0)
+    mut r = wa_add(INS_PUSH_I64, 0 - 1, 0)
+    mut r = wa_add(INS_I64_NE, 0, 0)
+    mut r = wa_add(INS_BR_IF, top + 11, 0)
+    mut r = wa_add(INS_POP, 0, 0)
     mut r = wa_wait(2, 0, top)
 }
 
@@ -17584,97 +18016,97 @@ fn wa_coro_builtin() (r: i64)
     let done: i64 = 0
     let top: i64 = 0
     mut done = 0
-    if g_a == 32 {
+    if g_a == BI_CORO_SELF {
         if g_b != 0 { mut r = fail_count(0) }
-        mut r = wa_add(506, 0, 0)
+        mut r = wa_add(WOP_PUSH_FRAME, 0, 0)
         mut done = 1
     }
-    if g_a == 33 {
+    if g_a == BI_CORO_SWITCH {
         if g_b != 1 { mut r = fail_count(1) }
-        mut r = wa_add(507, 0, 0)
+        mut r = wa_add(WOP_CORO_RUN, 0, 0)
         mut done = 1
     }
-    if g_a == 34 {
+    if g_a == BI_YIELD_TO {
         if g_b != 2 { mut r = fail_count(2) }
         if is_coro() == 1 {
-            mut r = wa_add(509, 0, 0)
-            mut r = wa_add(504, 0, 0)
+            mut r = wa_add(WOP_YIELD_TO, 0, 0)
+            mut r = wa_add(WOP_SUSPEND, 0, 0)
         } else {
-            mut r = wa_add(502, 1, 0)
+            mut r = wa_add(WOP_DROP_BELOW, 1, 0)
         }
         mut done = 1
     }
-    if g_a == 23 {
+    if g_a == BI_CHAN_SEND_B {
         if g_b != 2 { mut r = fail_count(2) }
         if is_coro() == 1 {
             // chan_send_b(c, v): try chan_send until it works
             mut top = wa_here()
-            mut r = wa_add(501, 1, 0)
-            mut r = wa_add(501, 1, 0)
+            mut r = wa_add(WOP_COPY, 1, 0)
+            mut r = wa_add(WOP_COPY, 1, 0)
             mut r = wa_call(wa_rtl(18), 2)
-            mut r = wa_add(501, 0, 0)
-            mut r = wa_add(81, top + 10, 0)
-            mut r = wa_add(68, 0, 0)
+            mut r = wa_add(WOP_COPY, 0, 0)
+            mut r = wa_add(INS_BR_IF, top + 10, 0)
+            mut r = wa_add(INS_POP, 0, 0)
             mut r = wa_wait(1, 1, top)
-            mut r = wa_add(502, 2, 0)
+            mut r = wa_add(WOP_DROP_BELOW, 2, 0)
         } else {
             mut r = wa_call(wa_rtl(18), 2)
         }
         mut done = 1
     }
-    if g_a == 24 {
+    if g_a == BI_CHAN_RECV_B {
         if g_b != 1 { mut r = fail_count(1) }
         if is_coro() == 1 {
             mut r = wa_chan_poll()
-            mut r = wa_add(68, 0, 0)
+            mut r = wa_add(INS_POP, 0, 0)
         }
         mut r = wa_call(wa_rtl(19), 1)
         mut done = 1
     }
-    if g_a == 96 {
+    if g_a == BI_CHAN_WAIT_RECV {
         if is_coro() == 1 {
             if g_b != 1 { mut r = fail_count(1) }
             mut r = wa_chan_poll()
-            mut r = wa_add(502, 1, 0)
+            mut r = wa_add(WOP_DROP_BELOW, 1, 0)
             mut done = 1
         }
     }
-    if g_a == 143 {
+    if g_a == BI_IO_WAIT {
         if is_coro() == 1 {
             // io_wait(fd, events): rt.io_ready notes the wait itself
             if g_b != 2 { mut r = fail_count(2) }
             mut top = wa_here()
-            mut r = wa_add(501, 1, 0)
-            mut r = wa_add(501, 1, 0)
+            mut r = wa_add(WOP_COPY, 1, 0)
+            mut r = wa_add(WOP_COPY, 1, 0)
             mut r = wa_call(wa_rtl(254), 2)
-            mut r = wa_add(501, 0, 0)
-            mut r = wa_add(81, top + 10, 0)
-            mut r = wa_add(68, 0, 0)
-            mut r = wa_add(510, 0, 0)
-            mut r = wa_add(504, 0, 0)
-            mut r = wa_add(505, 0, 0)
-            mut r = wa_add(80, top, 0)
-            mut r = wa_add(502, 2, 0)
+            mut r = wa_add(WOP_COPY, 0, 0)
+            mut r = wa_add(INS_BR_IF, top + 10, 0)
+            mut r = wa_add(INS_POP, 0, 0)
+            mut r = wa_add(WOP_YIELD_0, 0, 0)
+            mut r = wa_add(WOP_SUSPEND, 0, 0)
+            mut r = wa_add(WOP_WAIT_END, 0, 0)
+            mut r = wa_add(INS_BR, top, 0)
+            mut r = wa_add(WOP_DROP_BELOW, 2, 0)
             mut done = 1
         }
     }
-    if g_a == 36 {
+    if g_a == BI_ALLOCA {
         if g_b != 1 { mut r = fail_count(1) }
         if is_coro() == 1 {
             mut r = fail("alloca cannot be used in a coroutine")
         }
         mut r = wa_use(0 - 1)
-        mut r = wa_add(517, 0, 0)
+        mut r = wa_add(WOP_ALLOCA, 0, 0)
         mut done = 1
     }
-    if g_a == 14 {
+    if g_a == BI_CORO_CREATE {
         if g_b == 0 {
             mut r = fail("coro_create takes the function of the coroutine and its arguments")
             mut g_b = 1
         }
         mut top = wa_rtl(14)
         mut r = wa_use(top)
-        mut r = wa_add(523, top, g_b)
+        mut r = wa_add(WOP_CORO_CREATE, top, g_b)
         mut done = 1
     }
     mut r = done
@@ -17687,58 +18119,58 @@ fn wa_plain_builtin() (r: i64)
 {
     let want: i64 = 0
     mut want = 0 - 1
-    if g_a >= 6 {
-        if g_a <= 9 {
+    if g_a >= BI_FADD {
+        if g_a <= BI_FDIV {
             mut want = 2
-            mut r = wa_add(511, 0xA0 + g_a - 6, 0)
+            mut r = wa_add(WOP_FLOAT, 0xA0 + g_a - 6, 0)
         }
     }
-    if g_a >= 151 {
-        if g_a <= 155 {
+    if g_a >= BI_FLT {
+        if g_a <= BI_FEQ {
             mut want = 2
             // f64.lt, le, gt, ge and eq
-            if g_a == 151 { mut r = wa_add(511, 0x63, 0) }
-            if g_a == 152 { mut r = wa_add(511, 0x65, 0) }
-            if g_a == 153 { mut r = wa_add(511, 0x64, 0) }
-            if g_a == 154 { mut r = wa_add(511, 0x66, 0) }
-            if g_a == 155 { mut r = wa_add(511, 0x61, 0) }
+            if g_a == BI_FLT { mut r = wa_add(WOP_FLOAT, 0x63, 0) }
+            if g_a == BI_FLE { mut r = wa_add(WOP_FLOAT, 0x65, 0) }
+            if g_a == BI_FGT { mut r = wa_add(WOP_FLOAT, 0x64, 0) }
+            if g_a == BI_FGE { mut r = wa_add(WOP_FLOAT, 0x66, 0) }
+            if g_a == BI_FEQ { mut r = wa_add(WOP_FLOAT, 0x61, 0) }
         }
     }
-    if g_a == 10 { mut want = 1  mut r = wa_add(512, 0, 0) }
-    if g_a == 11 { mut want = 1  mut r = wa_add(513, 0, 0) }
-    if g_a == 141 { mut want = 1  mut r = wa_add(514, 0, 0) }
-    if g_a == 100 { mut want = 1  mut r = wa_add(515, 0, 0) }
-    if g_a == 38 { mut want = 1  mut r = wa_add(516, 1, 0) }
-    if g_a == 47 { mut want = 1  mut r = wa_add(317, 0, 0) }
-    if g_a == 48 {
+    if g_a == BI_F2I { mut want = 1  mut r = wa_add(WOP_F2I, 0, 0) }
+    if g_a == BI_I2F { mut want = 1  mut r = wa_add(WOP_I2F, 0, 0) }
+    if g_a == BI_F32_ROUND { mut want = 1  mut r = wa_add(WOP_F32_ROUND, 0, 0) }
+    if g_a == BI_FSQRT { mut want = 1  mut r = wa_add(WOP_FSQRT, 0, 0) }
+    if g_a == BI_PREFETCH { mut want = 1  mut r = wa_add(WOP_DROP_PUSH, 1, 0) }
+    if g_a == BI_MEM_LOAD_F32 { mut want = 1  mut r = wa_add(INS_F32_LOAD, 0, 0) }
+    if g_a == BI_MEM_STORE_F32 {
         mut want = 2
-        mut r = wa_add(318, 0, 0)
-        mut r = wa_add(1, 0, 0)
+        mut r = wa_add(INS_F32_STORE, 0, 0)
+        mut r = wa_add(INS_PUSH_I64, 0, 0)
     }
-    if g_a == 49 { mut want = 1  mut r = wa_add(319, 0, 0) }
-    if g_a == 78 { mut want = 1  mut r = wa_add(522, 0, 0) }
-    if g_a == 80 { mut want = 1  mut r = wa_add(301, 0, 0) }
-    if g_a == 81 {
+    if g_a == BI_MEM_LOAD_BF16 { mut want = 1  mut r = wa_add(INS_BF16_LOAD, 0, 0) }
+    if g_a == BI_MEM_GROW { mut want = 1  mut r = wa_add(WOP_MEM_GROW, 0, 0) }
+    if g_a == BI_ATOMIC_LOAD { mut want = 1  mut r = wa_add(INS_I64_LOAD, 0, 0) }
+    if g_a == BI_ATOMIC_STORE {
         mut want = 2
-        mut r = wa_add(302, 0, 0)
-        mut r = wa_add(1, 0, 0)
+        mut r = wa_add(INS_I64_STORE, 0, 0)
+        mut r = wa_add(INS_PUSH_I64, 0, 0)
     }
-    if g_a == 82 { mut want = 2  mut r = wa_add(519, 0, 0) }
-    if g_a == 83 { mut want = 3  mut r = wa_add(520, 0, 0) }
-    if g_a == 84 { mut want = 2  mut r = wa_add(521, 0, 0) }
-    if g_a == 85 { mut want = 0  mut r = wa_add(1, 0, 0) }
+    if g_a == BI_ATOMIC_ADD { mut want = 2  mut r = wa_add(WOP_ATOMIC_ADD, 0, 0) }
+    if g_a == BI_ATOMIC_CAS { mut want = 3  mut r = wa_add(WOP_ATOMIC_CAS, 0, 0) }
+    if g_a == BI_ATOMIC_SWAP { mut want = 2  mut r = wa_add(WOP_ATOMIC_SWAP, 0, 0) }
+    if g_a == BI_FENCE { mut want = 0  mut r = wa_add(INS_PUSH_I64, 0, 0) }
     // a module has one processor and one thread: a wait for another
     // thread would never end, so it stops the program
-    if g_a == 87 { mut want = 2  mut r = wa_add(526, 0, 0) }
-    if g_a == 88 { mut want = 2  mut r = wa_add(516, 2, 0) }
-    if g_a == 89 { mut want = 0  mut r = wa_add(1, 0, 0) }
-    if g_a == 90 { mut want = 0  mut r = wa_add(1, 1, 0) }
-    if g_a == 98 { mut want = 1  mut r = wa_add(516, 1, 0 - 38) }
-    if g_a == 99 { mut want = 0  mut r = wa_add(1, 4096, 0) }
+    if g_a == BI_THREAD_WAIT { mut want = 2  mut r = wa_add(WOP_THREAD_WAIT, 0, 0) }
+    if g_a == BI_THREAD_WAKE { mut want = 2  mut r = wa_add(WOP_DROP_PUSH, 2, 0) }
+    if g_a == BI_THREAD_YIELD { mut want = 0  mut r = wa_add(INS_PUSH_I64, 0, 0) }
+    if g_a == BI_CPU_COUNT { mut want = 0  mut r = wa_add(INS_PUSH_I64, 1, 0) }
+    if g_a == BI_THREAD_START { mut want = 1  mut r = wa_add(WOP_DROP_PUSH, 1, 0 - 38) }
+    if g_a == BI_RT_DATA { mut want = 0  mut r = wa_add(INS_PUSH_I64, 4096, 0) }
     // the numbers of the target
-    if g_a == 68 { mut want = 0  mut r = wa_add(1, 2, 0) }
-    if g_a == 71 { mut want = 0  mut r = wa_add(1, 3, 0) }
-    if g_a == 72 { mut want = 0  mut r = wa_add(1, 2, 0) }
+    if g_a == BI_SOCKET_INET { mut want = 0  mut r = wa_add(INS_PUSH_I64, 2, 0) }
+    if g_a == BI_TARGET_OS { mut want = 0  mut r = wa_add(INS_PUSH_I64, 3, 0) }
+    if g_a == BI_TARGET_CPU { mut want = 0  mut r = wa_add(INS_PUSH_I64, 2, 0) }
     mut r = 0
     if want >= 0 {
         if g_b != want { mut r = fail_count(want) }
@@ -17759,26 +18191,26 @@ fn wa_os_builtin() (r: i64)
         mut want = __mem_load(g_wh_np + (h - 1) * 8)
         mut r = wa_call_host(h - 1, g_b)
     } else {
-        if g_a == 57 { mut want = 3 }
-        if g_a == 59 { mut want = 3 }
-        if g_a == 60 { mut want = 3 }
-        if g_a == 61 { mut want = 2 }
-        if g_a == 62 { mut want = 1 }
-        if g_a == 63 { mut want = 3 }
-        if g_a == 64 { mut want = 4 }
-        if g_a == 65 { mut want = 4 }
-        if g_a == 66 { mut want = 5 }
-        if g_a == 67 { mut want = 5 }
-        if g_a == 69 { mut want = 3 }
-        if g_a == 70 { mut want = 1 }
-        if g_a == 76 { mut want = 4 }
-        if g_a == 77 { mut want = 3 }
-        if g_a == 177 { mut want = 0 }
-        if g_a == 178 { mut want = 3 }
-        if g_a == 179 { mut want = 2 }
-        if g_a == 180 { mut want = 2 }
+        if g_a == BI_OS_MPROTECT { mut want = 3 }
+        if g_a == BI_SOCKET_CREATE { mut want = 3 }
+        if g_a == BI_SOCKET_BIND { mut want = 3 }
+        if g_a == BI_SOCKET_LISTEN { mut want = 2 }
+        if g_a == BI_SOCKET_ACCEPT { mut want = 1 }
+        if g_a == BI_SOCKET_CONNECT { mut want = 3 }
+        if g_a == BI_SOCKET_SEND { mut want = 4 }
+        if g_a == BI_SOCKET_RECV { mut want = 4 }
+        if g_a == BI_SOCKET_SETSOCKOPT { mut want = 5 }
+        if g_a == BI_SOCKET_GETSOCKOPT { mut want = 5 }
+        if g_a == BI_OS_POLL { mut want = 3 }
+        if g_a == BI_OS_SET_NONBLOCK { mut want = 1 }
+        if g_a == BI_SOCKET_PAIR { mut want = 4 }
+        if g_a == BI_SOCKET_PEERNAME { mut want = 3 }
+        if g_a == BI_OS_FORK { mut want = 0 }
+        if g_a == BI_OS_EXEC { mut want = 3 }
+        if g_a == BI_OS_WAIT { mut want = 2 }
+        if g_a == BI_OS_DUP2 { mut want = 2 }
         if want >= 0 {
-            mut r = wa_add(516, g_b, 0 - 38)
+            mut r = wa_add(WOP_DROP_PUSH, g_b, 0 - 38)
         }
     }
     mut r = 0
@@ -17797,17 +18229,17 @@ fn wa_builtin() (r: i64)
             if wa_os_builtin() == 0 {
                 // the rest is in the runtime written in alang
                 mut want = rtl_arity(g_a)
-                if g_a == 1 { mut want = 1 }
-                if g_a == 2 { mut want = 1 }
-                if g_a == 4 { mut want = 1 }
-                if g_a == 5 { mut want = 1 }
-                if g_a == 29 { mut want = 2 }
-                if g_a == 162 { mut want = 1 }
-                if g_a == 163 { mut want = 2 }
-                if g_a == 74 { mut want = 2 }
+                if g_a == BI_PRINTLN_I64 { mut want = 1 }
+                if g_a == BI_PRINT_I64 { mut want = 1 }
+                if g_a == BI_PRINTLN_STR { mut want = 1 }
+                if g_a == BI_PRINT_STR { mut want = 1 }
+                if g_a == BI_STR_EQ { mut want = 2 }
+                if g_a == BI_OS_ALLOC { mut want = 1 }
+                if g_a == BI_OS_RELEASE { mut want = 2 }
+                if g_a == BI_OS_MAP_FILE { mut want = 2 }
                 if want < 0 {
                     mut r = wa_unsupported("this builtin is not available on the web")
-                    mut r = wa_add(518, g_b, 0)
+                    mut r = wa_add(WOP_STOP, g_b, 0)
                 } else {
                     if g_b != want { mut r = fail_count(want) }
                     mut r = wa_call(wa_rtl(g_a), g_b)
@@ -17828,10 +18260,10 @@ fn wa_ins(op: i64) (r: i64)
             mut f = __mem_load(g_sym_aux + g_fn_idx * 8)
         }
     }
-    if op == 97 {
+    if op == INS_CALL_BUILTIN {
         mut r = wa_builtin()
     } else {
-    if op == 96 {
+    if op == INS_CALL {
         if g_ext >= 0 {
             if host_slots(__mem_load(g_wh_par + g_ext * 8), __mem_load(g_wh_np + g_ext * 8)) != g_b {
                 mut r = fail("the argument count is not that of the .extern line")
@@ -17841,47 +18273,47 @@ fn wa_ins(op: i64) (r: i64)
             mut r = wa_call(f, g_b)
         }
     } else {
-    if op == 300 {
+    if op == INS_PUSH_FN {
         if g_ext >= 0 {
             mut r = wa_unsupported("a function of the host has no function value")
         }
         mut r = wa_use(f + 4294967296)
-        mut r = wa_add(300, f, 0)
+        mut r = wa_add(INS_PUSH_FN, f, 0)
     } else {
-    if op == 3 {
-        mut r = wa_add(1, g_w_astr + g_a, 0)
+    if op == INS_PUSH_STR {
+        mut r = wa_add(INS_PUSH_I64, g_w_astr + g_a, 0)
         // the strings of a function that is left out are left out too
         if g_w_drop == 1 { mut g_strs_pos = g_a }
     } else {
-    if op == 4 {
-        mut r = wa_add(1, 0, 0)
+    if op == INS_PUSH_NULL {
+        mut r = wa_add(INS_PUSH_I64, 0, 0)
     } else {
-    if op == 98 {
+    if op == INS_CALL_PTR {
         if g_b == 0 {
             mut r = fail("call_ptr counts the function value, so its count is at least 1")
             mut g_b = 1
         }
-        mut r = wa_add(98, 0, g_b)
+        mut r = wa_add(INS_CALL_PTR, 0, g_b)
     } else {
-    if op == 144 {
+    if op == INS_YIELD {
         if is_coro() == 1 {
-            mut r = wa_add(508, 0, 0)
-            mut r = wa_add(504, 0, 0)
+            mut r = wa_add(WOP_YIELD_TOP, 0, 0)
+            mut r = wa_add(WOP_SUSPEND, 0, 0)
         } else {
-            mut r = wa_add(68, 0, 0)
+            mut r = wa_add(INS_POP, 0, 0)
         }
     } else {
-    if op == 255 {
+    if op == INS_HALT {
         // the end of the program with status 0
-        mut r = wa_add(1, 0, 0)
+        mut r = wa_add(INS_PUSH_I64, 0, 0)
         mut r = wa_call_host(__mem_load(g_wh_bid + 56 * 8) - 1, 1)
-        mut r = wa_add(525, 0, 0)
+        mut r = wa_add(WOP_UNREACHABLE, 0, 0)
     } else {
-    if op == 99 {
+    if op == INS_SYSCALL {
         mut r = wa_unsupported("syscall is not available on the web")
     } else {
         mut f = op
-        if op == 145 { mut f = 84 }
+        if op == INS_CORO_RET { mut f = 84 }
         if f == 84 {
             if is_coro() == 1 { mut f = 524 }
         }
@@ -17978,22 +18410,22 @@ fn wa_k_ins(op: i64) (r: i64)
 {
     let vk: i64 = 0
     mut vk = 0
-    if (op == 64) | (op == 65) {
+    if (op == INS_PUSH_LOCAL) | (op == INS_POP_LOCAL) {
         if (g_a >= 0) & (g_a < 4096) { mut vk = __mem_load(g_wv_kind + g_a * 8) }
     }
     if vk > 0 {
-        if op == 64 { mut r = wa_vec(640, 0, 1) } else { mut r = wa_vec(641, 1, 0) }
+        if op == INS_PUSH_LOCAL { mut r = wa_vec(WV_PUSH_LOCAL, 0, 1) } else { mut r = wa_vec(WV_POP_LOCAL, 1, 0) }
     } else {
-        if op >= 400 {
-            if (op <= 402) | (op == 413) | (op == 418) { mut r = wa_vec(op + 200, 0, 1) }
-            if op == 403 { mut r = wa_vec(603, 1, 0) }
-            if (op >= 404) & (op <= 409) { mut r = wa_vec(op + 200, 2, 1) }
-            if (op >= 414) & (op <= 417) { mut r = wa_vec(op + 200, 2, 1) }
-            if op == 422 { mut r = wa_vec(622, 2, 1) }
-            if (op == 410) | (op == 420) | (op == 421) | (op == 423) { mut r = wa_vec(op + 200, 1, 1) }
-            if (op == 411) | (op == 412) | (op == 419) { mut r = wa_vec(op + 200, 1, 0) }
+        if op >= INS_F32X8_SPLAT {
+            if (op <= INS_F32X8_LOAD_BF16) | (op == INS_I8X32_LOAD) | (op == INS_I32X8_SPLAT) { mut r = wa_vec(op + 200, 0, 1) }
+            if op == INS_F32X8_STORE { mut r = wa_vec(WV_F32X8_STORE, 1, 0) }
+            if (op >= INS_F32X8_ADD) & (op <= INS_F32X8_MAX) { mut r = wa_vec(op + 200, 2, 1) }
+            if (op >= INS_I8X32_DOT4) & (op <= INS_I32X8_SUB) { mut r = wa_vec(op + 200, 2, 1) }
+            if op == INS_I32X8_XOR { mut r = wa_vec(WV_I32X8_XOR, 2, 1) }
+            if (op == INS_F32X8_SQRT) | (op == INS_I32X8_TO_F32) | (op == INS_F32X8_TO_I32) | (op == INS_I32X8_ROTL) { mut r = wa_vec(op + 200, 1, 1) }
+            if (op == INS_F32X8_SUM) | (op == INS_F32X8_HMAX) | (op == INS_I32X8_SUM) { mut r = wa_vec(op + 200, 1, 0) }
         } else {
-            if (op >= 80) & (op <= 82) {
+            if (op >= INS_BR) & (op <= INS_BR_IFZ) {
                 if g_wv_d != 0 {
                     mut r = wa_unsupported("a vector on the stack at a branch is not available on the web")
                 }
@@ -18036,47 +18468,47 @@ fn wa_k_ins(op: i64) (r: i64)
 fn wa_pops(op: i64, a: i64, b: i64) (r: i64)
 {
     mut r = 0
-    if op >= 16 {
-        if op <= 54 { mut r = 2 }
+    if op >= INS_I64_ADD {
+        if op <= INS_I64_SHR_U { mut r = 2 }
     }
-    if op == 25 { mut r = 1 }
-    if op == 51 { mut r = 1 }
-    if op == 65 { mut r = 1 }
-    if op == 67 { mut r = 1 }
-    if op == 68 { mut r = 1 }
-    if op == 81 { mut r = 1 }
-    if op == 82 { mut r = 1 }
-    if op == 84 { mut r = 1 }
-    if op == 85 { mut r = 2 }
-    if op == 87 { mut r = a }
-    if op == 96 { mut r = b }
-    if op == 98 { mut r = b }
-    if op >= 301 {
-        if op <= 320 { mut r = 2 - (op & 1) }
+    if op == INS_I64_NEG { mut r = 1 }
+    if op == INS_I64_EQZ { mut r = 1 }
+    if op == INS_POP_LOCAL { mut r = 1 }
+    if op == INS_POP_GLOBAL { mut r = 1 }
+    if op == INS_POP { mut r = 1 }
+    if op == INS_BR_IF { mut r = 1 }
+    if op == INS_BR_IFZ { mut r = 1 }
+    if op == INS_RET { mut r = 1 }
+    if op == INS_RET2 { mut r = 2 }
+    if op == INS_RETN { mut r = a }
+    if op == INS_CALL { mut r = b }
+    if op == INS_CALL_PTR { mut r = b }
+    if op >= INS_I64_LOAD {
+        if op <= INS_BF16_STORE { mut r = 2 - (op & 1) }
     }
-    if op >= 500 {
-        if op == 500 { mut r = b }
-        if op == 502 { mut r = a + 1 }
-        if op == 507 { mut r = 1 }
-        if op == 508 { mut r = 1 }
-        if op == 509 { mut r = 2 }
-        if op == 511 { mut r = 2 }
-        if op >= 512 {
-            if op <= 515 { mut r = 1 }
+    if op >= WOP_HOST_CALL {
+        if op == WOP_HOST_CALL { mut r = b }
+        if op == WOP_DROP_BELOW { mut r = a + 1 }
+        if op == WOP_CORO_RUN { mut r = 1 }
+        if op == WOP_YIELD_TOP { mut r = 1 }
+        if op == WOP_YIELD_TO { mut r = 2 }
+        if op == WOP_FLOAT { mut r = 2 }
+        if op >= WOP_F2I {
+            if op <= WOP_FSQRT { mut r = 1 }
         }
-        if op == 516 { mut r = a }
-        if op == 517 { mut r = 1 }
-        if op == 518 { mut r = a }
-        if op == 519 { mut r = 2 }
-        if op == 520 { mut r = 3 }
-        if op == 521 { mut r = 2 }
-        if op == 522 { mut r = 1 }
-        if op == 523 { mut r = b }
-        if op == 524 { mut r = 1 }
-        if op == 526 { mut r = 2 }
-        if op >= 600 {
+        if op == WOP_DROP_PUSH { mut r = a }
+        if op == WOP_ALLOCA { mut r = 1 }
+        if op == WOP_STOP { mut r = a }
+        if op == WOP_ATOMIC_ADD { mut r = 2 }
+        if op == WOP_ATOMIC_CAS { mut r = 3 }
+        if op == WOP_ATOMIC_SWAP { mut r = 2 }
+        if op == WOP_MEM_GROW { mut r = 1 }
+        if op == WOP_CORO_CREATE { mut r = b }
+        if op == WOP_CORO_END { mut r = 1 }
+        if op == WOP_THREAD_WAIT { mut r = 2 }
+        if op >= WV_F32X8_SPLAT {
             mut r = 0
-            if (op <= 603) | (op == 613) | (op == 618) { mut r = 1 }
+            if (op <= WV_F32X8_STORE) | (op == WV_I8X32_LOAD) | (op == WV_I32X8_SPLAT) { mut r = 1 }
         }
     }
 }
@@ -18085,26 +18517,26 @@ fn wa_pops(op: i64, a: i64, b: i64) (r: i64)
 fn wa_pushes(op: i64) (r: i64)
 {
     mut r = 1
-    if op == 65 { mut r = 0 }
-    if op == 67 { mut r = 0 }
-    if op == 68 { mut r = 0 }
-    if op >= 80 {
-        if op <= 85 { mut r = 0 }
+    if op == INS_POP_LOCAL { mut r = 0 }
+    if op == INS_POP_GLOBAL { mut r = 0 }
+    if op == INS_POP { mut r = 0 }
+    if op >= INS_BR {
+        if op <= INS_RET2 { mut r = 0 }
     }
-    if op == 87 { mut r = 0 }
-    if op >= 301 {
-        if op <= 320 { mut r = op & 1 }
+    if op == INS_RETN { mut r = 0 }
+    if op >= INS_I64_LOAD {
+        if op <= INS_BF16_STORE { mut r = op & 1 }
     }
-    if op >= 503 {
-        if op <= 505 { mut r = 0 }
+    if op >= WOP_CORO_WAIT {
+        if op <= WOP_WAIT_END { mut r = 0 }
     }
-    if op == 508 { mut r = 0 }
-    if op == 510 { mut r = 0 }
-    if op == 524 { mut r = 0 }
-    if op == 525 { mut r = 0 }
-    if op >= 600 {
+    if op == WOP_YIELD_TOP { mut r = 0 }
+    if op == WOP_YIELD_0 { mut r = 0 }
+    if op == WOP_CORO_END { mut r = 0 }
+    if op == WOP_UNREACHABLE { mut r = 0 }
+    if op >= WV_F32X8_SPLAT {
         mut r = 0
-        if (op == 611) | (op == 612) | (op == 619) { mut r = 1 }
+        if (op == WV_F32X8_SUM) | (op == WV_F32X8_HMAX) | (op == WV_I32X8_SUM) { mut r = 1 }
     }
 }
 
@@ -18112,13 +18544,13 @@ fn wa_pushes(op: i64) (r: i64)
 fn wa_ends(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 80 { mut r = 1 }
-    if op == 84 { mut r = 1 }
-    if op == 85 { mut r = 1 }
-    if op == 87 { mut r = 1 }
-    if op == 504 { mut r = 1 }
-    if op == 524 { mut r = 1 }
-    if op == 525 { mut r = 1 }
+    if op == INS_BR { mut r = 1 }
+    if op == INS_RET { mut r = 1 }
+    if op == INS_RET2 { mut r = 1 }
+    if op == INS_RETN { mut r = 1 }
+    if op == WOP_SUSPEND { mut r = 1 }
+    if op == WOP_CORO_END { mut r = 1 }
+    if op == WOP_UNREACHABLE { mut r = 1 }
 }
 
 // An error at operation i of the function being written.
@@ -18184,13 +18616,13 @@ fn wa_depths(n: i64) (r: i64)
     mut i = 0
     while i < n {
         mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
-        if op >= 80 {
-            if op <= 82 {
+        if op >= INS_BR {
+            if op <= INS_BR_IFZ {
                 mut a = __mem_load(g_wi_a + (g_wi_base + i) * 8)
                 __mem_store(g_wp_tgt + a * 8, 1)
             }
-            if op == 504 { __mem_store(g_wp_tgt + (i + 1) * 8, 1) }
-            if op == 517 { mut g_w_al = 1 }
+            if op == WOP_SUSPEND { __mem_store(g_wp_tgt + (i + 1) * 8, 1) }
+            if op == WOP_ALLOCA { mut g_w_al = 1 }
         }
         mut i = i + 1
     }
@@ -18248,7 +18680,7 @@ fn wa_follow(n: i64) (r: i64)
             mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
             mut a = __mem_load(g_wi_a + (g_wi_base + i) * 8)
             mut k = wa_pops(op, a, __mem_load(g_wi_b + (g_wi_base + i) * 8))
-            if op == 501 {
+            if op == WOP_COPY {
                 if a >= d { mut k = d + 1 }
             }
             if k > d {
@@ -18256,7 +18688,7 @@ fn wa_follow(n: i64) (r: i64)
                 mut i = n + 1
             } else {
                 mut d = d - k
-                if (op >= 80) & (op <= 82) {
+                if (op >= INS_BR) & (op <= INS_BR_IFZ) {
                     if a <= i {
                         if __mem_load(g_wp_tdep + a * 8) < 0 { mut back = 1 }
                     }
@@ -18265,7 +18697,7 @@ fn wa_follow(n: i64) (r: i64)
                         mut i = n + 1
                     }
                 }
-                if op == 504 {
+                if op == WOP_SUSPEND {
                     mut k = wa_arrive(i + 1, d)
                     if d > g_w_ymax { mut g_w_ymax = d }
                     if d > 16 {
@@ -18310,8 +18742,8 @@ fn wa_shape(n: i64) (r: i64)
             if __mem_load(g_wp_dep + i * 8) == 0 { mut ep = i }
             if __mem_load(g_wp_tgt + i * 8) == 1 { mut ep = i }
             mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
-            if op >= 80 {
-                if op <= 82 {
+            if op >= INS_BR {
+                if op <= INS_BR_IFZ {
                     mut p = __mem_load(g_wi_a + (g_wi_base + i) * 8)
                     if p > i {
                         if __mem_load(g_wp_blk + p * 8) < 0 {
@@ -18548,7 +18980,7 @@ fn w_branch(op: i64, i: i64, p: i64) (r: i64)
     let below: i64 = 0
     mut back = 0
     if p <= i { mut back = 1 }
-    if op == 80 {
+    if op == INS_BR {
         mut r = w_spill(0, g_w_d)
     } else {
         mut below = g_w_d - 1
@@ -18566,7 +18998,7 @@ fn w_branch(op: i64, i: i64, p: i64) (r: i64)
             mut r = w_set(g_w_pc)
         }
     }
-    if op == 80 {
+    if op == INS_BR {
         mut r = w8(0x0C)
     } else {
         mut r = w8(0x0D)
@@ -18591,18 +19023,18 @@ fn w_memory(op: i64, off: i64) (r: i64)
     }
     mut r = w8(0xA7)
     if (op & 1) == 1 {
-        if ty == 0 { mut r = w8(0x29)  mut r = w8(3) }
-        if ty == 10 { mut r = w8(0x31)  mut r = w8(0) }
-        if ty == 4 { mut r = w8(0x34)  mut r = w8(2) }
-        if ty == 8 { mut r = w8(0x35)  mut r = w8(2) }
-        if ty == 5 { mut r = w8(0x32)  mut r = w8(1) }
-        if ty == 9 { mut r = w8(0x33)  mut r = w8(1) }
-        if ty == 6 { mut r = w8(0x30)  mut r = w8(0) }
-        if ty == 11 { mut r = w8(0x2A)  mut r = w8(2) }
+        if ty == MT_I64 { mut r = w8(0x29)  mut r = w8(3) }
+        if ty == MT_U8 { mut r = w8(0x31)  mut r = w8(0) }
+        if ty == MT_I32 { mut r = w8(0x34)  mut r = w8(2) }
+        if ty == MT_U32 { mut r = w8(0x35)  mut r = w8(2) }
+        if ty == MT_I16 { mut r = w8(0x32)  mut r = w8(1) }
+        if ty == MT_U16 { mut r = w8(0x33)  mut r = w8(1) }
+        if ty == MT_I8 { mut r = w8(0x30)  mut r = w8(0) }
+        if ty == MT_F32 { mut r = w8(0x2A)  mut r = w8(2) }
         // i32.load16_u
-        if ty == 12 { mut r = w8(0x2F)  mut r = w8(1) }
+        if ty == MT_BF16 { mut r = w8(0x2F)  mut r = w8(1) }
         mut r = wu(o)
-        if ty == 12 {
+        if ty == MT_BF16 {
             // the upper half of a float of 4 bytes: i32.shl by 16 ;
             // f32.reinterpret_i32
             mut r = w_i32(16)
@@ -18621,7 +19053,7 @@ fn w_memory(op: i64, off: i64) (r: i64)
             mut r = w8(0xBF)
             mut r = w8(0xB6)
         }
-        if ty == 12 {
+        if ty == MT_BF16 {
             // The upper half, rounded to nearest even; a NaN keeps its
             // sign and becomes a quiet NaN.  With w the bits:
             // (w >> 16) | 64 when (w & 0x7FFFFFFF) > 0x7F800000, else
@@ -18651,13 +19083,13 @@ fn w_memory(op: i64, off: i64) (r: i64)
             mut r = w8(0x4B)
             mut r = w8(0x1B)
         }
-        if ty == 0 { mut r = w8(0x37)  mut r = w8(3) }
-        if ty == 10 { mut r = w8(0x3C)  mut r = w8(0) }
-        if ty == 4 { mut r = w8(0x3E)  mut r = w8(2) }
-        if ty == 5 { mut r = w8(0x3D)  mut r = w8(1) }
-        if ty == 11 { mut r = w8(0x38)  mut r = w8(2) }
+        if ty == MT_I64 { mut r = w8(0x37)  mut r = w8(3) }
+        if ty == MT_U8 { mut r = w8(0x3C)  mut r = w8(0) }
+        if ty == MT_I32 { mut r = w8(0x3E)  mut r = w8(2) }
+        if ty == MT_I16 { mut r = w8(0x3D)  mut r = w8(1) }
+        if ty == MT_F32 { mut r = w8(0x38)  mut r = w8(2) }
         // i32.store16
-        if ty == 12 { mut r = w8(0x3B)  mut r = w8(1) }
+        if ty == MT_BF16 { mut r = w8(0x3B)  mut r = w8(1) }
         mut r = wu(o)
     }
     mut r = 0
@@ -18682,7 +19114,7 @@ fn w_binary(op: i64, i: i64) (r: i64)
 {
     let c: i64 = 0
     mut c = 0
-    if op == 19 {
+    if op == INS_I64_DIV {
         if w_safe_divisor(i) == 0 {
             // -2^63 / -1 stops a module, and gives -2^63 on the
             // processors: a / b is 0 - a when b is -1
@@ -18705,32 +19137,32 @@ fn w_binary(op: i64, i: i64) (r: i64)
             mut c = 1
         }
     }
-    if op == 16 { mut c = 0x7C }
-    if op == 17 { mut c = 0x7D }
-    if op == 18 { mut c = 0x7E }
-    if op == 19 {
+    if op == INS_I64_ADD { mut c = 0x7C }
+    if op == INS_I64_SUB { mut c = 0x7D }
+    if op == INS_I64_MUL { mut c = 0x7E }
+    if op == INS_I64_DIV {
         if c == 0 { mut c = 0x7F }
     }
-    if op == 20 { mut c = 0x81 }
-    if op == 48 { mut c = 0x83 }
-    if op == 49 { mut c = 0x84 }
-    if op == 50 { mut c = 0x85 }
-    if op == 52 { mut c = 0x86 }
-    if op == 53 { mut c = 0x87 }
-    if op == 26 { mut c = 0x80 }
-    if op == 27 { mut c = 0x82 }
-    if op == 54 { mut c = 0x88 }
+    if op == INS_I64_REM { mut c = 0x81 }
+    if op == INS_I64_AND { mut c = 0x83 }
+    if op == INS_I64_OR { mut c = 0x84 }
+    if op == INS_I64_XOR { mut c = 0x85 }
+    if op == INS_I64_SHL { mut c = 0x86 }
+    if op == INS_I64_SHR { mut c = 0x87 }
+    if op == INS_I64_DIV_U { mut c = 0x80 }
+    if op == INS_I64_REM_U { mut c = 0x82 }
+    if op == INS_I64_SHR_U { mut c = 0x88 }
     if c > 0 {
         if c > 1 { mut r = w8(c) }
     } else {
-        if op == 32 { mut c = 0x51 }
-        if op == 33 { mut c = 0x52 }
-        if op == 34 { mut c = 0x53 }
-        if op == 35 { mut c = 0x57 }
-        if op == 36 { mut c = 0x55 }
-        if op == 37 { mut c = 0x59 }
-        if op == 38 { mut c = 0x54 }
-        if op == 39 { mut c = 0x58 }
+        if op == INS_I64_EQ { mut c = 0x51 }
+        if op == INS_I64_NE { mut c = 0x52 }
+        if op == INS_I64_LT { mut c = 0x53 }
+        if op == INS_I64_LE { mut c = 0x57 }
+        if op == INS_I64_GT { mut c = 0x55 }
+        if op == INS_I64_GE { mut c = 0x59 }
+        if op == INS_I64_LT_U { mut c = 0x54 }
+        if op == INS_I64_LE_U { mut c = 0x58 }
         if c > 0 {
             mut r = w8(c)
             mut r = w_cmp_done()
@@ -18907,7 +19339,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
 {
     let h: i64 = 0
     let off: i64 = 0
-    if op == 640 {
+    if op == WV_PUSH_LOCAL {
         mut h = 0
         while h < 2 {
             mut r = w_get(wv_local(a, h))
@@ -18915,7 +19347,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
             mut h = h + 1
         }
     }
-    if op == 641 {
+    if op == WV_POP_LOCAL {
         mut h = 0
         while h < 2 {
             mut r = w_get(wv_stack(k, h))
@@ -18923,7 +19355,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
             mut h = h + 1
         }
     }
-    if op == 600 {
+    if op == WV_F32X8_SPLAT {
         // f32x8.splat: f64.reinterpret_i64, f32.demote_f64, f32x4.splat
         mut r = w8(0xBF)
         mut r = w8(0xB6)
@@ -18932,7 +19364,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
         mut r = wu(wv_stack(k, 0))
         mut r = w_set(wv_stack(k, 1))
     }
-    if op == 618 {
+    if op == WV_I32X8_SPLAT {
         // i32x8.splat: i32.wrap_i64, i32x4.splat
         mut r = w8(0xA7)
         mut r = w_simd(17)
@@ -18940,7 +19372,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
         mut r = wu(wv_stack(k, 0))
         mut r = w_set(wv_stack(k, 1))
     }
-    if (op == 601) | (op == 613) {
+    if (op == WV_F32X8_LOAD) | (op == WV_I8X32_LOAD) {
         // 32 bytes at the address plus a
         mut off = w_vaddr(a)
         mut r = w_get(g_w_ka)
@@ -18950,7 +19382,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
         mut r = w_vmem(0, off + 16)
         mut r = w_set(wv_stack(k, 1))
     }
-    if op == 602 {
+    if op == WV_F32X8_LOAD_BF16 {
         // f32x8.load_bf16: 16 bytes, every 2 the upper half of an f32
         // (i32x4.extend_low_i16x8_u, extend_high, i32x4.shl by 16)
         mut off = w_vaddr(a)
@@ -18970,7 +19402,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
         mut r = w_simd(171)
         mut r = w_set(wv_stack(k, 1))
     }
-    if op == 603 {
+    if op == WV_F32X8_STORE {
         mut off = w_vaddr(a)
         mut r = w_get(g_w_ka)
         mut r = w_get(wv_stack(k, 0))
@@ -18981,21 +19413,21 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
     }
     // f32x4.add, sub, mul, div; min and max are pmin and pmax with the
     // operands the other way round: a < b ? a : b and a > b ? a : b
-    if op == 604 { mut r = w_vbinary(k, 228, 0) }
-    if op == 605 { mut r = w_vbinary(k, 229, 0) }
-    if op == 606 { mut r = w_vbinary(k, 230, 0) }
-    if op == 607 { mut r = w_vbinary(k, 231, 0) }
-    if op == 608 { mut r = w_vbinary(k, 234, 1) }
-    if op == 609 { mut r = w_vbinary(k, 235, 1) }
+    if op == WV_F32X8_ADD { mut r = w_vbinary(k, 228, 0) }
+    if op == WV_F32X8_SUB { mut r = w_vbinary(k, 229, 0) }
+    if op == WV_F32X8_MUL { mut r = w_vbinary(k, 230, 0) }
+    if op == WV_F32X8_DIV { mut r = w_vbinary(k, 231, 0) }
+    if op == WV_F32X8_MIN { mut r = w_vbinary(k, 234, 1) }
+    if op == WV_F32X8_MAX { mut r = w_vbinary(k, 235, 1) }
     // i32x4.add, i32x4.sub, v128.xor
-    if op == 616 { mut r = w_vbinary(k, 174, 0) }
-    if op == 617 { mut r = w_vbinary(k, 177, 0) }
-    if op == 622 { mut r = w_vbinary(k, 81, 0) }
+    if op == WV_I32X8_ADD { mut r = w_vbinary(k, 174, 0) }
+    if op == WV_I32X8_SUB { mut r = w_vbinary(k, 177, 0) }
+    if op == WV_I32X8_XOR { mut r = w_vbinary(k, 81, 0) }
     // f32x4.sqrt, f32x4.convert_i32x4_s, i32x4.trunc_sat_f32x4_s
-    if op == 610 { mut r = w_vunary(k, 227) }
-    if op == 620 { mut r = w_vunary(k, 250) }
-    if op == 621 { mut r = w_vunary(k, 248) }
-    if op == 623 {
+    if op == WV_F32X8_SQRT { mut r = w_vunary(k, 227) }
+    if op == WV_I32X8_TO_F32 { mut r = w_vunary(k, 250) }
+    if op == WV_F32X8_TO_I32 { mut r = w_vunary(k, 248) }
+    if op == WV_I32X8_ROTL {
         // i32x8.rotl a: shl a, shr_u 32 - a, or
         mut h = 0
         while h < 2 {
@@ -19014,7 +19446,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
             mut h = h + 1
         }
     }
-    if op == 611 {
+    if op == WV_F32X8_SUM {
         // f32x8.sum: f32x4.add, then lane 0 (f32x4.extract_lane) as an f64
         mut r = w_vfold(k, 228)
         mut r = w_simd(31)
@@ -19022,7 +19454,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
         mut r = w8(0xBB)
         mut r = w8(0xBD)
     }
-    if op == 612 {
+    if op == WV_F32X8_HMAX {
         // f32x8.hmax: pmax(x, y) is y when x < y
         mut r = w_vfold(k, 235)
         mut r = w_simd(31)
@@ -19030,7 +19462,7 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
         mut r = w8(0xBB)
         mut r = w8(0xBD)
     }
-    if op == 619 {
+    if op == WV_I32X8_SUM {
         // i32x8.sum: i32x4.add, lane 0 (i32x4.extract_lane), the sign
         // extended
         mut r = w_vfold(k, 174)
@@ -19038,14 +19470,14 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
         mut r = w8(0)
         mut r = w8(0xAC)
     }
-    if op == 615 {
+    if op == WV_I32X8_HADD {
         // i32x8.hadd: the pairs of a, then those of b
         mut r = w_vpairs(wv_stack(k, 0), wv_stack(k, 1))
         mut r = w_set(wv_stack(k, 0))
         mut r = w_vpairs(wv_stack(k + 1, 0), wv_stack(k + 1, 1))
         mut r = w_set(wv_stack(k, 1))
     }
-    if op == 614 {
+    if op == WV_I8X32_DOT4 {
         // i8x32.dot4: for each half, the bytes made i16
         // (i16x8.extend_low_i8x16_s, _high), multiplied and added in
         // pairs (i32x4.dot_i16x8_s), then those sums in pairs
@@ -19077,20 +19509,20 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
     let d: i64 = 0
     let k: i64 = 0
     mut d = g_w_d
-    if op >= 600 {
+    if op >= WV_F32X8_SPLAT {
         mut r = w_vec(op, a, b)
     }
-    if op == 500 {
+    if op == WOP_HOST_CALL {
         mut r = w8(0x10)
         mut r = wu(g_wh_imps + __mem_load(g_wh_imp + a * 8) - 1)
     }
-    if op == 501 {
+    if op == WOP_COPY {
         mut k = d - 1 - a
         mut r = w_spill(k, d)
         mut r = w_fill(k, d)
         mut r = w_get(g_w_s0 + k)
     }
-    if op == 502 {
+    if op == WOP_DROP_BELOW {
         mut r = w_set(g_w_t0)
         mut k = 0
         while k < a {
@@ -19099,7 +19531,7 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         }
         mut r = w_get(g_w_t0)
     }
-    if op == 503 {
+    if op == WOP_CORO_WAIT {
         mut k = d - 1 - b
         mut r = w_spill(k, d)
         mut r = w_fill(k, d)
@@ -19107,22 +19539,22 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w_frame_local(40, g_w_s0 + k)
         mut r = w_frame_num(24, 0)
     }
-    if op == 504 {
+    if op == WOP_SUSPEND {
         mut r = w_spill(0, d)
         mut r = w_i32(__mem_load(g_wp_seg + (i + 1) * 8))
         mut r = w_set(g_w_pc)
         mut r = w8(0x0C)
         mut r = wu(g_w_segs - 1 - g_w_seg)
     }
-    if op == 505 {
+    if op == WOP_WAIT_END {
         mut r = w_frame_num(32, 0)
         mut r = w_frame_num(40, 0)
     }
-    if op == 506 {
+    if op == WOP_PUSH_FRAME {
         mut r = w8(0x23)
         mut r = w8(1)
     }
-    if op == 507 {
+    if op == WOP_CORO_RUN {
         // global 1 (the running coroutine) is the frame during the call
         mut r = w_set(g_w_t0)
         mut r = w8(0x23)
@@ -19144,19 +19576,19 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w8(1)
         mut r = w_i64(0)
     }
-    if op == 508 {
+    if op == WOP_YIELD_TOP {
         mut r = w_set(g_w_t0)
         mut r = w_frame_local(24, g_w_t0)
     }
-    if op == 509 {
+    if op == WOP_YIELD_TO {
         mut r = w_set(g_w_t0)
         mut r = w_set(g_w_t1)
         mut r = w_frame_local(64, g_w_t1)
         mut r = w_frame_local(24, g_w_t0)
         mut r = w_get(g_w_t0)
     }
-    if op == 510 { mut r = w_frame_num(24, 0) }
-    if op == 511 {
+    if op == WOP_YIELD_0 { mut r = w_frame_num(24, 0) }
+    if op == WOP_FLOAT {
         mut r = w_set(g_w_t0)
         mut r = w8(0xBF)
         mut r = w_get(g_w_t0)
@@ -19165,28 +19597,28 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         // a comparison gives an i32 (i64.extend_i32_u)
         if a < 0x80 { mut r = w8(0xAD) } else { mut r = w8(0xBD) }
     }
-    if op == 512 {
+    if op == WOP_F2I {
         // i64.trunc_sat_f64_s
         mut r = w8(0xBF)
         mut r = w8(0xFC)
         mut r = w8(6)
     }
-    if op == 513 {
+    if op == WOP_I2F {
         mut r = w8(0xB9)
         mut r = w8(0xBD)
     }
-    if op == 514 {
+    if op == WOP_F32_ROUND {
         mut r = w8(0xBF)
         mut r = w8(0xB6)
         mut r = w8(0xBB)
         mut r = w8(0xBD)
     }
-    if op == 515 {
+    if op == WOP_FSQRT {
         mut r = w8(0xBF)
         mut r = w8(0x9F)
         mut r = w8(0xBD)
     }
-    if op == 516 {
+    if op == WOP_DROP_PUSH {
         mut k = 0
         while k < a {
             mut r = w8(0x1A)
@@ -19194,11 +19626,11 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         }
         mut r = w_i64(b)
     }
-    if op == 518 {
+    if op == WOP_STOP {
         mut r = w8(0)
         mut r = w_i64(0)
     }
-    if op == 517 {
+    if op == WOP_ALLOCA {
         // The size, rounded up to 16 bytes, must fit between the stack
         // pointer (global 0) and the start of the stack.
         mut r = w8(0xA7)
@@ -19227,7 +19659,7 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w8(0)
         mut r = w8(0xAD)
     }
-    if op == 519 {
+    if op == WOP_ATOMIC_ADD {
         mut r = w_set(g_w_t0)
         mut r = w_set(g_w_t1)
         mut r = w_get(g_w_t1)
@@ -19242,7 +19674,7 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w8(0x7C)
         mut r = w_store(0)
     }
-    if op == 520 {
+    if op == WOP_ATOMIC_CAS {
         // the address and the old value in stack locals
         mut k = g_w_s0 + d - 3
         mut r = w_set(g_w_t0)
@@ -19264,7 +19696,7 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w8(0x0B)
         mut r = w_get(k + 1)
     }
-    if op == 521 {
+    if op == WOP_ATOMIC_SWAP {
         mut r = w_set(g_w_t0)
         mut r = w_set(g_w_t1)
         mut r = w_get(g_w_t1)
@@ -19275,13 +19707,13 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w_get(g_w_t0)
         mut r = w_store(0)
     }
-    if op == 522 {
+    if op == WOP_MEM_GROW {
         mut r = w8(0xA7)
         mut r = w8(0x40)
         mut r = w8(0)
         mut r = w8(0xAC)
     }
-    if op == 523 {
+    if op == WOP_CORO_CREATE {
         // a makes the frame; the arguments go into its slots
         mut r = w_spill(d - b, d)
         mut r = w_get(g_w_s0 + d - b)
@@ -19307,15 +19739,15 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         }
         mut r = w_get(g_w_t0)
     }
-    if op == 524 {
+    if op == WOP_CORO_END {
         mut r = w_set(g_w_t0)
         mut r = w_frame_local(24, g_w_t0)
         mut r = w_frame_num(16, 1)
         mut r = w_i64(0)
         mut r = w8(0x0F)
     }
-    if op == 525 { mut r = w8(0) }
-    if op == 526 {
+    if op == WOP_UNREACHABLE { mut r = w8(0) }
+    if op == WOP_THREAD_WAIT {
         // 0 when the word has another value already
         mut r = w_set(g_w_t0)
         mut r = w8(0xA7)
@@ -19354,37 +19786,37 @@ fn w_op(i: i64) (r: i64)
     mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
     mut a = __mem_load(g_wi_a + (g_wi_base + i) * 8)
     mut b = __mem_load(g_wi_b + (g_wi_base + i) * 8)
-    if op >= 500 {
+    if op >= WOP_HOST_CALL {
         mut r = w_own(op, a, b, i)
     } else {
-    if op >= 301 {
+    if op >= INS_I64_LOAD {
         mut r = w_memory(op, a)
     } else {
-    if op == 64 {
+    if op == INS_PUSH_LOCAL {
         mut r = w_get(a)
     } else {
-    if op == 65 {
+    if op == INS_POP_LOCAL {
         mut r = w_set(a)
     } else {
-    if op == 1 {
+    if op == INS_PUSH_I64 {
         mut r = w_i64(a)
     } else {
-    if op == 66 {
+    if op == INS_PUSH_GLOBAL {
         mut r = w8(0x23)
         mut r = wu(3 + a)
     } else {
-    if op == 67 {
+    if op == INS_POP_GLOBAL {
         mut r = w8(0x24)
         mut r = wu(3 + a)
     } else {
-    if op == 68 {
+    if op == INS_POP {
         mut r = w8(0x1A)
     } else {
-    if op == 96 {
+    if op == INS_CALL {
         mut r = w8(0x10)
         mut r = wu(wa_index(a))
     } else {
-    if op == 98 {
+    if op == INS_CALL_PTR {
         // the function value lies below its b - 1 arguments
         if b > 1 {
             mut r = w_spill(g_w_d - b, g_w_d)
@@ -19396,23 +19828,23 @@ fn w_op(i: i64) (r: i64)
         mut r = wu(wt_arity(b - 1))
         mut r = w8(0)
     } else {
-    if op == 300 {
+    if op == INS_PUSH_FN {
         mut r = w_i64(__mem_load(g_wf_tab + a * 8))
     } else {
-    if op == 25 {
+    if op == INS_I64_NEG {
         // times -1
         mut r = w_i64(0 - 1)
         mut r = w8(0x7E)
     } else {
-    if op == 51 {
+    if op == INS_I64_EQZ {
         mut r = w_cond(1)
         mut r = w_cmp_done()
     } else {
-    if op == 86 {
+    if op == INS_PUSH_RET2 {
         mut r = w8(0x23)
         mut r = w8(2)
     } else {
-    if op == 84 {
+    if op == INS_RET {
         if g_w_al == 1 {
             mut r = w_get(g_w_sv)
             mut r = w8(0x24)
@@ -19420,7 +19852,7 @@ fn w_op(i: i64) (r: i64)
         }
         mut r = w8(0x0F)
     } else {
-    if op == 85 {
+    if op == INS_RET2 {
         // ret2: the second result is in global 2
         mut r = w8(0x24)
         mut r = w8(2)
@@ -19431,7 +19863,7 @@ fn w_op(i: i64) (r: i64)
         }
         mut r = w8(0x0F)
     } else {
-    if op == 87 {
+    if op == INS_RETN {
         // retn a: the words a down to 2 go to their globals (w_ret_global)
         mut b = a
         while b >= 2 {
@@ -19446,12 +19878,12 @@ fn w_op(i: i64) (r: i64)
         }
         mut r = w8(0x0F)
     } else {
-    if op == 88 {
+    if op == INS_PUSH_RETN {
         // push_retn a
         mut r = w8(0x23)
         mut r = wu(w_ret_global(a))
     } else {
-    if op >= 80 {
+    if op >= INS_BR {
         mut r = w_branch(op, i, a)
     } else {
         mut r = w_binary(op, i)
@@ -20615,63 +21047,63 @@ fn wa_assemble(path: i64) (r: i64)
 fn rtl_arity(bid: i64) (r: i64)
 {
     mut r = 0 - 1
-    if bid == 12 { mut r = 1 }
-    if bid == 13 { mut r = 3 }
-    if bid == 15 { mut r = 1 }
-    if bid == 16 { mut r = 1 }
-    if bid == 17 { mut r = 1 }
-    if bid == 18 { mut r = 2 }
-    if bid == 19 { mut r = 1 }
-    if bid == 20 { mut r = 0 }
-    if bid == 21 { mut r = 2 }
-    if bid == 22 { mut r = 1 }
-    if bid == 25 { mut r = 1 }
-    if bid == 26 { mut r = 2 }
-    if bid == 27 { mut r = 2 }
-    if bid == 28 { mut r = 1 }
-    if bid == 30 { mut r = 2 }
-    if bid == 31 { mut r = 1 }
-    if bid == 35 { mut r = 1 }
-    if bid == 37 { mut r = 2 }
-    if bid == 39 { mut r = 1 }
-    if bid == 40 { mut r = 2 }
-    if bid == 41 { mut r = 1 }
-    if bid == 42 { mut r = 1 }
-    if bid == 43 { mut r = 3 }
-    if bid == 44 { mut r = 1 }
-    if bid == 45 { mut r = 2 }
-    if bid == 46 { mut r = 1 }
-    if bid == 73 { mut r = 1 }
-    if bid == 86 { mut r = 2 }
-    if bid == 91 { mut r = 3 }
-    if bid == 92 { mut r = 0 }
-    if bid == 93 { mut r = 1 }
-    if bid == 94 { mut r = 1 }
-    if bid == 95 { mut r = 1 }
-    if bid == 96 { mut r = 1 }
-    if bid == 97 { mut r = 1 }
-    if bid == 140 { mut r = 2 }
-    if bid == 142 { mut r = 4 }
-    if bid == 143 { mut r = 2 }
-    if bid == 144 { mut r = 1 }
-    if bid == 145 { mut r = 1 }
-    if bid == 146 { mut r = 1 }
-    if bid == 147 { mut r = 2 }
-    if bid == 148 { mut r = 1 }
-    if bid == 149 { mut r = 1 }
-    if bid == 150 { mut r = 1 }
-    if bid == 158 { mut r = 1 }
-    if bid == 159 { mut r = 2 }
-    if bid == 160 { mut r = 3 }
-    if bid == 161 { mut r = 3 }
-    if bid == 164 { mut r = 0 }
-    if bid == 165 { mut r = 2 }
-    if bid == 166 { mut r = 1 }
-    if bid == 167 { mut r = 2 }
-    if bid == 168 { mut r = 1 }
-    if bid == 174 { mut r = 0 }
-    if bid == 175 { mut r = 2 }
-    if bid == 176 { mut r = 0 }
+    if bid == BI_FPRINT { mut r = 1 }
+    if bid == BI_MAKE_F64 { mut r = 3 }
+    if bid == BI_CORO_RESUME { mut r = 1 }
+    if bid == BI_CORO_DONE { mut r = 1 }
+    if bid == BI_CHAN_CREATE { mut r = 1 }
+    if bid == BI_CHAN_SEND { mut r = 2 }
+    if bid == BI_CHAN_RECV { mut r = 1 }
+    if bid == BI_SCHED_CREATE { mut r = 0 }
+    if bid == BI_SCHED_SPAWN { mut r = 2 }
+    if bid == BI_SCHED_RUN { mut r = 1 }
+    if bid == BI_STR_FMT_INT { mut r = 1 }
+    if bid == BI_STR_CAT { mut r = 2 }
+    if bid == BI_STR_CMP { mut r = 2 }
+    if bid == BI_STR_LEN { mut r = 1 }
+    if bid == BI_STR_AT { mut r = 2 }
+    if bid == BI_ALLOC { mut r = 1 }
+    if bid == BI_CORO_PORT { mut r = 1 }
+    if bid == BI_RELEASE { mut r = 2 }
+    if bid == BI_REGION_CREATE { mut r = 1 }
+    if bid == BI_REGION_ALLOC { mut r = 2 }
+    if bid == BI_REGION_RESET { mut r = 1 }
+    if bid == BI_REGION_DESTROY { mut r = 1 }
+    if bid == BI_SLAB_CREATE { mut r = 3 }
+    if bid == BI_SLAB_ALLOC { mut r = 1 }
+    if bid == BI_SLAB_FREE { mut r = 2 }
+    if bid == BI_SLAB_DESTROY { mut r = 1 }
+    if bid == BI_CHAN_LEN { mut r = 1 }
+    if bid == BI_THREAD_SPAWN { mut r = 2 }
+    if bid == BI_PAR_FOR { mut r = 3 }
+    if bid == BI_PAR_WORKERS { mut r = 0 }
+    if bid == BI_PAR_SET_WORKERS { mut r = 1 }
+    if bid == BI_CHAN_CLOSE { mut r = 1 }
+    if bid == BI_CHAN_CAN_RECV { mut r = 1 }
+    if bid == BI_CHAN_WAIT_RECV { mut r = 1 }
+    if bid == BI_ALLOC_RECORD { mut r = 1 }
+    if bid == BI_SCHED_SET_WORKERS { mut r = 2 }
+    if bid == BI_BOUNDS_FAIL { mut r = 4 }
+    if bid == BI_IO_WAIT { mut r = 2 }
+    if bid == BI_CHAN_TAKE { mut r = 1 }
+    if bid == BI_U2F { mut r = 1 }
+    if bid == BI_F2U { mut r = 1 }
+    if bid == BI_PRINT_NUM { mut r = 2 }
+    if bid == BI_STR_FMT_U64 { mut r = 1 }
+    if bid == BI_STR_FMT_F64 { mut r = 1 }
+    if bid == BI_STR_FMT_F32 { mut r = 1 }
+    if bid == BI_HEAP_ALLOC { mut r = 1 }
+    if bid == BI_HEAP_FREE { mut r = 2 }
+    if bid == BI_CHAN_SEND_N { mut r = 3 }
+    if bid == BI_CHAN_RECV_N { mut r = 3 }
+    if bid == BI_ARENA_NEW { mut r = 0 }
+    if bid == BI_ARENA_TAKE { mut r = 2 }
+    if bid == BI_ARENA_FREE { mut r = 1 }
+    if bid == BI_ARENA_STR { mut r = 2 }
+    if bid == BI_CHAN_FREE { mut r = 1 }
+    if bid == BI_TIME_NS { mut r = 0 }
+    if bid == BI_RANDOM { mut r = 2 }
+    if bid == BI_MEM_PEAK { mut r = 0 }
 }
 
 // One piece of the runtime text: lines with "|" between them, which
@@ -20685,8 +21117,8 @@ fn rt(text: string) (r: i64)
     mut i = 0
     mut c = __byte_load(text, 0)
     while c != 0 {
-        if c == 124 {
-            mut c = 10
+        if c == '|' {
+            mut c = '\n'
         }
         if g_rtl_copy == 1 {
             __byte_store(g_src, g_rtl_end, c)
@@ -20882,10 +21314,10 @@ fn rtl_note(idx: i64) (r: i64)
     mut skip = 3
     if g_wl > 7 {
         // "web_"
-        if __byte_load(g_src, g_ws + 3) == 119 {
-            if __byte_load(g_src, g_ws + 4) == 101 {
-                if __byte_load(g_src, g_ws + 5) == 98 {
-                    if __byte_load(g_src, g_ws + 6) == 95 { mut skip = 7 }
+        if __byte_load(g_src, g_ws + 3) == 'w' {
+            if __byte_load(g_src, g_ws + 4) == 'e' {
+                if __byte_load(g_src, g_ws + 5) == 'b' {
+                    if __byte_load(g_src, g_ws + 6) == '_' { mut skip = 7 }
                 }
             }
         }
@@ -20934,9 +21366,9 @@ fn rtl_name() (r: i64)
 {
     mut r = 0
     if g_wl >= 3 {
-        if __byte_load(g_src, g_ws) == 114 {
-            if __byte_load(g_src, g_ws + 1) == 116 {
-                if __byte_load(g_src, g_ws + 2) == 46 {
+        if __byte_load(g_src, g_ws) == 'r' {
+            if __byte_load(g_src, g_ws + 1) == 't' {
+                if __byte_load(g_src, g_ws + 2) == '.' {
                     mut r = 1
                 }
             }
@@ -20982,54 +21414,54 @@ fn rtl_function(bid: i64) (r: i64)
     let part: i64 = 0
     mut r = 0
     mut part = 1
-    if bid >= 14 {
-        if bid < 17 { mut part = 2 }
+    if bid >= BI_CORO_CREATE {
+        if bid < BI_CHAN_CREATE { mut part = 2 }
     }
-    if bid >= 20 {
-        if bid <= 22 {
+    if bid >= BI_SCHED_CREATE {
+        if bid <= BI_SCHED_RUN {
             mut part = 2
             mut g_rtl_sch = 1
             mut g_rtl_par = 1
         }
     }
-    if bid == 140 {
+    if bid == BI_SCHED_SET_WORKERS {
         mut part = 2
         mut g_rtl_sch = 1
         mut g_rtl_par = 1
     }
-    if bid == 35 { mut part = 2 }
-    if bid == 142 {
+    if bid == BI_CORO_PORT { mut part = 2 }
+    if bid == BI_BOUNDS_FAIL {
         mut part = 0
         mut g_rtl_bnd = 1
     }
-    if bid >= 145 {
-        if bid <= 150 {
+    if bid >= BI_U2F {
+        if bid <= BI_STR_FMT_F32 {
             mut part = 0
             mut g_rtl_num = 1
         }
     }
-    if bid >= 158 {
-        if bid <= 159 {
+    if bid >= BI_HEAP_ALLOC {
+        if bid <= BI_HEAP_FREE {
             mut part = 0
             mut g_rtl_heap = 1
         }
     }
-    if (bid == 31) | (bid == 37) | ((bid >= 164) & (bid <= 167)) {
+    if (bid == BI_ALLOC) | (bid == BI_RELEASE) | ((bid >= BI_ARENA_NEW) & (bid <= BI_ARENA_STR)) {
         mut part = 0
         mut g_rtl_heap = 1
     }
-    if bid >= 39 {
-        if bid <= 46 {
+    if bid >= BI_REGION_CREATE {
+        if bid <= BI_SLAB_DESTROY {
             mut part = 0
             mut g_rtl_mem = 1
         }
-        if bid >= 80 {
-            if bid <= 99 {
+        if bid >= BI_ATOMIC_LOAD {
+            if bid <= BI_RT_DATA {
                 // the channel builtins 94 to 96 belong to the channels
                 // of part 1, the rest to the threads
                 mut part = 0
-                if bid >= 94 {
-                    if bid <= 96 { mut part = 1 }
+                if bid >= BI_CHAN_CLOSE {
+                    if bid <= BI_CHAN_WAIT_RECV { mut part = 1 }
                 }
                 if part == 0 { mut g_rtl_par = 1 }
             }
@@ -21362,7 +21794,7 @@ fn build_symbols() (r: i64)
     mut g_snm_pos = 1
     mut g_osym_n = 0
     mut pre = "dfvm."
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         mut pre = "_dfvm."
         mut name = snm_add("_dfvm$data", 0, 0)
         mut r = osym_add(name, 1, 0)
@@ -21376,10 +21808,10 @@ fn build_symbols() (r: i64)
         mut i = i + 1
     }
     if g_entry_off >= 0 {
-        if g_os == 0 {
+        if g_os == OS_MACOS {
             // for iOS _alang_main, so that an app, whose main is Swift's,
             // can hold the program and call it
-            if g_plat == 1 {
+            if g_plat == PLAT_MACOS {
                 mut name = snm_add("_main", 0, 0)
             } else {
                 mut name = snm_add("_alang_main", 0, 0)
@@ -21415,7 +21847,7 @@ fn build_symbols() (r: i64)
         mut r = osym_add(name, 5, i)
         mut i = i + 1
     }
-    if g_os == 0 {
+    if g_os == OS_MACOS {
         mut r = osym_sort(g_osym_def, g_osym_undef)
         mut r = osym_sort(g_osym_undef, g_osym_n)
     }
@@ -22052,7 +22484,7 @@ fn elf_relocs() (r: i64)
         if kind == 1 {
             mut sym = 2 + 4 * g_dw_on + __mem_load(g_ext_final + __mem_load(g_rel_sym + i * 8) * 8)
         }
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             // R_AARCH64_CALL26, R_AARCH64_ADR_PREL_PG_HI21,
             // R_AARCH64_ADD_ABS_LO12_NC
             if kind == 1 { mut rtype = 283 }
@@ -22091,10 +22523,10 @@ fn elf_dw_relocs(sec: i64, end: i64) (r: i64)
                 mut kind = __mem_load(g_dw_rkind + i * 8)
                 if kind == 1 {
                     mut rtype = 1
-                    if g_isa == 0 { mut rtype = 257 }
+                    if g_isa == ISA_AARCH64 { mut rtype = 257 }
                 } else {
                     mut rtype = 10
-                    if g_isa == 0 { mut rtype = 258 }
+                    if g_isa == ISA_AARCH64 { mut rtype = 258 }
                 }
                 mut r = o64(at - sec)
                 mut r = o64(((kind + 1) << 32) | rtype)
@@ -22160,7 +22592,7 @@ fn elf_symbols(dw_sec: i64) (r: i64)
 fn elf_ident() (r: i64)
 {
     mut r = o32(0x464C457F)
-    if g_os == 2 {
+    if g_os == OS_FREEBSD {
         mut r = o32(0x09010102)
     } else {
         mut r = o32(0x00010102)
@@ -22210,7 +22642,7 @@ fn write_elf(path: i64) (r: i64)
     mut r = build_symbols()
     mut r = dw_build()
     mut dw_sec = 8
-    if g_os == 2 { mut dw_sec = 9 }
+    if g_os == OS_FREEBSD { mut dw_sec = 9 }
     mut nsec = dw_sec
     if g_dw_on == 1 { mut nsec = dw_sec + 6 }
     mut nm = alloc(64)
@@ -22218,7 +22650,7 @@ fn write_elf(path: i64) (r: i64)
     mut g_out_pos = 0
     mut r = elf_ident()
     mut r = o16(1)
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = o16(183)
     } else {
         mut r = o16(62)
@@ -22255,7 +22687,7 @@ fn write_elf(path: i64) (r: i64)
     mut r = o_strz(".strtab")
     mut r = o_strz(".shstrtab")
     mut r = o_strz(".note.GNU-stack")
-    if g_os == 2 {
+    if g_os == OS_FREEBSD {
         mut r = o_strz(".note.tag")
     }
     if g_dw_on == 1 {
@@ -22274,7 +22706,7 @@ fn write_elf(path: i64) (r: i64)
         mut r = o_strz(".debug_ranges")
     }
     __mem_store(nm + 48, g_out_pos - shstr_off)
-    if g_os == 2 {
+    if g_os == OS_FREEBSD {
         mut r = o_align(4)
         mut note_off = g_out_pos
         mut r = elf_freebsd_note()
@@ -22306,7 +22738,7 @@ fn write_elf(path: i64) (r: i64)
     mut r = elf_section(32, 3, 0, str_off, g_snm_pos, 1)
     mut r = elf_section(40, 3, 0, shstr_off, __mem_load(nm + 48), 1)
     mut r = elf_section(50, 1, 0, shstr_off, 0, 1)
-    if g_os == 2 {
+    if g_os == OS_FREEBSD {
         // a note (7) that is part of the program in memory (flag 2)
         mut r = elf_section(66, 7, 2, note_off, 24, 4)
     }
@@ -22427,7 +22859,7 @@ fn write_macho(path: i64) (r: i64)
     mut r = o32(0x32)
     mut r = o32(24)
     mut r = o32(g_plat)
-    if g_plat == 1 {
+    if g_plat == PLAT_MACOS {
         mut r = o32(0x000B0000)
         mut r = o32(0x000B0000)
     } else {
@@ -22612,7 +23044,7 @@ fn run_prepare() (r: i64)
     while i < g_rel_n {
         mut off = __mem_load(g_rel_off + i * 8)
         mut kind = __mem_load(g_rel_kind + i * 8)
-        if g_isa == 0 {
+        if g_isa == ISA_AARCH64 {
             if kind == 2 {
                 // adrp x19, data: the distance in pages of 4 KiB.  The
                 // memory starts on a page boundary, so the offsets tell.
@@ -22707,7 +23139,7 @@ fn exec_patch(code_at: i64, data_at: i64) (r: i64)
         mut at = code_at + __mem_load(g_rel_off + i * 8)
         mut kind = __mem_load(g_rel_kind + i * 8)
         if kind == 2 {
-            if g_isa == 0 {
+            if g_isa == ISA_AARCH64 {
                 // adrp x19, data: the distance in pages of 4 KiB
                 mut pages = (data_at >> 12) - (at >> 12)
                 mut r = poke32(g_out + at, 0x90000013 | ((pages & 3) << 29) | (((pages >> 2) & 524287) << 5))
@@ -22761,7 +23193,7 @@ fn write_elf_exec(path: i64) (r: i64)
     // FreeBSD a fourth one and the note of 24 bytes
     mut headers = 3
     mut code_at = 232
-    if g_os == 2 {
+    if g_os == OS_FREEBSD {
         mut headers = 4
         mut code_at = 312
     }
@@ -22773,7 +23205,7 @@ fn write_elf_exec(path: i64) (r: i64)
     mut r = elf_ident()
     // an executable file for aarch64 (183) or x86-64 (62)
     mut r = o16(2)
-    if g_isa == 0 {
+    if g_isa == ISA_AARCH64 {
         mut r = o16(183)
     } else {
         mut r = o16(62)
@@ -22796,7 +23228,7 @@ fn write_elf_exec(path: i64) (r: i64)
     mut r = elf_segment(1, 6, data_off, base + data_at, dsize, 65536)
     // PT_GNU_STACK, read and write: the stack is not executable
     mut r = elf_segment(0x6474E551, 6, 0, 0, 0, 16)
-    if g_os == 2 {
+    if g_os == OS_FREEBSD {
         // PT_NOTE, read: the note behind the program headers
         mut r = elf_segment(4, 4, 288, base + 288, 24, 4)
         mut r = elf_freebsd_note()
@@ -23513,7 +23945,7 @@ fn stub_function(at: i64, end: i64) (r: i64)
     let result: i64 = 0     // 1 behind the colon
     let slots: i64 = 0
     mut i = at
-    while i < end && __byte_load(g_src, i) > 32 { mut i = i + 1 }
+    while i < end && __byte_load(g_src, i) > ' ' { mut i = i + 1 }
     let len: i64 = 0
     mut len = i - at
     mut r = stub_put(".func @")
@@ -23522,17 +23954,17 @@ fn stub_function(at: i64, end: i64) (r: i64)
     while i < end {
         let c: i64 = 0
         mut c = __byte_load(g_src, i)
-        if c <= 32 {
+        if c <= ' ' {
             mut i = i + 1
         } else {
-            if c == 58 {
+            if c == ':' {
                 mut result = 1
                 mut i = i + 1
             } else {
                 let k: i64 = 0
                 mut k = 1
                 // a slice is its address and its length
-                if c == 91 { mut k = 2 }
+                if c == '[' { mut k = 2 }
                 if result == 1 {
                     mut slots = k
                 } else {
@@ -23544,7 +23976,7 @@ fn stub_function(at: i64, end: i64) (r: i64)
                         mut k = k - 1
                     }
                 }
-                while i < end && __byte_load(g_src, i) > 32 && __byte_load(g_src, i) != 58 { mut i = i + 1 }
+                while i < end && __byte_load(g_src, i) > ' ' && __byte_load(g_src, i) != ':' { mut i = i + 1 }
             }
         }
     }
@@ -23576,7 +24008,7 @@ fn host_stubs() (r: i64)
         mut i = 0
         while i < g_src_len {
             mut end = i
-            while end < g_src_len && __byte_load(g_src, end) != 10 { mut end = end + 1 }
+            while end < g_src_len && __byte_load(g_src, end) != '\n' { mut end = end + 1 }
             if src_has(i, ".extern @") == 1 {
                 if pass == 0 {
                     mut size = size + 1024 + (end - i) * 24
@@ -23724,7 +24156,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_strs_size = g_strs_pos
         if g_errors == 0 {
             // Bytecode starts with a branch to main, and --run calls it.
-            if (g_fmt != 2) & (g_isa != 2) {
+            if (g_fmt != FMT_OBJECT) & (g_isa != ISA_WASM) {
                 if main_symbol() < 0 {
                     mut r = fail_file("no function named main")
                 }
@@ -23739,7 +24171,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         } else {
         if g_errors == 0 {
             // phase 2: the code
-            if g_fmt == 3 {
+            if g_fmt == FMT_RUN {
                 // One piece of memory for the code and, from the next
                 // multiple of 64 KiB (no page is larger), the data: the
                 // globals and behind them the strings.
@@ -23777,20 +24209,20 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
             }
         }
         if g_errors == 0 {
-            if g_fmt == 1 {
+            if g_fmt == FMT_BYTECODE {
                 mut r = write_bytecode(out_path)
             } else {
-                if g_fmt == 3 {
+                if g_fmt == FMT_RUN {
                     mut r = run_code()
                 } else {
-                    if g_fmt == 4 {
-                        if g_os == 0 {
+                    if g_fmt == FMT_EXEC {
+                        if g_os == OS_MACOS {
                             mut r = write_macho_exec(out_path)
                         } else {
                             mut r = write_elf_exec(out_path)
                         }
                     } else {
-                        if g_os == 0 {
+                        if g_os == OS_MACOS {
                             mut r = write_macho(out_path)
                         } else {
                             mut r = write_elf(out_path)
@@ -23833,15 +24265,15 @@ fn option(arg: i64) (r: i64)
 {
     mut r = 0
     if str_same(arg, "--bytecode") == 1 {
-        mut g_fmt = 1
+        mut g_fmt = FMT_BYTECODE
         mut r = 1
     }
     if str_same(arg, "--object") == 1 {
-        mut g_fmt = 2
+        mut g_fmt = FMT_OBJECT
         mut r = 1
     }
     if str_same(arg, "--exec") == 1 {
-        mut g_fmt = 4
+        mut g_fmt = FMT_EXEC
         mut r = 1
     }
     if str_same(arg, "--target=macos") == 1 {
@@ -23866,13 +24298,13 @@ fn option(arg: i64) (r: i64)
     }
     if str_same(arg, "--target=ios") == 1 {
         mut g_os = 1
-        mut g_plat = 2
+        mut g_plat = PLAT_IOS
         mut g_libc = 1
         mut r = 1
     }
     if str_same(arg, "--target=ios-simulator") == 1 {
         mut g_os = 1
-        mut g_plat = 7
+        mut g_plat = PLAT_IOS_SIMULATOR
         mut g_libc = 1
         mut r = 1
     }
@@ -23956,10 +24388,10 @@ fn main(args: [string]) (r: i64)
         if arg == 0 {
             mut i = 64
         } else {
-            if __byte_load(arg, 0) == 45 {
+            if __byte_load(arg, 0) == '-' {
                 if str_same(arg, "--run") == 1 {
                     // What follows belongs to the program that is run.
-                    mut g_fmt = 3
+                    mut g_fmt = FMT_RUN
                     mut run_at = i
                     mut i = 64
                 } else {
@@ -23981,7 +24413,7 @@ fn main(args: [string]) (r: i64)
         }
         mut i = i + 1
     }
-    if g_fmt == 3 {
+    if g_fmt == FMT_RUN {
         // The program's argument vector is the end of this program's own:
         // the word --run is replaced by the input path, the arguments
         // behind it stay where they are.
@@ -24011,27 +24443,27 @@ fn main(args: [string]) (r: i64)
     }
     if g_isa == 0 {
         mut g_isa = __target_cpu()
-        if g_os == 0 {
-            mut g_isa = 0
+        if g_os == OS_MACOS {
+            mut g_isa = ISA_AARCH64
         }
-        if g_os == 3 {
-            mut g_isa = 2
+        if g_os == OS_WEB {
+            mut g_isa = ISA_WASM
         }
     } else {
         mut g_isa = g_isa - 1
-        if g_os == 3 { mut bad = 1 }
+        if g_os == OS_WEB { mut bad = 1 }
     }
     // --strip: no names in a WebAssembly module, no line table and no
     // handler of crashes in machine code
     if g_w_strip == 1 {
-        if g_fmt == 1 { mut bad = 1 }
+        if g_fmt == FMT_BYTECODE { mut bad = 1 }
     }
     if bad == 1 {
         mut r = usage()
     } else {
-        if g_os == 0 {
-            if g_isa == 1 {
-                if g_plat == 1 {
+        if g_os == OS_MACOS {
+            if g_isa == ISA_X86_64 {
+                if g_plat == PLAT_MACOS {
                     mut r = put(2, "dfvm-as: machine code for macOS on x86-64 is not supported")
                 } else {
                     mut r = put(2, "dfvm-as: iOS is aarch64 only")
@@ -24041,13 +24473,13 @@ fn main(args: [string]) (r: i64)
             }
         }
         if g_libc == 1 {
-            if g_os != 0 {
+            if g_os != OS_MACOS {
                 mut r = put(2, "dfvm-as: --libc is for macOS and iOS only")
                 mut r = put_nl(2)
                 mut bad = 1
             } else {
-                if g_fmt != 2 {
-                    if g_plat == 1 {
+                if g_fmt != FMT_OBJECT {
+                    if g_plat == PLAT_MACOS {
                         mut r = put(2, "dfvm-as: --libc needs the system linker: use it with --object")
                     } else {
                         mut r = put(2, "dfvm-as: for iOS there is --object only: link the object file with the iOS SDK")
@@ -24058,8 +24490,8 @@ fn main(args: [string]) (r: i64)
             }
         }
         if g_fmt >= 2 {
-            if g_os == 3 {
-                if g_fmt != 4 {
+            if g_os == OS_WEB {
+                if g_fmt != FMT_EXEC {
                     mut r = put(2, "dfvm-as: for the web there is --exec only, not --object or --run")
                     mut r = put_nl(2)
                     mut bad = 1

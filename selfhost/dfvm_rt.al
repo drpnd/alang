@@ -142,7 +142,7 @@ fn rt_str_fmt_int(v: i64) (r: i64)
         mut n = 0 - n
     }
     if n == 0 {
-        __byte_store(buf, pos, 48)
+        __byte_store(buf, pos, '0')
         mut pos = pos - 1
     }
     while n != 0 {
@@ -151,7 +151,7 @@ fn rt_str_fmt_int(v: i64) (r: i64)
         mut n = n / 10
     }
     if v < 0 {
-        __byte_store(buf, pos, 45)
+        __byte_store(buf, pos, '-')
         mut pos = pos - 1
     }
     mut n = 30 - pos
@@ -3057,7 +3057,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
     } else {
         mut p = buf
         if v < 0 {
-            __byte_store(p, 0, 45)
+            __byte_store(p, 0, '-')
             mut p = p + 1
         }
         mut m = v & 4503599627370495
@@ -3065,15 +3065,15 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
         if e == 2047 {
             if m == 0 {
                 // inf
-                __byte_store(p, 0, 105)
-                __byte_store(p, 1, 110)
-                __byte_store(p, 2, 102)
+                __byte_store(p, 0, 'i')
+                __byte_store(p, 1, 'n')
+                __byte_store(p, 2, 'f')
             } else {
                 // NaN, which has no sign
                 mut p = buf
-                __byte_store(p, 0, 78)
-                __byte_store(p, 1, 97)
-                __byte_store(p, 2, 78)
+                __byte_store(p, 0, 'N')
+                __byte_store(p, 1, 'a')
+                __byte_store(p, 2, 'N')
             }
             mut p = p + 3
         } else {
@@ -3104,12 +3104,12 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 // a whole number that fits: all its digits
                 mut n = rt_num_whole(t, m >> (0 - e))
                 mut k = n
-                while n > 1 && __byte_load(t, n - 1) == 48 {
+                while n > 1 && __byte_load(t, n - 1) == '0' {
                     mut n = n - 1
                 }
             } else {
                 if m == 0 {
-                    __byte_store(t, 0, 48)
+                    __byte_store(t, 0, '0')
                     mut n = 1
                     mut k = 1
                 } else {
@@ -3121,11 +3121,11 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 // 0.000DIGITS, DIG.ITS or DIGITS000.0
                 mut i = k
                 if i <= 0 {
-                    __byte_store(p, 0, 48)
-                    __byte_store(p, 1, 46)
+                    __byte_store(p, 0, '0')
+                    __byte_store(p, 1, '.')
                     mut p = p + 2
                     while i < 0 {
-                        __byte_store(p, 0, 48)
+                        __byte_store(p, 0, '0')
                         mut p = p + 1
                         mut i = i + 1
                     }
@@ -3134,20 +3134,20 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 mut i = 0
                 while i < n || i < k {
                     if i == k {
-                        __byte_store(p, 0, 46)
+                        __byte_store(p, 0, '.')
                         mut p = p + 1
                     }
                     if i < n {
                         __byte_store(p, 0, __byte_load(t, i))
                     } else {
-                        __byte_store(p, 0, 48)
+                        __byte_store(p, 0, '0')
                     }
                     mut p = p + 1
                     mut i = i + 1
                 }
                 if k >= n {
-                    __byte_store(p, 0, 46)
-                    __byte_store(p, 1, 48)
+                    __byte_store(p, 0, '.')
+                    __byte_store(p, 1, '0')
                     mut p = p + 2
                 }
             } else {
@@ -3155,18 +3155,18 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 mut i = 0
                 while i < n {
                     if i == 1 {
-                        __byte_store(p, 0, 46)
+                        __byte_store(p, 0, '.')
                         mut p = p + 1
                     }
                     __byte_store(p, 0, __byte_load(t, i))
                     mut p = p + 1
                     mut i = i + 1
                 }
-                __byte_store(p, 0, 101)
+                __byte_store(p, 0, 'e')
                 mut p = p + 1
                 mut k = k - 1
                 if k < 0 {
-                    __byte_store(p, 0, 45)
+                    __byte_store(p, 0, '-')
                     mut p = p + 1
                     mut k = 0 - k
                 }
@@ -3187,7 +3187,7 @@ fn rt_print_num(v: i64, kind: i64) (r: i64)
     mut buf = __alloca(1456)
     mut n = rt_num_text(buf, v, kind & 3)
     if kind >= 4 {
-        __byte_store(buf, n, 10)
+        __byte_store(buf, n, '\n')
         mut n = n + 1
     }
     mut n = __os_write(1, buf, n)
@@ -3298,7 +3298,7 @@ fn rt_bounds_num(buf: i64, pos: i64, v: i64) (r: i64)
     let k: i64 = 0
     mut r = pos
     if v < 0 {
-        __byte_store(buf, r, 45)
+        __byte_store(buf, r, '-')
         mut r = r + 1
     }
     mut n = v
@@ -4150,7 +4150,7 @@ fn rt_web_put_num(v: i64, nl: i64) (r: i64)
     mut p = end
     if nl == 1 {
         mut p = p - 1
-        __byte_store(p, 0, 10)
+        __byte_store(p, 0, '\n')
     }
     // on the negative side, which has the most negative number as well
     mut n = v
@@ -4169,7 +4169,7 @@ fn rt_web_put_num(v: i64, nl: i64) (r: i64)
     }
     if v < 0 {
         mut p = p - 1
-        __byte_store(p, 0, 45)
+        __byte_store(p, 0, '-')
     }
     mut p = __os_write(1, p, end - p)
     mut r = 0
@@ -4188,7 +4188,7 @@ fn rt_web_put_str(s: i64, nl: i64) (r: i64)
     }
     if nl == 1 {
         mut n = __rt_data() + 735
-        __byte_store(n, 0, 10)
+        __byte_store(n, 0, '\n')
         mut n = __os_write(1, n, 1)
     }
     mut r = 0
