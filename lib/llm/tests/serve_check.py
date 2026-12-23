@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Check the server of the LLM library (examples/llm/serve.al) with
+"""Check the server of the LLM library (lib/llm/serve.al) with
 OpenAI's Python client and plain HTTP.
 
-    python3 examples/llm/tests/serve_check.py PROGRAM MODEL [PORT]
+    python3 lib/llm/tests/serve_check.py PROGRAM MODEL [PORT]
 
 PROGRAM is a program of the library (gemma4_fast, gemma4_mlx) and MODEL
 an instruction-tuned model it reads.  Starts PROGRAM MODEL --serve on

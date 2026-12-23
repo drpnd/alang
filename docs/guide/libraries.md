@@ -396,9 +396,9 @@ body will be), and `http_go_on(c)` reads on, or an answer with
 token this way. An answer allows a page of any origin to read it
 (`Access-Control-Allow-Origin: *`); `http_cors(c, 1)` leaves that out, and
 `http_cors(c, 2)` names the origin of the request (its `Origin`, with
-`Vary: Origin`) for a server that has checked it, as `examples/llm/serve.al`
+`Vary: Origin`) for a server that has checked it, as `lib/llm/serve.al`
 does with its `--origin`. A server should also close connections whose request does
-not come in time, as dfvmd does with `--read` and `examples/llm/serve.al`
+not come in time, as dfvmd does with `--read` and `lib/llm/serve.al`
 with its `--read` (a thread that ticks every second, and a coroutine that
 shuts down the sockets whose client is late). `http_ready` refuses with
 400 a request whose head has a control character in a value (a lone CR,
@@ -412,7 +412,7 @@ pings and ends of more than 125 bytes.
 [Concurrency](concurrency.md#waiting-for-sockets-and-pipes) has a whole
 HTTP server, checked like every sample here. Larger ones:
 `examples/net/notes_server.al` (a JSON API, files, and a WebSocket for
-every page and app that listens), `examples/llm/serve.al` (OpenAI's chat
+every page and app that listens), `lib/llm/serve.al` (OpenAI's chat
 completions) and `dfvm/daemon/dfvmd.al`. For a server with many connections, start each
 connection's coroutine with `spawn(q, c)` of `lib/spawn.al` instead of
 `sched_spawn`, or the memory of finished coroutines stays.
@@ -1110,13 +1110,13 @@ Not libraries, but code to copy from or import by path:
 
 | Path | |
 |---|---|
-| `examples/kernels.al` | f32, bf16 and q8 vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) |
-| `examples/llm/` | a library for LLM inference: safetensors, a tokenizer of `tokenizer.json`, chat, an OpenAI-compatible server; `text.al` has helpers for text in slices and numbers in text (it needs the backend's `be_name`) |
+| `lib/kernels.al` | f32, bf16 and q8 vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) |
+| `lib/llm/` | a library for LLM inference: safetensors, a tokenizer of `tokenizer.json`, chat, an OpenAI-compatible server; `text.al` has helpers for text in slices and numbers in text (it needs the backend's `be_name`) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
-| `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `examples/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
+| `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `lib/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
 
 ## Pairings and BBS
 

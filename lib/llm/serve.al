@@ -1,4 +1,4 @@
-// The LLM library (examples/llm): an HTTP server with OpenAI's chat
+// The LLM library (lib/llm): an HTTP server with OpenAI's chat
 // completions.
 //
 // === Serving: an HTTP server with OpenAI's chat completions ===

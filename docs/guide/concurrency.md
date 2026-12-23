@@ -398,7 +398,7 @@ not found
 negative status for a bad request (such as -413 for one that is too
 large); `lib/tests/http_test.al` answers those, streams server-sent
 events with `http_head(c, 200, type, -1, extra)` and `http_chunk`, and
-stops cleanly. `examples/llm/serve.al` is a full server (an OpenAI-style
+stops cleanly. `lib/llm/serve.al` is a full server (an OpenAI-style
 API with JSON bodies, listening addresses and access lists) and
 `dfvm/daemon/dfvmd.al` another one, with processes and WebSockets.
 
@@ -1118,7 +1118,7 @@ fn main() (r: i64) {
 ```
 
 The graph gets what it needs as its parameters (`graph_arg` has nothing
-there). The server of `examples/llm` is such a graph, `srv_graph`, which
+there). The server of `lib/llm` is such a graph, `srv_graph`, which
 its `--serve` runs. A coroutine of channels that computes for long yields
 with `yield;` (or `yield` before `}`), so that the other nodes on its
 thread get a turn.

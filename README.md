@@ -370,7 +370,7 @@ writes the same assembly.
 - [Syntax (EBNF)](SYNTAX.md)
 - [DFVM assembly](dfvm/ASSEMBLY.md) and [DFVM instructions](dfvm/Instruction.md)
 - [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)
-- [A library for LLM inference](examples/llm/README.md)
+- [A library for LLM inference](lib/llm/README.md)
 - [Changes](CHANGELOG.md)
 
 The design documents (the language reference, the implementation status

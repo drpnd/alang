@@ -148,7 +148,7 @@ Options (the full list is at the top of `fast/gemma4_fast.al`):
 | `--tokenizer FILE` | the `tokenizer.json` (default: the one next to the model) |
 | `--workers W` | W threads (default: one per processor, less two when there are 8 or more) |
 | `--bf16` | compute with the bf16 weights of the file: no 8-bit copies, slower, less memory |
-| `--alang-kernels` | multiply the matrices with the kernel functions of `examples/kernels.al` |
+| `--alang-kernels` | multiply the matrices with the kernel functions of `lib/kernels.al` |
 | `--batch B` | the prompt in blocks of up to B tokens (32; 1 is one at a time) |
 | `--max-pos P` | room for P positions (1024; 4096 with `--chat` and `--serve`) |
 | `--trace` | one line per forward pass: position, token in, token out, largest logit |
@@ -168,7 +168,7 @@ Tokens of generation, 8-bit weights (see `fast/README.md` for more):
 bash examples/gemma4_cpu/fast/test_mock.sh    # needs numpy
 bash examples/gemma4_cpu/fast/test_chat.sh    # needs numpy and tokenizers
 bash examples/gemma4_cpu/fast/test_e2e.sh     # needs the E2B and E4B files
-python3 examples/llm/tests/serve_check.py /tmp/gemma4_fast MODEL   # --serve; needs openai
+python3 lib/llm/tests/serve_check.py /tmp/gemma4_fast MODEL   # --serve; needs openai
 ```
 
 On Linux the `fast/` tests take the tools in `ALANG_COMPILER` and

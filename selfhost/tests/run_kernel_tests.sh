@@ -10,9 +10,9 @@
 #     .bound lines that make counted loops of them, give the same results
 #     and the same memory with --pipeline=1 and --pipeline=2, and enough
 #     of them are counted loops (kernel_tests.py loops and counted);
-#   - the vector loops of examples/kernels.al are counted loops;
+#   - the vector loops of lib/kernels.al are counted loops;
 #   - wrong .loop and .bound lines are refused;
-#   - the kernels of examples/kernels.al, written in alang, give the bits
+#   - the kernels of lib/kernels.al, written in alang, give the bits
 #     of the assembler's kernels (examples/kernels_check.al);
 #   - with deno, the same programs of vector instructions, random
 #     functions and loops as WebAssembly modules (--target=web): the same
@@ -133,10 +133,10 @@ count_loops() {
     local n
     n=$("$DFVM_AS" "$TMPDIR/kernels_check.dfasm" "$log.x" --exec $TARGET_FLAGS $2 --pipeline=$3 --loops 2>&1 | grep -c "counted loop")
     if [ "$n" = 13 ]; then
-        echo "PASS: the vector loops of examples/kernels.al are counted loops, $1"
+        echo "PASS: the vector loops of lib/kernels.al are counted loops, $1"
         PASS=$((PASS + 1))
     else
-        echo "FAIL: $n of the 13 vector loops of examples/kernels.al are counted loops, $1"
+        echo "FAIL: $n of the 13 vector loops of lib/kernels.al are counted loops, $1"
         FAIL=$((FAIL + 1))
     fi
 }
@@ -151,7 +151,7 @@ run_files() {
             */ops.dfasm) kind=ops; name="vector instructions" ;;
             */random.dfasm) kind=pairs; name="random functions, seed ${asm#$TMPDIR/r}"; name="${name%/random.dfasm}" ;;
             */loops.dfasm) kind=pairs; name="random loops, seed ${asm#$TMPDIR/r}"; name="${name%/loops.dfasm}" ;;
-            *) kind=check; name="examples/kernels.al" ;;
+            *) kind=check; name="lib/kernels.al" ;;
         esac
         exe="${asm%.dfasm}.x"
         rm -f "$exe"

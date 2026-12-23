@@ -1,4 +1,4 @@
-// The LLM library (examples/llm): numbers in f64 (exp64 and sincos, for
+// The LLM library (lib/llm): numbers in f64 (exp64 and sincos, for
 // tables of rotations and for sampling) and vectors of f32 as slices.
 
 // === Numbers in f64 ===

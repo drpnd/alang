@@ -1,7 +1,7 @@
-// Every kernel of examples/kernels.al against its builtin, for lengths
+// Every kernel of lib/kernels.al against its builtin, for lengths
 // around the blocks of 8 and 32 elements: the same bits, or a line that
 // names the kernel and the length (and the exit status counts them).
-import "examples/kernels.al"
+import "lib/kernels.al"
 
 let CELL: i64 = 0
 let SEED: i64 = 12345

@@ -1,4 +1,4 @@
-// The LLM library (examples/llm): the tokenizer, and tokens written as
+// The LLM library (lib/llm): the tokenizer, and tokens written as
 // text.
 //
 //   tk_load(path)        read a tokenizer.json

@@ -21,12 +21,12 @@ error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...`
 `--max-pos P`, `--shared S`, `--trace` (see the top of `gemma4_fast.al`).
 
 `gemma4_fast.al` is the CPU backend of a program of the LLM library,
-[`examples/llm`](../../llm/README.md): the file has Gemma 4's forward
+[`lib/llm`](../../llm/README.md): the file has Gemma 4's forward
 pass, its buffers, the workers and the 8-bit weights (`be_start`,
 `be_forward`, and the options `--bf16`, `--alang-kernels`, `--workers`,
 `--block-kib` and `--shared`); the library has `main` and the other
 options, the safetensors file, the tokenizer, the chat and the server,
-and `examples/llm/gemma4_turns.al` Gemma 4's turns.
+and `lib/llm/gemma4_turns.al` Gemma 4's turns.
 [`gemma4_mlx`](../../gemma4_mlx/README.md) is the same program with
 another backend, the forward pass on Apple's GPU (MLX): everything but
 the forward pass, options included, is the same code.
@@ -59,7 +59,7 @@ about 112 KiB a position). The answer is greedy (the token with the
 largest logit); the base models (`gemma-4-E4B`, without `-it`) follow
 the turn format poorly.
 
-The tokenizer is written in alang as well (`examples/llm/tokenizer.al`).
+The tokenizer is written in alang as well (`lib/llm/tokenizer.al`).
 It reads the `tokenizer.json` next to the model file (or `--tokenizer
 FILE`; E2B and E4B have slightly different ones) in about a second and
 encodes as
@@ -83,7 +83,7 @@ tokenizer alone, without a model, for the tests.
 /tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors --serve --port 8080
 ```
 
-`--serve` (in `examples/llm/serve.al`) is an HTTP server with the API of OpenAI's
+`--serve` (in `lib/llm/serve.al`) is an HTTP server with the API of OpenAI's
 chat completions, so that its clients and the tools built on them can
 use the model:
 
@@ -156,7 +156,7 @@ clients: allow ::1/128, allow 10.0.0.0/8, deny all; any other is denied
 request that has none, `--reply N` the `max_tokens` of a request that
 gives none (2048), and `--max-pos P` (4096) the room of a conversation.
 
-The server is a graph (`srv_graph` in `examples/llm/serve.al`), whose
+The server is a graph (`srv_graph` in `lib/llm/serve.al`), whose
 nodes are coroutines on one thread (the workers of the forward pass are
 threads of their own): a listener for each address, which yields every
 connection that comes, `spawn srv_conn`, a coroutine for each
@@ -188,7 +188,7 @@ Gemma 4). `temperature: 0` gives the greedy answer, the tokens of
 `--chat`. At most 1024 candidates are kept. A stream holds back text that
 may be the start of a stop string until it is clear.
 
-`examples/llm/tests/serve_check.py GEMMA4_FAST MODEL` starts the server and checks it with
+`lib/llm/tests/serve_check.py GEMMA4_FAST MODEL` starts the server and checks it with
 OpenAI's Python client (`pip install openai`): the greedy answer equals
 that of `--chat`, a stream gives the same text as a whole answer, the
 cache, `seed`, `stop`, `max_tokens`, requests at once, a client that
@@ -259,7 +259,7 @@ the rest of the Mac busy), tokens of generation:
 
 With `--alang-kernels` every matrix times a vector is a kernel function
 written in alang (`kmatvec_q8` and `kmatvec_bf16` of
-`examples/kernels.al`; `SYNTAX.md`, "Kernel functions") in place of the
+`lib/kernels.al`; `SYNTAX.md`, "Kernel functions") in place of the
 kernel of the assembler. They give the same bits, so the same tokens
 (`test_mock.sh` compares the outputs), at the same speed: E4B 23 to 26
 ms per token and E2B 12.5 to 13 in 8 bits, with the speeds of the
@@ -272,7 +272,7 @@ A prompt (and every message of a chat) goes through the layers in
 blocks of up to 32 tokens (`--batch B`; `--batch 1` is one token at a
 time). Each matrix then multiplies the vectors of all the tokens of the
 block in one job: `kmatmul_q8` and `kmatmul_bf16`, kernel functions
-written in alang in `examples/kernels.al`, take a few rows, and while
+written in alang in `lib/kernels.al`, take a few rows, and while
 those are in the cache, multiply them with every vector of the block,
 two vectors at a time so that each load of weights serves both. One
 core of the M5 Max does 84 G multiply-adds a second that way in 8 bits,

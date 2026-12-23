@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build gemma4_mlx: Gemma 4 on Apple's GPU, a program of the LLM library
-# (examples/llm) with the MLX bridge as its backend (macOS on Apple
+# (lib/llm) with the MLX bridge as its backend (macOS on Apple
 # silicon).
 #
 #   bash examples/gemma4_mlx/build.sh [OUT]        (OUT: /tmp/gemma4_mlx)

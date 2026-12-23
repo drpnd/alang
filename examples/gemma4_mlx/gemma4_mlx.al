@@ -1,5 +1,5 @@
 // Gemma 4 E2B and E4B on Apple's GPU through MLX: a program of the LLM
-// library (examples/llm) whose backend is the MLX bridge
+// library (lib/llm) whose backend is the MLX bridge
 // (mlx_bridge.cpp, mlx_bridge.h).
 //
 //   gemma4_mlx MODEL [--tokens N] [--prompt T,T,...] [--batch B]
@@ -22,8 +22,8 @@
 // on its stack; the shims of dfvm_shims.s load them into the registers of
 // the C functions.  Every argument is an i64 (a slice passes its .ptr).
 
-import "examples/llm/llm.al"
-import "examples/llm/gemma4_turns.al"
+import "lib/llm/llm.al"
+import "lib/llm/gemma4_turns.al"
 
 extern fn gm_load(model: i64, max_pos: i64) (r: i64)
 extern fn gm_dims(out: i64) (r: i64)
@@ -51,7 +51,7 @@ fn be_usage() (r: string) {
     mut r = ""
 }
 
-// The backend's start (examples/llm/backend.al).  MODEL is a
+// The backend's start (lib/llm/backend.al).  MODEL is a
 // model.safetensors, its folder or a Hugging Face id in the local cache;
 // returns the path of the file.  The GPU's cache of keys and values has
 // room for g_max_pos positions.  A block is 512 tokens unless --batch
@@ -97,7 +97,7 @@ fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     mut r = gm_model_file()
 }
 
-// The backend's forward pass (examples/llm/backend.al): the block toks at
+// The backend's forward pass (lib/llm/backend.al): the block toks at
 // position pos.  g_bout and g_btop get the token after each token from lf
 // on and its logit times 10^6 (as gemma4_fast computes them), g_logits
 // the logits after the last token.

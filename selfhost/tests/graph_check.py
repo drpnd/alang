@@ -395,9 +395,9 @@ def facts(d):
     g.expect('job_run wakes g_team', g.steps('job_run', op='wake', on='g_team'))
     g.expect('team_worker waits on g_team', g.steps('team_worker', op='wait', on='g_team'))
     g.expect('srv_model yields', g.steps('srv_model', op='yield'))
-    g.expect('srv_conn is a coroutine in examples/llm/serve.al',
+    g.expect('srv_conn is a coroutine in lib/llm/serve.al',
              g.fn['srv_conn']['kind'] == 'coro'
-             and g.g['files'][g.fn['srv_conn']['file']] == 'examples/llm/serve.al')
+             and g.g['files'][g.fn['srv_conn']['file']] == 'lib/llm/serve.al')
     g.expect('srv_chat calls srv_job_new', g.steps('srv_chat', call='srv_job_new'))
 
     # A graph block of coroutines on hosts.

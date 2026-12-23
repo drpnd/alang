@@ -1239,7 +1239,7 @@ SSE2 and AVX2, except for a NaN (its sign and payload) and for
 `i8x32.dot4` and `i32x8.hadd` are what a product of 8-bit vectors
 needs: `hadd(hadd(hadd(d0, d1), hadd(d2, d3)), hadd(hadd(d4, d5),
 hadd(d6, d7)))` of the `dot4` of 8 blocks of 32 bytes has the sum of
-block `j` in lane `j`. `examples/kernels.al` computes `vec_matvec_q8`
+block `j` in lane `j`. `lib/kernels.al` computes `vec_matvec_q8`
 that way, with the same bits.
 
 The code writer gives every value a register (the comment "Kernel
@@ -1353,7 +1353,7 @@ instructions out of order overlaps the turns by itself: on an Apple M5
 Max and an AMD Zen 3 the counted loop is what helps, and
 `--pipeline=2` gives about the same speed, sometimes less. It is meant
 for small processors that run instructions in the order of the code. So
-far that is only a simulation: for the loops of `examples/kernels.al`
+far that is only a simulation: for the loops of `lib/kernels.al`
 `llvm-mca` counts 7 to 54 % fewer cycles with `--pipeline=2` than with
 `--pipeline=1` on a Cortex-A55 and a Cortex-A510.
 

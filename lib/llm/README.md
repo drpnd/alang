@@ -34,8 +34,8 @@ take the other's place.
 ## A program
 
 ```
-import "examples/llm/llm.al"
-import "examples/llm/gemma4_turns.al"
+import "lib/llm/llm.al"
+import "lib/llm/gemma4_turns.al"
 
 fn be_name() (r: i64) {
     mut r = "my_engine"
@@ -131,8 +131,8 @@ chat, the tokenizer and the server in detail.
 ## Tests
 
 ```bash
-python3 examples/llm/tests/serve_check.py /tmp/gemma4_fast MODEL.safetensors
-python3 examples/llm/tests/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safetensors
+python3 lib/llm/tests/serve_check.py /tmp/gemma4_fast MODEL.safetensors
+python3 lib/llm/tests/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safetensors
 ```
 
 `serve_check.py` checks a program's server with OpenAI's client (needs

@@ -1,4 +1,4 @@
-// The LLM library (examples/llm): the turns of Gemma 4's chat template.
+// The LLM library (lib/llm): the turns of Gemma 4's chat template.
 //
 // A template gives the conversation (chat.al) and the server (serve.al)
 // the tokens of the turns, written into g_tt with tt_add and seg_*:

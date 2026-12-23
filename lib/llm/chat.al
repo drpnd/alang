@@ -1,4 +1,4 @@
-// The LLM library (examples/llm): a conversation.
+// The LLM library (lib/llm): a conversation.
 //
 //   chat(system, reply_max)    --chat: one message per line of the
 //                              standard input, the answer as it comes

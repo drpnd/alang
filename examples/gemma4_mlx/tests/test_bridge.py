@@ -16,7 +16,7 @@ its tokenizer and its server; TestReference the library against
 reference_mlx.py.  The answers are greedy, so they are the same on
 every run; the tests check only what any working model says ("Paris",
 "東京").  compare_fast.py compares gemma4_mlx with gemma4_fast token by
-token, and examples/llm/tests/serve_check.py checks its server.
+token, and lib/llm/tests/serve_check.py checks its server.
 """
 import json
 import os
@@ -296,7 +296,7 @@ class TestProgram(unittest.TestCase):
 
     def test_serve(self):
         """--serve: OpenAI's chat completions (serve_check.py of
-        examples/llm/tests checks all of it)."""
+        lib/llm/tests checks all of it)."""
         port = 18590
         srv = subprocess.Popen([PROGRAM, MODEL_FILE, "--serve", "--port", str(port)],
                                stderr=subprocess.PIPE)

@@ -818,7 +818,7 @@ send to it or a close of it is an error ("Ports in the signature").
 A coroutine without results yields with `yield` alone, before `;` or `}`
 (`yield;`): it gives the other coroutines of its scheduler a turn and goes
 on after them. A coroutine that computes for a long time between two
-waits, the model of `examples/llm/serve.al` for example, does so.
+waits, the model of `lib/llm/serve.al` for example, does so.
 
 The port is one of the results of the coroutine: `yield tcp <- p` is
 `__yield_to(0, p)` here, `yield other <- p` is `__yield_to(2, p)`, and
@@ -1312,7 +1312,7 @@ after another:
 (`examples/graph_call.al`). The call gives 0, or ends the program as the
 graph does (`graph_fail`, a graph that cannot go on). `graph_arg(i)` has
 no arguments in such a graph: they come as its parameters. The server of
-`examples/llm` is such a graph (`srv_graph`), which `srv_serve` runs.
+`lib/llm` is such a graph (`srv_graph`), which `srv_serve` runs.
 
 The compiler makes a function from every graph, which describes its nodes
 and edges to `lib/graph.al`; the function of the graph `stage` is
@@ -1694,7 +1694,7 @@ say "not now", and the coroutine waits and tries again. The libraries:
   waits on `hc_fd` for `hc_events` and calls `hc_step`
   (`docs/guide/libraries.md`, "The HTTP client").
 
-`examples/llm/serve.al` uses them for an HTTP server with
+`lib/llm/serve.al` uses them for an HTTP server with
 OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that
 runs programs.
 
@@ -2306,7 +2306,7 @@ turns before the first one and writes a loop without checks and with
 moving pointers (`dfvm/ASSEMBLY.md`, "Loops of a kernel"). The first loop
 of `dot` above is one, its second is not.
 
-`examples/kernels.al` writes the f32, bf16 and q8 kernels of the
+`lib/kernels.al` writes the f32, bf16 and q8 kernels of the
 assembler (`__vec_dot_f32`, `__vec_matvec_q8` and others) as kernel
 functions with their order of operations, and
 `examples/kernels_check.al` checks that they give the same bits. Its
@@ -3148,7 +3148,7 @@ its second half reads by their data are public, as RFC 9106 has it),
 `lib/bbs.al` (the secret key, the signature, the messages and the random
 scalars of a proof) and `lib/zkp.al` (the numbers and blindings of
 commitments, the secrets of proofs, their random scalars); the daemon its
-token, the server of `examples/llm` its API key. A program without
+token, the server of `lib/llm` its API key. A program without
 `secret` is not checked, and its build takes no longer.
 
 ## Imports

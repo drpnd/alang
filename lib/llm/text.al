@@ -1,4 +1,4 @@
-// The LLM library (examples/llm): text, numbers in text, the output,
+// The LLM library (lib/llm): text, numbers in text, the output,
 // the end of the program with a message, and the arguments.
 //
 // Texts are slices [u8] where they can be; a C string (an address of

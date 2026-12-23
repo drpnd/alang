@@ -1,4 +1,4 @@
-// The LLM library (examples/llm): the program.
+// The LLM library (lib/llm): the program.
 //
 //   PROGRAM MODEL [--tokens N] [--prompt T,T,...] [--batch B]
 //           [--max-pos P] [--trace] [the backend's options]

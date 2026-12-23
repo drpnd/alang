@@ -27,7 +27,7 @@ if ! use_dfvm_as "$WORK"; then
     exit 1
 fi
 # from the top of the repository, where the import of gemma4_fast.al
-# (examples/kernels.al) is
+# (lib/kernels.al) is
 case "$COMPILER" in
     /*) ;;
     *) COMPILER="$PWD/$COMPILER" ;;

@@ -2,7 +2,7 @@
 
 `gemma4_mlx` runs Gemma 4 on the GPU of an Apple silicon Mac through
 [MLX](https://github.com/ml-explore/mlx). It is a program of the LLM
-library [`examples/llm`](../llm/README.md), as
+library [`lib/llm`](../llm/README.md), as
 [`gemma4_fast`](../gemma4_cpu/fast/README.md), the CPU engine written in
 alang, is: the two differ only in their backend, the forward pass. So
 it takes the same command line and does the same things: the tokens
@@ -61,7 +61,7 @@ tokenizer runs `tokenizer_helper.py` from this folder with it
 ## Run
 
 As gemma4_fast (its [README](../gemma4_cpu/fast/README.md) and the top
-of `examples/llm/main.al` have every option):
+of `lib/llm/main.al` have every option):
 
 ```bash
 /tmp/gemma4_mlx/gemma4_mlx google/gemma-4-E4B-it --chat
@@ -91,7 +91,7 @@ prints the greedy continuation of `<bos>TEXT` by the reference.
 
 ## How it works
 
-**One library, two backends.** The library (`examples/llm`) calls
+**One library, two backends.** The library (`lib/llm`) calls
 `be_forward(toks, pos, lf)` for a block of tokens: it fills the cache of
 keys and values for the positions of the block, the greedy token after
 each token from `lf` on (`g_bout`, and its logit in `g_btop` for
@@ -169,7 +169,7 @@ the bridge reads its `config.json` the same way.
 ```bash
 python3 examples/gemma4_mlx/tests/test_bridge.py
 python3 examples/gemma4_mlx/tests/compare_fast.py google/gemma-4-E4B-it /tmp/gemma4_fast
-python3 examples/llm/tests/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safetensors
+python3 lib/llm/tests/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safetensors
 ```
 
 `test_bridge.py` uses `GEMMA4_MLX_BUILD` (default `/tmp/gemma4_mlx`) and
@@ -219,7 +219,7 @@ Then the program, a chat of its own (an older `gemma4_mlx.al`, built by
 the C bootstrap, with a line editor in `terminal.cpp`), became
 `gemma4_fast` with the forward pass on the GPU, so that the two take the
 same command line, and then a program of the LLM library
-(`examples/llm`) with the bridge as its backend. The `__mlx_*` builtins of the C bootstrap were for
+(`lib/llm`) with the bridge as its backend. The `__mlx_*` builtins of the C bootstrap were for
 `examples/gemma4_cpu/legacy`, whose `gemma4_e2b.al` and `gemma_cpu.cpp`
 (the same functions on the CPU) used them; all three are at the tag
 `c-bootstrap`.

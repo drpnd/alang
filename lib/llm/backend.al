@@ -1,10 +1,10 @@
-// The LLM library (examples/llm): what a backend is.
+// The LLM library (lib/llm): what a backend is.
 //
 // A program of the library is a backend (the model's forward pass) and a
-// template (its turns, as gemma4_turns.al), with examples/llm/llm.al:
+// template (its turns, as gemma4_turns.al), with lib/llm/llm.al:
 //
-//   import "examples/llm/llm.al"
-//   import "examples/llm/gemma4_turns.al"
+//   import "lib/llm/llm.al"
+//   import "lib/llm/gemma4_turns.al"
 //   ... the backend's functions ...
 //
 // The library has main (main.al): the options, the token mode, --chat,
