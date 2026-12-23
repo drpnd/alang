@@ -275,7 +275,9 @@ the other one lets it go. What the program has to keep to:
 - A node outside a group starts again from its beginning when its host or
   the hub is lost, with the same values. It must do the same again: no
   clock, no random numbers, no files that change. If it does not, the
-  graph ends with an error, never with a wrong result.
+  graph ends with an error, never with a wrong result. The compiler says
+  which graphs do so by their form
+  ([graphs that repeat](concurrency.md#graphs-that-give-the-same-output-every-run)).
 - What a node does besides sending and printing happens again.
 - Nodes with much data belong on a group: what hosts outside groups get is
   kept in memory for the whole run (`--record`, 256 MiB).

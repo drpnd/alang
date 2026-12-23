@@ -252,16 +252,46 @@ bash "$ALANG_HOME/tools/graphview/graphview.sh" --edit src/main.al --open
 it, and draws on the views of its `graph` blocks what it does while it
 runs: under each node what its copies do (run, wait for a value, wait
 for room in an edge, wait for a socket, ended; a red card waits for room,
-so what comes after it is slow), on each edge how many values wait in it
-of how many fit, and on a `spawn` node how many copies run and how many it
-started. The view of a graph that `spawn` starts sums all its copies. The
+so what comes after it is slow) and how busy it was since the line
+before, on each edge how many values wait in it of how many fit and how
+many go through a second, and on a `spawn` node how many copies run and
+how many it started. The node that limits the graph has a thick red
+frame and says "limits the graph": it runs most of the time and seldom
+waits for room, while the nodes before it wait for room and those behind
+it for values. The view of a graph that `spawn` starts sums all its copies. The
 last lines of the output stand in a box below the graph; **Stop** ends the
 program. The view of the processes shows no live state.
 
 The program tells it itself: started as `PROGRAM --graph-live=FD ARGS`
 (a descriptor) or `--graph-live=FILE`, it writes a line of JSON about its
 graph every 100 ms and one at its end (`tools/graphview/FORMAT.md`, "The
-live view"), which costs nothing when the option is not given.
+live view"), which costs nothing when the option is not given. A thread
+looks at the graph every 2 ms for it; the runtime counts the values that
+go into every channel.
+
+Started as `PROGRAM --graph-stats ARGS`, it writes a table of the whole
+run on the error output when the graph ends: for each node the share of
+the time its copies ran and waited for a value, for room and for a
+descriptor, for each edge how many values went through it, how many a
+second and how often it was full, and the node that limits the graph:
+
+```text
+graph main: 169 ms on 6 threads, 76 looks
+  node                        copies    run  value   room    i/o
+  count                            1    14%     0%    83%     0%
+  map                              1    38%     0%    59%     0%
+  slow                             1    97%     0%     0%     0%
+  reduce                           1    41%    57%     0%     0%
+  sink                             1     0%    97%     0%     0%
+  edge                          values  per second   full
+  from count to map             200000     1176470    89%
+  from map to slow              200000     1176470    60%
+  from slow to reduce           200000     1176470    36%
+  from reduce to sink                1           5     0%
+  the node that limits the graph: slow, which runs 97% of the time while others wait
+```
+
+The two options go together, and before the arguments of the graph.
 
 Run `graphview.sh` from the folder that the imports of the program are
 relative to.

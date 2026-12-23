@@ -190,9 +190,12 @@ each is an error with its line:
   value can start again elsewhere. A copy that sends for ever (a server
   of a connection) never gets its results out there: put it on one host,
   `@left/spawn serve`.
-- A coroutine that yields as a node keeps up to 16 values before it sends
-  them, until it waits or ends. When each value must go at once, write the
-  node with channels and `chan_send`.
+- A loop of edges waits for ever from the start unless one of its edges
+  starts with a value: `chan<i64>(1, first: [0])`, or `delay(0)` on the
+  chain ([loops](concurrency.md#loops-edges-that-start-with-values)).
+- A global that two nodes share, while one of them changes it, does not
+  compile; on one thread (`graph_threads(1)`) it does. Pass the value
+  over an edge instead, or keep it in memory that a node owns.
 - A source of numbers reads 8 bytes for each, not text: `echo 5 |
   ./program` gives it no number. Text comes over an edge of `msg`.
 - A struct on an edge is a copy and costs nothing to give back. A slice
@@ -205,6 +208,8 @@ each is an error with its line:
 - In a graph with a standby, a node outside a group may start again with
   the same values and must send and print the same: no clock, no random
   numbers ([distributed](distributed.md#a-graph-that-outlives-its-daemon)).
+  `parser --emit-graph` says whether a graph gives the same output in
+  every run, and the viewer marks the node that keeps it from it.
 
 ## Imports and building
 

@@ -806,7 +806,7 @@ in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 | `chan_can_recv` | channel | 1 a value is waiting, 0 the channel is closed and empty, -1 it is empty and open |
 | `chan_wait_recv` | channel | waits until `chan_can_recv` is not -1 and gives it: 1 or 0 |
 | `chan_take` | channel | in a coroutine: 1 when it took the oldest value, which is in the word +40 of the coroutine's frame now, or 0 when the channel is empty |
-| `chan_free` | channel | 0 after the memory of the channel (80 bytes and 8 for every value it holds) went back to the heap; 0 for the channel 0; -1, and the channel is kept, while a coroutine or a thread is seen waiting on it. Nothing may use the channel afterwards: free a channel that is closed, or that no other coroutine or thread knows, after its last send and receive |
+| `chan_free` | channel | 0 after the memory of the channel (88 bytes and 8 for every value it holds) went back to the heap; 0 for the channel 0; -1, and the channel is kept, while a coroutine or a thread is seen waiting on it. Nothing may use the channel afterwards: free a channel that is closed, or that no other coroutine or thread knows, after its last send and receive |
 | `chan_send_n` | channel, address, count | puts up to count values, 8 bytes each from the address on, into the channel under one lock: how many went in, 0 when it is full, -1 when it is closed |
 | `chan_recv_n` | channel, address, count | takes up to count of the oldest values out of the channel into the memory at the address: how many, 0 when it is empty |
 | `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on up to that many threads (1 to 64; 0 one per processor, as `par_workers`) |
@@ -1629,8 +1629,11 @@ capacity, the place of the next value to write, the place of the next
 value to read, the number of values waiting (+0 to +24), a lock (+32), 1
 once it is closed (+40), a word that threads waiting for a value sleep on
 (+48), the number of such threads (+56), the coroutines that wait for a
-value (+64) and for room (+72), and from offset 80 one slot for every
-value.
+value (+64) and for room (+72), from offset 80 one slot for every
+value, and behind the slots (at +80 + 8 × capacity) how many values have
+ever gone into the channel, which `chan_send` and `chan_send_n` count
+under the lock: the live view of a graph counts the values of its edges
+so (`lib/graph.al`).
 
 A region is memory from `alloc` that starts with 24 bytes: the address
 of the first piece, the address of the next piece to hand out, and the
@@ -1695,7 +1698,7 @@ The frame, 8 bytes a word:
 | +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel, 3 a descriptor, 4 a channel that is to become empty |
 | +40 | the channel it waits for; for a descriptor, the 8 bytes of its `pollfd` (descriptor, events, and the events that came) as one word |
 | +48, +56 | for a scheduler: its address, and the next coroutine in a queue or on a waiting list; `coro_create` sets them to 0 and the code of a coroutine never writes them |
-| +64 | the port of its last `yield_to` |
+| +64 | the port of its last `yield_to`; in a coroutine that runs as a node of a graph and yields to its edges, the record of those edges (`lib/graph.al`, `GraphYield`) |
 | +72 | its slots, the parameters first; then the number of values that lay on its operand stack at the last `yield`, and up to 16 of them |
 
 The 8 bytes before the code of a `.coro` hold the size of its frame

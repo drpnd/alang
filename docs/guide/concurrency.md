@@ -479,7 +479,9 @@ graph main {
   arguments is the number of the copy. A function of one value that gives
   one value is a node too, and so is a coroutine whose results are
   `stream<TYPE>`: it writes its edges with `yield`
-  ([below](#coroutines-that-yield)).
+  ([below](#coroutines-that-yield)). A coroutine may also say which way
+  its edges go in its signature: it reads its parameters `stream<TYPE>`
+  and writes its results `stream<TYPE>` ([ports](#ports-in-the-signature)).
 - `let` names a value; `graph_arg(i)` is argument `i` of the program as a
   string (0 when missing) and `graph_num(i, default)` as a number.
 - An edge ends when every node that writes it has ended and it is empty;
@@ -540,8 +542,15 @@ graph main {
 7
 ```
 
-Nodes on several threads must not change the same global.
-`graph_threads(n)` sets the number of threads.
+The nodes run on several threads at once, so the compiler refuses a
+global that one node changes and another one reads or changes, or that
+the copies of a node change, with the nodes that do; what a node does
+includes the functions it calls. `let w: i64 = graph_threads(1)` runs
+the graph on one thread, where they may share it, and `graph_threads(n)`
+sets another number of threads. For nodes on named hosts (`@HOST/`) it
+is a warning, since a daemon runs the nodes of each host in a process of
+its own and a page runs them on one thread
+([repeatable graphs](#graphs-that-give-the-same-output-every-run)).
 
 ### Coroutines that yield
 
@@ -600,16 +609,99 @@ graph main {
 1925
 ```
 
-- The node keeps up to 16 values of each edge and sends them when it has
-  16, when the coroutine waits (for a channel or a descriptor) or ends,
-  and, in the form that yields one value for each, when it has yielded for
-  all the values that came.
+- Each `yield` sends its value to the edge at once, as `chan_send` of a
+  coroutine of channels does, and costs as much: the node is the
+  coroutine itself, which the compiler writes so that its yields send
+  when it runs as a node (and yield as ever outside of a graph).
 - What it yields to an edge that nobody reads any more is dropped; when
   nobody reads any of its edges, it ends. So `loop { yield i }` is a
   source that ends when its readers do.
-- A coroutine of channels (`coro square(from: chan<i64>, to: chan<i64>)`)
-  sends each value itself and so is the one to write when a value must go
-  at once.
+
+### Ports in the signature
+
+A coroutine can say in its signature which edges it reads and which it
+writes: its parameters `stream<TYPE>` are the edges it reads, in their
+order, its results `stream<TYPE>` those it writes, and its other
+parameters are the arguments of the node, wherever they stand. It may
+only read a `stream<TYPE>`: a send to it or a close is an error. A graph
+says the same: `graph stage(from: stream<i64>, k: i64) (to: stream<i64>)`.
+Where the order of the edges is not plain, the chain names the ports:
+`classify(5) |> (big: b, small: s)`.
+
+```alang
+struct Point { x: i64, y: i64 }
+
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+coro squares(from: stream<i64>) (to: stream<i64>) {
+    for v in from { yield v * v }
+}
+
+// the argument limit stands behind the edge it reads
+coro classify(from: stream<i64>, limit: i64) (small: stream<i64>, big: stream<Point>) {
+    for v in from {
+        if v < limit {
+            yield small <- v
+        } else {
+            yield big <- Point { x: v, y: v / 10 }
+        }
+    }
+}
+
+// two edges in: one value of each, as long as both have one
+coro diff(a: stream<i64>, b: stream<i64>) (r: stream<i64>) {
+    for x in a {
+        let y: i64 = chan_recv(b)
+        yield x - y
+    }
+}
+
+fn plus(v: i64, s: i64) (r: i64) { mut r = v + s }
+
+// a graph with ports: it reads from, writes small and big
+graph sorted(from: stream<i64>, limit: i64) (small: stream<i64>, big: stream<Point>) {
+    from |> squares |> classify(limit) |> (small: small, big: big)
+}
+
+graph main {
+    small = chan<i64>(1)
+    big = chan<i64>(1)
+    diffs = chan<i64>(1)
+    s = chan<i64>(4)
+    b = chan<Point>(4)
+    count(10) |> sorted(30) |> (big: b, small: s)
+    s |> reduce(plus, 0) |> small
+    b |> map(|p| (r: i64) { mut r = p.x * 100 + p.y }) |> reduce(plus, 0) |> big
+
+    tens = chan<i64>(4)
+    ones = chan<i64>(4)
+    count(4) |> map(|v| v * 10) |> tens
+    count(4) |> ones
+    (b: ones, a: tens) |> diff |> reduce(plus, 0) |> diffs
+
+    (small, big, diffs) |> concat |> sink("stdout")
+}
+```
+
+```output
+55
+23021
+54
+```
+
+- The names in `(NAME: EDGE, ...)` are those of the ports of the node:
+  for the edges it writes its results, for those it reads its parameters
+  `stream<TYPE>` (of a coroutine of channels or a graph of `chan<TYPE>`,
+  its first parameters and then the next ones). The edges of a part of
+  the library have no names.
+- A graph has its edges as parameters `stream<TYPE>` and results
+  `stream<TYPE>`, or all as parameters `chan<TYPE>`, not both. It reads
+  its streams and writes its results; the compiler says so when it does
+  otherwise.
+- A coroutine of channels stays the one to write when a node needs
+  `chan_try_recv` or closes an edge early.
 
 ### Structs and other types on edges
 
@@ -821,6 +913,138 @@ graph main {
   and in the report of a graph that cannot go on.
 - A graph cannot stand in itself. An imported file may have graphs with
   parameters; they run only as nodes of the graph of the program.
+- A graph may say which way its edges go:
+  `graph stage(from: stream<i64>, k: i64) (to: stream<i64>)`
+  ([ports](#ports-in-the-signature)).
+
+### Loops: edges that start with values
+
+A loop of edges waits for ever when its edges start empty: each node
+waits for the one before it. An edge may hold values when the graph
+starts, `NAME = chan<TYPE>(SIZE, first: [V, ...])`, and `delay(V)` is the
+same on a chain: a part that passes on what it reads, whose edge holds
+`V` first. `scan(F, FIRST)` is `reduce` that sends every step, the state
+of a node without a loop.
+
+```alang
+coro step(a: stream<i64>, b: stream<i64>, n: i64) (out: stream<i64>, na: stream<i64>, nb: stream<i64>) {
+    for i in 0..n {
+        let x: i64 = chan_recv(a)
+        let y: i64 = chan_recv(b)
+        yield out <- x
+        yield na <- y
+        yield nb <- x + y
+    }
+}
+
+coro count(n: i64) (r: stream<i64>) {
+    for i in 1..n + 1 { yield i }
+}
+
+// the running sum, with what the loop brings back
+coro add(from: stream<i64>, acc: stream<i64>) (sum: stream<i64>, back: stream<i64>) {
+    for v in from {
+        let s: i64 = v + chan_recv(acc)
+        yield sum <- s
+        yield back <- s
+    }
+}
+
+fn plus(v: i64, s: i64) (r: i64) { mut r = v + s }
+
+graph main {
+    fibs = chan<i64>(16)
+    sums = chan<i64>(8)
+    steps = chan<i64>(8)
+
+    // the Fibonacci numbers: a and b go round, from 0 and 1
+    a = chan<i64>(1, first: [0])
+    b = chan<i64>(1, first: [1])
+    (a: a, b: b) |> step(12) |> (out: fibs, na: a, nb: b)
+
+    // the sum so far comes back through delay
+    nums = chan<i64>(8)
+    acc = chan<i64>(1)
+    back = chan<i64>(1)
+    count(5) |> nums
+    (from: nums, acc: acc) |> add |> (sum: sums, back: back)
+    back |> delay(0) |> acc
+
+    // the same with scan
+    count(5) |> scan(plus, 0) |> steps
+
+    (fibs, sums, steps) |> concat |> sink("stdout")
+}
+```
+
+```output
+0
+1
+1
+2
+3
+5
+8
+13
+21
+34
+55
+89
+1
+3
+6
+10
+15
+1
+3
+6
+10
+15
+```
+
+- An edge holds at most its size: `chan<i64>(1, first: [1, 2])` is an
+  error. A struct or a slice goes in as a copy, as a send does.
+- The compiler counts the first values when it looks for a graph that may
+  wait for ever, so a loop with one is shown to go on, and one without
+  gets the warning.
+- An edge with first values has its writers and its readers on one host.
+
+### Graphs that give the same output every run
+
+A graph gives the same output in every run, on any number of threads,
+when each edge has one node that writes it and one that reads it, it has
+no `merge`, no node has copies or runs on a group of hosts, and no node
+reads the clock or a random number: then the order in which the nodes
+run cannot change what they send. `parser --emit-graph` says for each
+graph whether it does, and if not why (`checks`, "repeat", in
+`tools/graphview/FORMAT.md`); the viewer says so in the details of the
+graph and marks the node. A graph that a standby runs again
+([distributed graphs](distributed.md)) should be one.
+
+What would break it even in one run is refused: a global that two nodes
+share while one changes it.
+
+<!-- check: error -->
+```alang
+let total: i64 = 0
+
+coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+
+fn bump(v: i64) (r: i64) {
+    mut total = total + v
+    mut r = v
+}
+
+fn look(v: i64) (r: i64) { mut r = v + total }
+
+graph main { count(5) |> bump |> look |> sink("stdout") }
+```
+
+```output
+error: line 12: two nodes of the graph main use this global and one of them changes it, or the copies of a node change it, but the nodes run on several threads at once (let w: i64 = graph_threads(1) runs them on one thread): total
+  bump changes it
+  look reads it
+```
 
 ### A graph that a function runs
 
@@ -971,6 +1195,8 @@ only its own steps:
 | `concat` | 1 or more | 1 | all of its first edge, then all of the second, and so on |
 | `split(F)` | 1 | 2 | the values for which `F(v)` is true to the first edge, the others to the second |
 | `route(F)` | 1 | 1 or more | each value to edge number `F(v)`, from 0; -1 drops it |
+| `delay(V)` | 1 | 1 | `V` first, then the values of its edge ([loops](#loops-edges-that-start-with-values)) |
+| `scan(F, FIRST)` | 1 | 1 | `r = F(v, r)` for every value, from `FIRST`, and each `r` goes on |
 
 ```alang
 coro numbers(out: chan<i64>, n: i64) {

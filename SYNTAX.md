@@ -361,14 +361,18 @@ They are marked `(* planned *)`, and the compiler rejects them.
             graphedge | graphchain | "let" identifier ":" type "=" expression
 
     graphedge =
-            identifier "=" "chan" "<" type ">" [ "(" expression ")" ]
+            identifier "=" "chan" "<" type ">"
+            [ "(" ( expression [ "," firstvalues ] | firstvalues ) ")" ]
+
+    firstvalues =                        (* what the edge holds at the start *)
+            "first" ":" "[" expression ( "," expression )* "]"
 
     graphchain =
             graphitem ( "|>" graphitem )+
 
     graphitem =
             identifier                                      (* an edge *)
-            | "(" identifier ( "," identifier )* ")"        (* several edges *)
+            | "(" port ( "," port )* ")"                    (* several edges *)
             | [ "@" identifier [ "[" "]" ] "/" ] [ "spawn" ] ( identifier | "route" )
               [ "[" expression "]" ] [ "(" [ expression ( "," expression )* ] ")" ]
               (* a node: a coroutine, a function, a route, a graph or a
@@ -376,6 +380,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
                  spawn, a new coroutine or graph for every value of the
                  edge it reads.  spawn is a word only in front of a name
                  on the same line *)
+
+    port =
+            [ identifier ":" ] identifier   (* the port of the node, the edge *)
 
     (* FUNCTION / COROUTINE *)
 
@@ -409,7 +416,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "node" identifier funcargs [ "->" retval ] suite
 
     graphdef =
-            "graph" [ identifier ] [ funcargs ] graphsuite
+            "graph" [ identifier ] [ funcargs [ funcargs ] ] graphsuite
+            (* the second list: the results stream<T>, the edges that it
+               writes *)
 
     contract =
             "requires" expression
@@ -789,7 +798,9 @@ Coroutines can have multiple named output ports. Use
 
 Single-port coroutines use `yield value` (implicit port). In a graph such a
 coroutine is a node whose results are the edges it writes ("Coroutines
-that yield" under "Graphs").
+that yield" under "Graphs"). A parameter `stream<T>`, `input` here, is a
+channel that the coroutine reads: `for p in input` takes its values, and a
+send to it or a close of it is an error ("Ports in the signature").
 
 A coroutine without results yields with `yield` alone, before `;` or `}`
 (`yield;`): it gives the other coroutines of its scheduler a turn and goes
@@ -939,9 +950,11 @@ the program's own changes nothing.
   and several may read it: each value goes to one of them, to whichever
   takes it first.
 - `(a, b) |> node |> (c, d)` gives a node several edges to read or to
-  write.
+  write; `(big: b, small: s)` says which port of the node each edge is.
 - A node is `NAME(ARGUMENTS)` or just `NAME`. Its coroutine gets the
-  channels that it reads, then those that it writes, then the arguments.
+  channels that it reads, then those that it writes, then the arguments;
+  one with ports reads its parameters `stream<T>` and writes its results
+  `stream<T>` ("Ports in the signature").
   `NAME[N]` runs N copies; `[0]` is one for each processor, and
   `graph_copy()` in the arguments is the number of the copy.
 - A function of one value that gives one is a node, too, and at the end of
@@ -983,8 +996,11 @@ dropped. The graph ends with its last node, with status 0.
 the whole graph.
 
 The nodes run on as many threads as there are nodes, at most one per
-processor; `let w: i64 = graph_threads(1)` sets another number. Nodes on
-several threads may not change the same global variable.
+processor; `let w: i64 = graph_threads(1)` sets another number. So a
+global that one node changes and another one reads or changes, or that
+the copies of a node change, is an error, with the nodes that change it
+and read it (with the functions that they call); `graph_threads(1)`
+allows it ("Graphs that repeat").
 
 When every node waits for a channel and nothing can come, the graph stops
 with status 1 and says on the error output who waits for what:
@@ -1023,10 +1039,13 @@ graph may get there for some values; with `--strict-proofs`
 form no loop (a chain, a tree, `broadcast` to sinks) cannot get there:
 a node that waits for a value waits for the writers of its edge, which
 wait for other edges, and so on, a path that in a graph without loops ends
-at a node that does not wait. Not checked are a graph with a coroutine
-that yields, `spawn`, a group of hosts, copies or sizes that are no
+at a node that does not wait. The values that edges hold when the graph
+starts are in the model ("Edges that start with values"), and so are the
+sends of a coroutine that yields (a plain `yield` of one with several
+results goes to the port it used last, which the model does not follow).
+Not checked are `spawn`, a group of hosts, copies or sizes that are no
 constants, channels that go into calls or variables, `graph_keep()`, and
-one with more than 200,000 states.
+a graph with more than 200,000 states.
 
     coro send(out: chan<msg>, text: string) {
         let m: msg = msg_of(view([u8], text, __str_len(text)))
@@ -1143,18 +1162,68 @@ it), and it ends when the edge ends or when it ends itself:
 
     count(5) |> stamps |> sink("stdout")        // 1 2 3 4 5
 
-- Such a node keeps up to 16 values of each edge before it sends them. It
-  sends what it has when it is full, when its coroutine waits for a
-  channel or a descriptor, when it ends, and, when it yields one value for
-  each, when it has yielded for every value that came. So a coroutine that
-  computes for a long time between two values keeps the first ones until
-  then.
+- Each `yield` sends its value to its edge at once and waits while the
+  edge is full, as `__chan_send_b` of a coroutine of channels does, at the
+  same cost: the node is the coroutine, and the compiler writes its yields
+  so that they send when it runs as a node. The closure of the node puts a
+  record of the channels of its edges at +64 of the frame of the
+  coroutine; outside of a graph +64 is the port of `__yield_to`, a small
+  number, and the yields yield.
 - A coroutine that ends ends the node: its edges end as for any node.
   What it yields to an edge that no node reads any more is dropped, and
   when that is so for all its edges, the node ends the next time it
   sends: a coroutine that yields for ever (`loop { yield i }`) is a source
   that ends when its readers do.
 - Its results may be of any type that an edge carries, each one its own.
+
+#### Ports in the signature
+
+A coroutine may say which edges it reads and which it writes: its
+parameters `stream<T>` are the edges that it reads, in their order, its
+results `stream<T>` the edges that it writes, and its other parameters
+are the arguments of the node, wherever they stand among the streams:
+
+    struct Point { x: i64, y: i64 }
+
+    coro classify(from: stream<i64>, limit: i64) (small: stream<i64>, big: stream<Point>) {
+        for v in from {
+            if v < limit {
+                yield small <- v
+            } else {
+                yield big <- Point { x: v, y: v / 10 }
+            }
+        }
+    }
+
+    coro diff(a: stream<i64>, b: stream<i64>) (r: stream<i64>) {
+        for x in a {
+            let y: i64 = chan_recv(b)
+            yield x - y
+        }
+    }
+
+    graph main {
+        ...
+        count(10) |> classify(30) |> (big: b, small: s)
+        (b: ones, a: tens) |> diff |> sink("stdout")
+    }
+
+(`examples/graph_ports.al`.)
+
+- A parameter `stream<T>` is a channel that the coroutine only reads
+  (`for v in from`, `chan_recv`, `chan_try_recv`, `__chan_wait_recv`); a
+  send to it, a close or a free is an error. A `chan<T>` goes where a
+  `stream<T>` is wanted. A function has no parameter `stream<T>`.
+- A coroutine with ports has no parameter `chan<T>`: it gets its edges as
+  streams, or all as channels. A coroutine of channels stays the one for a
+  node that needs `chan_try_recv` or closes an edge early.
+- `(NAME: EDGE, ...)` in a chain names the port of the node that each edge
+  is: for the edges that the node writes a result of its coroutine, for
+  those that it reads a parameter `stream<T>`; of a coroutine of channels
+  or a graph of `chan<T>` its first parameters for the edges it reads and
+  the next ones for those it writes. The ports of the node take the order
+  of the names. Every edge in the parentheses has a name or none does, and
+  the edges of a part of the library have none.
 
 #### Graphs in graphs
 
@@ -1175,6 +1244,19 @@ A graph with parameters is a node of other graphs:
   type, `chan<TYPE>` for an edge. Which edges it reads and which it writes
   follows from its chains: an edge that is a parameter is read in the graph
   or written, not both.
+- A graph with ports says it in its signature, as a coroutine does: its
+  parameters `stream<T>` are the edges that it reads, a second list of
+  results `stream<T>` the edges that it writes, and its other parameters
+  are its arguments:
+
+      graph sorted(from: stream<i64>, limit: i64) (small: stream<i64>, big: stream<Point>) {
+          from |> squares |> classify(limit) |> (small: small, big: big)
+      }
+
+  It reads its streams and writes its results, and the compiler says so
+  when it does not. Its function `NAME.graph` takes the streams, the
+  results, then the arguments. A graph has its edges as streams and
+  results or all as `chan<T>`, not both.
 - Using it puts its nodes and its own edges into the graph around it. An
   edge that it gets is that edge: no value is copied on the way in or out.
 - `stage[4]` is four of them, each with nodes and edges of its own; all
@@ -1223,6 +1305,59 @@ The compiler makes a function from every graph, which describes its nodes
 and edges to `lib/graph.al`; the function of the graph `stage` is
 `stage.graph`. A message about an argument of a node that is a graph names
 this function.
+
+#### Edges that start with values
+
+A loop of edges in which every edge starts empty waits for ever: each
+node waits for the one before it. An edge may hold values when the graph
+starts:
+
+    a = chan<i64>(1, first: [0])
+    b = chan<i64>(1, first: [1])
+    (a: a, b: b) |> step(12) |> (out: fibs, na: a, nb: b)
+
+and `delay(V)` is the same on a chain, a part that passes on the values of
+its edge after `V`, which its edge holds when the graph starts:
+
+    (from: nums, acc: acc) |> add |> (sum: sums, back: back)
+    back |> delay(0) |> acc
+
+`scan(F, FIRST)` is `reduce` that sends every step: `r = F(v, r)` for every
+value, from `r = FIRST`, and each `r` goes on (`examples/graph_loop.al`).
+
+- `first: [V, ...]` stands behind the size, or alone (`chan<i64>(first:
+  [5])`, size 8). The values have the type of the edge; a struct or a slice
+  goes in as a copy, as a send does. An edge holds at most its size: more
+  first values than a size that is a number is an error, and the graph
+  stops when they do not fit into one that is not.
+- The function of the graph sends them to a channel of their own, and
+  `lib/graph.al` puts them into the edge when its channel is made, also in
+  each copy that `spawn` starts.
+- An edge with first values, and the edge that `delay` writes, has its
+  writers and its readers on one host.
+- The search for a graph that cannot go on counts them: a loop with one is
+  shown to go on.
+
+#### Graphs that repeat
+
+A graph gives the same output in every run, on any number of threads,
+when each of its edges has one node that writes it and one that reads it,
+it has no `merge`, no node has copies, starts copies with `spawn` or runs
+on a group of hosts, and no node uses time or chance (`__clock_ns`,
+`__time_ns`, `__os_time`, `__random`, `chan_len`, `chan_try_recv`, also in
+a function that it calls): the order in which its nodes run cannot change
+what they send (Kahn). `parser --emit-graph` says for every graph whether
+it does, why not, and which node (`tools/graphview/FORMAT.md`, "checks"),
+and the viewer marks that node. A host that a standby starts again must
+send the same as before (`dfvm/daemon/DAEMON.md`).
+
+What breaks a graph also in one run is refused: a global that one node
+changes and another one uses, or that the copies of a node change, as
+under "Graphs" above. For nodes that name hosts it is one warning with the
+globals: a daemon runs the nodes of each host in a process of its own, and
+a page on one thread, but started as a program the graph runs them all on
+several threads. The globals of the libraries (files in `lib/`) are
+theirs.
 
 #### A graph for every value (spawn)
 
@@ -1298,9 +1433,21 @@ coroutine of its own is a graph of two nodes:
 Started as `PROGRAM --graph-live=WHERE ARGUMENTS`, a program with a graph
 writes a line of JSON about the graph about every 100 ms, and one when
 the graph has ended: for every node how many of its copies run, wait for
-a value, for room in an edge or for a descriptor, or have ended; for every
-edge how many values wait in it; for a `spawn` node how many copies run
-and how many it started, and the nodes and edges of its copies summed.
+a value, for room in an edge or for a descriptor, or have ended, and the
+share of the time since the line before in each; for every edge how many
+values wait in it, how many have gone in, how many a second and how often
+it was full; for a `spawn` node how many copies run and how many it
+started, and the nodes and edges of its copies summed. The node that
+limits the graph says so: it runs at least half of the time and waits
+for room less than a fifth of it, while another node waits. A thread
+looks at the graph every 2 ms for it, and the runtime counts the values
+that go into every channel (`dfvm/ASSEMBLY.md`).
+
+Started as `PROGRAM --graph-stats ARGUMENTS`, it writes a table of the
+whole run to the error output when the graph has ended: the same shares
+for every node, the values of every edge, how many a second and how often
+it was full, and the node that limits the graph. Both options stand in
+front of the arguments of the graph, and both may.
 `WHERE` is a descriptor, a number, or a file. A thread of the program
 writes the lines; on a page there is none. The format is in
 `tools/graphview/FORMAT.md`, "The live view": `tools/graphview` runs a
@@ -1329,6 +1476,8 @@ writes only its own steps:
 | `concat` | 1 or more | 1 | all values of its first edge, then all of the second, and so on |
 | `split(F)` | 1 | 2 | the values for which `F(v)` is true to the first edge, the others to the second |
 | `route(F)` | 1 | 1 or more | every value to the edge with the number `F(v)`, counted from 0; -1 drops it |
+| `delay(V)` | 1 | 1 | `V` first, which its edge holds when the graph starts, then the values of the edge it reads |
+| `scan(F, FIRST)` | 1 | 1 | `r = F(v, r)` for every value, from `r = FIRST`, and each `r` goes on |
 
     graph main {
         let least: i64 = graph_num(0, 4)
@@ -1344,15 +1493,15 @@ writes only its own steps:
   use the `let`s and the parameters of its graph. The compiler checks both:
   one parameter (two for `reduce`: the value, and what the calls before
   gave), their types against the edges, and what `F` gives: a value for the
-  edge that the part writes (`map`, `reduce`), a `bool` or a whole number
+  edge that the part writes (`map`, `reduce`, `scan`), a `bool` or a whole number
   (`filter`, `split`), a whole number (`route`). A parameter of a closure
   that has no type gets the type of its edge. `F` may also be any other
   expression that gives a function, such as a parameter of the graph; that
   one is not checked.
 - The types of the edges around a part follow from `F` and from the nodes
   at their other ends, as for any node. `filter`, `broadcast`, `merge`,
-  `concat`, `split` and `route` pass values on, so all their edges carry
-  one type. `map` may change the type: `map(|x: i64| (r: f64) { mut r =
+  `concat`, `split`, `route` and `delay` pass values on, so all their
+  edges carry one type. `map`, `reduce` and `scan` may change the type: `map(|x: i64| (r: f64) { mut r =
   f64(x) * 0.5 })`.
 - `PLACE` is a string. For a source it is `"file:PATH"`, `"stdin"`,
   `"tcp-listen:PORT"`, which waits on that port of this machine
@@ -1361,6 +1510,8 @@ writes only its own steps:
   `"tcp:PORT"`. The compiler checks a place that is written as a string;
   any other expression, such as `graph_arg(0)`, is checked when the graph
   starts.
+- `scan` takes `F` and `FIRST` as `reduce` does; `delay` takes a value of
+  the type of its edges.
 - A source takes 8 bytes for each number, as the value lies in memory (an
   `f64` is its 8 bytes), for a struct the bytes of its fields ("Types on
   the edges"), and drops bytes at the end that are no whole value. On an
@@ -1383,7 +1534,8 @@ writes only its own steps:
 - A part has copies and a host like any node: `map[4](F)`, `@left/map(F)`.
   With copies the values leave in another order. `map`, `filter`, `split`,
   `route` and `broadcast` also run on a group of hosts (`@HOST[]/`);
-  `reduce` keeps what it has from one value to the next and does not.
+  `reduce` and `scan` keep what they have from one value to the next and
+  do not.
 - The parts hand the values on in batches of up to 64, so a chain of parts
   is fast even when each step is small.
 - A page has the files and the input that it was given (`web/alang.js`),

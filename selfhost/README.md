@@ -54,6 +54,7 @@ The files in the order the compiler works:
 | `interp.al` | the interpreter of DFVM bytecode (`--run-dfvm`) and its floats |
 | `graph_export.al` | the graph of the program as JSON (`--emit-graph`) |
 | `deadlock.al` | the check for graphs that wait for ever |
+| `repeat.al` | the globals that the nodes of a graph share, and whether a graph gives the same output in every run |
 | `secrets.al` | the check that time does not depend on a secret |
 | `prove.al` | the proof obligations of contracts for an SMT solver (`--emit-vc`) |
 | `parser.al` | the command line and `main` |

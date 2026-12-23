@@ -142,6 +142,9 @@ coroutines included.
 - `param`: on an edge that is a parameter of its graph, the place of the
   parameter among the parameters (from 0). Such an edge has no `cap`: it
   is the edge that the graph is given where it is a node.
+- `first`: on an edge of a graph block that holds values when the graph
+  starts, their texts: those of `first: [...]` of its declaration, then
+  the value of every `delay(V)` that writes it (`"first": ["0"]`).
 
 The sends and receives of a coroutine that is a node have the edges of
 its graph as their channels, in every graph of the program.
@@ -177,7 +180,10 @@ of the source:
 - `params`: the parameters of a graph that is a node of other graphs. A
   parameter that is an edge has `edge`, its channel, and `way`: `in`
   when the nodes of the graph read it, `out` when they write it. The
-  others are values, with their `type`.
+  others are values, with their `type`. A graph with ports
+  (`graph g(from: stream<i64>, k: i64) (to: stream<i64>)`) has its
+  streams, then its results (`"type": "stream<i64>"`, way `out`), then
+  its values, the order of the parameters of `NAME.graph`.
 - `edges` are channels (`via` `edge`), those that are parameters first;
   a node `reads` and `writes` them.
 - A node: `host` is its `@HOST`, `group` 1 for `@HOST[]`, `copies` the
@@ -186,11 +192,11 @@ of the source:
 
 | `kind` | `fn` |
 |---|---|
-| `coro` | a coroutine of the program; one whose results are `stream<TYPE>` writes its results (`writes` in their order), and one of them without a channel among its parameters may read one edge, for each of whose values it yields one |
+| `coro` | a coroutine of the program; one whose results are `stream<TYPE>` writes its results (`writes` in their order), and one of them without a channel among its parameters may read one edge, for each of whose values it yields one; one with parameters `stream<TYPE>` reads those (`reads` in their order), and its other parameters are its arguments |
 | `fn` | a function of one value |
 | `graph` | another graph of the program, with parameters: its edges that are parameters are the `reads` and `writes` of the node, in their order |
 | `route` | a route of the program (`routes` below) |
-| `part` | a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`, `broadcast`, `merge`, `concat`, `split`, `route`); its `args` are its place or its function |
+| `part` | a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`, `scan`, `delay`, `broadcast`, `merge`, `concat`, `split`, `route`); its `args` are its place, its function or its value |
 
 A node `spawn NAME` has `"spawn": 1`, and its `kind` is that of what it
 starts: `coro` or `graph`. It `reads` one edge, whose values it starts
@@ -303,6 +309,17 @@ ended (`lib/graph.al`, "The live view"; not on a page):
             "writers": 7, "readers": 1}, ...]}
 ```
 
+A node and an edge of the graph itself (not of a copy that `spawn`
+started) also say how the time since the line before went, and how many
+values went through:
+
+```
+{"name": "slow", "in": [["main", 2]], "copies": 1, "run": 1, ...,
+ "time": {"run": 94, "value": 0, "room": 0, "io": 0}, "slow": true}
+{"name": "", "in": [["main", 1]], "size": 8, "len": 8, ...,
+ "sent": 100000, "rate": 1333333, "full": 85}
+```
+
 - `t`: milliseconds since the graph started; `workers` and `busy`: the
   threads of its scheduler, and how many of them run coroutines.
 - `in`: where the node or the edge stands, a list of `[BLOCK, NUMBER]`
@@ -321,6 +338,18 @@ ended (`lib/graph.al`, "The live view"; not on a page):
   it (both 0 when it has ended).
 - The nodes and edges of the copies that one `spawn` node started are one
   entry each, the sums over `of` copies.
+- `time`: the share in percent of the time since the line before that the
+  copies of the node ran, waited for a value, for room and for a
+  descriptor (a thread looks every 2 ms). `slow`: the node that limits the
+  graph: it ran at least half of that time and waited for room less than
+  a fifth of it, while another node waited for a third or more.
+- `sent`: how many values have gone into the edge (the runtime counts them
+  in the channel); `rate`: how many a second since the line before;
+  `full`: the share in percent of the looks that found it full.
+
+`PROGRAM --graph-stats ARGUMENTS` writes the same for the whole run as a
+table to the error output when the graph has ended; both options may
+stand in front of the arguments.
 
 ## Checks
 
@@ -337,7 +366,10 @@ graph is the program as it was read):
   "secrets": [{"function": "same", "params": ["key"], "declared": ["key"],
                "result": 1}, ...],
   "waits": [{"graph": "main", "file": 0, "line": 25, "node": "feed",
-             "waits": "room", "edge": "right"}, ...]}
+             "waits": "room", "edge": "right"}, ...],
+  "repeat": [{"graph": "stage", "repeatable": true},
+             {"graph": "main", "repeatable": false, "node": 3,
+              "why": "merge takes the values of its edges as they come"}, ...]}
 ```
 
 - `contracts`: every `requires`, `ensures`, `decreases` and `secret` of a
@@ -358,6 +390,10 @@ graph is the program as it was read):
   compiler), each node that would wait: `waits` is `room` or `value`,
   `edge` the name of the edge, or `from` and `to`, the nodes of an edge
   without a name.
+- `repeat`: for every graph, in the order of `graphs`, whether it gives
+  the same output in every run (`SYNTAX.md`, "Graphs that repeat"); when
+  not, `why`, and `node`, the number of the node that makes it so among
+  the nodes of the graph (left out when an edge does).
 
 ## Text of expressions
 
