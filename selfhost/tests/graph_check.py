@@ -16,7 +16,7 @@ STEP_KINDS = ('call', 'op', 'loop', 'branch', 'closure')
 OPS = {'chan', 'send', 'recv', 'close', 'coro', 'spawn', 'run', 'resume',
        'yield', 'thread', 'par', 'wait', 'wake', 'io', 'await'}
 VIAS = {'global', 'memory', 'field', 'local', 'edge', 'param', 'result'}
-PARTS = {'source', 'sink', 'map', 'filter', 'reduce', 'broadcast', 'merge',
+PARTS = {'source', 'sink', 'map', 'filter', 'reduce', 'broadcast', 'merge', 'delay', 'scan',
          'concat', 'split', 'route'}
 FAILS = []
 

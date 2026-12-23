@@ -792,7 +792,9 @@ const GV_PARTS = {
     merge: {ins: 'n', outs: 1, same: true, says: 'the values of all its edges, as they come'},
     concat: {ins: 'n', outs: 1, same: true, says: 'all values of its first edge, then all of the second, and so on'},
     split: {ins: 1, outs: 2, same: true, args: 'F', says: 'the values for which F(v) is true to the first edge, the others to the second'},
-    route: {ins: 1, outs: 'n', same: true, args: 'F', says: 'every value to the edge with the number F(v), counted from 0'}
+    route: {ins: 1, outs: 'n', same: true, args: 'F', says: 'every value to the edge with the number F(v), counted from 0'},
+    delay: {ins: 1, outs: 1, same: true, args: 'VALUE', says: 'VALUE first, then the values of its edge: its edge holds VALUE when the graph starts'},
+    scan: {ins: 1, outs: 1, args: 'F, FIRST', says: 'every step: r = F(v, r) for every value, from r = FIRST, and r goes on each time'}
 };
 
 // A graph block that can be drawn and edited (the graphs of version 1
@@ -941,14 +943,14 @@ function gvGraphScene(M, g) {
     let gap = 110;
     for (const e of g.edges) {
         const c = M.chan.get(e);
-        if (c) gap = Math.max(gap, (c.name.length + (c.type || '').length + String(c.cap || '').length + 6) * 7.2 + 80);
+        if (c) gap = Math.max(gap, (c.name.length + (c.type || '').length + String(c.cap || '').length + gvFirstText(c).length + 6) * 7.2 + 80);
     }
     gvColumns(items.map((it, i) => ({card: it.card, col: col[i]})), gap);
     for (const it of items) S.nodes.push(it.card);
     for (const e of g.edges) {
         const c = M.chan.get(e);
         const lb = c ? c.name + (c.type ? ': ' + c.type : '') + (c.cap != null ? ' (' + gvClip(c.cap, 12) + ')' : '')
-            : 'edge ' + e;
+            + gvFirstText(c) : 'edge ' + e;
         items.forEach(a => {
             if (!a.writes.includes(e)) return;
             items.forEach(b => {
@@ -958,6 +960,10 @@ function gvGraphScene(M, g) {
     }
     return S;
 }
+
+// The values that an edge holds when the graph starts (first: [...] of
+// its declaration, delay(V) that writes it), as its label says them.
+const gvFirstText = c => c && c.first && c.first.length ? ' first: [' + c.first.map(v => gvClip(v, 16)).join(', ') + ']' : '';
 
 function gvRouteScene(M, r) {
     const S = gvScene('route:' + r.name, r.name, 'h');

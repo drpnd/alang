@@ -51,7 +51,10 @@ def want(n):
         sum(x * x - x for x in v),
         sum(x - x * x for x in v if x * x % 3 == 0),
         sum(x % 1000 for x in v if x % 1000 > 2),
-        3]
+        3,
+        sum(x * (x + 1) // 2 for x in v),
+        sum(100 + x * (x + 1) // 2 for x in v),
+        sum(7 + x * (x + 1) // 2 for x in v)]
     return sorted(c + (k + 1) * T for k, c in enumerate(chains)), 0.25 + sum(1.5 * x for x in v if 1.5 * x > 2.0)
 
 def got(out):
@@ -83,7 +86,8 @@ for host, command in hosts.items():
     # other chains come to their end first
     s, out, err = run(command, 50, 1)
     whole, floats = want(50)
-    check(host + ' stuck', s == 1 and got(out) == (whole[:-1], [floats]) and err.endswith(stuck), (s, out, err))
+    whole = [w for w in whole if not 17 * T <= w < 18 * T]
+    check(host + ' stuck', s == 1 and got(out) == (whole, [floats]) and err.endswith(stuck), (s, out, err))
     s, out, err = run(command, 50, 2)
     check(host + ' no such edge', s == 1 and 'graph parts: route: there is no edge number 4 (the node writes 3)' in err, (s, err))
 

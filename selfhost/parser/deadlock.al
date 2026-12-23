@@ -53,6 +53,7 @@ let g_gw_ecap: i64 = 0      //   writer of an edge without a name, how
 let g_gw_ename: i64 = 0     //   many write it and read it, and who
 let g_gw_eread: i64 = 0
 let g_gw_ewrite: i64 = 0
+let g_gw_efirst: i64 = 0    // the values in each edge when the graph starts
 let g_gw_ew: i64 = 0        // the writers of each edge: 32 per edge
 let g_gw_er: i64 = 0        // the readers
 let g_gw_ewn: i64 = 0
@@ -143,6 +144,7 @@ fn gw_edge(cap: i64, name: string) (r: i64)
         mut r = 0
     } else {
         __mem_store(g_gw_ecap + r * 8, cap)
+        __mem_store(g_gw_efirst + r * 8, 0)
         __mem_store(g_gw_ename + r * 8, name)
         __mem_store(g_gw_ewn + r * 8, 0)
         __mem_store(g_gw_ern + r * 8, 0)
@@ -230,6 +232,15 @@ fn gw_flow(i: i64, outs: i64, n: i64, how: i64) (r: i64)
     mut r = gw_set_t1(recv, g_gw_nop)
 }
 
+// The edge e of the model holds n more values when the graph starts.
+fn gw_first(e: i64, n: i64) (r: i64)
+{
+    mut n = n + __mem_load(g_gw_efirst + e * 8)
+    if n > __mem_load(g_gw_ecap + e * 8) { mut g_gw_on = 0 }
+    __mem_store(g_gw_efirst + e * 8, n)
+    mut r = 0
+}
+
 // The node of the part kind (gp_part_kind; 11 a route of the program) that
 // reads the edges ins (nin) and writes outs (nout).
 fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r: i64)
@@ -284,7 +295,10 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
             if nout > 0 { mut r = gw_add(GW_SEND, __mem_load(outs), g_gw_nop + 1, 0) }
         }
         if nout > 0 {
-            if kind == PART_MAP || kind == PART_MERGE { mut r = gw_flow(__mem_load(ins), outs, 1, 1) }
+            // delay: its first value is in the edge it writes, and it passes
+            // on what it reads; scan sends every step
+            if kind == PART_DELAY { mut r = gw_first(__mem_load(outs), 1) }
+            if kind == PART_MAP || kind == PART_MERGE || kind == PART_DELAY || kind == PART_SCAN { mut r = gw_flow(__mem_load(ins), outs, 1, 1) }
             if kind == PART_FILTER { mut r = gw_flow(__mem_load(ins), outs, 1, 2) }
             if kind == PART_BROADCAST { mut r = gw_flow(__mem_load(ins), outs, nout, 1) }
             if kind == PART_SPLIT || kind == PART_ROUTE || kind == PART_PROGRAM_ROUTE { mut r = gw_flow(__mem_load(ins), outs, nout, 2) }
@@ -885,6 +899,8 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
             mut c = gw_size(__mem_load(e + 40), rec)
             if c < 1 { mut g_gw_on = 0 }
             __mem_store(map + i * 8, gw_edge(c, __mem_load(e)))
+            mut f = __mem_load(__mem_load(rec + 192) + i * 8)
+            if f != 0 && g_gw_on == 1 { mut r = gw_first(__mem_load(map + i * 8), gp_count(f)) }
         }
         mut i = i + 1
     }
@@ -1340,6 +1356,12 @@ fn gw_search(name: string, line: i64) (r: i64)
         __mem_store(s + p * 8, __mem_load(g_gw_pstart + p * 8))
         mut p = p + 1
     }
+    // the first values of the edges are there
+    mut p = 0
+    while p < g_gw_ne {
+        __mem_store(s + (g_gw_np + p) * 8, __mem_load(g_gw_efirst + p * 8))
+        mut p = p + 1
+    }
     mut r = gw_push(s)
     mut r = 0
     while g_gw_nstack > 0 && r == 0 && g_gw_nseen < 200000 {
@@ -1439,6 +1461,7 @@ fn gw_program() (r: i64)
     mut g_gw_pname = malloc(64 * 8)
     mut g_gw_pclass = malloc(64 * 8)
     mut g_gw_ecap = malloc(128 * 8)
+    mut g_gw_efirst = malloc(128 * 8)
     mut g_gw_ename = malloc(128 * 8)
     mut g_gw_ewn = malloc(128 * 8)
     mut g_gw_ern = malloc(128 * 8)

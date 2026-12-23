@@ -68,6 +68,9 @@ let g_gp_params: i64 = 0    // the parameters of the graph (parse_params);
                             //   for one with ports, those that are edges
                             //   first: its streams, its results, then the
                             //   values (gp_parse_params)
+let g_gp_efirst: i64 = 0    // for each edge the list of its first values
+                            //   (NAME = chan<T>(SIZE, first: [V, ...])),
+                            //   0 for none
 let g_gp_din: i64 = 0       // a graph with ports (stream<T> parameters
 let g_gp_dout: i64 = 0      //   and results): how many edges it reads and
                             //   writes; -1 for a graph of chan<T>
@@ -85,7 +88,7 @@ let g_gp_rcoro: i64 = 0     // for every route two words: 1 when its
 //   +0 name, +8 line, +16 where, +24 edge, +32 edges, +40 node, +48 nodes,
 //   +56 st, +64 nst, +72 nat, +80 eat, +88 use, +96 nuse, +104 kw,
 //   +112 open, +120 close, +128 code, +136 last, +144 params, +152 ecall,
-//   +160 pat, +168 npat, +176 din, +184 dout,
+//   +160 pat, +168 npat, +176 din, +184 dout, +192 efirst,
 //   +200 how many nodes of graphs it is,
 //   +208 for gp_walk: 1 while its nodes are looked at, 2 afterwards
 let g_gp_graph: i64 = 0
@@ -150,6 +153,7 @@ fn gp_keep() (r: i64)
         __mem_store(p + 168, g_gp_npat)
         __mem_store(p + 176, g_gp_din)
         __mem_store(p + 184, g_gp_dout)
+        __mem_store(p + 192, g_gp_efirst)
     }
     mut r = 0
 }
@@ -192,6 +196,7 @@ fn gp_load(g: i64) (r: i64)
     mut g_gp_npat = __mem_load(p + 168)
     mut g_gp_din = __mem_load(p + 176)
     mut g_gp_dout = __mem_load(p + 184)
+    mut g_gp_efirst = __mem_load(p + 192)
     mut r = 0
 }
 
@@ -224,6 +229,7 @@ fn gp_new(name: string, line: i64) (r: i64)
     mut g_gp_use = malloc(196608)
     mut g_gp_nuse = 0
     mut g_gp_ecall = malloc(8192)
+    mut g_gp_efirst = malloc(8192)
     mut g_gp_pat = malloc(1024)
     mut g_gp_npat = 0
     mut g_gp_kw = 0
@@ -338,6 +344,7 @@ fn gp_edge_add(name: string, el: i64, size: i64, line: i64) (r: i64)
         __mem_store(e + 48, 0)
         __mem_store(e + 56, 0)
         __mem_store(g_gp_ecall + g_gp_edges * 8, 0)
+        __mem_store(g_gp_efirst + g_gp_edges * 8, 0)
         mut g_gp_edges = g_gp_edges + 1
         if size != 0 {
             // the type may become known later only: gp_edge_types fills
@@ -404,17 +411,36 @@ fn gp_parse_edge() (r: i64)
         mut r = error_at(line, "a vector cannot go through an edge: it is a local of a kernel fn", ty_name(el))
     }
     mut te = g_tok_idx - 1
+    let first: i64 = 0
     if is_op('(') == 1 && cur_line() == line {
         mut r = advance()
         mut ts = g_tok_idx
-        mut size = parse_expr()
+        if gp_first_word() == 0 { mut size = parse_expr() }
         if g_tok_idx > ts { mut ts = (ts << 20) + g_tok_idx - 1 } else { mut ts = 0 }
+        // first: [V, ...]: the values that are in the edge when the graph
+        // starts
+        if is_op(',') == 1 && size != 0 {
+            mut r = advance()
+            if gp_first_word() == 0 {
+                mut r = unexpected("expected first: [VALUE, ...] after the size of the edge")
+            }
+        }
+        if gp_first_word() == 1 { mut first = gp_parse_first(line) }
         mut r = expect_op(')', "expected ) after the size of the edge")
     }
     if size == 0 { mut size = emit_int(8) }
     if gp_edge_find(name) >= 0 { mut r = error_at(line, "this edge is declared twice", name) }
     mut ok = g_gp_edges
     mut r = gp_edge_add(name, el, size, line)
+    if first != 0 && __mem_load(g_ast_kind + size * 8) == ND_INT {
+        if gp_count(first) > __mem_load(g_ast_val + size * 8) {
+            mut r = error_at(line, "an edge holds as many values as its size says, and this one has more first values", name)
+        }
+    }
+    if first != 0 && g_gp_edges > ok {
+        __mem_store(g_gp_efirst + ok * 8, first)
+        mut r = gp_write_first(ok, el, first, line)
+    }
     if g_gp_edges > ok {
         // where it is: chan < TYPE > are the tokens tt to te
         mut ok = g_gp_eat + ok * 64
@@ -423,6 +449,85 @@ fn gp_parse_edge() (r: i64)
         if te >= tt + 3 { mut r = gp_span(ok + 24, tt + 2, te - 1) }
         if ts != 0 { mut r = gp_span(ok + 40, ts >> 20, ts & 1048575) }
         __mem_store(ok + 56, __mem_load(g_tok_end + te * 8))
+    }
+}
+
+// --- first values on edges ---
+//
+// An edge may hold values when the graph starts: a loop of edges then
+// begins with them instead of waiting for ever (doc 04, synchronous
+// dataflow's initial tokens, Lustre's ->):
+//   cache = chan<Cache>(1, first: [empty_cache()])
+// and delay(V) is the same on a chain: a node that passes on what it
+// reads, whose edge holds V first.  The function of the graph gives the
+// values to lib/graph.al before its nodes start:
+//   let graph.fE: chan<T> = graph_firsts(graph.eE, N)
+//   __chan_send(graph.fE, V)  ...
+// (a send on chan<T> takes a struct or a slice as the address of a copy),
+// and the library puts them into the edge when its channel is made.
+
+// 1 when the current token is first followed by :.
+fn gp_first_word() (r: i64)
+{
+    mut r = 0
+    if cur_type() == TK_IDENT {
+        if my_str_eq(cur_val(), "first") == 1 && tok_is_op(g_tok_idx + 1, ':') == 1 { mut r = 1 }
+    }
+}
+
+// first: [V, ...]: the list of the values.
+fn gp_parse_first(line: i64) (r: i64)
+{
+    let last: i64 = 0
+    let w: i64 = 0
+    let more: i64 = 1
+    mut r = advance()
+    mut r = advance()
+    mut r = 0
+    if is_op('[') == 0 {
+        mut w = unexpected("expected [ after first: the values are written first: [VALUE, ...]")
+        mut more = 0
+    } else {
+        mut w = advance()
+        if is_op(']') == 1 { mut more = 0 }
+    }
+    while more == 1 {
+        mut w = emit_stmtlist(parse_expr(), 0)
+        if r == 0 {
+            mut r = w
+        } else {
+            __mem_store(g_ast_b + last * 8, w)
+        }
+        mut last = w
+        if is_op(',') == 1 {
+            mut w = advance()
+        } else {
+            mut more = 0
+        }
+    }
+    if is_op(']') == 1 {
+        mut w = advance()
+    } else {
+        mut w = unexpected("expected , or ] in the first values of the edge")
+    }
+    if r == 0 { mut w = error_at(line, "first: [...] has at least one value", 0) }
+}
+
+// The statements that give the edge e, whose values are of the type t,
+// the first values of the list l.
+fn gp_write_first(e: i64, t: i64, l: i64, line: i64) (r: i64)
+{
+    let v: string = 0
+    let c: i64 = 0
+    mut v = str_join("graph.f", int_text(e))
+    mut c = emit_call("graph_firsts", gp_args(emit_ident(gp_edge_var(e)), emit_int(gp_count(l)), 0))
+    __mem_store(g_ast_line + c * 8, line)
+    mut r = gp_stmt(emit_let(v, gp_chan_type(t), c))
+    while l > 0 {
+        mut c = emit_call("__chan_send", gp_args(emit_ident(v), __mem_load(g_ast_a + l * 8), 0))
+        __mem_store(g_ast_line + c * 8, line)
+        mut r = gp_stmt(c)
+        mut l = __mem_load(g_ast_b + l * 8)
     }
 }
 
@@ -2003,6 +2108,7 @@ fn gp_host_text(nd: i64, host: i64) (r: i64)
 // that name none, and those of the graphs that are its nodes.
 fn gp_far(g: i64, inh: i64) (r: i64)
 {
+    let p: i64 = 0
     let rec: i64 = 0
     let i: i64 = 0
     let e: i64 = 0
@@ -2034,6 +2140,32 @@ fn gp_far(g: i64, inh: i64) (r: i64)
                     }
                     mut r = err_newline()
                 }
+            }
+        }
+        mut i = i + 1
+    }
+    // an edge with first values, and the edge that delay writes, have both
+    // ends on one host
+    mut i = 0
+    while i < __mem_load(rec + 32) {
+        mut e = __mem_load(rec + 24) + i * 48
+        mut t = __mem_load(__mem_load(rec + 192) + i * 8)
+        mut nd = 0
+        while nd < __mem_load(rec + 48) && t == 0 {
+            if __mem_load(__mem_load(rec + 40) + nd * 96 + 80) == PART_DELAY {
+                mut p = __mem_load(__mem_load(rec + 40) + nd * 96 + 48)
+                if p > 0 {
+                    if __mem_load(g_gp_port + p * 16) == i { mut t = 1 }
+                }
+            }
+            mut nd = nd + 1
+        }
+        if t != 0 && __mem_load(e + 40) != 0 {
+            mut g_gp_hn = 0
+            mut g_gp_hg = 0
+            mut r = gp_edge_hosts(g, i, inh)
+            if g_gp_hn == 2 || g_gp_hg != 0 {
+                mut r = error_at(__mem_load(e + 16), "an edge with first values (first: [...] or delay) has its writers and its readers on one host", __mem_load(e))
             }
         }
         mut i = i + 1
@@ -2279,6 +2411,16 @@ fn gp_part_kind(name: string) (r: i64)
     if my_str_eq(name, "concat") == 1 { mut r = PART_CONCAT }
     if my_str_eq(name, "split") == 1 { mut r = PART_SPLIT }
     if my_str_eq(name, "route") == 1 { mut r = PART_ROUTE }
+    if my_str_eq(name, "delay") == 1 { mut r = PART_DELAY }
+    if my_str_eq(name, "scan") == 1 { mut r = PART_SCAN }
+}
+
+// 1 for a part that folds what it reads with F: reduce, and scan, which
+// sends every step.
+fn gp_fold(kind: i64) (r: i64)
+{
+    mut r = 0
+    if kind == PART_REDUCE || kind == PART_SCAN { mut r = 1 }
 }
 
 // How a part is written, and what it reads and writes, for messages.
@@ -2294,6 +2436,8 @@ fn gp_part_form(kind: i64) (r: string)
     if kind == PART_CONCAT { mut r = "concat" }
     if kind == PART_SPLIT { mut r = "split(F)" }
     if kind == PART_ROUTE { mut r = "route(F)" }
+    if kind == PART_DELAY { mut r = "delay(VALUE)" }
+    if kind == PART_SCAN { mut r = "scan(F, FIRST)" }
 }
 fn gp_part_rule(kind: i64) (r: string)
 {
@@ -2307,6 +2451,8 @@ fn gp_part_rule(kind: i64) (r: string)
     if kind == PART_CONCAT { mut r = "concat reads one or more edges and writes one" }
     if kind == PART_SPLIT { mut r = "split reads one edge and writes two: the first for the values that fit" }
     if kind == PART_ROUTE { mut r = "route reads one edge and writes one or more" }
+    if kind == PART_DELAY { mut r = "delay reads one edge and writes one" }
+    if kind == PART_SCAN { mut r = "scan reads one edge and writes one" }
 }
 
 // What a URI that is written as a string names: 1 tcp-listen:PORT,
@@ -2431,12 +2577,12 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
     mut line = __mem_load(nd + 16)
     mut form = gp_part_form(kind)
     mut want = 1
-    if kind == PART_REDUCE { mut want = 2 }
+    if gp_fold(kind) == 1 { mut want = 2 }
     mut r = 0
     if __mem_load(g_ast_kind + e * 8) == ND_CLOSURE {
         if __mem_load(g_ast_val + e * 8) != want {
-            if kind == PART_REDUCE {
-                mut r = error_at(line, "the closure of reduce takes two parameters, the value and what the calls before gave", 0)
+            if gp_fold(kind) == 1 {
+                mut r = error_at(line, str_join(str_join("the closure of ", __mem_load(nd)), " takes two parameters, the value and what the calls before gave"), 0)
             } else {
                 mut r = error_at(line, "the closure of a part takes one parameter, the value", form)
             }
@@ -2444,8 +2590,8 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
             mut params = __mem_load(g_ast_a + e * 8)
             mut rets = __mem_load(g_ast_a + __mem_load(g_ast_c + e * 8) * 8)
             mut r = gp_edge_use(nd, ein, gp_type_1(params))
-            if kind == PART_REDUCE { mut r = gp_edge_use(nd, eout, gp_type_2(params)) }
-            if kind == PART_MAP || kind == PART_REDUCE {
+            if gp_fold(kind) == 1 { mut r = gp_edge_use(nd, eout, gp_type_2(params)) }
+            if kind == PART_MAP || gp_fold(kind) == 1 {
                 if rets > 0 { mut r = gp_edge_use(nd, eout, gp_type_1(rets)) }
             }
         }
@@ -2461,8 +2607,8 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
         }
         if f != 0 {
             if gp_count(params) != want || gp_count(rets) != 1 {
-                if kind == PART_REDUCE {
-                    mut r = error_at(line, "the function of reduce takes two values, the value and what the calls before gave, and gives one", __mem_load(g_ast_val + f * 8))
+                if gp_fold(kind) == 1 {
+                    mut r = error_at(line, str_join(str_join("the function of ", __mem_load(nd)), " takes two values, the value and what the calls before gave, and gives one"), __mem_load(g_ast_val + f * 8))
                 } else {
                     mut r = error_at(line, str_join("the function of a part takes one value and gives one; the part is ", form), __mem_load(g_ast_val + f * 8))
                 }
@@ -2470,10 +2616,10 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
                 mut t = gp_type_1(rets)
                 mut r = gp_edge_use(nd, ein, gp_type_1(params))
                 if kind == PART_MAP { mut r = gp_edge_use(nd, eout, t) }
-                if kind == PART_REDUCE {
+                if gp_fold(kind) == 1 {
                     mut r = gp_edge_use(nd, eout, gp_type_2(params))
                     if t != gp_type_2(params) {
-                        mut r = error_at(line, "the function of reduce gives what its second parameter takes: what the calls before gave", __mem_load(g_ast_val + f * 8))
+                        mut r = error_at(line, str_join(str_join("the function of ", __mem_load(nd)), " gives what its second parameter takes: what the calls before gave"), __mem_load(g_ast_val + f * 8))
                     }
                 }
                 if kind == PART_FILTER || kind == PART_SPLIT {
@@ -2511,6 +2657,7 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
     if kind == PART_SOURCE && nin == 0 && nout == 1 { mut ok = 1 }
     if kind == PART_SINK && nin == 1 && nout == 0 { mut ok = 1 }
     if kind >= PART_MAP && kind <= PART_REDUCE && nin == 1 && nout == 1 { mut ok = 1 }
+    if (kind == PART_DELAY || kind == PART_SCAN) && nin == 1 && nout == 1 { mut ok = 1 }
     if kind == PART_BROADCAST && nin == 1 && nout >= 1 { mut ok = 1 }
     if (kind == PART_MERGE || kind == PART_CONCAT) && nin >= 1 && nout == 1 { mut ok = 1 }
     if kind == PART_SPLIT && nin == 1 && nout == 2 { mut ok = 1 }
@@ -2528,13 +2675,13 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
             mut r = error_at(line, "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
             mut ok = 0
         }
-        if kind == PART_REDUCE {
-            mut r = error_at(line, "reduce keeps what it has from one value to the next, so it does not run on a group of hosts", 0)
+        if gp_fold(kind) == 1 {
+            mut r = error_at(line, str_join(__mem_load(nd), " keeps what it has from one value to the next, so it does not run on a group of hosts"), 0)
             mut ok = 0
         }
     }
     mut want = 1
-    if kind == PART_REDUCE { mut want = 2 }
+    if gp_fold(kind) == 1 { mut want = 2 }
     if kind >= PART_BROADCAST && kind <= PART_CONCAT { mut want = 0 }
     if gp_count(args) != want {
         mut r = error_at(line, "the arguments of this part do not fit: it is written", gp_part_form(kind))
@@ -2559,7 +2706,7 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
             if __mem_load(g_ast_kind + a * 8) == ND_INT || __mem_load(g_ast_kind + a * 8) == ND_FLOAT {
                 mut r = error_at(line, "the place of a source or a sink is a string, as in", "source(\"file:PATH\")")
             }
-        } else {
+        } else if kind != PART_DELAY {
             mut r = gp_check_f(nd, kind, a, gp_first_edge(nd, 0), gp_first_edge(nd, 1))
         }
     }
@@ -2672,6 +2819,7 @@ fn gp_one_type(kind: i64) (r: i64)
     mut r = 0
     if kind == PART_FILTER { mut r = 1 }
     if kind >= PART_BROADCAST && kind <= PART_ROUTE { mut r = 1 }
+    if kind == PART_DELAY { mut r = 1 }
 }
 
 // The types of the edges that only parts use.  A part that passes values
@@ -2703,7 +2851,7 @@ fn gp_part_types() (r: i64)
         while i < g_gp_nodes && again == 0 {
             mut nd = g_gp_node + i * 96
             mut kind = __mem_load(nd + 80)
-            if kind == PART_MAP || kind == PART_REDUCE {
+            if kind == PART_MAP || gp_fold(kind) == 1 {
                 mut t = gp_part_type(nd)
                 if t != 0 {
                     if gp_part_spread(nd, t) == 1 { mut again = 1 }
@@ -2774,7 +2922,7 @@ fn gp_part_done() (r: i64)
                 mut r = err_newline()
             }
         }
-        if kind >= PART_MAP && kind <= PART_ROUTE && __mem_load(nd + 32) != 0 {
+        if ((kind >= PART_MAP && kind <= PART_ROUTE) || kind == PART_SCAN) && __mem_load(nd + 32) != 0 {
             mut a = __mem_load(g_ast_a + __mem_load(nd + 32) * 8)
             if __mem_load(g_ast_kind + a * 8) != ND_CLOSURE && gp_named_fn(a) == 0 {
                 if gp_part_wide(nd) == 1 {
@@ -2790,7 +2938,7 @@ fn gp_part_done() (r: i64)
                     }
                     mut p = __mem_load(g_ast_b + p * 8)
                 }
-                if kind == PART_REDUCE && p > 0 && gp_first_edge(nd, 1) >= 0 {
+                if gp_fold(kind) == 1 && p > 0 && gp_first_edge(nd, 1) >= 0 {
                     mut par = __mem_load(g_ast_a + p * 8)
                     if __mem_load(g_ast_a + par * 8) == 0 {
                         __mem_store(g_ast_a + par * 8, __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8))
@@ -2867,7 +3015,12 @@ fn gp_text(text: string, line: i64) (r: i64)
         mut i = i + 1
     }
     mut g_tok_idx = start
+    // the text is the compiler's, which calls builtins (builtin_warn)
+    let warned: i64 = 0
+    mut warned = g_bi_warned
+    mut g_bi_warned = 1
     mut v = parse_expr()
+    mut g_bi_warned = warned
     mut g_src = src
     mut g_size = size
     mut g_pos = pos
@@ -2989,7 +3142,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
         mut t = str_join(t, val)
         mut t = str_join(t, ") }")
     }
-    if kind == PART_REDUCE {
+    if gp_fold(kind) == 1 {
         mut t = str_join("|graph__v, graph__a| (graph__o: i64) { ", pre)
         if wout > 0 {
             mut t = str_join(t, "mut *graph__a = ")
@@ -3022,7 +3175,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
         mut head = "|| (graph__r: i64) { "
         if fname == 0 { mut head = str_join(head, "let graph__f = graph__F ") }
         mut xarg = "0"
-        if kind == PART_REDUCE {
+        if gp_fold(kind) == 1 {
             mut head = str_join(head, "let graph__x = graph__X ")
             mut xarg = "i64(graph__x)"
             if gp_whole(tout) == 1 { mut xarg = "graph__x" }
@@ -3052,8 +3205,8 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
     mut to = tout
     if wout > 0 { mut to = gp_ptr_type(tout) }
     mut c = gp_ty_put(n0, "graph.v", tv)
-    if kind == PART_MAP || kind == PART_REDUCE { mut c = gp_ty_put(n0, "graph.o", to) }
-    if kind == PART_REDUCE {
+    if kind == PART_MAP || gp_fold(kind) == 1 { mut c = gp_ty_put(n0, "graph.o", to) }
+    if gp_fold(kind) == 1 {
         mut c = gp_ty_put(n0, "graph.a", to)
         if wout > 0 { mut c = gp_ty_put(n0, "graph.b", to) }
         mut c = gp_let_put(n0, "graph.x", first)
@@ -3139,8 +3292,15 @@ fn gp_part_closure(i: i64) (r: i64)
     }
     if gp_first_edge(nd, 0) >= 0 { mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8) }
     if gp_first_edge(nd, 1) >= 0 { mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8) }
-    if kind == PART_MAP || kind == PART_FILTER || kind == PART_REDUCE || kind == PART_SPLIT || kind == PART_ROUTE {
+    if kind == PART_MAP || kind == PART_FILTER || gp_fold(kind) == 1 || kind == PART_SPLIT || kind == PART_ROUTE {
         if code_is_wide(tin) + code_is_wide(tout) > 0 { mut p = 1 }
+    }
+    // delay(V): V is the first value of the edge it writes, and the node
+    // passes on what it reads
+    if kind == PART_DELAY {
+        mut c = emit_stmtlist(a0, 0)
+        mut c = gp_write_first(gp_first_edge(nd, 1), tout, c, __mem_load(nd + 16))
+        mut a0 = 0
     }
     if p == 1 {
         mut p = 0
@@ -3220,7 +3380,7 @@ fn gp_ck_part(c: i64) (r: i64)
             mut ok = 0
             if t < 0 { mut t = TY_ANY }
             if t == TY_ANY { mut ok = 1 }
-            if kind == PART_MAP || kind == PART_REDUCE {
+            if kind == PART_MAP || gp_fold(kind) == 1 {
                 if t == want { mut ok = 1 }
                 if gp_whole(t) == 1 && gp_whole(want) == 1 { mut ok = 1 }
                 if t == TY_FLOAT && (want == TY_F64 || want == TY_F32) { mut ok = 1 }

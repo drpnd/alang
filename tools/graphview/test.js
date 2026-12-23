@@ -237,6 +237,17 @@ for (const ent of Deno.readDirSync(dir)) {
         main.writes.map(c => G.channels[c].name).join() == 's,b', JSON.stringify(main.writes));
 }
 
+// Edges that start with values (examples/graph_loop.al): first: [...] of
+// the declaration and delay(V) are in the label of the edge.
+{
+    const G = read('graph_loop.json'), M = api.gvModel(G), S = api.gvGraphScene(M, G.graphs[0]);
+    const lbs = S.edges.filter(e => e.k == 'chan').map(e => e.lb);
+    expect('graph_loop: a and b start with 0 and 1', lbs.some(l => l.startsWith('a: i64 (1) first: [0]'))
+        && lbs.some(l => l.startsWith('b: i64 (1) first: [1]')), lbs.join(' / '));
+    expect('graph_loop: delay(0) puts 0 into acc', lbs.some(l => l.startsWith('acc: i64 (1) first: [0]')), lbs.join(' / '));
+    expect('graph_loop: scan is a part', S.nodes.some(n => n.t == 'scan' && n.tag == 'part'), S.nodes.map(n => n.t + ':' + n.tag).join(' '));
+}
+
 // A long chain does not make one wide row: its columns wrap into bands.
 {
     const G = read('graph_yields.json'), M = api.gvModel(G), S = api.gvGraphScene(M, G.graphs[0]);

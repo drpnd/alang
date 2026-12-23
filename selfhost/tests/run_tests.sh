@@ -4873,6 +4873,44 @@ graph main {
 }'
 compile_warns "graph_waits_loop" "${LOOP/TWICE/let f: i64 = __chan_send_b(back, v)}" "the graph main may come to wait for ever" yes
 compile_warns "graph_waits_not_loop" "${LOOP/TWICE/}" "wait for ever" no
+# a loop that starts with a value: on the edge (first: [...]) or from
+# delay; without one both nodes wait from the start
+PING='coro ping(from: chan<i64>, to: chan<i64>, n: i64) {
+    for i in 0..n {
+        let v: i64 = __chan_recv_b(from)
+        if __chan_send_b(to, v + 1) != 1 { break }
+    }
+}
+graph main {
+    a = chan<i64>(1FIRST)
+    b = chan<i64>(1)
+    a |> ping(5) |> b
+    b |> ping(5) |> DELAY
+}'
+PING_NONE="${PING/FIRST/}"
+PING_FIRST="${PING/FIRST/, first: [0]}"
+compile_warns "graph_waits_ping" "${PING_NONE/DELAY/a}" "the graph main may come to wait for ever" yes
+compile_warns "graph_waits_first" "${PING_FIRST/DELAY/a}" "wait for ever" no
+compile_warns "graph_waits_delay" "${PING_NONE/DELAY/delay(0) |> a}" "wait for ever" no
+compile_and_run "graph_first_values" 'coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+coro add(a: stream<i64>, acc: stream<i64>) (sum: stream<i64>, back: stream<i64>) {
+    for v in a {
+        let s: i64 = v + chan_recv(acc)
+        yield sum <- s
+        yield back <- s
+    }
+}
+graph main {
+    a = chan<i64>(8)
+    back = chan<i64>(1, first: [100])
+    sums = chan<i64>(8)
+    count(4) |> a
+    (a: a, acc: back) |> add |> (sum: sums, back: back)
+    sums |> sink("stdout")
+}' "100
+101
+103
+106" exact
 # what cannot wait for ever: a tree of parts and copies (no loop among
 # its nodes and edges), and a graph that gets values from outside
 # (graph_keep)

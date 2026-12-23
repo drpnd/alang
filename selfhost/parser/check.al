@@ -2117,6 +2117,12 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
     if next > 0 && my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
         mut t = ty_at(ast_field(args, g_ast_a))
         if ty_kind(t) == TYK_CHAN {
+            // the first values of an edge of a graph (gp_write_first)
+            mut n = ast_field(args, g_ast_a)
+            if ast_field(n, g_ast_kind) == ND_IDENT {
+                if uri_starts_with(ast_field(n, g_ast_val), "graph.f") == 1 { mut name = "a first value of the edge" + 0 }
+            }
+            mut n = 0
             put_a(next, ck_item(ast_field(next, g_ast_a), ty_of(t), name))
         }
     }

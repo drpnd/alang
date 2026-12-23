@@ -2113,6 +2113,35 @@ count(3) |> split(|v| v > 1) |> (yes: a, no: b)
 (a, b) |> merge |> sink(\"stdout\") }" \
     "error: line 5: only the edges of a coroutine or a graph have names in a chain (NAME: EDGE): split"
 
+# First values on edges, delay and scan.
+dfvm_compile_error_test "dfvm_err_graph_first_size" \
+    "$PORT_SRC
+graph main { a = chan<i64>(1, first: [1, 2])
+count(3) |> a |> sink(\"stdout\") }" \
+    "error: line 3: an edge holds as many values as its size says, and this one has more first values: a"
+dfvm_compile_error_test "dfvm_err_graph_first_list" \
+    "$PORT_SRC
+graph main { a = chan<i64>(2, first: 1)
+count(3) |> a |> sink(\"stdout\") }" \
+    "error: line 3: expected [ after first: the values are written first: [VALUE, ...], not: 1"
+dfvm_compile_error_test "dfvm_err_graph_first_type" \
+    "$PORT_SRC
+graph main { count(3) |> delay(\"x\") |> sink(\"stdout\") }" \
+    "error: line 3: expected i64, and this is string: a first value of the edge"
+dfvm_compile_error_test "dfvm_err_graph_first_hosts" \
+    "$PORT_SRC
+graph main { a = chan<i64>(2, first: [1])
+count(3) |> @left/sq |> a |> sink(\"stdout\") }" \
+    "error: line 3: an edge with first values (first: [...] or delay) has its writers and its readers on one host: a"
+dfvm_compile_error_test "dfvm_err_graph_delay_args" \
+    "$PORT_SRC
+graph main { count(3) |> delay() |> sink(\"stdout\") }" \
+    "error: line 3: the arguments of this part do not fit: it is written: delay(VALUE)"
+dfvm_compile_error_test "dfvm_err_graph_scan_closure" \
+    "$PORT_SRC
+graph main { count(3) |> scan(|v| v, 0) |> sink(\"stdout\") }" \
+    "error: line 3: the closure of scan takes two parameters, the value and what the calls before gave"
+
 dfvm_compile_error_test "dfvm_err_graph_no_brace" \
     'import "lib/graph.al"
 coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }

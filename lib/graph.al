@@ -125,9 +125,11 @@ struct GraphEdge {
     tag: i64,           // the GraphTag of the graph whose block has it
                         // (0: the graph of the program), and its number
     at: i64,            // among the edges of the block, for the live view
-    more: i64           // on a host of a group: how many more values a
+    more: i64,          // on a host of a group: how many more values a
                         // spawn node that reads it works on at once than
                         // it has copies
+    first: i64          // its first values (first: [...], delay), in a
+                        // channel of their own until its channel is made
 }
 
 struct GraphNode {
@@ -479,6 +481,7 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
         mut g_gr_mk = 0
         mut g_gr_dones = 0
         mut g_gr_dones_end = 0
+        mut g_gr_fpn = 0
     }
     mut g_gr_name = name
     mut g_gr_argc = argc
@@ -795,6 +798,61 @@ fn graph_out(i: i64, e: i64) (r: i64) {
     mut r = 0
 }
 
+// The edge e holds n values when the graph starts (first: [...] and
+// delay(V)): the channel that gets them, which the compiler sends them
+// to; they go into the edge when its channel is made (graph_firsts_in).
+let g_gr_fpend: i64 = 0     // the edges whose first values wait for
+let g_gr_fpn: i64 = 0       //   their channel, 8 bytes each, how many,
+let g_gr_fproom: i64 = 0    //   and how many fit
+fn graph_firsts(e: i64, n: i64) (r: i64) {
+    let edge = graph_e(e)
+    if edge.first == 0 {
+        if g_gr_fpn >= g_gr_fproom {
+            let room: i64 = graph_more_room(g_gr_fproom)
+            mut g_gr_fpend = graph_grow(g_gr_fpend, g_gr_fpn, room, 8)
+            mut g_gr_fproom = room
+        }
+        __mem_store(g_gr_fpend + g_gr_fpn * 8, e)
+        mut g_gr_fpn = g_gr_fpn + 1
+        mut edge.first = __chan_create(edge.size)
+        if edge.first == 0 { mut r = graph_fail("not enough memory") }
+    }
+    if __chan_len(edge.first) + n > edge.size {
+        let b: *Buf = __malloc(24)
+        mut r = buf_init(b, 128)
+        mut r = buf_str(b, "the edge ")
+        mut r = buf_str(b, edge.name)
+        mut r = buf_str(b, " holds ")
+        mut r = buf_num(b, edge.size)
+        mut r = buf_str(b, " values, fewer than its first values")
+        mut r = buf_byte(b, 0)
+        mut r = graph_fail(buf_ptr(b))
+    }
+    mut r = edge.first
+}
+
+// The first values of the edges that have their channels now go into
+// them: those of the graph (graph_link), or of a copy that spawn started.
+fn graph_firsts_in() (r: i64) {
+    let k: i64 = 0
+    while k < g_gr_fpn {
+        let e = graph_e(__mem_load(g_gr_fpend + k * 8))
+        let into: i64 = e.wr
+        if into == 0 { mut into = e.rd }
+        while __chan_len(e.first) > 0 {
+            let v: i64 = __chan_recv(e.first)
+            if into != 0 {
+                if __chan_send(into, v) != 1 { mut r = graph_fail(__str_cat(e.name, ": no room for the first values of the edge")) }
+            }
+        }
+        mut r = __release(e.first, 80 + e.size * 8)
+        mut e.first = 0
+        mut k = k + 1
+    }
+    mut g_gr_fpn = 0
+    mut r = 0
+}
+
 // The closure f makes the coroutine of a copy of node i: graph_run calls
 // it once for every copy that runs here.
 fn graph_made(i: i64, f: i64) (r: i64) {
@@ -1006,6 +1064,7 @@ fn graph_link() (r: i64) {
         }
         mut i = i + 1
     }
+    mut r = graph_firsts_in()
     mut g_gr_q = __sched_create()
     mut g_gr_room = g_gr_left + 8
     mut g_gr_co = __malloc(g_gr_room * __size_of(GraphCopy))
@@ -1794,6 +1853,7 @@ fn graph_instance(s: *GraphSpawn, v: i64, no: i64) (r: i64) {
             mut e.wr = e.rd
         }
     }
+    mut r = graph_firsts_in()
     for k in 0..t.nodes {
         let i: i64 = ((t.slot + 1) << 32) + k
         while graph_more(i) == 1 {
@@ -2584,10 +2644,12 @@ coro graph_each(from: chan<i64>, f: i64) {
 
 struct GraphPart {
     kind: i64,          // 1 source, 2 sink, 3 map, 4 filter, 5 reduce,
-                        // 6 broadcast, 7 merge, 8 concat, 9 split, 10 route
+                        // 6 broadcast, 7 merge, 8 concat, 9 split, 10 route,
+                        // 13 delay, 14 scan
     node: i64,
     f: i64,             // the function or the closure
-    x: i64,             // FIRST of reduce, the URI of a source or a sink
+    x: i64,             // FIRST of reduce and scan (what scan has so far),
+                        // the URI of a source or a sink
     nin: i64,
     nout: i64,
     ins: i64,           // the channels it reads, 8 bytes each
@@ -2775,8 +2837,19 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
             mut r = graph_put(p, 0, v)
         }
     }
-    if kind == 7 || kind == 8 {
+    if kind == 7 || kind == 8 || kind == 13 {
         for i in 0..m { __mem_store(to + i * 8, __mem_load(at + i * 8)) }
+        __mem_store(p.count, m)
+    }
+    if kind == 14 {
+        // scan: every step goes on, a copy of what it keeps
+        for i in 0..m {
+            mut p.x = __call_fn(f, __mem_load(at + i * 8), p.x)
+            let v: i64 = p.x
+            if p.out_box > 0 && v != 0 { mut v = graph_box(v, p.out_box) }
+            if p.out_msg == 1 && v != 0 { mut v = i64(msg_of(msg_bytes(v))) }
+            __mem_store(to + i * 8, v)
+        }
         __mem_store(p.count, m)
     }
     if kind == 9 {
@@ -2862,6 +2935,8 @@ coro graph_flow(p: *GraphPart) (r: stream<i32>) {
         }
     }
     if p.done != 0 { let s: i64 = __chan_send(p.done, 1) }
+    // what scan kept
+    if p.kind == 14 { let d: i64 = graph_drop_out(p, p.x) }
 }
 
 // merge with several edges to read: its helpers do the work.

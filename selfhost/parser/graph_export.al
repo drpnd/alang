@@ -2325,6 +2325,49 @@ fn eg_name_of_made(nd: i64, made: i64) (r: i64)
     }
 }
 
+// ,"first":["V",...] of the edge e of the open graph, when it holds values
+// when the graph starts: first: [...] of its declaration, and the value of
+// each delay(V) that writes it.
+fn eg_b_first(e: i64) (r: i64)
+{
+    let l: i64 = 0
+    let i: i64 = 0
+    let nd: i64 = 0
+    let n: i64 = 0
+    let way: i64 = 0
+    mut r = 0
+    while way < 2 {
+        if way == 0 {
+            mut l = __mem_load(g_gp_efirst + e * 8)
+            mut i = g_gp_nodes
+        } else {
+            mut l = 0
+            mut i = 0
+        }
+        while l > 0 || i < g_gp_nodes {
+            if l == 0 {
+                mut nd = g_gp_node + i * 96
+                if __mem_load(nd + 80) == PART_DELAY && gp_first_edge(nd, 1) == e { mut l = __mem_load(nd + 32) }
+                mut i = i + 1
+            }
+            if l > 0 {
+                if n == 0 {
+                    mut r = eg_field("first")
+                    mut r = eg_ch('[')
+                } else {
+                    mut r = eg_ch(',')
+                }
+                mut r = eg_text(__mem_load(g_ast_a + l * 8))
+                mut n = n + 1
+                mut l = __mem_load(g_ast_b + l * 8)
+                if way == 1 { mut l = 0 }
+            }
+        }
+        mut way = way + 1
+    }
+    if n > 0 { mut r = eg_ch(']') }
+}
+
 fn eg_b_chan(c: i64) (r: i64)
 {
     let p: i64 = 0
@@ -2367,6 +2410,7 @@ fn eg_b_chan(c: i64) (r: i64)
         mut r = eg_field_num("file", g_gp_where >> 24)
         mut r = eg_field_num("line", __mem_load(g_gp_edge + e * 48 + 16))
         if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_gp_edge + e * 48 + 8))) }
+        mut r = eg_b_first(e)
         mut r = eg_b_edge_at(e)
     }
     mut r = eg_ch('}')

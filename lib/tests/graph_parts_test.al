@@ -1,6 +1,7 @@
 // What graph_parts_check.py runs: the parts of lib/graph.al (map, filter,
-// reduce, broadcast, merge, concat, split, route, sink) and routes of the
-// program as nodes of a graph.  Its arguments are
+// reduce, broadcast, merge, concat, split, route, sink, scan, delay) and
+// routes of the program as nodes of a graph, and loops of edges that
+// start with first values.  Its arguments are
 //
 //   0  how many numbers every chain gets
 //   1  what goes wrong: 1 two nodes wait for ever, and a merge with them;
@@ -21,6 +22,15 @@ coro numbers(out: chan<i64>, n: i64) {
 coro halves(out: chan<f64>, n: i64) {
     for i in 0..n {
         if __chan_send_b(out, f64(i) * 0.5) != 1 { break }
+    }
+}
+
+// the running sum of what comes, with what the loop brings back
+coro accum(from: chan<i64>, acc: chan<i64>, sum: chan<i64>, back: chan<i64>) {
+    for v in from {
+        let s: i64 = v + __chan_recv_b(acc)
+        if __chan_send_b(sum, s) != 1 { break }
+        if __chan_send_b(back, s) != 1 { break }
     }
 }
 
@@ -158,6 +168,24 @@ graph parts {
     // other types: 32 bits, and floats to a sink of their own
     numbers(n) |> map(narrow) |> filter(|x| x > 2) |> reduce(|v, sum| v + sum, 0) |> map(|x| i64(x) + 16 * t) |> results
     halves(n) |> map(|x| x * 3.0) |> filter(|x| x > 2.0) |> reduce(|v, sum| v + sum, 0.25) |> sink("stdout")
+
+    // scan, and loops that start with a first value: one on the edge, and
+    // one from delay
+    numbers(n) |> scan(add, 0) |> reduce(add, 0) |> map(|x| x + 18 * t) |> results
+    f1 = chan<i64>(4)
+    back1 = chan<i64>(1, first: [100])
+    sums1 = chan<i64>(4)
+    numbers(n) |> f1
+    (f1, back1) |> accum |> (sums1, back1)
+    sums1 |> reduce(add, 0) |> map(|x| x + 19 * t) |> results
+    f2 = chan<i64>(4)
+    acc2 = chan<i64>(2)
+    back2 = chan<i64>(2)
+    sums2 = chan<i64>(4)
+    numbers(n) |> f2
+    (f2, acc2) |> accum |> (sums2, back2)
+    back2 |> delay(7) |> acc2
+    sums2 |> reduce(add, 0) |> map(|x| x + 20 * t) |> results
 
     // what goes wrong
     a = chan<i64>(2)

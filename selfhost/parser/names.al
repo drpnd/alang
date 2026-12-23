@@ -170,6 +170,8 @@ const PART_SPLIT = 9
 const PART_ROUTE = 10
 const PART_PROGRAM_ROUTE = 11 // a route of the program
 const PART_EACH = 12        // a function at the end of a chain
+const PART_DELAY = 13       // delay(V): V first, then what it reads
+const PART_SCAN = 14        // scan(F, FIRST): reduce that sends every step
 
 // The instructions of DFVM by their numbers in the bytecode
 // (dfvm/ASSEMBLY.md, "Instructions"; dfvm_mnemonic has their names in
