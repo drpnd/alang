@@ -68,7 +68,9 @@ function check(name, text, f, want, gname) {
     for (const x of edits)
         expect(name + ': a change holds the old text', new TextDecoder().decode(P.D.bytes[x.file].subarray(x.start, x.end)) == x.old);
     api.gvApplyEdits(P.D, edits);
-    for (const [file, t] of Object.entries(P.D.sources)) Deno.writeTextFileSync(file, t);
+    // the texts of the compiler (the prelude) are no files to write
+    for (const [file, t] of Object.entries(P.D.sources))
+        if (!(file in (P.G.texts || {}))) Deno.writeTextFileSync(file, t);
     const Q = open(path, gname);
     if (Q.error) { expect(name + ': the edited program compiles', false, Q.error + '\n' + P.D.sources[path]); return null; }
     if (want.graphs) expect(name + ': the graphs ' + want.graphs, Q.G.graphs.map(g => g.name).join(' ') == want.graphs, Q.G.graphs.map(g => g.name).join(' '));
