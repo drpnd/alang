@@ -609,7 +609,6 @@ let g_const_bad: i64 = 0
 // const_eval: globals with an index below this one may be used
 let g_const_limit: i64 = 0
 let g_closure_counter: i64 = 0
-let PIPE_CODE: i64 = 31862
 let g_is_coro: i64 = 0
 // 1 for every syntax node of a function declared with `kernel fn`: a byte
 // for each node.
@@ -2139,40 +2138,40 @@ fn emit_stmtlist(stmt: i64, next: i64) (r: i64)
 // === Types ===
 //
 // A type is a number.  The small ones are the same in every program:
-let TY_ANY: i64 = 0         // not known, and not checked
-let TY_I8: i64 = 1
-let TY_U8: i64 = 2
-let TY_I16: i64 = 3
-let TY_U16: i64 = 4
-let TY_I32: i64 = 5
-let TY_U32: i64 = 6
-let TY_I64: i64 = 7
-let TY_U64: i64 = 8
-let TY_F32: i64 = 9
-let TY_F64: i64 = 10
-let TY_BF16: i64 = 11       // an element of a slice only
-let TY_BOOL: i64 = 12
-let TY_STR: i64 = 13
-let TY_INT: i64 = 14        // a whole number written in the source
-let TY_FLOAT: i64 = 15      // a float written in the source
-let TY_NONE: i64 = 16       // a call of a function without a result
+const TY_ANY = 0            // not known, and not checked
+const TY_I8 = 1
+const TY_U8 = 2
+const TY_I16 = 3
+const TY_U16 = 4
+const TY_I32 = 5
+const TY_U32 = 6
+const TY_I64 = 7
+const TY_U64 = 8
+const TY_F32 = 9
+const TY_F64 = 10
+const TY_BF16 = 11          // an element of a slice only
+const TY_BOOL = 12
+const TY_STR = 13
+const TY_INT = 14           // a whole number written in the source
+const TY_FLOAT = 15         // a float written in the source
+const TY_NONE = 16          // a call of a function without a result
 // 16 + T, so 17 to 27: the slice [T]
-let TY_MSG: i64 = 28        // a message of lib/msg.al
-let TY_FN: i64 = 29         // a function value
+const TY_MSG = 28           // a message of lib/msg.al
+const TY_FN = 29            // a function value
 // 40 f32x8, 41 i32x8, 42 i16x16, 43 i8x32 (vec_code)
 //
 // From 64 on are the types that the program makes, each with a kind in
 // g_ty_kind and what it is made of in g_ty_a:
-let TYK_NAME: i64 = 1       // a name that ty_resolve has not looked up
-let TYK_STRUCT: i64 = 2     // a struct: its number
-let TYK_ENUM: i64 = 3       // an enum: its number
-let TYK_PTR: i64 = 4        // *T: T
-let TYK_CHAN: i64 = 5       // chan<T>: T
-let TYK_STREAM: i64 = 6     // stream<T>: T
-let TYK_FN: i64 = 7         // a function or a closure: its syntax node
-let TYK_PARAM: i64 = 8      // a type parameter of a generic declaration
-let TYK_SLICE: i64 = 9      // [T]: T, when T is none of the numbers above
-let TYK_APP: i64 = 10       // NAME<T1, T2>: its number (=== Generics ===)
+const TYK_NAME = 1          // a name that ty_resolve has not looked up
+const TYK_STRUCT = 2        // a struct: its number
+const TYK_ENUM = 3          // an enum: its number
+const TYK_PTR = 4           // *T: T
+const TYK_CHAN = 5          // chan<T>: T
+const TYK_STREAM = 6        // stream<T>: T
+const TYK_FN = 7            // a function or a closure: its syntax node
+const TYK_PARAM = 8         // a type parameter of a generic declaration
+const TYK_SLICE = 9         // [T]: T, when T is none of the numbers above
+const TYK_APP = 10          // NAME<T1, T2>: its number (=== Generics ===)
 
 // The kind of the type t, 0 for one that is the same in every program.
 fn ty_kind(t: i64) (r: i64)
@@ -3927,11 +3926,11 @@ fn ck_gen_pattern(c: i64, v: i64, t: i64) (r: i64)
 
 // The kinds of types, as bits: 1 a whole number, 2 a float, 4 bool, 8
 // string, 16 any other type.
-let GK_INT: i64 = 1
-let GK_NUM: i64 = 3
-let GK_EQ: i64 = 15
-let GK_ANY: i64 = 31
-let GK_ARITH: i64 = 32      // with the kinds an operation needs: arithmetic,
+const GK_INT = 1
+const GK_NUM = 3
+const GK_EQ = 15
+const GK_ANY = 31
+const GK_ARITH = 32         // with the kinds an operation needs: arithmetic,
                             //   which Numeric alone gives (not Comparable)
 let g_gn_cons: i64 = 0      // by declaration: the constraints of each
                             //   type parameter (an address of np words)
@@ -8340,7 +8339,7 @@ fn gp_parse_chain() (r: i64)
         mut prev = nd
         __mem_store(before, __mem_load(here))
         if more == 1 {
-            if is_op(PIPE_CODE) == 1 {
+            if is_op(OP_PIPE) == 1 {
                 mut r = advance()
             } else {
                 mut more = 0
@@ -30477,22 +30476,22 @@ let g_gw_stack: i64 = 0     // the states still to look at
 let g_gw_nstack: i64 = 0
 
 // what a step does
-let GW_SEND: i64 = 1        // SEND e, gone: blocks while e is full; when
+const GW_SEND = 1           // SEND e, gone: blocks while e is full; when
                             //   nobody reads e any more, jumps to gone
-let GW_RECV: i64 = 2        // RECV e, end: takes a value, or jumps to end
+const GW_RECV = 2           // RECV e, end: takes a value, or jumps to end
                             //   when e has ended
-let GW_CHOICE: i64 = 3      // goes on, or jumps
-let GW_JMP: i64 = 4
-let GW_END: i64 = 5
-let GW_CLOSE: i64 = 6
-let GW_WAIT: i64 = 7        // WAIT e, end: __chan_wait_recv: goes on when e
+const GW_CHOICE = 3         // goes on, or jumps
+const GW_JMP = 4
+const GW_END = 5
+const GW_CLOSE = 6
+const GW_WAIT = 7           // WAIT e, end: __chan_wait_recv: goes on when e
                             //   has a value (keeps it), jumps when it ended
-let GW_TAKE: i64 = 8        // __chan_recv: takes a value if there is one
-let GW_RECVB: i64 = 9       // RECVB e, end: takes up to 64 values (the batch)
-let GW_HELD: i64 = 10       // HELD k: of the batch, k (1 all, 2 any number,
+const GW_TAKE = 8           // __chan_recv: takes a value if there is one
+const GW_RECVB = 9          // RECVB e, end: takes up to 64 values (the batch)
+const GW_HELD = 10          // HELD k: of the batch, k (1 all, 2 any number,
                             //   3 the rest) go to the next SENDH
-let GW_SENDH: i64 = 11      // SENDH e: sends what is held, one at a time
-let GW_IO: i64 = 12         // waits for a descriptor: goes on
+const GW_SENDH = 11         // SENDH e: sends what is held, one at a time
+const GW_IO = 12            // waits for a descriptor: goes on
 
 // --- the steps --------------------------------------------------------------
 
