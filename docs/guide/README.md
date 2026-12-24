@@ -9,9 +9,10 @@ program in it is compiled and run by `check_samples.py`.
 
 ## Reading order
 
-1. [Quick start](quickstart.md): from a clone to a program, a crash
-   report, a proved contract, a project with its tests and a graph of your
-   own in about fifteen minutes. A person new to alang starts here.
+1. [Quick start](quickstart.md): from a clone to a program, a map and
+   methods, a crash report, a proved contract, a project with its tests
+   and a graph of your own in about fifteen minutes. A person new to alang
+   starts here.
 2. [Quick reference](quickref.md): the language and the tools on one
    page. An agent loads this first.
 3. [Install and configure](install.md): the toolchain into `~/.alang`, and
@@ -20,22 +21,22 @@ program in it is compiled and run by `check_samples.py`.
 4. [Build and run](build-and-run.md): the compiler and the assembler,
    every target, the layout of a project, arguments and input.
 5. [The language](language.md): every construct, with what it does and
-   what it does not: generic functions and types, `Option` and `Result`
-   of the prelude, constants, contracts and their proofs, secrets and
-   time.
+   what it does not: `format`, generic functions and types, patterns with
+   `if let` and `let else`, methods, `Option` and `Result` of the prelude,
+   constants, contracts and their proofs, secrets and time.
 6. [Pitfalls](pitfalls.md): what compiles and does the wrong thing.
 
 Then, as the work needs it:
 
 | Chapter | |
 |---|---|
-| [Concurrency](concurrency.md) | coroutines, channels, the scheduler, sockets in coroutines and waits that end at a time, threads, `par_for`, graphs: ports, loops with `delay` and `scan`, graphs that repeat, `spawn` |
+| [Concurrency](concurrency.md) | coroutines, channels, `select` with `after`, the scheduler, sockets in coroutines and waits that end at a time, threads, `par_for`, graphs: ports, loops with `delay` and `scan`, graphs that repeat, `spawn`, joins, windows and time, edges that drop, copies in order and by key with a state, failures |
 | [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
-| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP), QUIC, language models, agents and bots, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, pages, iOS |
+| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP, IMAP, MIME, SPF, DKIM, DMARC), QUIC, agents and bots, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, pages, iOS, language models on the CPU (`lib/llm`) |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
 | [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript |
-| [Debugging and testing](debugging.md) | messages, slice checks, the reports of crashes and lldb, the DFVM text, the graph viewer and `--graph-stats`, timing, `test fn` and `parser --test` |
+| [Debugging and testing](debugging.md) | messages, slice checks, the reports of crashes and lldb, the DFVM text, the graph viewer, `--graph-stats`, `--graph-record` and `--graph-replay`, timing, `test fn` and `parser --test` |
 | [Network examples](../../examples/net/README.md) | servers and clients of UDP, QUIC, SMTP and HTTP, and a notes server with a page and an iOS app |
 | [Agents and bots](../../examples/agent/README.md) | programs with a language model: one question, an assistant with tools on the terminal, a bot with a chat page, two agents as a graph |
 
@@ -114,5 +115,6 @@ sample that fails is either a regression or a page to update. Shell
 commands, configuration files and JavaScript in the guide are not checked
 by it; each chapter says which of them were tried by hand.
 
-The guide was written against commit `e1b60b1` (2026-12-17); its samples
-pass there on macOS (arm64).
+The guide was first written against commit `e1b60b1` (2026-12-17) and
+brought up to `b937906` (2026-12-24); its samples pass there on macOS
+(arm64).

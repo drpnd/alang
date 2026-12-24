@@ -188,24 +188,30 @@ one argument
 
 ## Libraries (`lib/`)
 
-`buf` (growing buffers), `json` (parse to a tape, write), `net` (TCP for
-coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
-`proc` (start programs), `spawn` (coroutines that free their memory),
-`msg` and `graph` (graphs), `os`, `str`, `time` and `sys` (files,
-strings, clocks, random bytes: the names over the `__` builtins),
+`os`, `str`, `time` and `sys` (files, strings, clocks, random bytes: the
+names over the `__` builtins), `buf` (growing buffers), `vec`, `map`,
+`set` (lists, hash maps, sets, with methods), `json` (parse to a tape,
+write), `net` (TCP for coroutines, IPv6, access lists), `udp`, `dns`
+(addresses, TXT, MX and PTR records), `http` (server), `ws` (WebSocket
+server), `httpc` (HTTP/2 and HTTP/1.1 client, with `hpack`), `quic`
+(QUIC, client and server), `sse` (server-sent events), `proc` (start
+programs), `spawn` (coroutines that free their memory), `msg` and `graph`
+(graphs); mail: `smtp` (client and server), `imap` (client), `mail`
+(header fields, addresses), `mime` (the parts of a mail), `charset` (mail
+and web character sets to UTF-8), `base64`, `spf`, `dkim` (checks, and
+signing), `dmarc`, `mailauth` (all three, Authentication-Results);
 `sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `blake2b`,
-`argon2` (Argon2id, for passwords), `bls12381` (pairings), `bbs` (BBS
-signatures and their proofs), `ristretto255`, `zkp` (commitments, Schnorr,
-range proofs), `aes` (AES-GCM), `mlkem`, `secure`
-(encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`,
-`p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client,
-post-quantum), `dns` (names to addresses), `httpc` (HTTP/2 and HTTP/1.1
-client, with `hpack`), `web` (page), `ios` (screen); `vec`, `map`, `set`
-(lists, hash maps, sets, with methods); `sse` (server-sent events),
-`llmc` (language models: `Llm::openai(url, key, model)`, `llm.ask(chat,
-tools)`), `agent` (`a.tool(...)`, `a.ask(question)`), `bot`
-(`bot.console()`, `bot.serve(address, port)`). No fixed number of digits for
-floats: [libraries](libraries.md).
+`argon2` (Argon2id, for passwords), `aes` (AES-GCM), `mlkem`, `secure`
+(encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`
+(checks, and signatures in constant time), `p384`, `x509` (Web PKI),
+`tls` (TLS 1.3 server and client, post-quantum), `bls12381` (pairings),
+`bbs` (BBS signatures and their proofs), `ristretto255`, `zkp`
+(commitments, Schnorr, range proofs); `llmc` (language models:
+`Llm::openai(url, key, model)`, `llm.ask(chat, tools)`), `agent`
+(`a.tool(...)`, `a.ask(question)`), `bot` (`bot.console()`,
+`bot.serve(address, port)`), `llm/` (a language model on the CPU from its
+safetensors), `kernels` (vector kernels); `web` (page), `ios` (screen).
+No fixed number of digits for floats: [libraries](libraries.md).
 
 ## Where to look
 
@@ -222,7 +228,12 @@ floats: [libraries](libraries.md).
 | web pages, iOS apps, C | [hosts](hosts.md) |
 | graphs over machines, dfvmd from programs | [distributed](distributed.md) |
 | generic functions and types, `Option`, `Result`, constants | [language](language.md#generic-functions) |
-| errors, crashes, tests (`test fn`, `parser --test`), timing, `--graph-stats` | [debugging](debugging.md) |
+| patterns, `if let`, `let else`; methods; `format` | [patterns](language.md#patterns), [methods](language.md#methods), [formatting](language.md#formatting) |
+| lists, maps, sets | [libraries](libraries.md#lists-maps-and-sets) |
+| `select`; joins, windows, time, failures and state in graphs | [select](concurrency.md#waiting-for-several-channels-select), [graphs](concurrency.md#joins-windows-and-time) |
+| mail: SMTP, IMAP, MIME, SPF, DKIM, DMARC | [mail](libraries.md#mail) |
+| errors, crashes, tests (`test fn`, `parser --test`), timing, `--graph-stats`, `--graph-record` | [debugging](debugging.md) |
 | servers and clients to start from | [network examples](../../examples/net/README.md) |
 | language models, agents with tools, bots | [agents and bots](libraries.md#agents-and-bots), [examples](../../examples/agent/README.md) |
+| a language model on the CPU | [language models](libraries.md#language-models) |
 | grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |

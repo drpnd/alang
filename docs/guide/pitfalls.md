@@ -154,6 +154,13 @@ each is an error with its line:
   `make([T], n)`, `__malloc` and joined strings stay until the program
   ends; `free(p)`, `free(xs)` and `__release(p, n)` give them back. Enum
   values are values, like structs, and take no memory.
+- `format(...)` is a new string each time, except right inside
+  `println(format(...))` and `print(format(...))`: in a loop, give it
+  back with `str_free(s)`, or write into one buffer with `buf_format`.
+- `Vec`, `Map` and `Set` of `lib/` go back with `v.free()`. The slices of
+  `v.items()`, `m.keys()` and `m.values()` are the collection's own
+  memory: after the next `push` or `put` they may point to memory that
+  went back, so take them again after a change.
 - What is made in a `region { }` goes at its end, so it cannot leave:
   a string or slice of the region cannot go into a variable from before
   it, out with `return`, into a channel or to `free`; the compiler says
@@ -182,6 +189,11 @@ each is an error with its line:
 - Several readers of one channel: asking whether a value is there and
   then `chan_try_recv` is a race; use `for v in c`.
 - `chan_try_recv` gives 0 for an empty channel, which may also be a value.
+- A `select` whose channels are all closed, and that has no `after` or
+  `_`, runs no arm and ends at once: a `while` around it goes round for
+  ever. End the loop when the senders are done, or give it an `after`
+  arm. Its arms are tried in their order, so the first channel that is
+  always full wins every time: put the one that matters most first.
 - A scheduler without `sched_workers` runs everything on one thread,
   in order; with workers, coroutines share memory like threads.
 - The memory of finished coroutines stays: a server with a coroutine per
@@ -255,7 +267,8 @@ each is an error with its line:
 ## Interpreter and targets
 
 - `parser --run-dfvm` (the interpreter) runs no system calls, threads,
-  sockets or vector kernels. Programs are run as machine code (`--exec`, `--run`).
+  sockets, vector kernels or `select`. Programs are run as machine code
+  (`--exec`, `--run`).
 - The web has one thread, no sockets, no `__syscall`, no vector builtins
   or `kernel fn`, and files in memory ([hosts](hosts.md#the-web)).
 - `--libc` is macOS only; iOS always uses it. `__syscall` numbers belong to

@@ -2174,6 +2174,7 @@ Write these yourself, or ask for them in the repository:
 - parsing numbers from text (a loop over the digits, see `atoi` in
   `lib/tests/http_test.al`); the text of numbers is `format`
   ([language](language.md#formatting));
-- dates and wall-clock time, environment variables by name
-  ([build and run](build-and-run.md#arguments-input-output-and-status)),
-  folders' contents.
+- dates (`time_now_ns()` of `lib/time.al` is the time since 1970, with no
+  calendar on it), and the list of the files in a folder (`proc_mkdir`
+  makes one). Environment variables are there: `os_env(name)` of
+  `lib/os.al` ([build and run](build-and-run.md#arguments-input-output-and-status)).

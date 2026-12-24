@@ -245,10 +245,11 @@ class Inline:
 ALANG_WORDS = set("""fn coro let mut const if else while for in loop break continue return
 match struct enum graph import kernel extern export yield region spawn route
 true false make free view use package await pub mod extend pipeline
-requires ensures invariant decreases assert old secret public""".split())
+requires ensures invariant decreases assert old secret public
+impl self select""".split())
 ALANG_TYPES = set("""i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool string chan stream msg
 f32x8 i32x8 i8x32 Result Ok Err Option Some None
-Numeric Comparable Hashable Display""".split())
+Numeric Comparable Hashable Display Self Vec Map Set""".split())
 C_WORDS = set("""int long char void double float const static return if else while for
 struct unsigned include define let const function import export from await async
 new var class func import true false null nil""".split())

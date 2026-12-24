@@ -2,20 +2,22 @@
 
 This page takes you from a clone of the repository to a program of your
 own in about fifteen minutes: install the tools, build a first program,
-read what the compiler and a crash say, prove a contract before the
-program runs, start a project with its tests, write a graph, and build
-for other systems. Every alang program on this page is compiled and run by
+keep values in a map and give a struct its methods, read what the
+compiler and a crash say, prove a contract before the program runs,
+start a project with its tests, write a graph, and build for other
+systems. Every alang program on this page is compiled and run by
 `check_samples.py`, so what it prints is what you will see.
 
 Contents: [1. Install the tools](#1-install-the-tools) ·
 [2. Hello, world](#2-hello-world) ·
 [3. A program with arguments](#3-a-program-with-arguments) ·
-[4. When something is wrong](#4-when-something-is-wrong) ·
-[5. Contracts, proved before the program runs](#5-contracts-proved-before-the-program-runs) ·
-[6. A project of your own](#6-a-project-of-your-own) ·
-[7. Data flow: a graph](#7-data-flow-a-graph) ·
-[8. Other systems and the web](#8-other-systems-and-the-web) ·
-[9. Where to go next](#9-where-to-go-next)
+[4. Lists, maps and methods](#4-lists-maps-and-methods) ·
+[5. When something is wrong](#5-when-something-is-wrong) ·
+[6. Contracts, proved before the program runs](#6-contracts-proved-before-the-program-runs) ·
+[7. A project of your own](#7-a-project-of-your-own) ·
+[8. Data flow: a graph](#8-data-flow-a-graph) ·
+[9. Other systems and the web](#9-other-systems-and-the-web) ·
+[10. Where to go next](#10-where-to-go-next)
 
 ## 1. Install the tools
 
@@ -33,7 +35,7 @@ bash docs/guide/install.sh       # builds the tools into ~/.alang
 
 `install.sh` puts four programs into `~/.alang/bin`: `parser` (the
 compiler), `dfvm-as` (the assembler), `dfvmd` (the daemon) and
-`alang-verify` (the prover of contracts, step 5). The first time it also
+`alang-verify` (the prover of contracts, step 6). The first time it also
 builds the seed, the compiler that builds the compiler, from the tag
 `c-bootstrap`: a clone without its tags needs `git fetch --tags` first.
 That takes a minute or two; later installs take seconds. It also writes
@@ -46,7 +48,7 @@ cat ~/.alang/VERSION             # the commit the tools come from
 
 The tools do not follow the source by themselves: after a `git pull`,
 `env.sh` and the compiler say `the tools in ... are older than the
-sources` until you run `install.sh` again. For step 5, install the solver
+sources` until you run `install.sh` again. For step 6, install the solver
 Z3 as well (`brew install z3` on a Mac, `apt install z3` on Linux): the
 compiler runs it with `--verify`, and `alang-verify` too. Nothing else
 needs it.
@@ -110,17 +112,21 @@ fn to_number(s: string) (r: Option<i64>) {
     let v: i64 = 0
     while i < str_len(s) {
         let c: i64 = str_at(s, i)
-        if c < '0' || c > '9' {
-            return None
+        match c {
+            '0'..='9' => mut v = v * 10 + c - '0',
+            _ => return None,
         }
-        mut v = v * 10 + c - '0'
         mut i = i + 1
     }
     Some(v * sign)
 }
 
-// The numbers of all the texts, or None when one of them is no number.
+// The numbers of all the texts, or None when there are none or one of
+// them is no number.
 fn numbers(texts: [string]) (r: Option<[i64]>) {
+    if texts.len == 0 {
+        return None
+    }
     let xs: [i64] = make([i64], texts.len)
     for i in 0..texts.len {
         mut xs[i] = to_number(texts[i])?
@@ -147,24 +153,16 @@ fn stats_of(xs: [i64]) (r: Stats) {
 }
 
 fn main(args: [string]) (r: i64) {
-    if args.len < 2 {
+    let Some(xs) = numbers(args[1..]) else {
         println(USAGE)
         return 2
     }
-    match numbers(args[1..]) {
-        Some(xs) => {
-            let s: Stats = stats_of(xs)
-            let mean = f64(s.sum) / f64(s.count)
-            println(format("count {s.count}"))
-            println(format("sum   {s.sum}"))
-            println(format("range {s.least} .. {s.most}"))
-            println(format("mean  {mean:.2}"))
-        },
-        None => {
-            println(USAGE)
-            mut r = 2
-        }
-    }
+    let s = stats_of(xs)
+    let mean = f64(s.sum) / f64(s.count)
+    println(format("count {s.count}"))
+    println(format("sum   {s.sum}"))
+    println(format("range {s.least} .. {s.most}"))
+    println(format("mean  {mean:.2}"))
 }
 ```
 
@@ -180,7 +178,8 @@ range -4 .. 10
 mean  4.25
 ```
 
-`./stats 3 x 4` prints the usage and ends with status 2. What it shows:
+`./stats 3 x 4` and `./stats` print the usage and end with status 2.
+What it shows:
 
 - A function names its results in its signature, `(r: i64)`, and sets
   them like variables: what they hold when the function ends is what it
@@ -210,7 +209,13 @@ mean  4.25
 - `Option<T>` and `Result<T, E>` are in every program (the prelude): a
   value that may be missing is `Some(v)` or `None`. In a function that
   gives an `Option`, `to_number(t)?` is the number, or the function gives
-  `None` at once. `match` takes one apart, with an arm for every variant.
+  `None` at once. `let Some(xs) = ... else { ... }` takes the value out of
+  the `Some`, or runs the block, which must leave (`return`, `break`).
+- `match c { '0'..='9' => ..., _ => ... }` runs the first arm whose
+  pattern fits: `'0'..='9'` is the characters from 0 to 9, `_` any other.
+  Patterns also take enums and structs apart, `Some(Rect(w, _))`,
+  `Point { x: 0, y }`, and `n if n < 0` adds a condition
+  ([patterns](language.md#patterns)).
 - `smaller<T: Comparable>` is generic: the compiler makes a copy of it for
   each type it is called with (`i64` here), and `Comparable` says that
   `T` has `<` and `>`. `Numeric` gives arithmetic as well.
@@ -223,7 +228,99 @@ mean  4.25
   float into a whole number only with `i64(x)`, and a wider whole number
   into a narrower type only with `u8(n)` and the like.
 
-## 4. When something is wrong
+## 4. Lists, maps and methods
+
+`lib/` has the collections that a program needs: `Vec<T>`, a list that
+grows, `Map<K, V>`, a hash map, and `Set<T>`. `words.al` counts the words
+it is given and prints them, the most frequent first:
+
+<!-- check: run file=words.al args="the cat and the dog and the bird" -->
+```alang
+import "lib/vec.al"
+import "lib/map.al"
+import "lib/str.al"
+
+struct Count { word: string, n: i64 }
+
+impl Count {
+    // Whether self goes before o: more often, or as often and first in
+    // the alphabet.
+    fn before(self, o: Count) (r: bool) {
+        self.n > o.n || self.n == o.n && str_cmp(self.word, o.word) < 0
+    }
+
+    fn how_often(self) (r: string) {
+        match self.n {
+            1 => "once",
+            2 | 3 => "a few times",
+            _ => "often",
+        }
+    }
+}
+
+fn main(args: [string]) {
+    let count: *Map<string, i64> = Map::new()
+    for w in args[1..] {
+        count.put(w, count.get_or(w, 0) + 1)
+    }
+    let all: *Vec<Count> = Vec::new()
+    for i in 0..count.len() {
+        all.push(Count { word: count.keys()[i], n: count.values()[i] })
+    }
+    all.sort(|a: Count, b: Count| a.before(b))
+    for c in all.items() {
+        let how = c.how_often()
+        println(format("{c.word:<5} {c.n}  {how}"))
+    }
+    if let Some(n) = count.get("cow") {
+        println(format("cow: {n}"))
+    } else {
+        println("no cow")
+    }
+    count.free()
+    all.free()
+}
+```
+
+```bash
+parser words.al words.dfasm && dfvm-as words.dfasm words --exec
+./words the cat and the dog and the bird
+```
+
+```output
+the   3  a few times
+and   2  a few times
+bird  1  once
+cat   1  once
+dog   1  once
+no cow
+```
+
+- `import "lib/map.al"` brings in a library of the repository. The
+  compiler finds it in `$ALANG_HOME`, which `env.sh` sets, so the import
+  works in any folder.
+- `Map::new()` makes an empty map, which lives behind an address, and its
+  type comes from the place it goes to: `*Map<string, i64>` maps strings
+  to numbers. `count.get_or(w, 0)` is the count of `w`, or 0;
+  `count.get(w)` is an `Option<i64>`. `keys()` and `values()` are slices
+  in the order in which the keys came.
+- `impl Count { ... }` gives the struct its functions. One whose first
+  parameter is `self` is a method, called as `c.before(o)`; with
+  `self: *Count` it could change the struct. Each call goes to the one
+  function that the compiler knows: there are no classes and no traits
+  ([methods](language.md#methods)).
+- `all.sort(less)` takes a closure that says whether `a` goes before `b`,
+  and keeps the order of equal values.
+- `match` gives a value too, here the result of `how_often`; `2 | 3` is
+  either. `if let Some(n) = count.get("cow") { } else { }` runs the first
+  block when there is a value, with `n` set to it.
+- `{c.word:<5}` writes the word, then spaces up to 5 characters.
+- Nothing is freed for you: `count.free()` and `all.free()` give the
+  memory back. In a `region { }` block, `Vec::new_in(region_arena())`
+  makes a list that the block gives back at its end
+  ([lists, maps and sets](libraries.md#lists-maps-and-sets)).
+
+## 5. When something is wrong
 
 The compiler stops at what it does not know, with the line, and never
 guesses. Three mistakes that everyone makes in the first hour:
@@ -341,7 +438,7 @@ list.al:4: segmentation fault in second, address 0x0
 thing, and [debugging](debugging.md#crashes) has the reports of crashes
 and how to read them in a debugger.
 
-## 5. Contracts, proved before the program runs
+## 6. Contracts, proved before the program runs
 
 A function can say what it needs and what it gives: `requires` and
 `ensures` after its results, `invariant` and `decreases` after the
@@ -403,7 +500,7 @@ it (`prefix.al:10: index inside the slice: proved`, ...).
 what the prover knows and what it does not, and `secret`, with which the
 compiler checks that the time a function takes does not tell its key.
 
-## 6. A project of your own
+## 7. A project of your own
 
 `docs/guide/template` is a small project, a `wc` that prints its counts as
 JSON, with a build script and tests. Copy it out of the repository:
@@ -464,7 +561,7 @@ when one failed.
 Rename `wc` and replace `src/` and `tests/` with your own.
 [Build and run](build-and-run.md#a-project-of-your-own) has the rest.
 
-## 7. Data flow: a graph
+## 8. Data flow: a graph
 
 alang is a data flow language: a `graph` wires steps together with
 channels, and every step runs on its own, on as many processor cores as
@@ -499,8 +596,14 @@ graph main {
   node, against the type of the edge it reads.
 - `graph_num(0, 10)` is the first argument of the program as a number, or
   10: `./sums 100` prints 166650.
-- `map[4](square)` would run four copies of `square` at once; `@host/NODE`
+- `map[4](square)` would run four copies of `square` at once, and
+  `map[4, ordered](square)` keeps the order of the values; `@host/NODE`
   puts a node on another machine ([distributed graphs](distributed.md)).
+- A failure in a node (an index outside a slice, a division by zero)
+  stops the whole graph, unless the node says otherwise: `f[fail: skip]`
+  loses only the value whose call failed, and `f[fail: errors]` sends the
+  text of each failure to the edge `errors`
+  ([when a node fails](concurrency.md#when-a-node-fails)).
 - The compiler checks that the graph can always go on: a graph of
   coroutines in which every node could come to wait while nothing comes
   gets a warning with the nodes and the edges they wait for. Two nodes
@@ -512,6 +615,14 @@ graph main {
   graph can feed a value back to an earlier node; `scan(F, FIRST)` gives
   every running total, `delay(V)` puts a value in front
   ([loops](concurrency.md#loops-edges-that-start-with-values)).
+- `zip`, `join` and `window(N)` put values of two edges, or of one, together;
+  `ticks(MS)`, `timeout(MS, V)` and `debounce(MS)` work with time
+  ([joins, windows and time](concurrency.md#joins-windows-and-time)).
+- `./sums --graph-record=in.rec 100` keeps the values that the sources
+  made (here `count`), and `./sums --graph-replay=in.rec` gives them to
+  the graph again instead of running the sources: a failure that comes
+  only now and then can be tried again and again
+  ([debugging](debugging.md#seeing-the-graph-of-a-program)).
 
 Text goes over an edge of `msg`, bytes of any length. This one reads the
 standard input and writes it back in capitals (`upper.al`):
@@ -547,10 +658,13 @@ bash "$ALANG_HOME/tools/graphview/graphview.sh" --edit sums.al --open
 ```
 
 [Concurrency](concurrency.md#graphs) has edges of every type, graphs in
-graphs, `spawn` for servers, and the coroutines, channels and threads
-underneath.
+graphs, `spawn` for servers, a node that keeps a state for each key, and
+the coroutines, channels and threads underneath, which a program can use
+by itself: `select { v <- a => ..., w <- b => ..., after(100) => ... }`
+waits for the first of several channels, or for the time
+([select](concurrency.md#waiting-for-several-channels-select)).
 
-## 8. Other systems and the web
+## 9. Other systems and the web
 
 The DFVM assembly is the same for every system, and any machine writes
 programs for every other one:
@@ -586,20 +700,25 @@ cp "$ALANG_HOME"/web/alang.js "$ALANG_HOME"/web/page.js site/
 `app.wasm` from `page.js`, iOS apps with Swift, and programs that call C
 or are called by it.
 
-## 9. Where to go next
+## 10. Where to go next
 
 | To | Read |
 |---|---|
 | see the whole language on one page | [quick reference](quickref.md) |
 | learn every construct, with programs | [the language](language.md) |
 | write generic functions and types, use `Option` and `Result` | [generic functions](language.md#generic-functions), [errors](language.md#errors) |
+| take values apart with patterns, `if let` and `let else` | [patterns](language.md#patterns) |
+| keep values in lists, maps and sets; give a type its methods; write text with `format` | [lists, maps and sets](libraries.md#lists-maps-and-sets), [methods](language.md#methods), [formatting](language.md#formatting) |
 | avoid what compiles and does the wrong thing | [pitfalls](pitfalls.md) |
 | prove contracts, keep keys out of the time a program takes | [contracts](language.md#contracts), [secrets and time](language.md#secrets-and-time) |
 | files, strings, clocks and random bytes without `__` builtins | [builtins for programs](builtins.md#for-programs), [libraries](libraries.md#files-strings-clocks-and-the-system) |
 | use coroutines, channels, threads and graphs | [concurrency](concurrency.md) |
+| wait for several channels; join, window and time the values of a graph; keep a graph going past a failure | [select](concurrency.md#waiting-for-several-channels-select), [joins, windows and time](concurrency.md#joins-windows-and-time), [when a node fails](concurrency.md#when-a-node-fails) |
 | read JSON, serve and fetch HTTP, TLS, hashes and passwords (Argon2id) | [libraries](libraries.md) |
 | send mail, UDP and QUIC, a page or an app that talks to a server | [mail](libraries.md#mail), [networks](libraries.md#networks), [QUIC](libraries.md#quic), [pages and apps](libraries.md#pages-and-apps), [examples/net](../../examples/net/README.md) |
+| read a mailbox (IMAP), take a mail apart (MIME), check its sender (SPF, DKIM, DMARC), sign the mail that goes out | [IMAP](libraries.md#reading-a-mailbox-imap), [MIME](libraries.md#a-mail-and-its-parts-mime), [the checks of a mail's sender](libraries.md#the-checks-of-a-mails-sender) |
 | ask a language model, give it tools, put it in front of people | [agents and bots](libraries.md#agents-and-bots), [examples/agent](../../examples/agent/README.md) |
+| run a language model on the CPU (Gemma 4, GLM, DeepSeek, Llama, Qwen) | [language models](libraries.md#language-models) |
 | run graphs over several machines with `dfvmd` | [install](install.md#dfvmd-first-start), [distributed graphs](distributed.md) |
 | find a crash, time a program, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [testing](debugging.md#testing-a-program) |
 
