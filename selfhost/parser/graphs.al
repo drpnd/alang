@@ -1728,6 +1728,11 @@ fn gp_edge_types() (r: i64)
                 __mem_store(g_ast_a + c * 8, t)
             }
         }
+        // the values of a slice, an address or a struct that holds one
+        // mean nothing in a record of another run (--graph-record)
+        if gp_flat(__mem_load(e + 8)) == 0 && __mem_load(e + 8) != TY_STR {
+            mut r = gp_stmt(emit_call("graph_no_record", gp_args(emit_ident(gp_edge_var(i)), 0, 0)))
+        }
         mut i = i + 1
     }
     mut r = 0

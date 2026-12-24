@@ -1038,12 +1038,14 @@ function gvLiveOf(g, L) {
         const last = (e.in || [])[(e.in || []).length - 1];
         if (!last || last[0] != g.name || !(last[1] < g.edges.length)) continue;
         const id = g.edges[last[1]];
-        if (!edges.has(id)) edges.set(id, {n: 0, len: 0, size: 0, writers: 0, readers: 0, of: 0, sent: null, rate: null, full: null});
+        if (!edges.has(id)) edges.set(id, {n: 0, len: 0, size: 0, writers: 0, readers: 0, of: 0, sent: null, rate: null, full: null, dropped: null, last: null});
         const a = edges.get(id);
         a.n++;
         for (const f of ['len', 'size', 'writers', 'readers']) a[f] += e[f] || 0;
         a.of = Math.max(a.of, e.of || 0);
-        for (const f of ['sent', 'rate', 'full']) if (e[f] != null) a[f] = (a[f] || 0) + e[f];
+        for (const f of ['sent', 'rate', 'full', 'dropped']) if (e[f] != null) a[f] = (a[f] || 0) + e[f];
+        // the last values that went in (--graph-tap)
+        if (e.last && !a.last) a.last = e.last;
     }
     return {nodes, edges};
 }
@@ -1085,7 +1087,8 @@ function gvLiveApply(S, g, L) {
         const a = e.sel && e.sel.chan != null ? V.edges.get(e.sel.chan) : null;
         if (!a) continue;
         const cls = a.writers == 0 && a.len == 0 ? 'ended' : a.size && a.len >= a.size ? 'full' : a.len ? 'some' : 'empty';
-        e.lv = {text: a.len + '/' + a.size + (a.rate != null ? ' · ' + gvRate(a.rate) : '') + (a.of ? ', ' + a.of + (a.of == 1 ? ' copy' : ' copies') : ''), cls};
+        e.lv = {text: a.len + '/' + a.size + (a.rate != null ? ' · ' + gvRate(a.rate) : '') + (a.of ? ', ' + a.of + (a.of == 1 ? ' copy' : ' copies') : '')
+            + (a.dropped ? ' · ' + a.dropped + ' dropped' : '') + (a.last && a.last.length ? ' · last ' + a.last.join(', ') : ''), cls};
     }
 }
 

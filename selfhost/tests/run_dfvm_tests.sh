@@ -2244,6 +2244,15 @@ a |> sink(\"stdout\")
 b |> sink(\"stdout\") }" \
     "error: line 6: a function writes two edges when it gives a Result<T, E>: Ok to the first, Err to the second; this one gives: i64"
 
+dfvm_compile_error_test "dfvm_err_graph_eval_form" \
+    "$PORT_SRC
+fn main() { let r: [i64] = graph_eval(1, [1]) }" \
+    "error: line 3: graph_eval(NODE(ARGUMENTS), VALUES) runs a graph, a coroutine or a function on the values of a slice"
+dfvm_compile_error_test "dfvm_err_graph_eval_node" \
+    "$PORT_SRC
+fn main() { let r: [i64] = graph_eval(nothing(2), [1]) }" \
+    "error: line 3: graph_eval runs a graph, a coroutine or a function that reads one edge and writes one, and this is none: nothing"
+
 # A global that two nodes use and one of them changes, or that the copies
 # of a node change: the nodes run on several threads at once.
 SHARED='let total: i64 = 0

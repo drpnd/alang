@@ -5531,6 +5531,31 @@ test fn odd() { assert(is_none(half(7))) }' 'test even ... ok
 test odd ... ok
 2 tests: 2 passed, 0 failed' 0
 test_run "test_fn_none" 'fn main() (r: i64) { mut r = 0 }' '0 tests: 0 passed, 0 failed' 0
+# graph_eval(NODE, VALUES): a graph, a coroutine or a function on values
+test_run "test_fn_graph_eval" 'struct P { x: i64, y: i64 }
+coro square(from: stream<i64>, k: i64) (to: stream<i64>) {
+    for v in from { yield v * v + k }
+}
+fn twice(v: i64) (r: i64) { mut r = v * 2 }
+fn pt(v: i64) (r: P) { mut r = P { x: v, y: v * 10 } }
+graph stage(from: stream<i64>, k: i64) (to: stream<i64>) {
+    from |> twice |> filter(|v| v > 2) |> square(k) |> to
+}
+graph pts(from: stream<i64>) (to: stream<P>) { from |> pt |> to }
+test fn stages() {
+    let r: [i64] = graph_eval(stage(3), [1, 2, 3])
+    assert(r.len == 2 && r[0] == 19 && r[1] == 39)
+    free(r)
+    let s: [i64] = graph_eval(twice, [5])
+    assert(s[0] == 10)
+    let p: [P] = graph_eval(pts, [1, 2])
+    assert(p.len == 2 && p[1].y == 20)
+    assert(graph_eval(square(1), make([i64], 0)).len == 0)
+}
+test fn wrong() { assert(graph_eval(stage(3), [1, 2, 3]).len == 3) }' 'test stages ... ok
+FILE:20: assert does not hold
+test wrong ... FAILED (status 101)
+2 tests: 1 passed, 1 failed' 1
 # a crash in a test ends that test only; the crash report names the
 # place and the calls
 TOTAL=$((TOTAL + 1))

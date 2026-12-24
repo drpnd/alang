@@ -262,3 +262,306 @@ fn test_tmp_path() (r: string)
     if __byte_load(dir, 0) == 0 { mut dir = "/tmp" }
     mut r = str_join(str_join(str_join(dir, "/alang-test-"), int_text(__time_ns() & 1099511627775)), ".dfasm")
 }
+
+// === Graphs on given values ===
+//
+// graph_eval(NODE(ARGUMENTS), VALUES) runs NODE, a graph, a coroutine or a
+// function that reads one edge and writes one, on the values of the slice
+// VALUES, and gives what it wrote as a slice, which free gives back
+// (SYNTAX.md, "Tests of a graph").  The parser notes each call (ge_note);
+// after the files of the program are read, the compiler writes for the
+// call number K, where NODE reads T and writes U:
+//
+//   coro graph.ev_feedK(xs: [T]) (r: stream<T>) { for v in xs { yield v } }
+//   coro graph.ev_takeK(from: stream<U>, at: i64) { ... a [U] of what
+//       comes, its address and length at at }
+//   graph graph.ev_gK(xs: [T], at: i64, graph.aJ: PJ, ...) {
+//       graph.ev_feedK(xs) |> NODE(graph.aJ, ...) |> graph.ev_takeK(at)
+//   }
+//   fn graph.evK(xs: [T], graph.aJ: PJ, ...) (r: [U]) { runs graph.ev_gK }
+//
+// as the text of a file "graph_eval", and the call becomes graph.evK(VALUES,
+// ARGUMENTS).
+
+let g_ge_calls: i64 = 0     // the calls of graph_eval, 8 bytes each
+let g_ge_n: i64 = 0
+
+// The call nd of graph_eval was read.  A test fn that the build leaves out
+// has none.
+fn ge_note(nd: i64) (r: i64)
+{
+    mut r = 0
+    if g_test_fn == 0 || (g_test_on == 1 && g_cur_file == 0) {
+        if g_ge_calls == 0 { mut g_ge_calls = malloc(8192) }
+        if g_ge_n < 1024 {
+            __mem_store(g_ge_calls + g_ge_n * 8, nd)
+            mut g_ge_n = g_ge_n + 1
+        }
+    }
+}
+
+// The type T of stream<T> and chan<T>, and t itself otherwise.
+fn ge_elem(t: i64) (r: i64)
+{
+    mut r = t
+    if ty_kind(t) == TYK_CHAN || ty_kind(t) == TYK_STREAM { mut r = ty_of(t) }
+}
+
+let g_ge_t: i64 = 0         // what the node of a call reads and writes
+let g_ge_u: i64 = 0
+let g_ge_vals: i64 = 0      // its other parameters, the arguments (a list)
+
+// The node name of a call of graph_eval: g_ge_t, g_ge_u and g_ge_vals.
+// 0 when it is no graph, coroutine or function that reads one edge and
+// writes one.
+fn ge_node(name: string) (r: i64)
+{
+    let g: i64 = 0
+    let f: i64 = 0
+    let p: i64 = 0
+    let par: i64 = 0
+    let t: i64 = 0
+    let nin: i64 = 0
+    let nout: i64 = 0
+    let rets: i64 = 0
+    let streams: i64 = 0
+    mut r = 0
+    mut g_ge_t = 0
+    mut g_ge_u = 0
+    mut g_ge_vals = 0
+    mut g = gp_find(name)
+    mut f = gp_function(name)
+    if g >= 0 {
+        // a graph: its streams and results, or its first two chan<T>
+        mut p = __mem_load(g_gp_graph + g * 256 + 144)
+        if __mem_load(g_gp_graph + g * 256 + 176) >= 0 {
+            mut nin = __mem_load(g_gp_graph + g * 256 + 176)
+            mut nout = __mem_load(g_gp_graph + g * 256 + 184)
+            if nin == 1 && nout == 1 {
+                mut g_ge_t = ge_elem(__mem_load(g_ast_a + __mem_load(g_ast_a + p * 8) * 8))
+                mut p = __mem_load(g_ast_b + p * 8)
+                mut g_ge_u = ge_elem(__mem_load(g_ast_a + __mem_load(g_ast_a + p * 8) * 8))
+                mut g_ge_vals = __mem_load(g_ast_b + p * 8)
+                mut r = 1
+            }
+        } else {
+            while p > 0 && nin < 2 {
+                mut par = __mem_load(g_ast_a + p * 8)
+                mut t = __mem_load(g_ast_a + par * 8)
+                if ty_kind(t) == TYK_CHAN {
+                    if nin == 0 { mut g_ge_t = ty_of(t) } else { mut g_ge_u = ty_of(t) }
+                    mut nin = nin + 1
+                    mut p = __mem_load(g_ast_b + p * 8)
+                } else {
+                    mut nin = 3
+                }
+            }
+            if nin == 2 {
+                mut g_ge_vals = p
+                mut r = 1
+            }
+        }
+    } else if f != 0 {
+        mut p = __mem_load(g_ast_a + f * 8)
+        mut rets = __mem_load(g_ast_b + f * 8)
+        if __mem_load(g_ast_kind + f * 8) == ND_CORO {
+            // ports: one stream<T> among the parameters, one result
+            // stream<U>; or channels: chan<T> to read, then chan<U> or a
+            // result stream<U> to write
+            mut streams = 0
+            mut nin = 0
+            mut nout = 0
+            mut par = p
+            while par > 0 {
+                mut t = __mem_load(g_ast_a + __mem_load(g_ast_a + par * 8) * 8)
+                if ty_kind(t) == TYK_STREAM {
+                    mut streams = streams + 1
+                    mut g_ge_t = ty_of(t)
+                }
+                mut par = __mem_load(g_ast_b + par * 8)
+            }
+            if gp_count(rets) == 1 && ty_kind(gp_type_1(rets)) == TYK_STREAM { mut g_ge_u = ty_of(gp_type_1(rets)) }
+            if streams == 1 && g_ge_u != 0 {
+                mut r = 2
+            } else if streams == 0 {
+                mut t = gp_type_1(p)
+                if ty_kind(t) == TYK_CHAN {
+                    mut g_ge_t = ty_of(t)
+                    mut p = __mem_load(g_ast_b + p * 8)
+                    if g_ge_u != 0 {
+                        mut r = 1
+                    } else if p > 0 && ty_kind(gp_type_1(p)) == TYK_CHAN {
+                        mut g_ge_u = ty_of(gp_type_1(p))
+                        mut p = __mem_load(g_ast_b + p * 8)
+                        mut r = 1
+                    }
+                }
+                mut g_ge_vals = p
+            }
+            if r == 2 {
+                // the arguments are the parameters that are no stream
+                mut g_ge_vals = 0
+                mut par = p
+                let last: i64 = 0
+                while par > 0 {
+                    mut t = __mem_load(g_ast_a + __mem_load(g_ast_a + par * 8) * 8)
+                    if ty_kind(t) != TYK_STREAM {
+                        mut nout = emit_stmtlist(__mem_load(g_ast_a + par * 8), 0)
+                        if g_ge_vals == 0 { mut g_ge_vals = nout } else { __mem_store(g_ast_b + last * 8, nout) }
+                        mut last = nout
+                    }
+                    mut par = __mem_load(g_ast_b + par * 8)
+                }
+                mut r = 1
+            }
+        } else if gp_count(p) == 1 && gp_count(rets) == 1 {
+            // a function of one value
+            mut g_ge_t = gp_type_1(p)
+            mut g_ge_u = gp_type_1(rets)
+            mut r = 1
+        }
+    }
+}
+
+// The text of one call, number k, of graph_eval for the node name, behind
+// the text so far t.
+fn ge_text(t: string, k: i64, name: string) (r: string)
+{
+    let tn: string = 0
+    let un: string = 0
+    let ks: string = 0
+    let ps: string = 0
+    let as: string = 0
+    let p: i64 = 0
+    let par: i64 = 0
+    let j: i64 = 0
+    mut tn = ty_name(g_ge_t)
+    mut un = ty_name(g_ge_u)
+    mut ks = int_text(k)
+    // the arguments as parameters, and their names
+    mut ps = ""
+    mut as = ""
+    mut p = g_ge_vals
+    while p > 0 {
+        mut par = __mem_load(g_ast_a + p * 8)
+        mut ps = str_join(str_join(str_join(str_join(ps, ", graph__a"), int_text(j)), ": "), ty_name(__mem_load(g_ast_a + par * 8)))
+        if j > 0 { mut as = str_join(as, ", ") }
+        mut as = str_join(str_join(as, "graph__a"), int_text(j))
+        mut j = j + 1
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    mut r = t
+    mut r = str_join(str_join(str_join(str_join(str_join(r, "coro graph__ev_feed"), ks), "(xs: ["), tn), "]) (r: stream<")
+    mut r = str_join(str_join(r, tn), "> ) { for v in xs { yield v } }\n")
+    mut r = str_join(str_join(str_join(str_join(str_join(r, "coro graph__ev_take"), ks), "(from: stream<"), un), ">, at: i64) { let n: i64 = 0 let room: i64 = 16 let p: [")
+    mut r = str_join(str_join(str_join(str_join(r, un), "] = make(["), un), "], 16) for v in from { if n == room { let q: [")
+    mut r = str_join(str_join(str_join(str_join(r, un), "] = make(["), un), "], room * 2) for i in 0..n { mut q[i] = p[i] } free(p) mut p = q mut room = room * 2 } mut p[n] = v mut n = n + 1 } let out: [")
+    mut r = str_join(str_join(str_join(str_join(r, un), "] = make(["), un), "], n) for i in 0..n { mut out[i] = p[i] } free(p) __mem_store(at, out.ptr) __mem_store(at + 8, n) }\n")
+    mut r = str_join(str_join(str_join(str_join(str_join(r, "graph graph__ev_g"), ks), "(xs: ["), tn), "], at: i64")
+    mut r = str_join(str_join(str_join(str_join(str_join(r, ps), ") { graph__ev_feed"), ks), "(xs) |> "), name)
+    mut r = str_join(str_join(str_join(str_join(str_join(r, "("), as), ") |> graph__ev_take"), ks), "(at) }\n")
+    mut r = str_join(str_join(str_join(str_join(str_join(r, "fn graph__ev"), ks), "(xs: ["), tn), "]")
+    mut r = str_join(str_join(str_join(str_join(r, ps), ") (r: ["), un), "]) { let at: i64 = __malloc(16) let e: i64 = graph__ev_g")
+    mut r = str_join(str_join(r, ks), "(xs, at")
+    if j > 0 { mut r = str_join(str_join(r, ", "), as) }
+    mut r = str_join(str_join(str_join(r, ") mut r = view(["), un), "], __mem_load(at), __mem_load(at + 8)) mut e = __release(at, 16) }\n")
+}
+
+// After the files of the program are read: the text for every call of
+// graph_eval, read as a file of the program, and the calls go to it.
+fn ge_read() (r: i64)
+{
+    let saved_src: i64 = 0
+    let saved_size: i64 = 0
+    let saved_pos: i64 = 0
+    let saved_tok_idx: i64 = 0
+    let saved_line: i64 = 0
+    let saved_start_line: i64 = 0
+    let saved_file: i64 = 0
+    let warned: i64 = 0
+    let text: string = ""
+    let n: i64 = 0
+    let i: i64 = 0
+    let nd: i64 = 0
+    let args: i64 = 0
+    let a0: i64 = 0
+    let a1: i64 = 0
+    let gargs: i64 = 0
+    let name: string = 0
+    let ok: i64 = 0
+    mut r = 0
+    // the graph read last has its record
+    if g_gp_graphs > 0 { mut r = gp_keep() }
+    while i < g_ge_n {
+        mut nd = __mem_load(g_ge_calls + i * 8)
+        mut args = __mem_load(g_ast_a + nd * 8)
+        mut ok = 0
+        if gp_count(args) == 2 {
+            mut a0 = __mem_load(g_ast_a + args * 8)
+            mut a1 = __mem_load(g_ast_a + __mem_load(g_ast_b + args * 8) * 8)
+            mut gargs = 0
+            if __mem_load(g_ast_kind + a0 * 8) == ND_CALL {
+                mut name = __mem_load(g_ast_val + a0 * 8)
+                mut gargs = __mem_load(g_ast_a + a0 * 8)
+                mut ok = 1
+            }
+            if __mem_load(g_ast_kind + a0 * 8) == ND_IDENT {
+                mut name = __mem_load(g_ast_val + a0 * 8)
+                mut ok = 1
+            }
+        }
+        if ok == 0 {
+            mut r = error_at(ast_line(nd), "graph_eval(NODE(ARGUMENTS), VALUES) runs a graph, a coroutine or a function on the values of a slice", 0)
+        } else if ge_node(name) == 0 {
+            mut r = error_at(ast_line(nd), "graph_eval runs a graph, a coroutine or a function that reads one edge and writes one, and this is none", name)
+        } else if gp_count(gargs) != gp_count(g_ge_vals) {
+            mut r = error_at(ast_line(nd), "the arguments of the node of graph_eval do not fit its parameters", name)
+        } else {
+            mut text = ge_text(text, i, name)
+            put_name(nd, str_join("graph.ev", int_text(i)))
+            put_a(nd, emit_stmtlist(a1, gargs))
+        }
+        mut i = i + 1
+    }
+    while __byte_load(text, n) != 0 {
+        mut n = n + 1
+    }
+    if n > 0 {
+        mut saved_src = g_src
+        mut saved_size = g_size
+        mut saved_pos = g_pos
+        mut saved_tok_idx = g_tok_idx
+        mut saved_line = g_line
+        mut saved_start_line = g_tok_start_line
+        mut g_src = text + 0
+        mut g_size = n
+        mut g_pos = 0
+        mut g_line = 1
+        mut g_tok_start_line = 1
+        mut saved_file = file_add("graph_eval")
+        mut g_tok_idx = g_tok_count
+        mut i = g_tok_count
+        mut r = lex()
+        // graph__NAME is graph.NAME, a name of the compiler (gp_text)
+        while i < g_tok_count {
+            if __mem_load(g_tok_type + i * 8) == TK_IDENT {
+                mut name = __mem_load(g_tok_val + i * 8)
+                if uri_starts_with(name, "graph__") == 1 { __mem_store(g_tok_val + i * 8, str_join("graph.", name + 7) + 0) }
+            }
+            mut i = i + 1
+        }
+        // the text is the compiler's, which calls builtins
+        mut warned = g_bi_warned
+        mut g_bi_warned = 1
+        mut r = parse_program()
+        mut g_bi_warned = warned
+        mut g_cur_file = saved_file
+        mut g_src = saved_src
+        mut g_size = saved_size
+        mut g_pos = saved_pos
+        mut g_tok_idx = saved_tok_idx
+        mut g_line = saved_line
+        mut g_tok_start_line = saved_start_line
+    }
+    mut r = 0
+}

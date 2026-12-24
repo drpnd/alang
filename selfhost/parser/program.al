@@ -1937,6 +1937,9 @@ fn do_parse(arg1_ptr: string) (r: i64)
         mut g_tok_idx = 0
         mut g_reading = 1
         mut r = parse_program()
+        // graph_eval: a graph around the node, and a function that runs it
+        // (=== Graphs on given values ===)
+        if g_ge_n > 0 { mut r = ge_read() }
         // a program with a graph has lib/graph.al without importing it
         if g_gp_graphs > 0 && gp_function("graph_run") == 0 {
             mut r = import_file(lib + 0)

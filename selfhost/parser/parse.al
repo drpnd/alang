@@ -681,6 +681,8 @@ fn parse_primary() (r: i64)
                 if g_bi_warned == 0 && __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
                     mut r = builtin_warn(name, ast_line(nd))
                 }
+                // graph_eval(NODE, VALUES) (=== Graphs on given values ===)
+                if my_str_eq(name, "graph_eval") == 1 { mut r = ge_note(nd) }
             }
         } else {
             let is_sl: i64 = 0

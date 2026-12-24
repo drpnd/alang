@@ -324,7 +324,9 @@ class Runner:
                 return
             rd, wr = os.pipe()
             try:
-                self.proc = subprocess.Popen([exe, '--graph-live=%d' % wr] + [str(a) for a in args],
+                # --graph-tap: the last values of the edges of numbers,
+                # which the view writes on them
+                self.proc = subprocess.Popen([exe, '--graph-live=%d' % wr, '--graph-tap'] + [str(a) for a in args],
                                              pass_fds=(wr,), stdin=subprocess.DEVNULL,
                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except OSError as e:

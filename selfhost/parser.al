@@ -46,7 +46,7 @@
 //                            table; Parameter lists and other helpers on
 //                            the syntax tree; Start-up and parsing
 //   parser/prelude.al        The prelude
-//   parser/testing.al        Test functions
+//   parser/testing.al        Test functions, Graphs on given values
 //   parser/emit.al           DFVM output: strings, bytecode and the
 //                            function table; DFVM assembly text; Builtins;
 //                            Instructions; Functions, slots and globals in
