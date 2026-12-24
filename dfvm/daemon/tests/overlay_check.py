@@ -14,7 +14,7 @@ policy, the deny list and the removal of a node take effect; the
 certificates are renewed before they end; a node joins with the approval
 of an admin; what is not right is refused.
 """
-import os, re, subprocess, sys, time
+import os, re, subprocess, sys, time, traceback
 
 from daemons import *
 
@@ -56,12 +56,17 @@ try:
                                 ('relay1', 'relay', '-'), ('gpu3', 'worker', 'gpu')):
         st, err = join(name, roles, groups)
         check(f'join {name}', st == 0 and 'joined the network lab as ' + name in err, err)
+    # (each in the list at once, so that it is stopped whatever happens)
     a = Daemon('laptop', port, '--net')
+    daemons.append(a)
     b = Daemon('gpu1', port + 1, '--net')
+    daemons.append(b)
     c = Daemon('gpu2', port + 2, '--net')
+    daemons.append(c)
     rl = Daemon('relay1', port + 4, '--relay')
+    daemons.append(rl)
     h = Daemon('gpu3', port + 5, '--net', '--hidden')
-    daemons = [a, b, c, rl, h]
+    daemons.append(h)
     check('the nodes report to the control plane', wait_for(lambda: reported('laptop', 'gpu1', 'gpu2', 'relay1')
           and nodes().get('gpu3', ['-'])[-1] == '-' and nodes()['gpu3'][1] == 'active', 10), nodes())
     st, out = admin('invite', 'gpu1', 'worker', 'gpu')
@@ -220,7 +225,13 @@ try:
     except OSError:
         check('a handshake of another network', True)
     s.close()
+except Exception:
+    traceback.print_exc()
+    check('the checks ran to their end', False)
 finally:
     cp.kill()
     cp.wait()
+    for d in daemons:
+        d.p.kill()
+        d.p.wait()
 finish('overlay', daemons)

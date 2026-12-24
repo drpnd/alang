@@ -219,20 +219,29 @@ fn relay_take(c: *Http) (r: i64) {
 }
 
 // The second side of the ticket k came on fd, with what it sent behind the
-// ticket: a process of its own copies between the two.
+// ticket: a process of its own copies between the two.  It is the child
+// of a child that ends at once, so that nobody needs to wait for its end.
 fn relay_join(k: *RTicket, fd: i64, early: [u8]) (r: i64) {
     let a: i64 = k.fd
     let me: i64 = proc_self()
+    let st: i64 = __malloc(16)
     mut r = proc_fork()
     // (on macOS the child gets a number too: it knows itself by its own)
     if r >= 0 && proc_self() != me {
-        let e: i64 = proc_follow()
-        mut e = relay_splice(a, fd, buf_view(k.early), early)
+        let mid: i64 = proc_self()
+        let e: i64 = proc_fork()
+        if e >= 0 && proc_self() != mid {
+            mut e = relay_splice(a, fd, buf_view(k.early), early)
+        }
         __os_exit(0)
     }
+    if r > 0 {
+        let e: i64 = __os_wait(r, st)
+    }
+    let e2: i64 = __release(st, 16)
     mut k.paired = 1
     mut g_relay_sessions = g_relay_sessions + 1
-    let e2: i64 = say("dfvmd: the relay joins a session\n")
+    mut e2 = say("dfvmd: the relay joins a session\n")
 }
 
 // In the process of a session: the bytes between a and b, both ways, with
@@ -623,6 +632,13 @@ coro ovd_attach(a: *NAttach) (r: stream<i32>) {
             if go && step == 3 {
                 mut e = ovd_attach_lines(a, got)
                 mut e = ovd_asks_end(a, 0)
+                // signs of life both ways: the relay ends a connection
+                // that is silent for --silence seconds, and so does this
+                // node
+                mut e = secure_alive(s, fd, 4000000000)
+                if secure_silent(s) > g_silence * 1000000000 {
+                    mut go = false
+                }
             }
             if go && out.len > 0 {
                 if ovd_send(s, fd, out) == 0 {
