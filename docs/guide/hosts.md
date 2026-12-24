@@ -360,7 +360,8 @@ xcrun simctl launch booted org.alang.counter
 `DFVM_AS`), and links it with `swiftc`, the sources of AlangKit and
 `AlangApp.swift` (or the Swift files given after `out`). Its options:
 `--name NAME`, `--id BUNDLE_ID`, `--root DIR` (where the imports are
-found), and `--local` ([requests](#requests-and-websocket)).
+found), `--local` ([requests](#requests-and-websocket)), `--plist` and
+`--entitlements` ([keys and entitlements](#infoplist-keys-entitlements-and-capabilities)).
 
 On an iPhone or iPad, with Xcode, which signs the app:
 
@@ -465,12 +466,206 @@ picture, so a program draws everything again when something changes.
 - More functions of Swift: declare them with `extern fn` in alang and
   write them in Swift with `@_cdecl("NAME")`.
 - Handlers run on the main thread of the app, one at a time; long work
-  goes in pieces or to threads.
+  goes in pieces or to a thread of its own (`ios_thread(f, x)`).
 
-The checks of this guide only assemble the iOS sample;
+### Info.plist keys, entitlements and capabilities
+
+Push, work in the background and what an app shares with its extensions
+are set in the app's Info.plist and in the entitlements it is signed
+with. Both scripts take them as files of the app, which stay where they
+are: writing the project again keeps them.
+
+```bash
+python3 $ALANG_HOME/ios/alang-xcode.py --team TEAM . wallet.al:Wallet:com.example.wallet \
+    --plist Wallet.plist --entitlements Wallet.entitlements --swift WalletApp.swift \
+    --extension notify.al:WalletNotify --entitlements WalletNotify.entitlements
+$ALANG_HOME/ios/alang-app.sh --plist Wallet.plist --entitlements Wallet.entitlements wallet.al out
+```
+
+- `--plist FILE`: keys added to the Info.plist that Xcode makes
+  (`UIBackgroundModes` with `remote-notification`, `fetch`,
+  `processing`; `BGTaskSchedulerPermittedIdentifiers`). An app with
+  `:local` and keys of its own has `NSAppTransportSecurity` there
+  itself, as `ios/app/Local.plist`.
+- `--entitlements FILE`: `aps-environment` (`development` or
+  `production`) for remote notifications,
+  `com.apple.security.application-groups` for a folder that the app
+  shares with its extensions, `keychain-access-groups` for keys they
+  share. `alang-app.sh` puts them into the program as the simulator reads
+  them, as Xcode does for it; the simulator checks no profile.
+- `--swift FILE`: Swift files of the app instead of
+  `ios/app/AlangApp.swift` (once for each file); after `--extension`, of
+  the extension.
+- An option is for the app or the `--extension` named before it.
+
+What a team can sign (Apple's table "Supported capabilities (iOS)"): an
+Apple Account without a membership, Xcode's Personal Team, has app
+groups, background modes, keychain sharing and data protection, but not
+push notifications, Time Sensitive or Communication Notifications,
+associated domains, iCloud or network extensions. Remote notifications
+need a paid membership of the Apple Developer Program, and an APNs key
+of that team for the server that sends them.
+
+### The life of the app
+
+`ios_on_app(name, f)` gives the program the events of the app, also
+when iOS starts it in the background, with no screen: `main` runs first,
+then the event.
+
+| Event | |
+|---|---|
+| `active`, `inactive`, `background`, `foreground` | the app came to the front and gets touches; is in front without them; went behind (iOS suspends it a few seconds later); comes back (before `active`): `f(0)` |
+| `network` | at once and whenever the way to the network changes: `f(kind)`, 0 none, 1 Wi-Fi, 2 cellular, 3 wired, 4 another (`ios_network()` gives the last one) |
+| `push` | a remote notification came, in front or in the background (background mode `remote-notification`): `f(n)`, its JSON in `ios_message()` |
+| `fetch` | iOS asks the app to fetch what is new (background mode `fetch`): `f(n)`; `xcrun simctl push` of a notification with `content-available` comes this way in the simulator |
+| `token` | the device token of `ios_push_register()`: `f(1)` with its bytes in `ios_message()`, or `f(0)` with the reason |
+| `open` | the user opened a notification: `f(0)`, its JSON in `ios_message()` |
+| `expire` | the time of a background task is over: `f(n)` |
+
+`push`, `fetch` and background tasks are work: iOS gives the app about
+30 seconds and wants to hear when it is done. A push with only
+`content-available` is a hint that iOS delivers when it sees fit: it may
+hold such pushes back, and it starts no app that the user swiped away. The program ends the work
+`n` with `ios_done(n, result)` (0 something new, 1 nothing new, 2 failed),
+at once or later, from any thread:
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+import "lib/net.al"
+
+// on a thread of its own: the sockets of lib/net.al may wait here
+fn fetch_new(n: i64) (r: i64) {
+    // ... ask the server what waits, keep it in a file ...
+    let ok = ios_done(n, 0)
+    mut r = 0
+}
+
+fn main() (r: i64) {
+    let work = |n: i64| {
+        if !ios_thread(fetch_new, n) { let ok = ios_done(n, 2) }
+    }
+    ios_on_app("push", work)
+    ios_on_app("fetch", work)
+    ios_on_app("background", |x| ios_log("behind the others"))
+    ios_on_app("network", |kind| ios_log(str_cat("network ", str_of_int(kind))))
+    let listed = ios_task("com.example.wallet.refresh", work)   // in main, while the app starts
+    let asked = ios_task_schedule("com.example.wallet.refresh", 900, false)
+    ios_push_register()                                // the event "token"
+    mut r = 0
+}
+```
+
+- `ios/app/AlangApp.swift` gives the app `AlangAppDelegate`, which passes
+  the calls of iOS on. An app with a delegate of its own makes it a
+  subclass of that one, or passes them on itself with `Alang.work(name,
+  bytes) { result in ... }` and `Alang.event(name, x, bytes)`.
+- Background tasks: `ios_task(id, f)` in `main` for each `id` of
+  `BGTaskSchedulerPermittedIdentifiers` (false otherwise),
+  `ios_task_schedule(id, seconds, processing)` asks iOS to run it, a
+  refresh or with `processing` a longer task that needs the network. The
+  simulator runs no background tasks (`ios_task_schedule` gives false
+  there).
+- Notifications: `ios_notify_allow(quiet, f)` asks the user (with
+  `quiet`, nothing is asked: they go quietly to the Notification Center
+  until the user decides), `ios_notify(id, title, text, ms)` shows one
+  (also while the app is in front).
+- `ios_folder(name)`: `documents`, `support`, `caches`, `tmp`, or an app
+  group of the entitlements (`group.com.example.wallet`), the folder the
+  app shares with its extensions; `ios_info(name)`: `bundle`, `version`,
+  `kind` (`app` or `extension`), `memory` (the bytes iOS counts against
+  the process), `available` (what it may still take; 0 where there is no
+  limit, as in the simulator).
+
+### An extension without a screen
+
+A notification service extension runs before a remote notification with
+`mutable-content` shows, for at most about 30 seconds, as a process of
+its own with little memory: it fetches what waits, opens it, and sets
+the text. `--extension SOURCE.al[:NAME[:BUNDLE_ID]]` of `alang-xcode.py`
+adds one to the app before it, built from a program of its own (which
+imports what it shares with the app's), linked with `AlangCore` of
+`ios/AlangKit` only: the part of the package without SwiftUI or UIKit.
+The program has the functions of `lib/ios.al` that need no screen (the
+events of the life of the app but `push`, `token` and the tasks;
+time, data, requests, WebSocket, names, folders), and the sockets,
+threads and files of any program.
+
+`ios/app/NotificationService.swift`, the Swift of the extension unless
+`--swift` gives another, starts `main` once and calls the program's
+handler of `notification` with the JSON of the notification. The program
+answers with `ios_reply(n, bytes)`, a JSON object of what shows:
+
+<!-- check: ios -->
+```alang
+import "lib/buf.al"
+import "lib/ios.al"
+import "lib/json.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    ios_on_app("notification", |n| {
+        let sent: [u8] = ios_message()            // the payload: "aps" and the sender's keys
+        // ... on a thread: fetch what waits, open it with the keys of
+        // the app group's folder (ios_folder("group.com.example.wallet")) ...
+        let b = make(Buf)
+        buf_init(b, 128)
+        buf_add(b, str_bytes("{\"title\":\"Wallet\",\"body\":"))
+        json_put_cstr(b, "A message from Ann")
+        buf_add(b, str_bytes("}"))
+        let ok = ios_reply(n, buf_view(b))        // "title", "subtitle", "body", "badge", "sound", "thread"
+        buf_free(b)
+    })
+    mut r = 0
+}
+```
+
+An empty answer, or none before the time is over, shows the notification
+as it was sent. The Swift of an app calls such handlers too:
+`Alang.call(name, bytes) { reply in ... }` gives the bytes of
+`ios_reply`.
+
+Memory: the program of `lib/tests/ios_wake_service.al` (a socket, X25519
+on a thread, its answer) takes 4.4 MB in a process linked as the
+extension is (`phys_footprint`, in the simulator of iOS 27.3; iOS ends an
+extension that takes more than its limit, which Apple does not state:
+`ios_info("available")` gives what is left on a device). `xcrun simctl
+push` does not start a notification service extension, so the tests run
+it in a host of their own (`lib/tests/ios_service_host.swift`); on a
+device it needs a real push, through APNs.
+
+### Sockets in an app
+
+`lib/net.al`, `lib/udp.al`, `lib/quic.al`, `lib/tls.al` and the waits
+of a coroutine for a descriptor or a time (`io_wait_read_for`) work in
+an app and in its extensions as elsewhere, through the C library. What
+iOS adds:
+
+- Names: an app has no `/etc/resolv.conf` for `lib/dns.al`. It looks
+  names up with `ios_resolve(name)`, the system's resolver, and connects
+  to the addresses: `quic_connect_to(cfg, name, addrs, port)` for QUIC,
+  with the name that the certificate is checked against.
+- Suspended: a few seconds after `background` iOS suspends the app, and
+  it may take the resources of its sockets back. Such a socket is
+  "defunct": it still has its number, but every call on it fails. When
+  the app runs again (`foreground`, `push`, `fetch`), close its sockets
+  and open new ones; a server can not listen from a suspended app.
+- The network changes (`network`, Wi-Fi to cellular and back): a TCP
+  connection, a TLS one and a connection of `lib/quic.al`, which does not
+  migrate, do not outlive it: connect again. A UDP socket bound to any
+  address (`0.0.0.0`) sends from the new address, so the other side sees
+  a new address and port; one with a fixed other end (`udp_connect`)
+  may keep the address it had, which is gone: open it again.
+- A program in the simulator may have 256 descriptors open at once (the
+  tests met the limit); count on no more in an app.
+
+The checks of this guide only assemble the iOS samples;
 `bash selfhost/tests/run_ios_tests.sh` builds the examples and the Xcode
-project, and runs the test of `lib/ios.al` (`lib/tests/ios_test.al`) and
-programs in the simulator.
+project, runs the test of `lib/ios.al` (`lib/tests/ios_test.al`), the
+life of an app with its extension (`lib/tests/ios_wake.al`: events, a
+start in the background by `xcrun simctl push`, the network on a
+thread), `lib/udp.al`, `lib/quic.al` and the timed waits, and programs in
+the simulator.
 
 ## C on macOS
 

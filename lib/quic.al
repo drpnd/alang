@@ -56,7 +56,13 @@
 //
 // Not here: 0-RTT and resumption, Retry, migration to another address,
 // connection ids of its own beyond the first, ECN, and datagrams larger
-// than 1200 bytes.
+// than 1200 bytes.  Without migration a connection does not outlive a
+// change of the network (Wi-Fi to cellular): it ends when the idle
+// timeout passes, and the client connects again.
+//
+// On iOS it runs as elsewhere (lib/udp.al); an app looks names up with
+// ios_resolve of lib/ios.al, the system's resolver, and connects with
+// quic_connect_to.
 //
 // Import it as import "lib/quic.al" (it imports lib/udp.al, lib/tls.al,
 // lib/dns.al and the libraries they import).
@@ -2482,7 +2488,9 @@ fn quic_next_address(c: *Quic) (r: i64) {
 // quic_ready says when streams can be opened.  cfg has the roots that the
 // server's certificate is checked against and the protocols it offers
 // (tls_config_protocols; a server takes none without one).  0 when the
-// name has no address or there is no socket (g_quic_err).
+// name has no address or there is no socket (g_quic_err).  The name is
+// looked up with lib/dns.al; on iOS, whose resolver is the system's, an
+// app looks it up with ios_resolve of lib/ios.al and calls quic_connect_to.
 fn quic_connect(cfg: *TlsConfig, host: string, port: i64) (r: *Quic) {
     mut r = 0
     let addrs: [NetIp] = make([NetIp], 8)
@@ -2492,8 +2500,27 @@ fn quic_connect(cfg: *TlsConfig, host: string, port: i64) (r: *Quic) {
         free(addrs)
         return
     }
+    mut r = quic_connect_to(cfg, host, addrs[0..n], port)
+    free(addrs)
+}
+
+// quic_connect to the addresses addrs of the server host (at most 8,
+// tried in their order, as those of a name), which the caller found: host
+// is the name that the server's certificate is checked against.  addrs
+// stays the caller's.
+fn quic_connect_to(cfg: *TlsConfig, host: string, addrs: [NetIp], port: i64) (r: *Quic) {
+    mut r = 0
+    let n: i64 = addrs.len
+    if n > 8 { mut n = 8 }
+    if n <= 0 {
+        mut g_quic_err = "no address"
+        return
+    }
     let c: *Quic = quic_new(0 - 1, 0)
-    mut c.addrs = addrs
+    mut c.addrs = make([NetIp], 8)
+    for i in 0..n {
+        mut c.addrs[i] = addrs[i]
+    }
     mut c.addr_n = n
     mut c.addr_i = 0 - 1
     mut c.port = port

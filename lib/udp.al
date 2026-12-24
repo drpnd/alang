@@ -1,5 +1,7 @@
 // lib/udp.al: UDP sockets, datagrams to and from any address, on macOS,
-// Linux and FreeBSD.
+// Linux, FreeBSD and iOS (an app, and its extensions; see "Sockets in an
+// app" in docs/guide/hosts.md for what iOS does to them when the app is
+// suspended or the network changes).
 //
 //   import "lib/udp.al"
 //

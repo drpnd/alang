@@ -12,9 +12,17 @@
 #      of lib/ios.al and AlangKit (lib/tests/ios_test.al) runs in the
 #      simulator and passes its checks.  With IOS_TEAM the examples are
 #      also built for a device and signed by Xcode with that team.
-#   3. Every example that finishes by itself prints the same and ends with
+#   3. The life of an app (lib/tests/ios_wake.al): its keys of Info.plist
+#      and entitlements (ios/alang-xcode.py and ios/alang-app.sh), its
+#      events in front and behind, a start in the background for a push
+#      (xcrun simctl push) with the network on a thread, and its
+#      notification service extension (ios_wake_service.al), built with
+#      Xcode and run by a host of it (ios_service_host.swift).
+#   4. lib/udp.al and lib/quic.al against their checks of lib/tests, and
+#      the waits for a descriptor or a time, in the simulator.
+#   5. Every example that finishes by itself prints the same and ends with
 #      the same status in the simulator as on macOS.
-#   4. The DFVM test suite in the simulator (run_dfvm_tests.sh with
+#   6. The DFVM test suite in the simulator (run_dfvm_tests.sh with
 #      DFVM_IOS_SIM=1).
 #
 # Usage:
@@ -24,7 +32,7 @@
 #   ALANG_COMPILER, DFVM_AS   see common.sh
 #   IOS_DEVICE                the simulator to run in: a name or UDID that
 #                             xcrun simctl knows; default: the booted one
-#   IOS_SUITE=0               leave out part 4, which takes a few minutes
+#   IOS_SUITE=0               leave out part 6, which takes a few minutes
 #   IOS_XCODE=0               leave out the builds with xcodebuild
 #   IOS_TEAM                  a team of Xcode's accounts: build the examples
 #                             for a device too (this may register their
@@ -218,7 +226,10 @@ if [ -n "$DEVICE" ]; then
         run_limited 60 "$TMPDIR/test.out" \
             xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
         unset SIMCTL_CHILD_ALANG_TEST_SERVER
-        [ -n "$server_pid" ] && kill "$server_pid" 2> /dev/null
+        if [ -n "$server_pid" ]; then
+            kill "$server_pid" 2> /dev/null
+            wait "$server_pid" 2> /dev/null
+        fi
         xcrun simctl uninstall "$DEVICE" org.alang.test > /dev/null 2>&1
         result="$(grep -E "checks passed" "$TMPDIR/test.out" | tr -d '\r')"
         n="${result%% of *}"
@@ -233,6 +244,250 @@ if [ -n "$DEVICE" ]; then
     else
         fail "lib/tests/ios_test.al: the app does not build"
         cat "$TMPDIR/test.log"
+    fi
+fi
+
+# wake_wait FILE LINE SECONDS
+# Waits until FILE has the line LINE: 0, or 1 after SECONDS.
+wake_wait() {
+    local n=0
+    while [ $n -lt $(($3 * 10)) ]; do
+        grep -qxF "$2" "$1" 2> /dev/null && return 0
+        sleep 0.1
+        n=$((n + 1))
+    done
+    return 1
+}
+
+# wake_has FILE NAME LINE...
+# One check: FILE has every LINE.
+wake_has() {
+    local file="$1" name="$2" line missing=""
+    shift 2
+    for line in "$@"; do
+        grep -qxF "$line" "$file" 2> /dev/null || missing="$missing [$line]"
+    done
+    if [ -z "$missing" ]; then
+        pass "$name"
+    else
+        fail "$name: no line$missing"
+        sed 's/^/    /' "$file" 2> /dev/null | head -30
+    fi
+}
+
+if [ -n "$SIM_SDK" ]; then
+    echo ""
+    echo "============================================"
+    echo "  iOS: the life of an app, and its extension"
+    echo "============================================"
+    # the test app lib/tests/ios_wake.al with its keys and entitlements, and
+    # its notification service extension ios_wake_service.al
+    WAKE_APP=""
+    if python3 "$ROOT/ios/alang-xcode.py" --project Wake --root "$ROOT" "$TMPDIR/wake" \
+            "$ROOT/lib/tests/ios_wake.al:WakeTest:org.alang.waketest" \
+            --plist "$ROOT/lib/tests/ios_wake.plist" \
+            --entitlements "$ROOT/lib/tests/ios_wake.entitlements" \
+            --extension "$ROOT/lib/tests/ios_wake_service.al:WakeService" \
+            --entitlements "$ROOT/lib/tests/ios_wake_service.entitlements" > "$TMPDIR/wake.log" 2>&1; then
+        pass "ios/alang-xcode.py: an app with keys, entitlements and an extension"
+    else
+        fail "ios/alang-xcode.py: an app with keys, entitlements and an extension"
+        cat "$TMPDIR/wake.log"
+    fi
+    if [ "${IOS_XCODE:-1}" != "0" ] && [ -d "$TMPDIR/wake/Wake.xcodeproj" ]; then
+        products="$TMPDIR/xcode/Build/Products/Debug-iphonesimulator"
+        if xcodebuild -project "$TMPDIR/wake/Wake.xcodeproj" -scheme WakeTest \
+                -destination "generic/platform=iOS Simulator" -derivedDataPath "$TMPDIR/xcode" \
+                -quiet build ALANG_COMPILER="$ALANG_COMPILER" DFVM_AS="$DFVM_AS" > "$TMPDIR/xc.log" 2>&1 \
+            && [ -x "$products/WakeTest.app/PlugIns/WakeService.appex/WakeService" ]; then
+            pass "the app and its extension build with xcodebuild"
+            WAKE_APP="$products/WakeTest.app"
+            ext="$products/WakeTest.app/PlugIns/WakeService.appex"
+            links="$(otool -L "$ext"/WakeService* 2> /dev/null)"
+            if echo "$links" | grep -q UserNotifications && ! echo "$links" | grep -qE "SwiftUI|UIKit"; then
+                pass "the extension links neither SwiftUI nor UIKit"
+            else
+                fail "the extension links SwiftUI or UIKit"
+            fi
+            if plutil -extract NSExtension.NSExtensionPointIdentifier raw "$ext/Info.plist" 2> /dev/null \
+                    | grep -qx com.apple.usernotifications.service \
+                && plutil -extract UIBackgroundModes xml1 -o - "$products/WakeTest.app/Info.plist" 2> /dev/null \
+                    | grep -q remote-notification; then
+                pass "the keys of the app and of its extension are in their Info.plist"
+            else
+                fail "the keys of the app or of its extension are not in their Info.plist"
+            fi
+        else
+            fail "the app and its extension do not build with xcodebuild"
+            grep -E "error|failed" "$TMPDIR/xc.log" | head -20
+        fi
+    fi
+    # without Xcode's project: alang-app.sh with the same keys and entitlements
+    if "$ROOT/ios/alang-app.sh" --name WakeTest --id org.alang.waketest \
+            --plist "$ROOT/lib/tests/ios_wake.plist" --entitlements "$ROOT/lib/tests/ios_wake.entitlements" \
+            "$ROOT/lib/tests/ios_wake.al" "$TMPDIR/wakeapp" > "$TMPDIR/wake.log" 2>&1 \
+        && plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$TMPDIR/wakeapp/WakeTest.app/Info.plist" \
+            2> /dev/null | grep -qx org.alang.waketest.refresh \
+        && otool -l "$TMPDIR/wakeapp/WakeTest.app/WakeTest" | grep -q __ents_der; then
+        pass "ios/alang-app.sh: an app with keys and entitlements"
+        [ -n "$WAKE_APP" ] || WAKE_APP="$TMPDIR/wakeapp/WakeTest.app"
+    else
+        fail "ios/alang-app.sh: an app with keys and entitlements"
+        cat "$TMPDIR/wake.log"
+    fi
+fi
+
+if [ -n "$DEVICE" ] && [ -n "$WAKE_APP" ]; then
+    # a server on this machine that answers "pong" and the line it got; the
+    # simulator reaches it at 127.0.0.1
+    python3 -c '
+import socket, sys, threading
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0))
+s.listen(16)
+print("listening", s.getsockname()[1], flush=True)
+def serve(c):
+    c.settimeout(5)
+    try:
+        c.sendall(b"pong " + c.recv(256))
+    finally:
+        c.close()
+while True:
+    c, _ = s.accept()
+    threading.Thread(target=serve, args=(c,), daemon=True).start()
+' > "$TMPDIR/pong.out" 2> /dev/null &
+    pong_pid=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        grep -q listening "$TMPDIR/pong.out" 2> /dev/null && break
+        sleep 0.25
+    done
+    port="$(sed -n 's/^listening //p' "$TMPDIR/pong.out")"
+    B=org.alang.waketest
+    xcrun simctl uninstall "$DEVICE" $B > /dev/null 2>&1
+    if [ -n "$port" ] && xcrun simctl install "$DEVICE" "$WAKE_APP" > "$TMPDIR/wake.log" 2>&1; then
+        G="$(xcrun simctl get_app_container "$DEVICE" $B group.org.alang.waketest 2> /dev/null)"
+        W="$G/wake.log"
+        # a fetch has no push to carry the port: the app reads it here
+        printf '%s' "$port" > "$G/port"
+        rm -f "$W"
+        xcrun simctl launch "$DEVICE" $B > /dev/null 2>&1
+        wake_wait "$W" "event active 0" 15
+        wake_wait "$W" "task late 0" 5
+        wake_has "$W" "an app starts: main, its folders, its tasks" "main app" "group 1" \
+            "bundle org.alang.waketest" "network before -1" "task 1" "task not listed 0" \
+            "task scheduled 0" "main end" "task late 0"
+        wake_wait "$W" "notify allowed 1" 5
+        wake_has "$W" "an app starts: events foreground, active and network" "event foreground 0" \
+            "event active 0" "network 1" "notify allowed 1"
+        rm -f "$W"
+        xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1
+        wake_wait "$W" "event background 0" 10
+        xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1
+        xcrun simctl launch "$DEVICE" $B > /dev/null 2>&1
+        wake_wait "$W" "event active 0" 10
+        wake_has "$W" "behind another app and back: inactive, background, foreground, active" \
+            "event inactive 0" "event background 0" "event foreground 0" "event active 0"
+        # a push to an app that does not run: iOS starts it in the
+        # background, main runs, and xcrun simctl push of content-available
+        # asks it to fetch
+        xcrun simctl terminate "$DEVICE" $B > /dev/null 2>&1
+        sleep 1
+        rm -f "$W"
+        printf '{"aps":{"alert":{"title":"Wake","body":"test"},"content-available":1},"port":%s}' "$port" \
+            > "$TMPDIR/push.json"
+        if xcrun simctl push "$DEVICE" $B "$TMPDIR/push.json" > "$TMPDIR/wake.log" 2>&1; then
+            wake_wait "$W" "work done again 0" 15
+            wake_has "$W" "a push starts the app in the background: main, the network on a thread, the end of the work" \
+                "main app" "main end" "fetch" "work answer pong wake" "work done 1" "work done again 0"
+            if grep -qx "event active 0" "$W"; then
+                fail "the app started for a push came to the front"
+            else
+                pass "the app started for a push stays in the background"
+            fi
+        else
+            fail "xcrun simctl push"
+            cat "$TMPDIR/wake.log"
+        fi
+        xcrun simctl terminate "$DEVICE" $B > /dev/null 2>&1
+        xcrun simctl uninstall "$DEVICE" $B > /dev/null 2>&1
+    else
+        fail "the app of lib/tests/ios_wake.al does not install"
+        cat "$TMPDIR/wake.log"
+    fi
+    # the extension: xcrun simctl push does not start a notification
+    # service extension, so a host of it (ios_service_host.swift) calls it
+    # as iOS does, linked as the extension is
+    if [ -n "$port" ] && "$ROOT/ios/alang-object.sh" --target=ios-simulator \
+            "$ROOT/lib/tests/ios_wake_service.al" "$TMPDIR/service.o" > "$TMPDIR/wake.log" 2>&1 \
+        && xcrun -sdk iphonesimulator swiftc -target arm64-apple-ios18.0-simulator -sdk "$SIM_SDK" \
+            -swift-version 5 -parse-as-library -O -module-name ServiceHost -package-name AlangKit \
+            -import-objc-header "$ROOT/ios/AlangKit/Sources/CAlang/include/alang.h" \
+            "$ROOT"/ios/AlangKit/Sources/AlangCore/*.swift "$ROOT/ios/app/NotificationService.swift" \
+            "$ROOT/lib/tests/ios_service_host.swift" "$TMPDIR/service.o" -o "$TMPDIR/service_host" \
+            >> "$TMPDIR/wake.log" 2>&1; then
+        run_limited 20 "$TMPDIR/service.out" xcrun simctl spawn "$DEVICE" "$TMPDIR/service_host" "$port"
+        wake_has "$TMPDIR/service.out" "the extension's program without a screen: the network and X25519 on a thread, its answer shown" \
+            "service main app" "service push 1" "service answer pong service" "service keys 1" \
+            "service reply 1" "shown title: Wake" "shown body: from the extension: pong service"
+        echo "  memory of the extension's process: $(sed -n 's/^memory at the end: //p' "$TMPDIR/service.out") bytes (phys_footprint, in the simulator)"
+    else
+        fail "the host of the extension does not build"
+        cat "$TMPDIR/wake.log"
+    fi
+    kill "$pong_pid" 2> /dev/null
+    wait "$pong_pid" 2> /dev/null
+fi
+
+if [ -n "$DEVICE" ]; then
+    echo ""
+    echo "============================================"
+    echo "  iOS: datagrams, QUIC and waits for a time"
+    echo "============================================"
+    # lib/udp.al and lib/quic.al through the C library, in the simulator,
+    # against the checks of lib/tests (Python's sockets, the QUIC of deno
+    # and OpenSSL on this machine; the simulator shares its network); and
+    # the waits of a coroutine that end at a time.  A program of the
+    # simulator runs through a script that xcrun simctl spawn's it.
+    for t in udp quic timeouts; do
+        if compile_asm "$ROOT/lib/tests/${t}_test.al" "$TMPDIR/$t.dfasm" "$TMPDIR/$t.log" \
+            && "$DFVM_AS" "$TMPDIR/$t.dfasm" "$TMPDIR/$t.o" --object --target=ios-simulator \
+                > "$TMPDIR/$t.log" 2>&1 \
+            && link_sim "$TMPDIR/${t}_test.sim" "$TMPDIR/$t.o" >> "$TMPDIR/$t.log" 2>&1; then
+            printf '#!/bin/sh\nexec xcrun simctl spawn "%s" "%s" "$@"\n' "$DEVICE" "$TMPDIR/${t}_test.sim" \
+                > "$TMPDIR/${t}_test"
+            chmod +x "$TMPDIR/${t}_test"
+        else
+            fail "lib/tests/${t}_test.al does not build for the simulator"
+            cat "$TMPDIR/$t.log"
+        fi
+    done
+    port=$((20000 + RANDOM % 20000))
+    if [ -x "$TMPDIR/udp_test" ]; then
+        if out="$(python3 "$ROOT/lib/tests/udp_check.py" "$TMPDIR/udp_test" "$port" 2>&1)"; then
+            pass "lib/udp.al in the simulator: $(echo "$out" | tail -1)"
+        else
+            fail "lib/udp.al in the simulator"
+            echo "$out" | tail -20
+        fi
+    fi
+    if [ -x "$TMPDIR/quic_test" ]; then
+        if out="$(python3 "$ROOT/lib/tests/quic_check.py" "$TMPDIR/quic_test" "$((port + 2))" 2>&1)"; then
+            pass "lib/quic.al in the simulator: $(echo "$out" | tail -1)"
+        else
+            fail "lib/quic.al in the simulator"
+            echo "$out" | grep -v "^quic: " | tail -20
+        fi
+    fi
+    # 100 coroutines at once: a process of iOS may have 256 descriptors
+    if [ -x "$TMPDIR/timeouts_test" ]; then
+        run_limited 60 "$TMPDIR/timeouts.out" "$TMPDIR/timeouts_test" 100
+        if [ "$(tail -1 "$TMPDIR/timeouts.out")" = 0 ] && ! grep -q "^FAIL" "$TMPDIR/timeouts.out"; then
+            pass "waits for a descriptor or a time in the simulator: $(grep -c "^ok" "$TMPDIR/timeouts.out") checks"
+        else
+            fail "waits for a descriptor or a time in the simulator"
+            cat "$TMPDIR/timeouts.out"
+        fi
     fi
 fi
 

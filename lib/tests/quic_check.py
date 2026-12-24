@@ -152,14 +152,17 @@ class Relay:
 # --- its client against its server ---
 
 cases = [(1, 10), (1, 0), (5, 100000), (1, 3000000), (150, 100)]
-p, ok = server(len(cases) + 1)
+p, ok = server(len(cases) + 2)
 check('the server listens', ok)
 for streams, size in cases:
     rc, lines, secs = client('127.0.0.1', port, streams, size)
     check(f'{streams} streams of {size} bytes come back', rc == 0 and good(lines, streams, size), f'{rc} {lines[:3]} {lines[-2:]}')
 rc, lines, secs = client('localhost', port, 2, 1000, 'Hello, QUIC. ')
 check('by name, with a text', rc == 0 and good(lines, 2, 1000, b'Hello, QUIC. '), f'{rc} {lines}')
-end(p, 'direct', ['closed 0'] * (len(cases) + 1))
+# an address that the program found, and the name of the certificate
+rc, lines, secs = client('localhost@127.0.0.1', port, 1, 1000)
+check('quic_connect_to: an address and a name', rc == 0 and good(lines, 1, 1000), f'{rc} {lines}')
+end(p, 'direct', ['closed 0'] * (len(cases) + 2))
 
 # --- new keys during a connection ---
 

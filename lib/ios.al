@@ -18,15 +18,21 @@
 //       mut r = 0
 //   }
 //
-// main runs when the app starts (Alang.start() in Swift) and ends when
-// the screen is set up; what comes later are calls of the handlers, one
-// at a time, on the main thread of the app.  A handler that takes long
-// holds up the screen, so long work goes in pieces through ios_after or
-// ios_frame, or to threads of its own.
+// main runs when the app starts (Alang.start() in Swift), also when the
+// system starts it in the background with no screen, and ends when the
+// screen is set up; what comes later are calls of the handlers, one at a
+// time, on the main thread of the app.  A handler that takes long holds
+// up the screen, so long work goes in pieces through ios_after or
+// ios_frame, or to a thread of its own (ios_thread).
 //
-// These are functions of Swift in ios/AlangKit (Host.swift), called with
-// the C calling convention.  An app declares more `extern fn`s in the
-// same way and writes them in Swift with @_cdecl("NAME").
+// These are functions of Swift in ios/AlangKit, called with the C calling
+// convention.  An app declares more `extern fn`s in the same way and
+// writes them in Swift with @_cdecl("NAME").  A program only needs the
+// functions it calls: an extension of the app (a notification service
+// extension, ios/alang-xcode.py --extension) links AlangCore only,
+// without SwiftUI, and has those of "the life of the app" (but the
+// remote notifications and the tasks), time, data, requests, WebSocket
+// and names, not the views.
 //
 // Import it as import "lib/ios.al".
 
@@ -247,6 +253,114 @@ extern fn ios_ws(url: string, opened: i64, got: i64, closed: i64) (r: i64)
 extern fn ios_ws_send(ws: i64, data: [u8]) (r: bool)
 extern fn ios_ws_close(ws: i64)
 extern fn ios_message() (r: [u8])
+
+// --- the life of the app, and work for the host ---
+
+// Call f whenever the event name comes to the app:
+//   "active"      the app is in front and gets touches: f(0)
+//   "inactive"    it is in front and gets none (a call comes, the user
+//                 looks at the other apps): f(0)
+//   "background"  it went behind the others: f(0).  iOS suspends it a few
+//                 seconds later; its sockets may not work after that
+//                 (see the guide)
+//   "foreground"  it comes to the front again, before "active": f(0)
+//   "network"     at once, and when the way to the network changes:
+//                 f(kind), 0 none, 1 Wi-Fi, 2 cellular, 3 wired, 4 another
+//                 (a new address on the same kind comes as well)
+//   "push"        a remote notification came, in front or in the
+//                 background; the app's Info.plist has the background
+//                 mode remote-notification.  f(n), with the notification
+//                 as JSON in ios_message(); the program ends the work n
+//                 with ios_done(n, 0) when it got something new, 1 when
+//                 not, 2 when it failed.  In the background iOS gives it
+//                 about 30 seconds, and starts the app for it when it
+//                 does not run (main runs first, with no screen)
+//   "fetch"       iOS asks the app to fetch what is new (background
+//                 mode fetch): f(n), as "push" without a notification.
+//                 xcrun simctl push of a notification with
+//                 content-available comes this way in the simulator
+//   "token"       the device token of remote notifications
+//                 (ios_push_register): f(1) with the token's bytes in
+//                 ios_message(), or f(0) with the reason as text
+//   "open"        the user opened a notification: f(0), its userInfo as
+//                 JSON in ios_message()
+//   "expire"      the time of the background task n is over: f(n); the
+//                 task has ended as failed
+// Any other name is the app's own: Alang.call(name, bytes) of its Swift
+// calls f(n) with the bytes in ios_message(), and the program answers
+// with ios_reply(n, bytes) (or ios_done).  The notification service
+// extension of ios/app/NotificationService.swift calls "notification".
+// f = 0 takes the handler away.
+extern fn ios_on_app(name: string, f: i64)
+
+// The end of the work n of "push", "fetch", a background task or a call
+// of the Swift of the app: a result, or bytes for Alang.call.  At once in
+// the handler or later, from any thread; false when n had ended (twice,
+// or after "expire").
+extern fn ios_done(n: i64, result: i64) (r: bool)
+extern fn ios_reply(n: i64, data: [u8]) (r: bool)
+
+// The kind of the last event "network" (as there), or -1 before the
+// first.
+extern fn ios_network() (r: i64)
+
+// What the app is: "bundle" (its bundle ID), "name", "version", "build",
+// "kind" ("app", or "extension" in an extension of the app), "system"
+// (the version of iOS), "memory" (the bytes that iOS counts against the
+// limit of the process, its footprint), "available" (the bytes it may
+// still take before iOS ends it; 0 where iOS has no limit, as in the
+// simulator).
+extern fn ios_info(name: string) (r: string)
+
+// The path of a folder of the app: "documents", "library", "support"
+// (Application Support, made when it is not there), "caches", "tmp", or
+// an app group of the app's entitlements ("group.com.example.app"),
+// which the app shares with its extensions; "" when there is none.
+extern fn ios_folder(name: string) (r: string)
+
+// Run f(x) on a thread of its own, for work that waits (sockets of
+// lib/net.al, files) while the main thread goes on; true when it runs.
+// It may end the work of a handler with ios_done or ios_reply.
+fn ios_thread(f: i64, x: i64) (r: bool)
+{
+    mut r = __thread_spawn(f, x) == 1
+}
+
+// --- remote notifications, background tasks and notifications ---
+//
+// Only in an app.  These need entitlements and keys of the app's
+// Info.plist (ios/alang-xcode.py --entitlements and --plist).
+
+// Ask iOS for the device token of remote notifications: it comes as the
+// event "token".  The app is signed with the entitlement aps-environment
+// (a paid membership of the Apple Developer Program).
+extern fn ios_push_register()
+
+// Ask the user whether the app may show notifications: f(1) yes, f(0)
+// no.  iOS asks once; later calls give the answer at once.  quiet asks
+// nothing for now: iOS lets the app's notifications go quietly into the
+// Notification Center, where the user decides to keep or end them
+// (provisional authorization).  f may be 0.
+extern fn ios_notify_allow(quiet: bool, f: i64)
+
+// Show a notification after ms milliseconds (0: now), with a title and a
+// text; id names it ("" for a new name each time), and a new one of the
+// same id takes the place of the one before.  It shows also when the
+// app is in front.
+extern fn ios_notify(id: string, title: string, body: string, ms: i64)
+
+// The handler of the background task id: f(n) when iOS runs it, and the
+// program ends the work n with ios_done(n, 0) (or 1; 2: it failed).  id
+// is in BGTaskSchedulerPermittedIdentifiers of the app's Info.plist, and
+// ios_task is called in main, before the app finished starting: false
+// otherwise.
+extern fn ios_task(id: string, f: i64) (r: bool)
+
+// Ask iOS to run the task id not before seconds from now: a refresh (a
+// short task, background mode fetch) or, with processing, a longer one
+// that needs the network (background mode processing).  false when iOS
+// does not take it (always in the simulator).
+extern fn ios_task_schedule(id: string, seconds: i64, processing: bool) (r: bool)
 
 // --- the way back ---
 

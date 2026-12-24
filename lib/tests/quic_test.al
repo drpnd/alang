@@ -10,7 +10,9 @@
 //       prints "closed ERROR keys N", how often it did.  With now the
 //       bytes go back as they come, before the stream has ended.
 //   quic_test client HOST PORT ROOTS STREAMS BYTES [TEXT [PROTOCOL [keys]]]
-//       Connects (offering PROTOCOL, "echo" without it), opens STREAMS
+//       Connects (offering PROTOCOL, "echo" without it; a HOST of
+//       NAME@ADDRESS connects to ADDRESS with quic_connect_to and checks
+//       the certificate against NAME), opens STREAMS
 //       streams as the server allows them, sends BYTES bytes on each (the
 //       letters of TEXT in turn, "abc..." without it) and their end,
 //       reads the answers and prints "ready PROTOCOL", for each stream
@@ -174,7 +176,17 @@ fn client(args: [string]) (r: i64) {
     } else {
         tls_config_protocols(cfg, "echo")
     }
-    let c: *Quic = quic_connect(cfg, args[2], number(args[3]))
+    let c: *Quic = 0
+    let at: i64 = str_find(args[2], "@", 0)
+    if at > 0 {
+        let addrs: [NetIp] = make([NetIp], 1)
+        if net_ip_parse(str_bytes(str_part(args[2], at + 1, __str_len(args[2]))), &addrs[0]) >= 0 {
+            mut c = quic_connect_to(cfg, str_part(args[2], 0, at), addrs, number(args[3]))
+        }
+        free(addrs)
+    } else {
+        mut c = quic_connect(cfg, args[2], number(args[3]))
+    }
     if c == 0 {
         put("error ")
         put(g_quic_err)

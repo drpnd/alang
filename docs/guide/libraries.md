@@ -59,7 +59,7 @@ that before you use one.
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
 | `lib/llm/` | language models on the CPU: Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
-| `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
+| `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas; the app's life (a start in the background, remote notifications, background tasks, the network's changes) and its extensions | |
 
 A file may be imported several times (by you and by another library); it
 is read once. The functions of a library carry its name as a prefix
@@ -440,7 +440,9 @@ with the address and the port of its sender (a negative `n` for which
 `net_again` is 1 when none has come). A socket is for IPv4 or for IPv6,
 as its address. `udp_connect(fd, a, port)` fixes the other end, after
 which `net_send` and `net_recv` work on the socket; `udp_close(fd)`
-closes it. A datagram that is longer than the buffer loses its end.
+closes it. A datagram that is longer than the buffer loses its end. It
+works on macOS, Linux, FreeBSD and iOS, where an app's sockets have
+rules of their own ([sockets in an app](hosts.md#sockets-in-an-app)).
 
 <!-- check: run -->
 ```alang
@@ -1030,6 +1032,7 @@ roots it trusts (`tls_config_system_roots(cfg)` or
 | Call | |
 |---|---|
 | `quic_connect(cfg, host, port)` | the client: a connection (`*Quic`) whose handshake starts; 0 when the name has no address (`g_quic_err`). When the first address of a name does not answer, the next one is tried |
+| `quic_connect_to(cfg, host, addrs, port)` | the same to addresses that the program found (on iOS with `ios_resolve`), tried in their order; `host` is the name the certificate is checked against |
 | `quic_listen(cfg, a, port)`, `quic_accept(s)` | the server (`*QuicServer`) at the address `a`; a connection whose handshake is done, or 0 |
 | `quic_wait(c, ms)`, `quic_server_wait(s, ms)` | without coroutines: wait for datagrams (poll) and go on |
 | `quic_step(c)`, `quic_fd(c)`, `quic_timeout(c)`; `quic_server_step(s)`, `quic_server_fd(s)`, `quic_server_timeout(s)` | with coroutines: go on without waiting; the socket to wait for, and for how many milliseconds at most (QUIC has timers: a packet that was lost is sent again) |

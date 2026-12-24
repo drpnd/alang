@@ -174,9 +174,13 @@ is signed by Xcode with your team (a free Personal Team is enough for
 your own iPhone). `bash examples/ios/build.sh --app gallery` starts the
 example Gallery in the booted simulator (`--device`: on the connected
 iPhone); `--app notes` is an app that talks to a server
-([examples/net](examples/net/README.md)). `extern fn` and `export fn` are functions of C there (see
-[dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "iOS", and
-[docs/guide/hosts.md](docs/guide/hosts.md#ios)).
+([examples/net](examples/net/README.md)). A program also gets the events
+of the app's life (started in the background for a remote notification,
+background tasks, the network's changes), and a notification service
+extension runs a program of its own without a screen; the scripts take
+the app's Info.plist keys and entitlements. `extern fn` and `export fn`
+are functions of C there (see [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md),
+"iOS", and [docs/guide/hosts.md](docs/guide/hosts.md#ios)).
 
 `parser` and `dfvm-as` are the two programs that
 `selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.

@@ -3615,8 +3615,9 @@ with the types of C: `int64_t` for `i64`, `double` for `f64`, `bool`,
 a slice. A string that C gives the program is copied; one that the
 program gives C, and every slice, is lent. An app calls `main` as
 `alang_main(argc, argv)`. `lib/ios.al` has the screen of an app, which
-the Swift package `ios/AlangKit` draws with SwiftUI (see "iOS" and
-"Functions of C" in `dfvm/ASSEMBLY.md`).
+the Swift package `ios/AlangKit` draws with SwiftUI, and the events of
+the app's life; an extension of the app links its part `AlangCore`,
+without a screen (see "iOS" and "Functions of C" in `dfvm/ASSEMBLY.md`).
 
 ## Strings and characters
 

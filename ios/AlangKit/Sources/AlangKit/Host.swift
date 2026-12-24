@@ -1,36 +1,25 @@
-// The functions of lib/ios.al: the program of alang calls them with the C
-// calling convention, so each one is a @_cdecl function of the name of its
-// extern fn.  Types (see "Functions of C" in dfvm/ASSEMBLY.md): i64 is
-// Int64, f64 Double, bool Bool, a string an UnsafePointer<CChar>? that is
-// lent for the call, a slice a pointer and an Int64.  A string given back
-// is copied by the program at once, so AlangHost keeps it only until the
-// next one.
-//
-// Everything runs on the main thread: the program is started there and
-// the handlers are called there.
+// AlangKit: the screen of a program of alang in an iOS app, and what only
+// an app has.  The functions of lib/ios.al for views, screens, events of
+// views and drawing are here (SwiftUI draws the views in Views.swift);
+// those that need no screen are in AlangCore, which this module brings
+// with it (import AlangKit is enough), and which an extension of the app
+// links alone.  As there, each function is a @_cdecl function of the name
+// of its extern fn, with the types of "Functions of C" in
+// dfvm/ASSEMBLY.md, and everything runs on the main thread.
 
+import BackgroundTasks
 import Foundation
 import QuartzCore
 import SwiftUI
 import UIKit
+import UserNotifications
 
 #if canImport(CAlang)
 import CAlang
 #endif
-
-/// Starts the program of alang: its main sets up the screen.
-public enum Alang {
-    /// Runs main of the program once; later calls do nothing.
-    public static func start() {
-        if AlangHost.started { return }
-        AlangHost.started = true
-        _ = AlangHost.now()  // the times of the timers start here
-        let status = alang_main(0, nil)
-        if status != 0 {
-            NSLog("alang: main gave %d", status)
-        }
-    }
-}
+#if canImport(AlangCore)
+@_exported import AlangCore
+#endif
 
 /// A shape or a text on a canvas, in the units of the canvas.
 enum AlangDraw {
@@ -91,8 +80,7 @@ final class AlangNav: ObservableObject {
     var titles: [Int64: String] = [:]
 }
 
-enum AlangHost {
-    static var started = false
+extension AlangHost {
     static var views: [Int64: AlangView] = [:]
     static var nextView: Int64 = 1
     static let root: AlangView = {
@@ -103,51 +91,9 @@ enum AlangHost {
     static let nav = AlangNav()
     static var touchX = 0.0
     static var touchY = 0.0
-    static var timers: [Int64: AnyObject] = [:]
-    static var nextTimer: Int64 = 1
-    static let startTime = CACurrentMediaTime()
-    static var given: UnsafeMutablePointer<CChar>?
-    static var answerText = ""
-    static var answerHeaders: HTTPURLResponse?
-    static var lent: UnsafeMutableRawPointer?  // the bytes of ios_answer_data or ios_message
-    static var lentCount = 0
 
     static func view(_ id: Int64) -> AlangView? {
         id == 0 ? root : views[id]
-    }
-
-    static func string(_ p: UnsafePointer<CChar>?) -> String {
-        guard let p else { return "" }
-        return String(cString: p)
-    }
-
-    /// A string for the program, kept until the next one.
-    static func give(_ s: String) -> UnsafePointer<CChar>? {
-        free(given)
-        given = strdup(s)
-        return UnsafePointer(given)
-    }
-
-    /// Runs work with bytes that the program may read during it
-    /// (ios_answer_data, ios_message).
-    static func lend(_ data: Data, _ work: () -> Void) {
-        let before = (lent, lentCount)
-        let p = UnsafeMutableRawPointer.allocate(byteCount: max(data.count, 1), alignment: 8)
-        data.copyBytes(to: p.assumingMemoryBound(to: UInt8.self), count: data.count)
-        lent = p
-        lentCount = data.count
-        work()
-        (lent, lentCount) = before
-        p.deallocate()
-    }
-
-    /// Runs work on the main thread: at once when this is it.
-    static func onMain(_ work: @escaping () -> Void) {
-        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
-    }
-
-    static func now() -> Int64 {
-        Int64((CACurrentMediaTime() - startTime) * 1000)
     }
 
     /// Calls the handler of event name of v, if it has one, with x (the
@@ -180,7 +126,7 @@ enum AlangHost {
 }
 
 /// The target of a display link for ios_frame: calls f once and stops.
-final class AlangFrame: NSObject {
+final class AlangFrame: NSObject, AlangStoppable {
     let f: Int64
     let number: Int64
     var link: CADisplayLink?
@@ -195,6 +141,8 @@ final class AlangFrame: NSObject {
         AlangHost.timers[number] = nil
         ios_call(f, AlangHost.now())
     }
+
+    func stop() { link?.invalidate() }
 }
 
 // --- views ---
@@ -360,24 +308,6 @@ public func ios_y() -> Double { AlangHost.touchY }
 
 // --- time ---
 
-private func timer(_ ms: Int64, _ f: Int64, repeats: Bool) -> Int64 {
-    let number = AlangHost.nextTimer
-    AlangHost.nextTimer += 1
-    let t = Timer(timeInterval: Double(max(ms, 0)) / 1000, repeats: repeats) { _ in
-        if !repeats { AlangHost.timers[number] = nil }
-        ios_call(f, AlangHost.now())
-    }
-    RunLoop.main.add(t, forMode: .common)
-    AlangHost.timers[number] = t
-    return number
-}
-
-@_cdecl("ios_after")
-public func ios_after(_ ms: Int64, _ f: Int64) -> Int64 { timer(ms, f, repeats: false) }
-
-@_cdecl("ios_every")
-public func ios_every(_ ms: Int64, _ f: Int64) -> Int64 { timer(ms, f, repeats: true) }
-
 @_cdecl("ios_frame")
 public func ios_frame(_ f: Int64) -> Int64 {
     let number = AlangHost.nextTimer
@@ -388,16 +318,6 @@ public func ios_frame(_ f: Int64) -> Int64 {
     link.add(to: .main, forMode: .common)
     AlangHost.timers[number] = frame
     return number
-}
-
-@_cdecl("ios_stop")
-public func ios_stop(_ number: Int64) {
-    switch AlangHost.timers[number] {
-    case let t as Timer: t.invalidate()
-    case let f as AlangFrame: f.link?.invalidate()
-    default: break
-    }
-    AlangHost.timers[number] = nil
 }
 
 // --- drawing on a canvas ---
@@ -476,231 +396,159 @@ public func ios_pixels(_ v: Int64, _ rgba: UnsafePointer<UInt8>?, _ count: Int64
         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
 }
 
-// --- data ---
+// --- the app: remote notifications, background tasks, notifications ---
 
-@_cdecl("ios_load")
-public func ios_load(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
-    AlangHost.give(UserDefaults.standard.string(forKey: "alang." + AlangHost.string(name)) ?? "")
-}
+/// The delegate of an app of AlangKit: it passes the system's calls on to
+/// the program (ios_on_app): "push" for a remote notification, in front
+/// or in the background, "fetch" when iOS asks the app to fetch what is
+/// new, "token" for the device token, and "open" when the user opens a
+/// notification; and it shows a notification that comes while the app is
+/// in front.  The pushes come only to an app whose Info.plist has the
+/// background mode remote-notification, the fetches with the mode fetch.  A SwiftUI app gives it with
+///
+///     @UIApplicationDelegateAdaptor(AlangAppDelegate.self) var delegate
+///
+/// (ios/app/AlangApp.swift).  An app with a delegate of its own makes it a
+/// subclass of this one, or passes the same on with Alang.work and
+/// Alang.event.
+open class AlangAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// The call for remote notifications is there only for an app whose
+    /// Info.plist has the background mode remote-notification: iOS warns
+    /// about any other app that has it.
+    open override func responds(to selector: Selector!) -> Bool {
 
-@_cdecl("ios_save")
-public func ios_save(_ name: UnsafePointer<CChar>?, _ text: UnsafePointer<CChar>?) -> Bool {
-    UserDefaults.standard.set(AlangHost.string(text), forKey: "alang." + AlangHost.string(name))
-    return true
-}
-
-@_cdecl("ios_log")
-public func ios_log(_ text: UnsafePointer<CChar>?) {
-    NSLog("%@", AlangHost.string(text))
-}
-
-// --- requests ---
-
-private func request(
-    _ method: String, _ url: String, _ headers: String, _ body: Data?, _ f: Int64
-) {
-    let answer: (Int64, Data, HTTPURLResponse?) -> Void = { status, data, response in
-        AlangHost.answerText = String(decoding: data, as: UTF8.self)
-        AlangHost.answerHeaders = response
-        AlangHost.lend(data) { ios_call(f, status) }
-        AlangHost.answerText = ""
-        AlangHost.answerHeaders = nil
-    }
-    guard let u = URL(string: url), u.scheme == "http" || u.scheme == "https" else {
-        DispatchQueue.main.async { answer(0, Data(), nil) }
-        return
-    }
-    var r = URLRequest(url: u)
-    r.httpMethod = method
-    for line in headers.split(separator: "\n") {
-        guard let colon = line.firstIndex(of: ":") else { continue }
-        let name = line[..<colon].trimmingCharacters(in: .whitespaces)
-        let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-        if !name.isEmpty { r.setValue(value, forHTTPHeaderField: name) }
-    }
-    // GET and HEAD carry no body
-    if let body, !body.isEmpty, method != "GET", method != "HEAD" { r.httpBody = body }
-    URLSession.shared.dataTask(with: r) { data, response, _ in
-        let http = response as? HTTPURLResponse
-        DispatchQueue.main.async {
-            answer(Int64(http?.statusCode ?? 0), http == nil ? Data() : data ?? Data(), http)
+        if selector == #selector(
+            UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:))
+        {
+            let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+            if !modes.contains("remote-notification") { return false }
         }
-    }.resume()
-}
-
-@_cdecl("ios_fetch")
-public func ios_fetch(_ url: UnsafePointer<CChar>?, _ f: Int64) {
-    request("GET", AlangHost.string(url), "", nil, f)
-}
-
-@_cdecl("ios_request")
-public func ios_request(
-    _ method: UnsafePointer<CChar>?, _ url: UnsafePointer<CChar>?,
-    _ headers: UnsafePointer<CChar>?, _ body: UnsafePointer<UInt8>?, _ count: Int64, _ f: Int64
-) {
-    var data: Data?
-    if let body, count > 0 { data = Data(bytes: body, count: Int(count)) }
-    request(AlangHost.string(method), AlangHost.string(url), AlangHost.string(headers), data, f)
-}
-
-@_cdecl("ios_answer")
-public func ios_answer() -> UnsafePointer<CChar>? { AlangHost.give(AlangHost.answerText) }
-
-@_cdecl("ios_answer_data")
-public func ios_answer_data() -> alang_slice {
-    alang_slice(ptr: AlangHost.lent, len: Int64(AlangHost.lentCount))
-}
-
-@_cdecl("ios_answer_header")
-public func ios_answer_header(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
-    AlangHost.give(AlangHost.answerHeaders?.value(forHTTPHeaderField: AlangHost.string(name)) ?? "")
-}
-
-// --- WebSocket ---
-
-/// One connection of ios_ws.
-final class AlangSocket {
-    let number: Int64
-    let task: URLSessionWebSocketTask
-    let opened: Int64
-    let got: Int64
-    let closed: Int64
-    var open = false
-
-    init(number: Int64, task: URLSessionWebSocketTask, opened: Int64, got: Int64, closed: Int64) {
-        self.number = number
-        self.task = task
-        self.opened = opened
-        self.got = got
-        self.closed = closed
+        return super.responds(to: selector)
     }
-}
 
-/// The connections of ios_ws: their session calls it on the main thread.
-final class AlangSockets: NSObject, URLSessionWebSocketDelegate {
-    static let shared = AlangSockets()
-    lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
-    var sockets: [Int64: AlangSocket] = [:]
-    var numbers: [Int: Int64] = [:]  // by the identifier of the task
-    var next: Int64 = 1
+    open func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        Alang.start()
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
 
-    func open(_ url: String, _ opened: Int64, _ got: Int64, _ closed: Int64) -> Int64 {
-        let n = next
-        next += 1
-        guard let u = URL(string: url), u.scheme == "ws" || u.scheme == "wss" else {
-            DispatchQueue.main.async { ios_call(closed, n) }
-            return n
+    open func application(
+        _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
+    ) {
+        Alang.event("token", 1, token)
+    }
+
+    open func application(
+        _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        Alang.event("token", 0, Data(error.localizedDescription.utf8))
+    }
+
+    open func application(
+        _ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any],
+        fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        Alang.work("push", Alang.json(info)) { r in
+            done(r == 0 ? .newData : r == 2 ? .failed : .noData)
         }
-        let task = session.webSocketTask(with: u)
-        let s = AlangSocket(number: n, task: task, opened: opened, got: got, closed: closed)
-        sockets[n] = s
-        numbers[task.taskIdentifier] = n
-        receive(s)
-        task.resume()
-        return n
     }
 
-    /// Takes the next message of s, and the one after it.
-    func receive(_ s: AlangSocket) {
-        s.task.receive { [weak self] result in
-            AlangHost.onMain {
-                guard let self, self.sockets[s.number] != nil else { return }
-                switch result {
-                case .success(let message):
-                    var data = Data()
-                    switch message {
-                    case .data(let d): data = d
-                    case .string(let t): data = Data(t.utf8)
-                    @unknown default: break
-                    }
-                    AlangHost.lend(data) { ios_call(s.got, s.number) }
-                    self.receive(s)
-                case .failure:
-                    self.end(s)
-                }
+    /// iOS asks the app to fetch what is new: background fetch, and in the
+    /// simulator a push with content-available of xcrun simctl push.
+    open func application(
+        _ application: UIApplication,
+        performFetchWithCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        Alang.work("fetch") { r in
+            done(r == 0 ? .newData : r == 2 ? .failed : .noData)
+        }
+    }
+
+    open func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        done([.banner, .list, .sound])
+    }
+
+    open func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler done: @escaping () -> Void
+    ) {
+        Alang.event("open", 0, Alang.json(response.notification.request.content.userInfo))
+        done()
+    }
+}
+
+@_cdecl("ios_push_register")
+public func ios_push_register() {
+    AlangHost.onMain { UIApplication.shared.registerForRemoteNotifications() }
+}
+
+@_cdecl("ios_notify_allow")
+public func ios_notify_allow(_ quiet: Bool, _ f: Int64) {
+    var options: UNAuthorizationOptions = [.alert, .sound, .badge]
+    if quiet { options.insert(.provisional) }
+    UNUserNotificationCenter.current().requestAuthorization(options: options) { ok, _ in
+        if f != 0 { AlangHost.onMain { ios_call(f, ok ? 1 : 0) } }
+    }
+}
+
+@_cdecl("ios_notify")
+public func ios_notify(
+    _ id: UnsafePointer<CChar>?, _ title: UnsafePointer<CChar>?, _ body: UnsafePointer<CChar>?,
+    _ ms: Int64
+) {
+    let c = UNMutableNotificationContent()
+    c.title = AlangHost.string(title)
+    c.body = AlangHost.string(body)
+    c.sound = .default
+    var name = AlangHost.string(id)
+    if name.isEmpty { name = UUID().uuidString }
+    let trigger = ms > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: Double(ms) / 1000, repeats: false) : nil
+    UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: name, content: c, trigger: trigger))
+}
+
+@_cdecl("ios_task")
+public func ios_task(_ id: UnsafePointer<CChar>?, _ f: Int64) -> Bool {
+    let name = AlangHost.string(id)
+    // the system ends the app for a name that its Info.plist does not
+    // list, and for one given after the app finished starting
+    let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+    guard allowed.contains(name), !AlangHost.launched, f != 0 else { return false }
+    return BGTaskScheduler.shared.register(forTaskWithIdentifier: name, using: .main) { task in
+        let n = AlangWork.begin { r, _ in task.setTaskCompleted(success: r != 2) }
+        task.expirationHandler = {
+            if AlangWork.end(n, 2, nil, call: false) {
+                _ = AlangHost.fireApp("expire", n)
+                task.setTaskCompleted(success: false)
             }
         }
-    }
-
-    /// The connection is over: its closed handler runs, once.
-    func end(_ s: AlangSocket) {
-        guard sockets[s.number] != nil else { return }
-        sockets[s.number] = nil
-        numbers[s.task.taskIdentifier] = nil
-        s.open = false
-        ios_call(s.closed, s.number)
-    }
-
-    func socket(_ task: URLSessionTask) -> AlangSocket? {
-        numbers[task.taskIdentifier].flatMap { sockets[$0] }
-    }
-
-    func urlSession(
-        _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
-        didOpenWithProtocol protocol: String?
-    ) {
-        guard let s = socket(webSocketTask) else { return }
-        s.open = true
-        ios_call(s.opened, s.number)
-    }
-
-    func urlSession(
-        _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
-        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
-    ) {
-        if let s = socket(webSocketTask) { end(s) }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let s = socket(task) { end(s) }
+        ios_call(f, n)
     }
 }
 
-@_cdecl("ios_ws")
-public func ios_ws(_ url: UnsafePointer<CChar>?, _ opened: Int64, _ got: Int64, _ closed: Int64) -> Int64 {
-    AlangSockets.shared.open(AlangHost.string(url), opened, got, closed)
-}
-
-@_cdecl("ios_ws_send")
-public func ios_ws_send(_ ws: Int64, _ data: UnsafePointer<UInt8>?, _ count: Int64) -> Bool {
-    guard let s = AlangSockets.shared.sockets[ws], s.open else { return false }
-    let bytes = data.map { Data(bytes: $0, count: Int(max(count, 0))) } ?? Data()
-    s.task.send(.data(bytes)) { _ in }
-    return true
-}
-
-@_cdecl("ios_ws_close")
-public func ios_ws_close(_ ws: Int64) {
-    guard let s = AlangSockets.shared.sockets[ws] else { return }
-    s.open = false
-    s.task.cancel(with: .normalClosure, reason: nil)
-}
-
-@_cdecl("ios_message")
-public func ios_message() -> alang_slice {
-    alang_slice(ptr: AlangHost.lent, len: Int64(AlangHost.lentCount))
-}
-
-// --- names ---
-
-@_cdecl("ios_resolve")
-public func ios_resolve(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
-    var hints = addrinfo()
-    hints.ai_family = AF_UNSPEC
-    hints.ai_socktype = SOCK_STREAM
-    var list: UnsafeMutablePointer<addrinfo>?
-    var lines: [String] = []
-    if getaddrinfo(AlangHost.string(name), nil, &hints, &list) == 0 {
-        var p = list
-        while let a = p {
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(a.pointee.ai_addr, a.pointee.ai_addrlen, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                let text = String(cString: host)
-                if !lines.contains(text) { lines.append(text) }
-            }
-            p = a.pointee.ai_next
-        }
-        freeaddrinfo(list)
+@_cdecl("ios_task_schedule")
+public func ios_task_schedule(_ id: UnsafePointer<CChar>?, _ seconds: Int64, _ processing: Bool) -> Bool {
+    let name = AlangHost.string(id)
+    let request: BGTaskRequest
+    if processing {
+        let r = BGProcessingTaskRequest(identifier: name)
+        r.requiresNetworkConnectivity = true
+        request = r
+    } else {
+        request = BGAppRefreshTaskRequest(identifier: name)
     }
-    return AlangHost.give(lines.joined(separator: "\n"))
+    request.earliestBeginDate = Date(timeIntervalSinceNow: Double(max(seconds, 0)))
+    do {
+        try BGTaskScheduler.shared.submit(request)
+        return true
+    } catch {
+        NSLog("alang: the task %@ was not scheduled: %@", name, "\(error)")
+        return false
+    }
 }

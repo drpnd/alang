@@ -2058,14 +2058,19 @@ calls; it runs `main` and returns its result. Nothing ends the app when
 `main` returns: the program stays, and the app calls its exported
 functions later. `ios/AlangKit` is a Swift package that does all this for
 SwiftUI, with the controls of iOS (lists, fields, switches, pickers,
-screens that are pushed, alerts) and a canvas; `lib/ios.al` is its side
-in alang. Three scripts in `ios/` build apps:
+screens that are pushed, alerts) and a canvas, and passes the events of
+the app's life on (a start in the background, remote notifications,
+background tasks); `lib/ios.al` is its side in alang. Its part
+`AlangCore` has what needs no screen (calls with bytes from Swift,
+timers, files, requests, the network's changes) without SwiftUI or
+UIKit, for an extension of the app that runs a program, such as a
+notification service extension. Three scripts in `ios/` build apps:
 
 | Script | What it does |
 |---|---|
 | `ios/alang-object.sh [--target=...] [--root DIR] p.al p.o` | compiles and assembles a program for an app; in a Run Script phase of Xcode the target follows the platform being built (`PLATFORM_NAME`) |
-| `ios/alang-app.sh [--local] p.al OUT [SWIFT...]` | an app for the simulator without an Xcode project: the object file, AlangKit and `ios/app/AlangApp.swift` (or the Swift files given) linked by `swiftc`; `--local`: the app may talk to servers of the local network without TLS |
-| `ios/alang-xcode.py [--team TEAM] OUT p.al[:NAME[:BUNDLE_ID[:local]]]...` | an Xcode project with a target for each program: it compiles the program before the Swift sources, links it with the package AlangKit, and is signed by Xcode (automatic signing) for iPhones and iPads |
+| `ios/alang-app.sh [--local] [--plist F] [--entitlements F] p.al OUT [SWIFT...]` | an app for the simulator without an Xcode project: the object file, AlangKit and `ios/app/AlangApp.swift` (or the Swift files given) linked by `swiftc`; `--local`: the app may talk to servers of the local network without TLS; `--plist`: keys for its Info.plist; `--entitlements`: its entitlements, in the program as the simulator reads them |
+| `ios/alang-xcode.py [--team TEAM] OUT p.al[:NAME[:BUNDLE_ID[:local]]] [OPTION...]...` | an Xcode project with a target for each program: it compiles the program before the Swift sources, links it with the package AlangKit, and is signed by Xcode (automatic signing) for iPhones and iPads. After an app: `--plist F`, `--entitlements F`, `--swift F` (its own Swift files), and `--extension e.al[:NAME[:BUNDLE_ID]]`, a notification service extension with a program of its own, linked with `AlangCore` only and embedded in the app (the options after it are the extension's) |
 
 `examples/ios/` has three apps, Life, Gallery (every view of
 `lib/ios.al`) and Notes (requests and a WebSocket to the server
@@ -2088,7 +2093,10 @@ xcrun simctl spawn booted "$PWD/prog"
 `selfhost/tests/run_ios_tests.sh` runs the calls between alang and C,
 every example that ends by itself and the test suite of DFVM in the
 simulator this way. It also builds the apps of `examples/ios/` (with and
-without Xcode), and runs the test of `lib/ios.al` and AlangKit
+without Xcode), runs the test of the life of an app and of its extension
+(`lib/tests/ios_wake.al`, `ios_wake_service.al`; `xcrun simctl push`
+starts the app in the background), `lib/udp.al` and `lib/quic.al` in the
+simulator, and the test of `lib/ios.al` and AlangKit
 (`lib/tests/ios_test.al`) as an app in the simulator, whose output
 `xcrun simctl launch --console-pty` passes through.
 

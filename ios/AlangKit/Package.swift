@@ -4,6 +4,9 @@
 // object file that dfvm-as writes (--object --target=ios, or
 // --target=ios-simulator for the simulator); AlangKit has the functions of
 // lib/ios.al, which it draws with SwiftUI, and calls the program.
+// AlangCore, which AlangKit brings with it, is the part without a screen:
+// an extension of the app (a notification service extension) links it
+// alone, without SwiftUI's views.
 //
 // In an Xcode project: add this package, add the object file of the
 // program to the app target ("Link Binary With Libraries", or
@@ -29,10 +32,14 @@ let package = Package(
     platforms: [.iOS("18.0")],
     products: [
         .library(name: "AlangKit", targets: ["AlangKit"]),
+        .library(name: "AlangCore", targets: ["AlangCore"]),
     ],
     targets: [
         // the functions that the program of alang gives (alang.h)
         .target(name: "CAlang"),
-        .target(name: "AlangKit", dependencies: ["CAlang"]),
+        // the host without a screen: for an app and its extensions
+        .target(name: "AlangCore", dependencies: ["CAlang"]),
+        // the screen, and what only an app has
+        .target(name: "AlangKit", dependencies: ["AlangCore", "CAlang"]),
     ]
 )

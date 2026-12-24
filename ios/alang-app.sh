@@ -2,7 +2,8 @@
 # Build an iOS app for the simulator from a program of alang, without
 # Xcode's project files.
 #
-#   ios/alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] SOURCE.al OUT [SWIFT...]
+#   ios/alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local]
+#                    [--plist FILE] [--entitlements FILE] SOURCE.al OUT [SWIFT...]
 #
 # OUT gets NAME.app (NAME: the name of SOURCE with a capital letter,
 # life.al -> Life; BUNDLE_ID: org.alang.NAME in small letters, with "-"
@@ -21,6 +22,13 @@
 # in its Info.plist), as an app does whose server is on the developer's
 # machine.  Without it iOS allows https:// and wss:// only.
 #
+# --plist adds the keys of FILE to the app's Info.plist (UIBackgroundModes,
+# BGTaskSchedulerPermittedIdentifiers, ...).  --entitlements gives the
+# app the entitlements of FILE as the simulator reads them, from the
+# sections __entitlements and __ents_der of its program, as Xcode does
+# for the simulator: app groups, keychain access groups, aps-environment.
+# The simulator checks no profile, so any team's entitlements work there.
+#
 # The program is compiled in the current directory, or in DIR, where its
 # imports are found (ios/alang-object.sh).  For an iPhone or iPad build
 # with Xcode, which signs the app: ios/alang-xcode.py writes a project.
@@ -30,6 +38,8 @@ KIT="$(cd "$(dirname "$0")" && pwd)"
 NAME=""
 ID=""
 LOCAL=0
+PLIST=""
+ENTS=""
 ROOT_ARGS=()
 ARGS=()
 while [ $# -gt 0 ]; do
@@ -38,13 +48,15 @@ while [ $# -gt 0 ]; do
         --id) ID="$2"; shift ;;
         --root) ROOT_ARGS=(--root "$2"); shift ;;
         --local) LOCAL=1 ;;
+        --plist) PLIST="$2"; shift ;;
+        --entitlements) ENTS="$2"; shift ;;
         -*) echo "alang-app.sh: unknown option $1" >&2; exit 2 ;;
         *) ARGS+=("$1") ;;
     esac
     shift
 done
 if [ ${#ARGS[@]} -lt 2 ]; then
-    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] SOURCE.al OUT [SWIFT...]" >&2
+    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] [--plist FILE] [--entitlements FILE] SOURCE.al OUT [SWIFT...]" >&2
     exit 2
 fi
 fail() {
@@ -61,6 +73,9 @@ if [ -z "$NAME" ]; then
     NAME="$(echo "${base:0:1}" | tr '[:lower:]' '[:upper:]')${base:1}"
 fi
 [ -n "$ID" ] || ID="org.alang.$(echo "$NAME" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9.\n-' '-')"
+for f in "$PLIST" "$ENTS"; do
+    [ -z "$f" ] || plutil -lint -s "$f" || fail "$f is no property list"
+done
 SDK="$(xcrun --sdk iphonesimulator --show-sdk-path 2> /dev/null)"
 [ -n "$SDK" ] || fail "no iOS simulator SDK: install Xcode and its iOS platform"
 
@@ -72,13 +87,23 @@ trap 'rm -rf "$WORK"' EXIT
 APP="$OUT/$NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP" || exit 1
-# AlangKit's sources go into the app's own module here: alang.h, given as
-# the bridging header, stands for the module CAlang of the package
+# the entitlements, as the simulator reads them: XML and DER in the program
+SECTIONS=()
+if [ -n "$ENTS" ]; then
+    plutil -convert xml1 -o "$WORK/app.xcent" "$ENTS" || exit 1
+    derq query -f xml -i "$WORK/app.xcent" -o "$WORK/app.xcent.der" --raw \
+        || fail "derq could not write the entitlements as DER"
+    SECTIONS=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$WORK/app.xcent"
+        -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$WORK/app.xcent.der")
+fi
+# AlangKit's sources (AlangCore's with them) go into the app's own module
+# here: alang.h, given as the bridging header, stands for the module CAlang
+# of the package
 xcrun -sdk iphonesimulator swiftc -target arm64-apple-ios18.0-simulator -sdk "$SDK" \
-    -swift-version 5 -parse-as-library -O -module-name "$NAME" \
+    -swift-version 5 -parse-as-library -O -module-name "$NAME" -package-name AlangKit \
     -import-objc-header "$KIT/AlangKit/Sources/CAlang/include/alang.h" \
-    "$KIT"/AlangKit/Sources/AlangKit/*.swift "${SWIFT[@]}" \
-    "$WORK/program.o" -o "$APP/$NAME" \
+    "$KIT"/AlangKit/Sources/AlangCore/*.swift "$KIT"/AlangKit/Sources/AlangKit/*.swift "${SWIFT[@]}" \
+    "$WORK/program.o" ${SECTIONS[@]+"${SECTIONS[@]}"} -o "$APP/$NAME" \
     || fail "swiftc failed"
 
 plutil -create xml1 "$APP/Info.plist" || exit 1
@@ -102,6 +127,18 @@ set_key UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait
 if [ $LOCAL = 1 ]; then
     set_key NSAppTransportSecurity -json '{"NSAllowsLocalNetworking": true}'
     set_key NSLocalNetworkUsageDescription -string "$NAME talks to a server on your network."
+fi
+if [ -n "$PLIST" ]; then
+    # its keys over those above
+    python3 - "$APP/Info.plist" "$PLIST" << 'EOF' || fail "the keys of $PLIST did not go in"
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    info = plistlib.load(f)
+with open(sys.argv[2], "rb") as f:
+    info.update(plistlib.load(f))
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump(info, f)
+EOF
 fi
 
 codesign --force --sign - "$APP" 2> /dev/null || fail "codesign failed"

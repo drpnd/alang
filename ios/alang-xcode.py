@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write an Xcode project for iOS apps written in alang.
 
-    ios/alang-xcode.py [--project NAME] [--root DIR] [--team TEAM] [--check] OUT APP...
+    ios/alang-xcode.py [--project NAME] [--root DIR] [--team TEAM] [--check] OUT APP [OPTION...]...
 
 APP is SOURCE.al, SOURCE.al:NAME, SOURCE.al:NAME:BUNDLE_ID or
 SOURCE.al:NAME:BUNDLE_ID:local (NAME: the name of SOURCE with a capital
@@ -10,31 +10,66 @@ either may be empty, notes.al:::local).  local lets the app talk to
 servers of the local network without TLS (http://192.168.1.5:8080,
 ws://name.local/...), as an app does whose server is on the developer's
 machine: its Info.plist gets ios/app/Local.plist and a line that iOS
-shows when it asks the user.  OUT gets NAME.xcodeproj (NAME of
---project, or of the first app) with one app target for each APP and a
-shared scheme for each.  A target:
+shows when it asks the user.
+
+The options after an APP are for that app, those after an --extension
+for that extension:
+
+  --entitlements FILE  the entitlements it is signed with
+                       (CODE_SIGN_ENTITLEMENTS): aps-environment for
+                       remote notifications, the app groups and the
+                       keychain access groups that an app shares with its
+                       extensions, ...
+  --plist FILE         keys for its Info.plist, beside those that Xcode
+                       makes (INFOPLIST_FILE): UIBackgroundModes,
+                       BGTaskSchedulerPermittedIdentifiers, ...  An app
+                       with local has NSAppTransportSecurity with
+                       NSAllowsLocalNetworking there itself (as
+                       ios/app/Local.plist), and an extension NSExtension
+                       (as ios/app/NotificationService.plist).
+  --swift FILE         a Swift file of its own, in place of
+                       ios/app/AlangApp.swift (of an extension:
+                       ios/app/NotificationService.swift); once for each
+                       file.
+  --extension SOURCE.al[:NAME[:BUNDLE_ID]]
+                       a notification service extension of the app, which
+                       runs the program SOURCE.al without a screen before
+                       a remote notification with mutable-content shows
+                       (NAME: as for an app; BUNDLE_ID: the app's, a dot
+                       and NAME in small letters).  The program is one of
+                       its own: it imports what it shares with the app's,
+                       and links with AlangCore of ios/AlangKit only,
+                       without SwiftUI's views.
+
+These files stay the app's: the project names them where they are, so
+writing it again keeps them.  OUT gets NAME.xcodeproj (NAME of
+--project, or of the first app) with one app target for each APP, a
+target for each extension, and a shared scheme for each app.  A target:
 
   - compiles its program before the Swift sources (a Run Script phase that
     calls ios/alang-object.sh, which writes the object file for the
     simulator or for a device, as Xcode builds; the program is compiled in
     the directory of --root, where its imports are found: default OUT);
   - links the object file (OTHER_LDFLAGS) with the Swift package
-    ios/AlangKit and ios/app/AlangApp.swift;
+    ios/AlangKit (an extension with its part AlangCore) and its Swift
+    files;
   - is signed by Xcode (automatic signing) with the team of --team, or the
     one that is chosen in Xcode under Signing & Capabilities;
   - runs on iOS 18.0 and later, on iPhone and iPad.
 
-The paths to this repository are written relative to OUT when OUT is in
-it, else whole; the paths to the programs relative to OUT when they are in
-it.  The project has nothing of the machine it was written on
-but those paths and the team.  examples/ios/Examples.xcodeproj is written
-by this script (examples/ios/build.sh --project).  With --check nothing
-is written: the status is 1 when the project there is not what this
-script would write.
+An app embeds its extensions and builds them before itself.  The paths to
+this repository are written relative to OUT when OUT is in it, else
+whole; the paths to the programs and the files of the options relative to
+OUT when they are in it.  The project has nothing of the machine it was
+written on but those paths and the team.  examples/ios/Examples.xcodeproj
+is written by this script (examples/ios/build.sh --project).  With
+--check nothing is written: the status is 1 when the project there is
+not what this script would write.
 """
 
 import hashlib
 import os
+import plistlib
 import sys
 
 KIT = os.path.dirname(os.path.abspath(__file__))
@@ -81,7 +116,6 @@ def settings(d, indent):
 
 def project(name, out, root, team, apps):
     kit_rel = path_from(out, os.path.join(ROOT, "ios", "AlangKit"))
-    app_swift = path_from(out, os.path.join(ROOT, "ios", "app", "AlangApp.swift"))
     script = path_from(out, os.path.join(ROOT, "ios", "alang-object.sh"))
     root_rel = path_from(out, root)
 
@@ -97,106 +131,205 @@ def project(name, out, root, team, apps):
     main_group = ident(name, "main group")
     products = ident(name, "products")
     pkg = ident(name, "package AlangKit")
-    swift_ref = ident(name, "AlangApp.swift")
-    add("PBXFileReference", swift_ref, "AlangApp.swift",
-        "{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AlangApp.swift; "
-        f"path = {quote(app_swift)}; sourceTree = SOURCE_ROOT; }}")
     add("XCLocalSwiftPackageReference", pkg, f'XCLocalSwiftPackageReference "{kit_rel}"',
         f"{{isa = XCLocalSwiftPackageReference; relativePath = {quote(kit_rel)}; }}")
 
-    group_files = []
+    group_files = []  # the programs, then the other files
+    other_files = []
     product_files = []
     targets = []
-    local_plist = path_from(out, os.path.join(ROOT, "ios", "app", "Local.plist"))
-    for source, app, bundle, local in apps:
-        t = ident(name, app, "target")
-        src_rel = path_from(out, source)
-        al_ref = ident(name, app, "source")
-        app_ref = ident(name, app, "product")
-        swift_bf = ident(name, app, "AlangApp.swift in Sources")
-        kit_bf = ident(name, app, "AlangKit in Frameworks")
-        kit_dep = ident(name, app, "AlangKit dependency")
-        script_ph = ident(name, app, "script")
-        sources_ph = ident(name, app, "sources")
-        fw_ph = ident(name, app, "frameworks")
-        res_ph = ident(name, app, "resources")
-        configs = ident(name, app, "configurations")
-        debug = ident(name, app, "Debug")
-        release = ident(name, app, "Release")
-        obj = os.path.splitext(os.path.basename(source))[0] + ".o"
-        group_files.append((al_ref, os.path.basename(source)))
-        product_files.append((app_ref, app + ".app"))
-        targets.append((t, app))
+    swift_refs = {}  # path of a Swift file -> its reference
 
-        add("PBXFileReference", al_ref, os.path.basename(source),
-            "{isa = PBXFileReference; lastKnownFileType = text; "
-            f"name = {quote(os.path.basename(source))}; path = {quote(src_rel)}; sourceTree = SOURCE_ROOT; }}")
-        add("PBXFileReference", app_ref, app + ".app",
-            "{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; "
-            f"path = {quote(app + '.app')}; sourceTree = BUILT_PRODUCTS_DIR; }}")
-        add("PBXBuildFile", swift_bf, "AlangApp.swift in Sources",
-            f"{{isa = PBXBuildFile; fileRef = {swift_ref} /* AlangApp.swift */; }}")
-        add("PBXBuildFile", kit_bf, "AlangKit in Frameworks",
-            f"{{isa = PBXBuildFile; productRef = {kit_dep} /* AlangKit */; }}")
-        add("XCSwiftPackageProductDependency", kit_dep, "AlangKit",
+    def swift_ref(path):
+        """The reference of a Swift file, one for each file: those of
+        ios/app by their names, as the project had them first."""
+        if path not in swift_refs:
+            base = os.path.basename(path)
+            mine = os.path.dirname(path) == os.path.join(ROOT, "ios", "app")
+            ref = ident(name, base) if mine else ident(name, "swift", path_from(out, path))
+            swift_refs[path] = ref
+            add("PBXFileReference", ref, base,
+                "{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; "
+                f"name = {quote(base)}; path = {quote(path_from(out, path))}; sourceTree = SOURCE_ROOT; }}")
+            other_files.append((ref, base))
+        return swift_refs[path]
+
+    def file_ref(path, kind):
+        """The reference of an entitlements file or a property list."""
+        ref = ident(name, "file", path_from(out, path))
+        if all(r != ref for r, _ in other_files):
+            base = os.path.basename(path)
+            add("PBXFileReference", ref, base,
+                f"{{isa = PBXFileReference; lastKnownFileType = {kind}; "
+                f"name = {quote(base)}; path = {quote(path_from(out, path))}; sourceTree = SOURCE_ROOT; }}")
+            other_files.append((ref, base))
+        return ref
+
+    def target(a, app, extension):
+        """The target of the app a (with app = a) or of its extension a:
+        its id and the build files of its program, its Swift files and
+        its package; the settings of its configurations."""
+        tname = a["name"]
+        t = ident(name, tname, "target")
+        src_rel = path_from(out, a["source"])
+        al_ref = ident(name, tname, "source")
+        if extension and a["source"] == app["source"]:
+            al_ref = ident(name, app["name"], "source")
+        product_ref = ident(name, tname, "product")
+        kit_bf = ident(name, tname, "AlangKit in Frameworks")
+        kit_dep = ident(name, tname, "AlangKit dependency")
+        script_ph = ident(name, tname, "script")
+        sources_ph = ident(name, tname, "sources")
+        fw_ph = ident(name, tname, "frameworks")
+        res_ph = ident(name, tname, "resources")
+        configs = ident(name, tname, "configurations")
+        debug = ident(name, tname, "Debug")
+        release = ident(name, tname, "Release")
+        obj = os.path.splitext(os.path.basename(a["source"]))[0] + ".o"
+        kit = "AlangCore" if extension else "AlangKit"
+        wrapper = ".appex" if extension else ".app"
+        al_base = os.path.basename(a["source"])
+        if all(r != al_ref for r, _ in group_files):
+            group_files.append((al_ref, al_base))
+            add("PBXFileReference", al_ref, al_base,
+                "{isa = PBXFileReference; lastKnownFileType = text; "
+                f"name = {quote(al_base)}; path = {quote(src_rel)}; sourceTree = SOURCE_ROOT; }}")
+        product_files.append((product_ref, tname + wrapper))
+        targets.append((t, tname, extension))
+
+        if extension:
+            add("PBXFileReference", product_ref, tname + wrapper,
+                '{isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; '
+                f"path = {quote(tname + wrapper)}; sourceTree = BUILT_PRODUCTS_DIR; }}")
+        else:
+            add("PBXFileReference", product_ref, tname + wrapper,
+                "{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; "
+                f"path = {quote(tname + wrapper)}; sourceTree = BUILT_PRODUCTS_DIR; }}")
+        source_bfs = []
+        for path in a["swift"]:
+            ref = swift_ref(path)
+            base = os.path.basename(path)
+            mine = os.path.dirname(path) == os.path.join(ROOT, "ios", "app")
+            bf = ident(name, tname, base + " in Sources") if mine else ident(name, tname, "swift", path_from(out, path))
+            add("PBXBuildFile", bf, base + " in Sources",
+                f"{{isa = PBXBuildFile; fileRef = {ref} /* {base} */; }}")
+            source_bfs.append((bf, base))
+        add("PBXBuildFile", kit_bf, f"{kit} in Frameworks",
+            f"{{isa = PBXBuildFile; productRef = {kit_dep} /* {kit} */; }}")
+        add("XCSwiftPackageProductDependency", kit_dep, kit,
             "{isa = XCSwiftPackageProductDependency; "
-            f'package = {pkg} /* XCLocalSwiftPackageReference "{kit_rel}" */; productName = AlangKit; }}')
+            f'package = {pkg} /* XCLocalSwiftPackageReference "{kit_rel}" */; productName = {kit}; }}')
         command = (f'exec "{srcroot(script)}" --root "{srcroot(root_rel)}" '
                    f'"{srcroot(src_rel)}" "$DERIVED_FILE_DIR/{obj}"\n')
-        add("PBXShellScriptBuildPhase", script_ph, f"Compile {os.path.basename(source)}",
+        add("PBXShellScriptBuildPhase", script_ph, f"Compile {al_base}",
             "{isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; "
             "files = (); inputFileListPaths = (); inputPaths = (); "
-            f"name = {quote('Compile ' + os.path.basename(source))}; outputFileListPaths = (); "
+            f"name = {quote('Compile ' + al_base)}; outputFileListPaths = (); "
             f"outputPaths = ({quote('$(DERIVED_FILE_DIR)/' + obj)}, ); runOnlyForDeploymentPostprocessing = 0; "
             f"shellPath = /bin/sh; shellScript = {quote(command)}; showEnvVarsInLog = 0; }}")
+        files = "".join(f"{bf} /* {base} in Sources */, " for bf, base in source_bfs)
         add("PBXSourcesBuildPhase", sources_ph, "Sources",
             "{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; "
-            f"files = ({swift_bf} /* AlangApp.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; }}")
+            f"files = ({files}); runOnlyForDeploymentPostprocessing = 0; }}")
         add("PBXFrameworksBuildPhase", fw_ph, "Frameworks",
             "{isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; "
-            f"files = ({kit_bf} /* AlangKit in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; }}")
+            f"files = ({kit_bf} /* {kit} in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; }}")
         add("PBXResourcesBuildPhase", res_ph, "Resources",
             "{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); "
             "runOnlyForDeploymentPostprocessing = 0; }")
-        add("PBXNativeTarget", t, app,
-            f"{{isa = PBXNativeTarget; buildConfigurationList = {configs} /* Build configuration list for PBXNativeTarget \"{app}\" */; "
-            f"buildPhases = ({script_ph} /* Compile */, {sources_ph} /* Sources */, {fw_ph} /* Frameworks */, {res_ph} /* Resources */, ); "
-            f"buildRules = (); dependencies = (); name = {quote(app)}; "
-            f"packageProductDependencies = ({kit_dep} /* AlangKit */, ); productName = {quote(app)}; "
-            f"productReference = {app_ref} /* {app}.app */; productType = \"com.apple.product-type.application\"; }}")
+        phases = [(script_ph, "Compile"), (sources_ph, "Sources"), (fw_ph, "Frameworks"), (res_ph, "Resources")]
+        deps = []
+        if not extension and a["extensions"]:
+            embed_ph = ident(name, tname, "embed extensions")
+            embeds = []
+            for e in a["extensions"]:
+                ename = e["name"]
+                e_t = ident(name, ename, "target")
+                e_product = ident(name, ename, "product")
+                bf = ident(name, tname, ename + ".appex in Embed Foundation Extensions")
+                add("PBXBuildFile", bf, ename + ".appex in Embed Foundation Extensions",
+                    f"{{isa = PBXBuildFile; fileRef = {e_product} /* {ename}.appex */; "
+                    "settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; }")
+                embeds.append((bf, ename))
+                proxy = ident(name, tname, ename, "proxy")
+                dep = ident(name, tname, ename, "dependency")
+                add("PBXContainerItemProxy", proxy, "PBXContainerItemProxy",
+                    f"{{isa = PBXContainerItemProxy; containerPortal = {proj} /* Project object */; "
+                    f"proxyType = 1; remoteGlobalIDString = {e_t}; remoteInfo = {quote(ename)}; }}")
+                add("PBXTargetDependency", dep, "PBXTargetDependency",
+                    f"{{isa = PBXTargetDependency; target = {e_t} /* {ename} */; "
+                    f"targetProxy = {proxy} /* PBXContainerItemProxy */; }}")
+                deps.append(dep)
+            files = "".join(f"{bf} /* {n}.appex in Embed Foundation Extensions */, " for bf, n in embeds)
+            add("PBXCopyFilesBuildPhase", embed_ph, "Embed Foundation Extensions",
+                '{isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; '
+                f'dstSubfolderSpec = 13; files = ({files}); name = "Embed Foundation Extensions"; '
+                "runOnlyForDeploymentPostprocessing = 0; }")
+            phases.append((embed_ph, "Embed Foundation Extensions"))
+        plist = "".join(f"{i} /* {c} */, " for i, c in phases)
+        dlist = "".join(f"{d} /* PBXTargetDependency */, " for d in deps)
+        ptype = "com.apple.product-type.app-extension" if extension else "com.apple.product-type.application"
+        add("PBXNativeTarget", t, tname,
+            f"{{isa = PBXNativeTarget; buildConfigurationList = {configs} /* Build configuration list for PBXNativeTarget \"{tname}\" */; "
+            f"buildPhases = ({plist}); "
+            f"buildRules = (); dependencies = ({dlist}); name = {quote(tname)}; "
+            f"packageProductDependencies = ({kit_dep} /* {kit} */, ); productName = {quote(tname)}; "
+            f"productReference = {product_ref} /* {tname}{wrapper} */; productType = \"{ptype}\"; }}")
         common = {
             "CODE_SIGN_STYLE": "Automatic",
             "CURRENT_PROJECT_VERSION": "1",
             "DEVELOPMENT_TEAM": team,
             "GENERATE_INFOPLIST_FILE": "YES",
-            "INFOPLIST_KEY_CFBundleDisplayName": app,
-            "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
-            "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
-            "INFOPLIST_KEY_UISupportedInterfaceOrientations": "UIInterfaceOrientationPortrait",
-            "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad":
-                "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown "
-                "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight",
+            "INFOPLIST_KEY_CFBundleDisplayName": tname,
             "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks"],
             "MARKETING_VERSION": "1.0",
             "OTHER_LDFLAGS": ["$(inherited)", "$(DERIVED_FILE_DIR)/" + obj],
-            "PRODUCT_BUNDLE_IDENTIFIER": bundle,
+            "PRODUCT_BUNDLE_IDENTIFIER": a["bundle"],
             "PRODUCT_NAME": "$(TARGET_NAME)",
             "SWIFT_EMIT_LOC_STRINGS": "NO",
             "TARGETED_DEVICE_FAMILY": "1,2",
         }
-        if local:
-            # the keys of this file go into the Info.plist with those
-            # that Xcode makes
-            common["INFOPLIST_FILE"] = local_plist
-            common["INFOPLIST_KEY_NSLocalNetworkUsageDescription"] = f"{app} talks to a server on your network."
+        if not extension and a["extensions"]:
+            # an extension is signed already: it is copied in as it is
+            common["COPY_PHASE_STRIP"] = "NO"
+        if extension:
+            common["LD_RUNPATH_SEARCH_PATHS"] = [
+                "$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]
+            common["SKIP_INSTALL"] = "YES"
+            common["INFOPLIST_FILE"] = path_from(out, a["plist"] or os.path.join(ROOT, "ios", "app", "NotificationService.plist"))
+        else:
+            common["INFOPLIST_KEY_UIApplicationSceneManifest_Generation"] = "YES"
+            common["INFOPLIST_KEY_UILaunchScreen_Generation"] = "YES"
+            common["INFOPLIST_KEY_UISupportedInterfaceOrientations"] = "UIInterfaceOrientationPortrait"
+            common["INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad"] = (
+                "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown "
+                "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight")
+            if a["plist"]:
+                # the keys of this file go into the Info.plist with those
+                # that Xcode makes
+                common["INFOPLIST_FILE"] = path_from(out, a["plist"])
+            elif a["local"]:
+                common["INFOPLIST_FILE"] = path_from(out, os.path.join(ROOT, "ios", "app", "Local.plist"))
+            if a["local"]:
+                common["INFOPLIST_KEY_NSLocalNetworkUsageDescription"] = f"{tname} talks to a server on your network."
+        if a["plist"]:
+            file_ref(a["plist"], "text.plist.xml")
+        if a["entitlements"]:
+            common["CODE_SIGN_ENTITLEMENTS"] = path_from(out, a["entitlements"])
+            file_ref(a["entitlements"], "text.plist.entitlements")
         for cid, cname in ((debug, "Debug"), (release, "Release")):
             add("XCBuildConfiguration", cid, cname,
                 "{\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n"
                 + settings(common, "\t\t\t\t")
                 + f"\t\t\t}};\n\t\t\tname = {cname};\n\t\t}}")
-        add("XCConfigurationList", configs, f'Build configuration list for PBXNativeTarget "{app}"',
+        add("XCConfigurationList", configs, f'Build configuration list for PBXNativeTarget "{tname}"',
             f"{{isa = XCConfigurationList; buildConfigurations = ({debug} /* Debug */, {release} /* Release */, ); "
             "defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; }")
+
+    for a in apps:
+        target(a, a, False)
+        for e in a["extensions"]:
+            target(e, a, True)
 
     base = {
         "ALWAYS_SEARCH_USER_PATHS": "NO",
@@ -234,15 +367,15 @@ def project(name, out, root, team, apps):
         f"{ident(name, 'project', 'Release')} /* Release */, ); defaultConfigurationIsVisible = 0; "
         "defaultConfigurationName = Release; }")
 
-    children = "".join(f"{i} /* {c} */, " for i, c in group_files)
+    children = "".join(f"{i} /* {c} */, " for i, c in group_files + other_files)
     add("PBXGroup", main_group, "",
-        f"{{isa = PBXGroup; children = ({children}{swift_ref} /* AlangApp.swift */, {products} /* Products */, ); "
+        f"{{isa = PBXGroup; children = ({children}{products} /* Products */, ); "
         'sourceTree = "<group>"; }')
     pchildren = "".join(f"{i} /* {c} */, " for i, c in product_files)
     add("PBXGroup", products, "Products",
         f'{{isa = PBXGroup; children = ({pchildren}); name = Products; sourceTree = "<group>"; }}')
-    attrs = "".join(f"{t} = {{CreatedOnToolsVersion = 16.0; }}; " for t, _ in targets)
-    tlist = "".join(f"{t} /* {a} */, " for t, a in targets)
+    attrs = "".join(f"{t} = {{CreatedOnToolsVersion = 16.0; }}; " for t, _, _ in targets)
+    tlist = "".join(f"{t} /* {a} */, " for t, a, _ in targets)
     add("PBXProject", proj, "Project object",
         "{isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; "
         f"LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = {{{attrs}}}; }}; "
@@ -261,7 +394,7 @@ def project(name, out, root, team, apps):
             text += f"\t\t{oid}{c} = {body};\n"
         text += f"/* End {section} section */\n"
     text += f"\t}};\n\trootObject = {proj} /* Project object */;\n}}\n"
-    return text, targets
+    return text, [(t, a) for t, a, ext in targets if not ext]
 
 
 def scheme(project_name, target, app):
@@ -302,52 +435,141 @@ def scheme(project_name, target, app):
             '      revealArchiveInOrganizer = "YES">\n   </ArchiveAction>\n</Scheme>\n')
 
 
+def fail(text):
+    sys.exit(f"alang-xcode.py: {text}")
+
+
+def plist_keys(path):
+    """The keys of the property list at path."""
+    try:
+        with open(path, "rb") as f:
+            d = plistlib.load(f)
+    except (OSError, plistlib.InvalidFileException, ValueError) as e:
+        fail(f"{path} is no property list: {e}")
+    if not isinstance(d, dict):
+        fail(f"{path} is no dictionary")
+    return d
+
+
+def check_name(name):
+    if not name or not all(c.isalnum() or c in "_-" for c in name):
+        fail(f"a name has letters, digits, - and _: {name}")
+
+
 def main(argv):
     name = ""
     root = ""
     team = ""
     check = False
-    rest = []
+    out = None
+    apps = []
+    last = None  # the app or extension the options are for
     i = 0
+
+    def value():
+        if i + 1 >= len(argv):
+            fail(f"{argv[i]} needs a value\n{__doc__}")
+        return argv[i + 1]
+
+    def program(path):
+        source = os.path.abspath(path)
+        if not os.path.isfile(source):
+            fail(f"no such program: {path}")
+        return source
+
+    def capital(source):
+        base = os.path.splitext(os.path.basename(source))[0]
+        return base[:1].upper() + base[1:]
+
     while i < len(argv):
         a = argv[i]
-        if a in ("--project", "--root", "--team") and i + 1 < len(argv):
+        if a in ("--project", "--root", "--team"):
+            v = value()
             if a == "--project":
-                name = argv[i + 1]
+                name = v
             elif a == "--root":
-                root = argv[i + 1]
+                root = v
             else:
-                team = argv[i + 1]
+                team = v
             i += 2
             continue
         if a == "--check":
             check = True
             i += 1
             continue
+        if a in ("--entitlements", "--plist", "--swift"):
+            if last is None:
+                fail(f"{a} comes after the app or the extension it is for")
+            path = os.path.abspath(value())
+            if not os.path.isfile(path):
+                fail(f"no such file: {argv[i + 1]}")
+            if a == "--swift":
+                if not last["own_swift"]:
+                    last["swift"] = []
+                    last["own_swift"] = True
+                last["swift"].append(path)
+            else:
+                last[a[2:]] = path
+            i += 2
+            continue
+        if a == "--extension":
+            if not apps:
+                fail("--extension comes after the app it is for")
+            app = apps[-1]
+            parts = value().split(":")
+            if len(parts) > 3:
+                fail(f"an extension is SOURCE.al[:NAME[:BUNDLE_ID]]: {argv[i + 1]}")
+            source = program(parts[0])
+            ename = parts[1] if len(parts) > 1 and parts[1] else capital(source)
+            check_name(ename)
+            bundle = parts[2] if len(parts) > 2 and parts[2] else app["bundle"] + "." + "".join(
+                c if c.isalnum() or c == "-" else "-" for c in ename.lower())
+            if not bundle.startswith(app["bundle"] + "."):
+                fail(f"the bundle ID of an extension begins with the app's and a dot: {bundle}")
+            last = {"source": source, "name": ename, "bundle": bundle, "local": False,
+                    "swift": [os.path.join(KIT, "app", "NotificationService.swift")], "own_swift": False,
+                    "entitlements": "", "plist": "", "extensions": []}
+            app["extensions"].append(last)
+            i += 2
+            continue
         if a.startswith("-"):
-            sys.exit(f"alang-xcode.py: unknown option {a}\n{__doc__}")
-        rest.append(a)
-        i += 1
-    if len(rest) < 2:
-        sys.exit(__doc__)
-    out = os.path.abspath(rest[0])
-    root = os.path.abspath(root or out)
-    apps = []
-    for spec in rest[1:]:
-        parts = spec.split(":")
-        source = os.path.abspath(parts[0])
-        if not os.path.isfile(source):
-            sys.exit(f"alang-xcode.py: no such program: {parts[0]}")
-        base = os.path.splitext(os.path.basename(source))[0]
-        app = parts[1] if len(parts) > 1 and parts[1] else base[:1].upper() + base[1:]
-        if not all(c.isalnum() or c in "_-" for c in app):
-            sys.exit(f"alang-xcode.py: an app name has letters, digits, - and _: {app}")
+            fail(f"unknown option {a}\n{__doc__}")
+        if out is None:
+            out = os.path.abspath(a)
+            i += 1
+            continue
+        parts = a.split(":")
+        source = program(parts[0])
+        app = parts[1] if len(parts) > 1 and parts[1] else capital(source)
+        check_name(app)
         bundle = parts[2] if len(parts) > 2 and parts[2] else "org.alang." + "".join(
             c if c.isalnum() or c in ".-" else "-" for c in app.lower())
         if len(parts) > 3 and parts[3] not in ("", "local"):
-            sys.exit(f"alang-xcode.py: after the bundle ID comes local or nothing: {spec}")
-        apps.append((source, app, bundle, len(parts) > 3 and parts[3] == "local"))
-    name = name or apps[0][1]
+            fail(f"after the bundle ID comes local or nothing: {a}")
+        last = {"source": source, "name": app, "bundle": bundle,
+                "local": len(parts) > 3 and parts[3] == "local",
+                "swift": [os.path.join(KIT, "app", "AlangApp.swift")], "own_swift": False,
+                "entitlements": "", "plist": "", "extensions": []}
+        apps.append(last)
+        i += 1
+    if out is None or not apps:
+        sys.exit(__doc__)
+    names = [a["name"] for a in apps] + [e["name"] for a in apps for e in a["extensions"]]
+    for n in names:
+        if names.count(n) > 1:
+            fail(f"two targets have the name {n}")
+    for a in apps:
+        if a["plist"] and a["local"]:
+            ats = plist_keys(a["plist"]).get("NSAppTransportSecurity", {})
+            if not isinstance(ats, dict) or ats.get("NSAllowsLocalNetworking") is not True:
+                fail(f"{a['plist']}: an app with local and keys of its own has "
+                     "NSAppTransportSecurity with NSAllowsLocalNetworking there (as ios/app/Local.plist)")
+        for e in a["extensions"]:
+            if e["plist"] and "NSExtension" not in plist_keys(e["plist"]):
+                fail(f"{e['plist']}: the keys of an extension have NSExtension "
+                     "(as ios/app/NotificationService.plist)")
+    root = os.path.abspath(root or out)
+    name = name or apps[0]["name"]
     text, targets = project(name, out, root, team, apps)
     proj_dir = os.path.join(out, name + ".xcodeproj")
     schemes = os.path.join(proj_dir, "xcshareddata", "xcschemes")
@@ -362,7 +584,7 @@ def main(argv):
             except OSError:
                 same = False
             if not same:
-                sys.exit(f"alang-xcode.py: {path} is not what it would write")
+                fail(f"{path} is not what it would write")
         return
     os.makedirs(schemes, exist_ok=True)
     for path, want in files:

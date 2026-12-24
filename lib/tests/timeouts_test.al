@@ -2,7 +2,8 @@
 // descriptor that ends when a time has passed.  On socket pairs: a
 // coroutine whose descriptor stays silent gets 0 after its time and not
 // before; one whose descriptor gets a byte meanwhile gets the event; 200
-// coroutines with times of 10 to 209 ms, on one worker and on four, each
+// coroutines with times of 10 to 209 ms (N of 10 to 9 + N ms with an
+// argument N), on one worker and on four, each
 // end not before 10 ms and at most a second after the longest time (a
 // busy machine ends a wait late); a descriptor that is ready gives
 // its event at once; a wait in a function lets the thread wait in poll
@@ -91,7 +92,17 @@ fn many(n: i64, w: i64) (r: i64) {
     mut r = good
 }
 
-fn main() (r: i64) {
+// timeouts_test [N]: N coroutines wait at once (200 unless given; an iOS
+// app may have 256 descriptors open, and each one has two)
+fn main(args: [string]) (r: i64) {
+    let many_n: i64 = 200
+    if args.len > 1 {
+        mut many_n = 0
+        let a: string = args[1]
+        for i in 0..__str_len(a) {
+            mut many_n = many_n * 10 + __byte_load(a, i) - '0'
+        }
+    }
     let q: i64 = sched_new()
     let out: chan<i64> = chan_new(16)
     // a silent descriptor: 0 after 150 ms
@@ -134,8 +145,8 @@ fn main() (r: i64) {
     mut e = ok(got == 4 && time_clock_ns() - t0 < 500000000, "a writable descriptor gives 4 at once")
 
     // many at once, on one worker and on four
-    mut e = ok(many(200, 1) == 200, "200 waits of 10 to 209 ms on one worker")
-    mut e = ok(many(200, 4) == 200, "200 waits of 10 to 209 ms on four workers")
+    mut e = ok(many(many_n, 1) == many_n, format("{many_n} waits of 10 ms and more on one worker"))
+    mut e = ok(many(many_n, 4) == many_n, format("{many_n} waits of 10 ms and more on four workers"))
 
     // in a function: the thread waits in poll
     mut t0 = time_clock_ns()
