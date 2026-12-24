@@ -217,7 +217,7 @@ fn kreg_count() (r: i64)
             }
         }
     }
-    if bad == 1 { mut r = 0 - 1 }
+    if bad == 1 { mut r = -1 }
 }
 
 // What instruction op does to the depth of the operand stack: the
@@ -227,7 +227,7 @@ fn kreg_count() (r: i64)
 // hold: yield, coro_ret, halt and the vector instructions.
 fn kreg_effect(op: i64, n: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     // one value more
     if op == INS_PUSH_I64 { mut r = 2 }
     if op == INS_PUSH_STR { mut r = 2 }
@@ -379,8 +379,8 @@ fn kreg_check() (r: i64)
             if __byte_load(g_src, g_ws) == '.' {
                 mut kind = 1
                 // the place in the source changes nothing here
-                if word_is(".line") == 1 { mut kind = 0 - 1 }
-                if word_is(".file") == 1 { mut kind = 0 - 1 }
+                if word_is(".line") == 1 { mut kind = -1 }
+                if word_is(".file") == 1 { mut kind = -1 }
             }
             if kind == 0 {
                 if g_lp < g_le {

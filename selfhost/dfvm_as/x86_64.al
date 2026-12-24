@@ -37,7 +37,7 @@ fn x64_slot(slot: i64, short_op: i64, long_op: i64) (r: i64)
 {
     let disp: i64 = 0
     mut disp = 0 - (16 + slot * 8)
-    if disp >= 0 - 128 {
+    if disp >= -128 {
         mut r = xb(2, short_op)
         mut r = code8(disp)
     } else {
@@ -1300,7 +1300,7 @@ fn x64_ins(op: i64) (r: i64)
     if op == INS_PUSH_I64 {
         mut small = 1
         if g_a > 2147483647 { mut small = 0 }
-        if g_a < 0 - 2147483648 { mut small = 0 }
+        if g_a < -2147483648 { mut small = 0 }
         if small == 1 {
             // push imm32 (sign-extended)
             mut r = code8(0x68)

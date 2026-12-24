@@ -613,7 +613,7 @@ fn main_symbol() (r: i64)
 {
     let i: i64 = 0
     let p: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = 0
     while i < g_sym_count {
         if __mem_load(g_sym_kind + i * 8) == 2 {
@@ -661,7 +661,7 @@ fn code_end() (r: i64)
     let np: i64 = 0
     let off: i64 = 0
     if (g_fmt >= 2) & (g_isa != ISA_WASM) {
-        mut g_entry_off = 0 - 1
+        mut g_entry_off = -1
         mut idx = main_symbol()
         if idx >= 0 {
             mut off = __mem_load(g_sym_val + idx * 8)
@@ -1019,7 +1019,7 @@ fn lt_file_read() (r: i64)
     let k: i64 = 0
     let same: i64 = 0
     let q: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if skip_char('"') == 0 {
         mut r = fail("expected a string in double quotes")
     } else {
@@ -1029,7 +1029,7 @@ fn lt_file_read() (r: i64)
         while c >= 0 {
             if c == 0 {
                 mut r = fail("the name of a file holds no zero byte")
-                mut c = 0 - 2
+                mut c = -2
             } else {
                 if g_lt_rec == 1 {
                     __byte_store(p, n, c)
@@ -1038,10 +1038,10 @@ fn lt_file_read() (r: i64)
                 mut c = string_byte()
             }
         }
-        if c == 0 - 1 {
+        if c == -1 {
             mut r = 0
             if g_lt_rec == 1 {
-                mut r = 0 - 1
+                mut r = -1
                 mut i = 0
                 while i < g_lt_fin {
                     if __mem_load(g_lt_fil + i * 8) == n {
@@ -1065,7 +1065,7 @@ fn lt_file_read() (r: i64)
                 if r < 0 {
                     if g_lt_fin >= 8192 {
                         mut r = fail("too many files (8192 at most)")
-                        mut r = 0 - 1
+                        mut r = -1
                     } else {
                         __mem_store(g_lt_fip + g_lt_fin * 8, p)
                         __mem_store(g_lt_fil + g_lt_fin * 8, n)
@@ -1276,7 +1276,7 @@ fn a64_adr(rd: i64, target: i64) (r: i64)
         if d >= 1048576 {
             mut r = fail("internal: adr more than 1 MiB away")
         }
-        if d < 0 - 1048576 {
+        if d < -1048576 {
             mut r = fail("internal: adr more than 1 MiB away")
         }
     }
@@ -1300,7 +1300,7 @@ fn a64_crash_setup() (r: i64)
     mut r = a64_imm(1, 65536)
     mut r = a64_imm(2, 3)
     mut r = a64_imm(3, os_value(1))
-    mut r = a64_imm(4, 0 - 1)
+    mut r = a64_imm(4, -1)
     mut r = a64_imm(5, 0)
     mut r = a64_syscall(SYS_MMAP)
     mut r = a64_sys_error()
@@ -1474,7 +1474,7 @@ fn x64_crash_setup() (r: i64)
     mut r = xb(2, 0x41BA)           // mov r10d, flags
     mut r = code32(os_value(1))
     mut r = xb(3, 0x49C7C0)         // mov r8, -1
-    mut r = code32(0 - 1)
+    mut r = code32(-1)
     mut r = xb(3, 0x4531C9)         // xor r9d, r9d
     mut r = x64_syscall(SYS_MMAP)
     mut r = x64_sys_error()

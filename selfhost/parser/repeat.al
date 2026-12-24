@@ -352,7 +352,7 @@ fn rp_shared(g: i64) (r: i64)
         mut nw = 0
         mut nu = 0
         mut many = 0
-        mut first = 0 - 1
+        mut first = -1
         mut far = 0
         mut i = 0
         while i < g_rp_nn {
@@ -475,7 +475,7 @@ fn rp_repeat(g: i64) (r: i64)
     let ename: string = 0
     mut r = 1
     mut g_rp_why = 0
-    mut g_rp_bad = 0 - 1
+    mut g_rp_bad = -1
     mut rec = g_gp_graph + g * 256
     // its nodes
     while i < __mem_load(rec + 48) && r == 1 {
@@ -563,7 +563,7 @@ fn rp_repeat(g: i64) (r: i64)
             mut r = 0
             mut g_rp_why = str_join(str_join("the edge ", ename), " drops values when it is full, which depends on time")
         } else {
-            mut g_rp_bad = 0 - 1
+            mut g_rp_bad = -1
         }
         mut e = e + 1
     }

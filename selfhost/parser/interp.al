@@ -1628,7 +1628,7 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
         while done == 0 {
             mut c1 = __byte_load(p1, i)
             mut c2 = __byte_load(p2, i)
-            if c1 < c2 { mut result = 0 - 1; mut done = 1 }
+            if c1 < c2 { mut result = -1; mut done = 1 }
             if c1 > c2 { mut result = 1; mut done = 1 }
             if c1 == c2 {
                 if c1 == 0 { mut done = 1 }
@@ -1736,7 +1736,7 @@ fn dfvm_op_num(bid: i64) (r: i64)
             if v >= 4890909195324358656 {
                 if v < 4895412794951729152 {
                     mut v = dfvm_f2i(v - (1 << 52)) << 1
-                } else if v > 9218868437227405312 { mut v = 0 } else { mut v = 0 - 1 }
+                } else if v > 9218868437227405312 { mut v = 0 } else { mut v = -1 }
             } else if v < 0 { mut v = 0 } else { mut v = dfvm_f2i(v) }
         }
         if bid >= BI_PRINT_NUM {
@@ -2423,7 +2423,7 @@ fn dfvm_f64_to_f32(v: i64) (r: i64)
         mut e = e - 1023
         if e > 127 {
             mut r = sg | 2139095040
-        } else if e >= 0 - 126 {
+        } else if e >= -126 {
             mut r = ((e + 127) << 23) | (m >> 29)
             mut rem = m & 536870911
             if rem > 268435456 { mut r = r + 1 }
@@ -2542,7 +2542,7 @@ fn dfvm_op_alloc() (r: i64)
         mut g_dfvm_heap = malloc(g_dfvm_heap_cap)
         mut g_dfvm_heap_used = 0
     }
-    mut n = (n + 7) & (0 - 8)
+    mut n = (n + 7) & (-8)
     if n < 0 { mut n = g_dfvm_heap_cap + 1 }
     if g_dfvm_heap_used + n > g_dfvm_heap_cap {
         mut r = compile_error("the interpreter has 64 MiB for alloc; assemble the program to an object file", 0)

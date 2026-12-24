@@ -271,20 +271,20 @@ fn conn_recv(c: *Http) (r: i64) {
     } else {
         let b: *Buf = &c.got
         if buf_len(b) >= c.max + 65536 {
-            mut r = 0 - 3
+            mut r = -3
         } else {
             mut r = secure_recv(s, http_fd(c), b)
-            if r == 0 - 2 && secure_refused(s) == 1 {
+            if r == -2 && secure_refused(s) == 1 {
                 // conn_ready says so
                 mut r = 1
             }
-            if r == 0 || r == 0 - 2 {
+            if r == 0 || r == -2 {
                 mut c.broken = 1
             }
             // http_ready may look a few bytes too far
             if r > 0 {
                 if buf_room(b, 64) == 0 {
-                    mut r = 0 - 2
+                    mut r = -2
                 }
             }
         }
@@ -303,7 +303,7 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
     if s == 0 && buf_len(b) >= 8 {
         let is: i64 = secure_greeting(buf_ptr(b), 8)
         if is == 1 && may == 0 {
-            mut r = 0 - 403
+            mut r = -403
         }
         // a link of an edge between two daemons: "dfvm-l1\n" and the id
         // of the link, then the handshake with its secret (direct.al)
@@ -313,7 +313,7 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
                 mut wait = 0
                 let l: *DLink = direct_waiting(buf_ptr(b))
                 if l == 0 || may == 0 {
-                    mut r = 0 - 403
+                    mut r = -403
                 } else {
                     mut s = i64(secure_new(0, view([u8], l.key, 32)))
                     if s != 0 {
@@ -345,7 +345,7 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
             // the answer is not encrypted: there is no common secret
             mut e = conn_plain(c)
             mut e = buf_clear(b)
-            mut r = 0 - 401
+            mut r = -401
         }
     }
     if r == 0 && wait == 0 {
@@ -399,7 +399,7 @@ fn conn_send(c: *Http) (r: i64) {
         mut c.sent = at
         if r < 0 || c.broken == 2 {
             mut c.broken = 2
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }

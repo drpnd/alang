@@ -187,7 +187,7 @@ fn echo_test(k: *Echo, h: i64) (r: i64) {
         mut r = 1
         mut k.came_digest = echo_mix(k.came_digest, h)
         if k.missing == 1 && k.came_digest != k.digest {
-            mut r = 0 - 1
+            mut r = -1
         }
     } else {
         let a: *Seen = echo_find(k, h)
@@ -445,7 +445,7 @@ fn again_values(g: *Graph, p: *Part, e: i64, s: [u8], count: i64) (r: i64) {
                         mut k.nwaiting = k.nwaiting + 1
                         mut known = 2
                     }
-                    if known == 0 - 1 {
+                    if known == -1 {
                         mut v = hub_over(g, again_why(), p)
                         mut n = count
                     }
@@ -709,7 +709,7 @@ fn again_about(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (r: 
 // only begun.
 fn again_unit(s: [u8], i: i64) (r: i64) {
     let k: i64 = i
-    mut r = 0 - 1
+    mut r = -1
     while k < s.len && r < 0 {
         mut k = k + 1
         if s[k - 1] == 10 || k - i == 65536 {
@@ -761,7 +761,7 @@ fn again_line(g: *Graph, p: *Part, which: i64, k: *Echo, t: [u8]) (r: i64) {
             }
             mut v = 0
         }
-        if v == 0 - 1 {
+        if v == -1 {
             mut v = hub_over(g, again_why(), p)
         }
         if v == 1 && echo_left(k) == 0 && buf_len(&k.waiting) > 0 {

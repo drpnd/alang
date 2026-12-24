@@ -275,7 +275,7 @@ fn pt_case(p: i64, g: i64) (r: i64)
     mut k = ast_val(p)
     if g == 0 {
         if k == PT_ANY {
-            mut r = emit_node(ND_CASE, "_" + 0, 0, 0, 0 - 1)
+            mut r = emit_node(ND_CASE, "_" + 0, 0, 0, -1)
         } else if k == PT_LIT {
             mut lit = ast_a(p)
             if ast_kind(lit) == ND_STR {
@@ -312,7 +312,7 @@ fn pt_case(p: i64, g: i64) (r: i64)
 fn pt_rest_case(b: i64, line: i64) (r: i64)
 {
     let e: i64 = 0
-    mut r = emit_node(ND_CASE, "_" + 0, 0, b, 0 - 1)
+    mut r = emit_node(ND_CASE, "_" + 0, 0, b, -1)
     __mem_store(g_ast_line + r * 8, line)
     if g_pt_quiet == 0 { mut g_pt_quiet = eg_mnew() }
     mut e = eg_mput(g_pt_quiet, r, 1)
@@ -584,7 +584,7 @@ fn pt_of_case(c: i64) (r: i64)
     let b: i64 = 0
     let s: i64 = 0
     mut what = ast_c(c)
-    if what == 0 - 1 {
+    if what == -1 {
         mut r = pt_node(PT_ANY, 0, 0, 0)
     } else if what > 0 {
         mut r = pt_node(PT_LIT, what, 0, 0)

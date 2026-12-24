@@ -67,8 +67,8 @@ fn direct_plan(g: *Graph) (r: i64) {
         mut g.dlinks = __malloc(64 * __size_of(DLink) + 64)
         let e: i64 = 0
         while e < g.nedges {
-            let w: i64 = 0 - 1
-            let rd: i64 = 0 - 1
+            let w: i64 = -1
+            let rd: i64 = -1
             let nw: i64 = 0
             let nr: i64 = 0
             for i in 0..g.nparts {
@@ -101,7 +101,7 @@ fn direct_plan(g: *Graph) (r: i64) {
 // The number of the link between the parts a and b of g, made when there
 // is none yet.
 fn direct_link_of(g: *Graph, a: i64, b: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     for k in 0..g.ndlinks {
         let l: *DLink = g.dlinks + k * __size_of(DLink)
         if (l.port == a && l.fd == b) || (l.port == b && l.fd == a) { mut r = k }
@@ -180,7 +180,7 @@ fn direct_query(g: *Graph, p: *Part, b: *Buf) (r: i64) {
 
 // The value of one hex digit, or -1.
 fn direct_digit(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= '0' && c <= '9' { mut r = c - '0' }
     if c >= 'a' && c <= 'f' { mut r = c - 'a' + 10 }
 }
@@ -188,13 +188,13 @@ fn direct_digit(c: i64) (r: i64) {
 // The bytes of the hex digits s to the address to: how many, or -1.
 fn direct_unhex(s: [u8], to: i64) (r: i64) {
     mut r = s.len / 2
-    if s.len % 2 != 0 { mut r = 0 - 1 }
+    if s.len % 2 != 0 { mut r = -1 }
     let i: i64 = 0
     while i + 1 < s.len && r >= 0 {
         let a: i64 = direct_digit(s[i])
         let b: i64 = direct_digit(s[i + 1])
         if a < 0 || b < 0 {
-            mut r = 0 - 1
+            mut r = -1
         } else {
             __byte_store(to, i / 2, a * 16 + b)
         }
@@ -218,7 +218,7 @@ fn direct_find(g: *Graph, s: [u8]) (r: *DLink) {
         mut e = buf_init(&r.out, 4096)
         mut e = buf_init(&r.got, 65536)
         mut e = buf_init(&r.rest, 4096)
-        mut r.fd = 0 - 1
+        mut r.fd = -1
         mut r.key = __malloc(32)
     }
 }
@@ -392,7 +392,7 @@ fn direct_start(g: *Graph) (r: i64) {
             // the other daemon dials: it finds the link by its id, in a
             // place of the list that is free, or a new one
             if g_dlinks == 0 { mut g_dlinks = __malloc(4096 * 8) }
-            let at: i64 = 0 - 1
+            let at: i64 = -1
             for j in 0..g_ndlinks {
                 if at < 0 && __mem_load(g_dlinks + j * 8) == 0 { mut at = j }
             }
@@ -479,7 +479,7 @@ coro direct_dial(l: *DLink) {
     let g: *Graph = l.gr
     let ok: i64 = 0
     let e: i64 = 0
-    let fd: i64 = 0 - 1
+    let fd: i64 = -1
     // the connection and the handshake have g_read seconds (link.al)
     let due: i64 = __clock_ns() + g_read * 1000000000
     let s: i64 = 0
@@ -516,7 +516,7 @@ coro direct_dial(l: *DLink) {
             if e <= 0 { mut ok = 0 }
             if ok == 1 {
                 mut e = secure_recv(s, fd, b)
-                if e == 0 || e < 0 - 1 { mut ok = 0 }
+                if e == 0 || e < -1 { mut ok = 0 }
             }
             if step == 0 && secure_ready(s) == 1 {
                 mut step = 1
@@ -550,7 +550,7 @@ coro direct_dial(l: *DLink) {
     } else {
         if fd >= 0 { mut e = net_close(fd) }
         if s != 0 { mut e = secure_free(s) }
-        mut l.fd = 0 - 1
+        mut l.fd = -1
         if g.state < 2 { mut e = direct_broken(l, "a direct edge: cannot reach the other daemon (DAEMON.md, \"Edges between daemons\")") }
     }
     mut e = hub_less(g)
@@ -571,9 +571,9 @@ coro direct_read(l: *DLink) {
             if e > 0 {
                 mut e = direct_in(l)
             } else {
-                if e != 0 - 1 {
+                if e != -1 {
                     mut go = 0
-                    if e < 0 - 1 && l.gr.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
+                    if e < -1 && l.gr.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
                 }
             }
         }
@@ -640,7 +640,7 @@ fn direct_conn_add(fd: i64, l: *DLink) (r: i64) {
     if g_dconns == 0 { mut g_dconns = __malloc(4096 * 16) }
     mut r = 0
     let k: i64 = 0
-    let free: i64 = 0 - 1
+    let free: i64 = -1
     while k < g_ndconns {
         if __mem_load(g_dconns + k * 16) == fd || __mem_load(g_dconns + k * 16) < 0 { mut free = k }
         mut k = k + 1
@@ -665,7 +665,7 @@ fn direct_conn(fd: i64) (r: *DLink) {
 }
 fn direct_conn_drop(fd: i64) (r: i64) {
     for k in 0..g_ndconns {
-        if __mem_load(g_dconns + k * 16) == fd { __mem_store(g_dconns + k * 16, 0 - 1) }
+        if __mem_load(g_dconns + k * 16) == fd { __mem_store(g_dconns + k * 16, -1) }
     }
     mut r = 0
 }
@@ -762,9 +762,9 @@ coro direct_accept(c: *Http, l: *DLink, done: i64) {
             mut e = __io_wait_until(fd, 1, __clock_ns() + 100000000)
             if e > 0 {
                 mut e = conn_recv(c)
-                if e == 0 || e < 0 - 1 {
+                if e == 0 || e < -1 {
                     mut go = 0
-                    if e < 0 - 1 && g.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
+                    if e < -1 && g.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
                 }
             }
             if direct_wind(l, fd) == 1 { mut go = 0 }

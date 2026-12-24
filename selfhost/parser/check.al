@@ -176,7 +176,7 @@ fn ck_const(nd: i64) (r: i64)
     if k == ND_UNOP {
         mut r = ck_const(ast_a(nd))
         if v == '-' { mut g_ck_cv = 0 - g_ck_cv }
-        if v == '~' { mut g_ck_cv = 0 - 1 - g_ck_cv }
+        if v == '~' { mut g_ck_cv = -1 - g_ck_cv }
         if v == '!' { mut r = 0 }
     }
     if k == ND_BINOP {
@@ -1803,8 +1803,8 @@ fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
     if my_str_eq(name, "io_wait_write") == 1 { mut ev = 4 }
     if my_str_eq(name, "io_wait_read_until") == 1 { mut until = 1 }
     if my_str_eq(name, "io_wait_write_until") == 1 { mut until = 4 }
-    if my_str_eq(name, "io_wait_read_for") == 1 { mut until = 0 - 1 }
-    if my_str_eq(name, "io_wait_write_for") == 1 { mut until = 0 - 4 }
+    if my_str_eq(name, "io_wait_read_for") == 1 { mut until = -1 }
+    if my_str_eq(name, "io_wait_write_for") == 1 { mut until = -4 }
     if until != 0 {
         mut r = "__io_wait_until" + 0
         // fd, then the events, then the time: as it is, or from now and

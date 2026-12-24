@@ -340,7 +340,7 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
 fn gw_chan(nd: i64) (r: i64)
 {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if nd > 0 {
         if ast_kind(nd) == ND_IDENT {
             while i < g_gw_cn {
@@ -421,7 +421,7 @@ fn gw_call(nd: i64, gone: i64) (r: i64)
     if g_gw_yform > 0 && my_str_eq(name, "__yield_to") == 1 {
         // yield PORT <- VALUE
         mut r = 1
-        mut w = gw_const(ast_a(args), 0 - 1)
+        mut w = gw_const(ast_a(args), -1)
         if w < 0 || w >= g_gw_ynout || gw_touches(ast_a(ast_b(args))) == 1 { mut g_gw_on = 0 }
         if w < 0 || w >= g_gw_ynout { mut w = 0 }
         mut w = gw_yield(__mem_load(g_gw_yout + w * 8))
@@ -455,7 +455,7 @@ fn gw_end_at(k: i64) (r: i64)
 {
     mut r = gw_set_t1(k, k + 2)
     mut r = gw_add(GW_JMP, 0, k + 3, 0)
-    mut r = gw_add(GW_JMP, 0, 0 - 2, 0)
+    mut r = gw_add(GW_JMP, 0, -2, 0)
 }
 
 // A yield to the edge e of the node: a send; when nobody reads e, the
@@ -527,10 +527,10 @@ fn gw_stmt(nd: i64) (r: i64)
         } else if k == ND_FOR {
             // for over a range or a slice: as many turns as the data say
             if gw_touches(ast_a(nd)) + gw_touches(ast_b(nd)) > 0 { mut g_gw_on = 0 }
-            mut r = gw_loop(0 - 1, ast_c(nd))
+            mut r = gw_loop(-1, ast_c(nd))
         } else if k == ND_RETURN {
             if gw_touches(ast_a(nd)) == 1 { mut g_gw_on = 0 }
-            mut r = gw_add(GW_JMP, 0, 0 - 2, 0)
+            mut r = gw_add(GW_JMP, 0, -2, 0)
         } else if k == ND_BREAK {
             mut op = gw_add(GW_JMP, 0, 0, 0)
             mut w = vc_alloc(16)
@@ -629,7 +629,7 @@ fn gw_loop(e: i64, body: i64) (r: i64)
     mut g_gw_cont = head
     if e >= 0 {
         mut op = gw_add(GW_RECV, e, 0, 0)
-    } else if e == 0 - 1 { mut op = gw_add(GW_CHOICE, 0, 0, 0) } else { mut op = 0 - 1 }
+    } else if e == -1 { mut op = gw_add(GW_CHOICE, 0, 0, 0) } else { mut op = -1 }
     mut r = gw_stmt(body)
     mut r = gw_add(GW_JMP, 0, head, 0)
     if op >= 0 { mut r = gw_set_t1(op, g_gw_nop) }
@@ -666,9 +666,9 @@ fn gw_while(nd: i64) (r: i64)
         mut c = ast_a(nd)
         if ast_kind(c) == ND_BINOP && ast_val(c) == OP_EQ && ast_kind(ast_a(c)) == ND_INT && ast_kind(ast_b(c)) == ND_INT {
             // loop { }, while 1 == 1
-            mut r = gw_loop(0 - 2, ast_b(nd))
+            mut r = gw_loop(-2, ast_b(nd))
         } else if ast_kind(c) == ND_INT && ast_val(c) != 0 {
-            mut r = gw_loop(0 - 2, ast_b(nd))
+            mut r = gw_loop(-2, ast_b(nd))
         } else {
             mut take = 0
             if ast_kind(c) == ND_BINOP && ast_val(c) == OP_EQ {
@@ -682,7 +682,7 @@ fn gw_while(nd: i64) (r: i64)
                 mut r = gw_wait_loop(e, ast_b(nd))
             } else {
                 if gw_touches(c) == 1 { mut g_gw_on = 0 }
-                mut r = gw_loop(0 - 1, ast_b(nd))
+                mut r = gw_loop(-1, ast_b(nd))
             }
         }
     }
@@ -805,7 +805,7 @@ fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64, form:
     // a return goes to the end
     mut k = first
     while k < g_gw_nop {
-        if __mem_load(g_gw_op + k * 32) == GW_JMP && __mem_load(g_gw_op + k * 32 + 16) == 0 - 2 {
+        if __mem_load(g_gw_op + k * 32) == GW_JMP && __mem_load(g_gw_op + k * 32 + 16) == -2 {
             mut r = gw_set_t1(k, ret)
         }
         mut k = k + 1
@@ -824,7 +824,7 @@ fn gw_const(nd: i64, none: i64) (r: i64)
         mut g_const_bad = 0
         mut g_const_limit = g_glob_count
         mut r = const_eval(nd)
-        if g_const_bad != 0 { mut r = 0 - 1 }
+        if g_const_bad != 0 { mut r = -1 }
     }
 }
 
@@ -834,7 +834,7 @@ fn gw_size(nd: i64, rec: i64) (r: i64)
 {
     let w: i64 = 0
     let s: i64 = 0
-    mut r = gw_const(nd, 0 - 1)
+    mut r = gw_const(nd, -1)
     if r < 0 && ast_kind(nd) == ND_IDENT {
         mut w = __mem_load(rec + 128)
         while w > 0 {
@@ -847,7 +847,7 @@ fn gw_size(nd: i64, rec: i64) (r: i64)
             }
             if s > 0 {
                 if ast_kind(s) == ND_LET && my_str_eq(ast_val(s), ast_val(nd)) == 1 {
-                    mut r = gw_const(ast_b(s), 0 - 1)
+                    mut r = gw_const(ast_b(s), -1)
                 }
             }
         }
@@ -934,7 +934,7 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
         mut nin = gw_ports(__mem_load(nd + 40), map, ins)
         mut nout = gw_ports(__mem_load(nd + 48), map, outs)
         mut copies = 1
-        if __mem_load(nd + 24) != 0 { mut copies = gw_const(__mem_load(nd + 24), 0 - 1) }
+        if __mem_load(nd + 24) != 0 { mut copies = gw_const(__mem_load(nd + 24), -1) }
         if copies < 1 || copies > 4 { mut g_gw_on = 0 }
         if (__mem_load(nd + 56) & 3) != 0 { mut g_gw_on = 0 }
         mut h = __mem_load(nd + 72) - 1
@@ -1042,7 +1042,7 @@ fn gw_put_count(s: i64, e: i64, v: i64) (r: i64)
 {
     let w: i64 = 0
     mut w = __mem_load(s + (g_gw_np + e) * 8)
-    __mem_store(s + (g_gw_np + e) * 8, (w & (0 - 4294967296)) | v)
+    __mem_store(s + (g_gw_np + e) * 8, (w & (-4294967296)) | v)
     mut r = 0
 }
 
@@ -1086,7 +1086,7 @@ fn gw_push(t: i64) (r: i64)
         mut i = i + 1
     }
     mut i = 0
-    mut h = 0 - 3750763034362895579
+    mut h = -3750763034362895579
     while i < g_gw_w {
         mut h = (h ^ __mem_load(t + i * 8)) * 1099511628211
         mut i = i + 1
@@ -1237,7 +1237,7 @@ fn gw_local(s: i64) (r: i64)
     let p: i64 = 0
     let op: i64 = 0
     let pc: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     while p < g_gw_np && r < 0 {
         mut pc = gw_pc(s, p)
         mut op = __mem_load(g_gw_op + pc * 32)
@@ -1245,10 +1245,10 @@ fn gw_local(s: i64) (r: i64)
             // but not one to its end: that the others see
             mut r = p
             if op == GW_JMP || op == GW_CHOICE {
-                if __mem_load(g_gw_op + __mem_load(g_gw_op + pc * 32 + 16) * 32) == GW_END { mut r = 0 - 1 }
+                if __mem_load(g_gw_op + __mem_load(g_gw_op + pc * 32 + 16) * 32) == GW_END { mut r = -1 }
             }
             if op != GW_JMP {
-                if __mem_load(g_gw_op + (pc + 1) * 32) == GW_END { mut r = 0 - 1 }
+                if __mem_load(g_gw_op + (pc + 1) * 32) == GW_END { mut r = -1 }
             }
         }
         mut p = p + 1

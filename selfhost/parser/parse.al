@@ -34,7 +34,7 @@ fn is_bool_name(ty: i64) (r: i64)
 // 1 for the name true, 0 for false, -1 for any other name.
 fn bool_literal(name: string) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if __byte_load(name, 0) == 't' {
         if __byte_load(name, 1) == 'r' {
             if __byte_load(name, 2) == 'u' {
@@ -621,7 +621,7 @@ fn parse_primary() (r: i64)
     } else if t == TK_FLOAT {
         let fptr: i64 = 0
         mut fptr = cur_val()
-        if __mem_load(fptr) == 0 - 1 {
+        if __mem_load(fptr) == -1 {
             mut r = error_at(cur_line(), "a float literal too large for an f64", 0)
         }
         mut nd = emit_float(__mem_load(fptr), __mem_load(fptr + 8))
@@ -648,17 +648,17 @@ fn parse_primary() (r: i64)
             mut r = advance()
             if g_par_ens == 1 && my_str_eq(name, "old") == 1 {
                 mut nd = parse_old()
-                mut first_arg = 0 - 1
+                mut first_arg = -1
             } else if is_op('[') == 1 && my_str_eq(name, "__size_of") == 0 {
                 if slice_form(name) > 0 {
                     mut nd = parse_slice_form(slice_form(name))
-                    mut first_arg = 0 - 1
+                    mut first_arg = -1
                 }
             } else if is_type_form(name) == 1 {
                 mut nd = parse_type_form(name)
-                mut first_arg = 0 - 1
+                mut first_arg = -1
             }
-            if first_arg == 0 - 1 {
+            if first_arg == -1 {
                 mut first_arg = 0
             } else {
                 if is_op(')') == 0 {
@@ -824,7 +824,7 @@ fn parse_postfix() (r: i64)
 fn neg_bits32(b: i64) (r: i64)
 {
     mut r = b
-    if b != 0 - 1 { mut r = b ^ (1 << 63) }
+    if b != -1 { mut r = b ^ (1 << 63) }
 }
 
 fn parse_unary() (r: i64)
@@ -1921,7 +1921,7 @@ fn yield_port(name: i64) (r: i64)
 {
     let p: i64 = 0
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut p = g_cur_rets
     while p > 0 {
         if my_str_eq(extract_name(p), name) == 1 {
@@ -2194,7 +2194,7 @@ fn parse_match() (r: i64)
             mut all = 2
         }
         mut c = parse_pattern()
-        if ast_c(c) == 0 - 1 && all == 0 { mut all = 1 }
+        if ast_c(c) == -1 && all == 0 { mut all = 1 }
         mut r = expect_op(OP_FAT_ARROW, "expected => after the pattern")
         if is_op('{') == 1 {
             mut body = parse_block()
@@ -2730,13 +2730,13 @@ fn const_binop(op: i64, a: i64, b: i64) (r: i64)
         mut known = 1
         if b == 0 { mut g_const_bad = 2 } else {
             // Not with the processor: the smallest number / -1 traps.
-            if b == 0 - 1 { mut v = 0 - a } else { mut v = a / b }
+            if b == -1 { mut v = 0 - a } else { mut v = a / b }
         }
     }
     if op == '%' {
         mut known = 1
         if b == 0 { mut g_const_bad = 2 } else {
-            if b == 0 - 1 { mut v = 0 } else { mut v = a % b }
+            if b == -1 { mut v = 0 } else { mut v = a % b }
         }
     }
     if op == '&' { mut v = a & b  mut known = 1 }
@@ -2786,7 +2786,7 @@ fn const_eval(nd: i64) (r: i64)
     if k == ND_UNOP {
         mut a = const_eval(ast_a(nd))
         if v == '-' { mut res = 0 - a  mut known = 1 }
-        if v == '~' { mut res = a ^ (0 - 1)  mut known = 1 }
+        if v == '~' { mut res = a ^ (-1)  mut known = 1 }
         if v == '!' { mut known = 1  if a == 0 { mut res = 1 } }
     }
     if k == ND_BINOP {
@@ -2848,7 +2848,7 @@ let g_cn_cap: i64 = 0
 // The number of the constant of this name, -1 when there is none.
 fn const_find(name: string) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if g_cn_n > 0 { mut r = eg_mget(g_cn_map, str_hash(name)) }
 }
 
@@ -3071,7 +3071,7 @@ fn const_fits(kind: i64, val: i64, a: i64, ty: i64, line: i64, name: string) (r:
     }
     if kind == ND_FLOAT && ty_is_float(ty) == 1 {
         mut r = 1
-        if ty == TY_F32 && a == 0 - 1 {
+        if ty == TY_F32 && a == -1 {
             mut r2 = error_at(line, "the value is too large for an f32", name)
             mut r = 2
         }
@@ -3198,7 +3198,7 @@ fn glob_float_init(gidx: i64, gname: i64, p: i64) (r: i64)
             } else {
                 mut bits = ast_val(nd)
             }
-            if bits == 0 - 1 {
+            if bits == -1 {
                 mut r = compile_error("the initial value is too large for an f32", gname)
                 mut bits = 0
             }

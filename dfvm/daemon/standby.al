@@ -235,7 +235,7 @@ fn lines_find(g: *Graph, n: i64) (r: i64) {
     let s: [u8] = buf_view(&g.lines)
     let k: i64 = n - g.lines_gone
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if k >= 0 && n <= g.nlines {
         while k > 0 && i < s.len {
             if s[i] == 10 {
@@ -297,7 +297,7 @@ fn client_new(g: *Graph, c: *Http, from: i64) (r: *Part) {
     mut r.sock = i64(c)
     mut r.retry_at = __chan_create(1)
     mut e = http_last(c)
-    mut e = http_head(c, 200, "application/x-ndjson", 0 - 1, "Cache-Control: no-store\r\n")
+    mut e = http_head(c, 200, "application/x-ndjson", -1, "Cache-Control: no-store\r\n")
     mut r.writer = writer_new(g, r, http_fd(c), c, 0)
     mut e = part_spawn(g, r, __coro_create(client_watch, r, http_fd(c)))
     mut g.client_part = r
@@ -306,7 +306,7 @@ fn client_new(g: *Graph, c: *Http, from: i64) (r: *Part) {
     if g.hidden == 1 {
         // the client came here and not to the standby, so this is the hub
         mut g.hidden = 0
-        mut e = event_seen(g, 0 - 1)
+        mut e = event_seen(g, -1)
     }
     mut e = client_feed(g)
     mut e = hub_look(g)
@@ -465,7 +465,7 @@ fn page_hello(g: *Graph, p: *Part, kind: i64, s: [u8]) (r: i64) {
         }
     } else {
         // another page, or this daemon does not know what the page has seen
-        mut p.bits = p.bits & (0 - 17)
+        mut p.bits = p.bits & (-17)
         mut p.away = 1
         if g.follows == 0 && w != 0 {
             if w.conn != 0 {
@@ -514,7 +514,7 @@ fn page_standby(p: *Part, url: [u8]) (r: i64) {
 fn page_away(p: *Part) (r: i64) {
     let g: *Graph = p.gr
     let top: i64 = event_begin(g, 87, p, 0, view([u8], "", 0))
-    mut p.bits = p.bits & (0 - 17)
+    mut p.bits = p.bits & (-17)
     mut p.away = 1
     mut p.away_since = __clock_ns()
     mut p.agreed = 0
@@ -590,7 +590,7 @@ fn stand_places(g: *Graph, c: *Http, s: [u8], tape: [i64], v: i64) (r: i64) {
 fn stand_setup(g: *Graph) (r: i64) {
     let i: i64 = 0
     mut g.standby = 1
-    mut g.standby_no = 0 - 1
+    mut g.standby_no = -1
     mut g.standby_part = __malloc(__size_of(Part))
     mut g.record_most = g_record
     mut g.client_away = __clock_ns()
@@ -871,7 +871,7 @@ fn stand_lost(q: *Part, why: string) (r: i64) {
             mut g.calls_vain = 0
             mut g.call_at = __clock_ns() + 500000000
             if g.hidden == 0 {
-                mut g.standby_no = 0 - 1
+                mut g.standby_no = -1
             }
         }
         if g.calls_vain >= n {
@@ -892,7 +892,7 @@ fn stand_lost(q: *Part, why: string) (r: i64) {
             }
         }
         if g.hidden == 0 {
-            mut r = event_seen(g, 0 - 1)
+            mut r = event_seen(g, -1)
         }
         mut r = hub_look(g)
     }
@@ -1316,7 +1316,7 @@ fn put_bytes(b: *Buf, s: [u8]) (r: i64) {
 // A text, or 0.
 fn put_text(b: *Buf, s: i64) (r: i64) {
     if s == 0 {
-        mut r = put_word(b, 0 - 1)
+        mut r = put_word(b, -1)
     } else {
         mut r = put_bytes(b, cs(s))
     }
@@ -1356,7 +1356,7 @@ fn get_bytes() (r: [u8]) {
 fn get_text() (r: i64) {
     mut r = 0
     if g_get_at + 8 <= g_get_end {
-        if __mem_load(g_get_at) == 0 - 1 {
+        if __mem_load(g_get_at) == -1 {
             mut g_get_at = g_get_at + 8
         } else {
             mut r = hub_copy(get_bytes())
@@ -1570,7 +1570,7 @@ fn get_cell(cell: *Cell) (r: i64) {
 // A graph from the state s, for the record f: it follows another daemon.
 // 0 when the state makes no sense.
 fn stand_get(f: *Follow, s: [u8]) (r: *Graph) {
-    let c: i64 = i64(http_open(0 - 1, 65536))
+    let c: i64 = i64(http_open(-1, 65536))
     let n: i64 = 0
     let i: i64 = 0
     let k: i64 = 0

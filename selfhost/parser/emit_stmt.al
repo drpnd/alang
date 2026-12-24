@@ -85,7 +85,7 @@ fn dfvm_contract_check(e: i64, line: i64, what: i64) (r: i64)
     mut r = dfvm_expr(e)
     if g_dfvm_kern == 1 {
         mut br = dfvm_br_fwd(INS_BR_IFZ)
-        mut r = dfvm_kfail_add(br, line, what, 0, 0 - 1)
+        mut r = dfvm_kfail_add(br, line, what, 0, -1)
     } else {
         mut br = dfvm_br_fwd(INS_BR_IF)
         mut r = dfvm_contract_fail(line, what)
@@ -113,7 +113,7 @@ fn dfvm_contract_fail(line: i64, what: i64) (r: i64)
 fn dfvm_res_slot() (r: i64)
 {
     let name: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if g_dfvm_rets > 0 { mut name = extract_name(g_dfvm_rets) }
     if name > 0 { mut r = var_lookup(name) }
 }
@@ -409,7 +409,7 @@ fn dfvm_node_yield(port: i64, val: i64, to: i64) (r: i64)
     let sent: i64 = 0
     let done: i64 = 0
     let paced: i64 = 0
-    let fixed: i64 = 0 - 1
+    let fixed: i64 = -1
     mut ys = dfvm_temp("__ny_r")
     mut yv = dfvm_temp("__ny_v")
     mut yj = dfvm_temp("__ny_j")
@@ -956,7 +956,7 @@ fn dfvm_ktype(name: i64, fa: i64) (r: i64)
     let a0: i64 = 0
     let ta: i64 = 0
     let tb: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if g_dfvm_kern == 1 {
         mut a0 = dfvm_arg_node(fa, 0)
         if my_str_eq(name, "load") == 1 {
@@ -1080,7 +1080,7 @@ fn dfvm_hint_cond(cond: i64, put: i64) (r: i64)
                 if r == 1 { mut r = dfvm_hint_cond(b, put) }
             } else {
                 // a < b, a <= b, b > a and b >= a
-                mut lt = 0 - 1
+                mut lt = -1
                 if op == OP_LE { mut lt = 0 }
                 if op == '<' { mut lt = 1 }
                 if op == OP_GE || op == '>' {
@@ -1187,7 +1187,7 @@ fn dfvm_kbce(cond: i64, body: i64) (r: i64)
                 mut r = dfvm_kbce(b, body)
             }
             // a < b is a + 1 <= b; b >= a and b > a are the same
-            mut c = 0 - 1
+            mut c = -1
             if op == OP_LE { mut c = 0 }
             if op == '<' { mut c = 1 }
             if op == OP_GE {
@@ -1455,7 +1455,7 @@ fn dfvm_kbce_off(nd: i64, v: i64) (r: i64)
 {
     let a: i64 = 0
     let b: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if nd > 0 {
         if ast_kind(nd) == ND_IDENT {
             if my_str_eq(ast_val(nd), v) == 1 { mut r = 0 }
@@ -1797,7 +1797,7 @@ fn dfvm_vcheck_index(nd: i64) (r: i64)
 fn dfvm_kvl_find(nd: i64) (r: i64)
 {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = 0
     while i < g_kvl_n {
         if __mem_load(g_kvl + i * 24) == nd {
@@ -2245,7 +2245,7 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
         }
     }
     let k: i64 = 0
-    mut k = 0 - 1
+    mut k = -1
     if g_kv_pre == 1 {
         mut k = dfvm_kvl_find(nd)
     }
@@ -2436,7 +2436,7 @@ fn dfvm_route_body(i: i64) (r: i64)
     while j < n {
         mut cond = __mem_load(conds + j * 8)
         mut h = __mem_load(hands + j * 8)
-        mut fnidx = 0 - 1
+        mut fnidx = -1
         if h != 0 {
             mut fnidx = dfvm_fn_lookup(g_dfvm, h)
         }
@@ -3006,7 +3006,7 @@ fn write_dfvm_asm(path: string) (r: i64)
     mut fp = fopen(path, "w")
     // A failed open gives a negative number on Linux and a small positive
     // error number on macOS, where 0 to 2 are the standard streams.
-    mut n = 0 - 1
+    mut n = -1
     if fp >= 3 {
         mut n = sys_write(fp, g_da_buf, g_da_pos)
         mut r = fclose(fp)

@@ -90,7 +90,7 @@ fn cs(s: string) (r: [u8]) {
 }
 
 fn at(s: [u8], i: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if i >= 0 && i < s.len {
         mut r = s[i]
     }
@@ -162,13 +162,13 @@ fn number(s: [u8]) (r: i64) {
     let i: i64 = 0
     mut r = 0
     if s.len == 0 || s.len > 9 {
-        mut r = 0 - 1
+        mut r = -1
     }
     while i < s.len && r >= 0 {
         if s[i] >= '0' && s[i] <= '9' {
             mut r = r * 10 + s[i] - '0'
         } else {
-            mut r = 0 - 1
+            mut r = -1
         }
         mut i = i + 1
     }
@@ -256,12 +256,12 @@ fn utf8_whole(s: [u8]) (r: i64) {
         if c == 240 { mut lo = 144 }
         if c == 244 { mut hi = 143 }
         if n == 0 {
-            mut r = 0 - 1
+            mut r = -1
         }
         let k: i64 = 1
         while k < n && i + k < s.len && r >= 0 {
             if s[i + k] < lo || s[i + k] > hi {
-                mut r = 0 - 1
+                mut r = -1
             }
             mut lo = 128
             mut hi = 191
@@ -630,7 +630,7 @@ fn run_seconds(q: [u8]) (r: i64) {
             if w.len >= 8 && http_same(w.ptr, 8, "seconds=") == 1 {
                 let n: i64 = number(w[8..])
                 if n < 1 || (g_max_seconds > 0 && n > g_max_seconds) {
-                    mut r = 0 - 1
+                    mut r = -1
                 } else {
                     mut r = n
                 }
@@ -671,7 +671,7 @@ fn run_start(c: *Http, id: i64) (r: *Run) {
         mut e = refuse(c, 503, "as many programs run as this daemon allows")
     } else {
         let input: i64 = temp_name()
-        let in_fd: i64 = 0 - 1
+        let in_fd: i64 = -1
         if write_file(input, http_body(c)) == 1 {
             mut in_fd = __os_open(input, 0)
         }
@@ -687,7 +687,7 @@ fn run_start(c: *Http, id: i64) (r: *Run) {
                     mut e = net_close(proc_pair_fd(pairs + k * 8, 0))
                     mut e = net_close(proc_pair_fd(pairs + k * 8, 1))
                 }
-                mut in_fd = 0 - 1
+                mut in_fd = -1
             }
             mut k = k + 1
         }
@@ -720,7 +720,7 @@ fn run_start(c: *Http, id: i64) (r: *Run) {
                 mut j.chan = __chan_create(8)
                 // the answer ends with the connection
                 mut e = http_last(c)
-                mut e = http_head(c, 200, "application/x-ndjson", 0 - 1, "Cache-Control: no-store\r\n")
+                mut e = http_head(c, 200, "application/x-ndjson", -1, "Cache-Control: no-store\r\n")
                 let b = http_scratch(c)
                 mut e = buf_clear(b)
                 mut e = buf_str(b, "{\"run\":")
@@ -833,7 +833,7 @@ fn load_start(c: *Http, id: i64) (r: *Load) {
     } else {
         let source: i64 = temp_name()
         let out: i64 = cat(source, ".out", 0)
-        let pid: i64 = 0 - 1
+        let pid: i64 = -1
         if write_file(source, s) == 1 {
             if proc_pair(pair) >= 0 {
                 let fd: i64 = proc_pair_fd(pair, 1)
@@ -913,7 +913,7 @@ fn load_end(c: *Http, t: *Load, id: i64, peer: *Peer) (r: i64) {
     let out: i64 = t.out
     let path: i64 = program_path(id)
     let b = http_scratch(c)
-    let k: i64 = 0 - 1
+    let k: i64 = -1
     mut r = proc_end(t.proc)
     mut r = net_close(t.fd)
     if buf_len(&t.got) >= 8 {
@@ -1164,8 +1164,8 @@ fn client_count(p: *Peer, add: i64) (r: i64) {
     let a: i64 = p.ip.a
     let b: i64 = p.ip.b
     let i: i64 = 0
-    let at: i64 = 0 - 1
-    let free: i64 = 0 - 1
+    let at: i64 = -1
+    let free: i64 = -1
     if net_ip_is4(&p.ip) == 0 {
         mut b = 0
     }
@@ -1227,7 +1227,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
             if k == 2 {
                 // the head is in: the body only when it may come
                 if p.counted == 1 && p.may == 1 && allowed(c) == 1 {
-                    mut e = client_count(p, 0 - 1)
+                    mut e = client_count(p, -1)
                     mut p.counted = 0
                 }
                 if p.may == 0 || (http_body_len(c) > 0 && allowed(c) == 0) {
@@ -1247,11 +1247,11 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 mut e = __io_wait(fd, 1)
                 mut e = conn_recv(c)
                 mut k = link_reads(conn_link(c), 0)
-                if e == 0 || e == 0 - 2 {
-                    mut k = 0 - 1
+                if e == 0 || e == -2 {
+                    mut k = -1
                 } else {
-                    if e == 0 - 3 {
-                        mut k = 0 - 413
+                    if e == -3 {
+                        mut k = -413
                     } else {
                         if e > 0 && body == 1 {
                             // the body goes on
@@ -1263,7 +1263,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
             }
         }
         mut e = link_wait(rl, 0)
-        if k == 0 - 1 {
+        if k == -1 {
             mut go = 0
         } else {
             let todo: i64 = 0
@@ -1277,7 +1277,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 } else {
                 if k < 0 {
                     let why: string = http_reason(0 - k)
-                    if k == 0 - 401 {
+                    if k == -401 {
                         mut why = "this encrypted connection was made with another token"
                     }
                     mut e = http_last(c)
@@ -1415,7 +1415,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                             mut e = conn_recv(c)
                             mut more = link_reads(l, 0)
                             mut more = 1
-                            if e == 0 || e < 0 - 1 {
+                            if e == 0 || e < -1 {
                                 mut more = 0
                             }
                         } else {
@@ -1484,7 +1484,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                         mut e = link_reads(pg.page_link, 1)
                         mut e = __io_wait(fd, 1)
                         mut e = conn_recv(c)
-                        if e == 0 || e < 0 - 1 {
+                        if e == 0 || e < -1 {
                             mut more = 0
                         }
                         if e > 0 {
@@ -1518,7 +1518,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
     }
     if last_words(c, rl) == 1 {
         mut k = 1
-        while k != 0 && k != 0 - 2 {
+        while k != 0 && k != -2 {
             mut e = __io_wait(fd, 1)
             mut e = buf_clear(&c.got)
             mut k = http_recv(c)
@@ -1528,7 +1528,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
     mut e = conn_close(c)
     mut e = __release(id, 64)
     if p.counted == 1 {
-        mut e = client_count(p, 0 - 1)
+        mut e = client_count(p, -1)
     }
     free(p)
     mut g_conns = g_conns - 1
@@ -1594,7 +1594,7 @@ coro listen(sfd: i64) (r: stream<i32>) {
 // "[::1]:8081".  1 when it is one.
 fn host_add(t: [u8]) (r: i64) {
     let a: [u8] = t
-    let port: i64 = 0 - 1
+    let port: i64 = -1
     let colons: i64 = 0
     let last: i64 = 0
     let i: i64 = 0

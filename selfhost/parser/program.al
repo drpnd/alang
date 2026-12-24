@@ -1008,7 +1008,7 @@ fn var_lookup(name: string) (r: i64)
     while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             mut r = __mem_load(g_var_off + i * 8)
-            mut i = 0 - 1
+            mut i = -1
         }
         mut i = i - 1
     }
@@ -1052,7 +1052,7 @@ fn var_type_add(name: string, is_float: i64) (r: i64)
     while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             __mem_store(g_var_type + i * 8, is_float)
-            mut i = 0 - 1
+            mut i = -1
         }
         mut i = i - 1
     }
@@ -1069,7 +1069,7 @@ fn var_type_lookup(name: string) (r: i64)
     while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             mut r = __mem_load(g_var_type + i * 8)
-            mut i = 0 - 1
+            mut i = -1
         }
         mut i = i - 1
     }
@@ -1087,7 +1087,7 @@ fn var_cap_lookup(name: string) (r: i64)
     while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             mut r = __mem_load(g_var_cap + i * 8)
-            mut i = 0 - 1
+            mut i = -1
         }
         mut i = i - 1
     }
@@ -1103,7 +1103,7 @@ fn var_fret_add(name: i64, is_float: i64) (r: i64)
     while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             __mem_store(g_var_fret + i * 8, is_float)
-            mut i = 0 - 1
+            mut i = -1
         }
         mut i = i - 1
     }
@@ -1120,7 +1120,7 @@ fn var_fret_lookup(name: string) (r: i64)
     while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             mut r = __mem_load(g_var_fret + i * 8)
-            mut i = 0 - 1
+            mut i = -1
         }
         mut i = i - 1
     }

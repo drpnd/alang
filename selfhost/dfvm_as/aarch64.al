@@ -23,7 +23,7 @@ fn a64_imm(rd: i64, v: i64) (r: i64)
     let state: i64 = 0
     mut state = 0
     if v < 0 {
-        if v >= 0 - 65536 {
+        if v >= -65536 {
             // movn rd, #(-v - 1)
             mut r = a64(0x92800000 | (((0 - v) - 1) << 5) | rd)
             mut state = 2
@@ -136,7 +136,7 @@ fn a64_cond_branch(base: i64, target: i64) (r: i64)
         if d >= 1048576 {
             mut r = fail("the branch target is more than 1 MiB away")
         }
-        if d < 0 - 1048576 {
+        if d < -1048576 {
             mut r = fail("the branch target is more than 1 MiB away")
         }
     }
@@ -2244,7 +2244,7 @@ fn cx_index(name: string, len: i64) (r: i64)
     let j: i64 = 0
     let same: i64 = 0
     let p: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = 0
     while i < g_cx_n {
         if __mem_load(g_cx_len + i * 8) == len {
@@ -2497,7 +2497,7 @@ fn cc_start() (r: i64)
 fn cc_place(t: i64) (r: i64)
 {
     let sz: i64 = 0
-    mut g_cc_reg = 0 - 1
+    mut g_cc_reg = -1
     if ctype_class(t) >= 2 {
         if g_cc_nsrn < 8 {
             mut g_cc_reg = g_cc_nsrn

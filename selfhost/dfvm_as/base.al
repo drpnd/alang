@@ -707,7 +707,7 @@ fn next_line() (r: i64)
         mut g_line = g_line + 1
         mut g_lp = g_pos
         mut i = g_pos
-        mut end = 0 - 1
+        mut end = -1
         mut inq = 0
         mut more = 1
         while more == 1 {
@@ -952,7 +952,7 @@ fn sym_find(kind: i64, scope: i64, ptr: i64, len: i64) (r: i64)
     let slot: i64 = 0
     let e: i64 = 0
     let found: i64 = 0
-    mut found = 0 - 1
+    mut found = -1
     mut slot = sym_hash(kind, scope, ptr, len)
     mut e = __mem_load(g_sym_hash + slot * 8)
     while e != 0 {
@@ -980,7 +980,7 @@ fn sym_add(kind: i64, scope: i64, ptr: i64, len: i64) (r: i64)
 {
     let slot: i64 = 0
     let idx: i64 = 0
-    mut idx = 0 - 1
+    mut idx = -1
     if sym_find(kind, scope, ptr, len) >= 0 {
         mut r = fail_at("defined twice", ptr, len)
     } else if g_sym_count >= 262144 {
@@ -1012,7 +1012,7 @@ fn sym_add(kind: i64, scope: i64, ptr: i64, len: i64) (r: i64)
 // 320, loads odd and stores even (see mem_type).
 fn mnemonic_op() (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if word_is("push_local") == 1 { mut r = INS_PUSH_LOCAL }
     if word_is("pop_local") == 1 { mut r = INS_POP_LOCAL }
     if word_is("push_i64") == 1 { mut r = INS_PUSH_I64 }
@@ -1093,7 +1093,7 @@ fn mnemonic_op() (r: i64)
 // STORE_PTR in bytecode.
 fn mem_type(op: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if op >= INS_I64_LOAD {
         if op <= INS_BF16_STORE {
             if op <= INS_I64_STORE { mut r = MT_I64 }
@@ -1115,7 +1115,7 @@ fn mem_type(op: i64) (r: i64)
 // The number of the builtin named by the last word, or -1.
 fn builtin_id() (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if word_is("println_i64") == 1 { mut r = BI_PRINTLN_I64 }
     if word_is("print_i64") == 1 { mut r = BI_PRINT_I64 }
     if word_is("unknown") == 1 { mut r = BI_UNKNOWN }
@@ -1161,7 +1161,7 @@ fn builtin_id() (r: i64)
 // floats of 4 and 2 bytes in memory.
 fn builtin_id_mem() (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if word_is("release") == 1 { mut r = BI_RELEASE }
     if word_is("os_release") == 1 { mut r = BI_OS_RELEASE }
     if word_is("prefetch") == 1 { mut r = BI_PREFETCH }
@@ -1183,7 +1183,7 @@ fn builtin_id_mem() (r: i64)
 // the target (see "The systems").
 fn builtin_id_os() (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if word_is("os_read") == 1 { mut r = BI_OS_READ }
     if word_is("os_write") == 1 { mut r = BI_OS_WRITE }
     if word_is("os_open") == 1 { mut r = BI_OS_OPEN }
@@ -1224,7 +1224,7 @@ fn builtin_id_os() (r: i64)
 // workers of a scheduler.
 fn builtin_id_par() (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if word_is("atomic_load") == 1 { mut r = BI_ATOMIC_LOAD }
     if word_is("atomic_store") == 1 { mut r = BI_ATOMIC_STORE }
     if word_is("atomic_add") == 1 { mut r = BI_ATOMIC_ADD }
@@ -1266,7 +1266,7 @@ fn builtin_id_par() (r: i64)
 // "Vector kernels").
 fn builtin_id_vec() (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if word_is("fsqrt") == 1 { mut r = BI_FSQRT }
     if word_is("vec_dot_f32") == 1 { mut r = BI_VEC_DOT_F32 }
     if word_is("vec_dot_bf16_f32") == 1 { mut r = BI_VEC_DOT_BF16_F32 }
@@ -1354,7 +1354,7 @@ fn code64(v: i64) (r: i64)
 // The value of one hexadecimal digit, or -1.
 fn hex_value(c: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 48 {
         if c <= 57 { mut r = c - 48 }
     }
@@ -1387,12 +1387,12 @@ fn string_byte() (r: i64)
     let lo: i64 = 0
     if g_lp >= g_le {
         mut r = fail("string without closing quote")
-        mut r = 0 - 2
+        mut r = -2
     } else {
         mut c = __byte_load(g_src, g_lp)
         mut g_lp = g_lp + 1
         if c == '"' {
-            mut c = 0 - 1
+            mut c = -1
         } else if c == '\\' {
             mut c = __byte_load(g_src, g_lp)
             mut g_lp = g_lp + 1
@@ -1403,7 +1403,7 @@ fn string_byte() (r: i64)
                             mut hi = hex_value(__byte_load(g_src, g_lp))
                             mut lo = hex_value(__byte_load(g_src, g_lp + 1))
                             mut g_lp = g_lp + 2
-                            if hi < 0 { mut lo = 0 - 1 }
+                            if hi < 0 { mut lo = -1 }
                             if lo < 0 {
                                 mut r = fail("bad hexadecimal escape in string")
                                 mut c = '?'
@@ -1446,7 +1446,7 @@ fn local_find() (r: i64)
     let j: i64 = 0
     let same: i64 = 0
     let lp: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = g_loc_base
     while i < g_loc_n {
         if __mem_load(g_loc_len + i * 8) == g_wl {
@@ -1522,9 +1522,9 @@ fn function_operand() (r: i64)
 {
     let idx: i64 = 0
     mut r = 0
-    mut g_ext = 0 - 1
-    mut g_cext = 0 - 1
-    mut g_fn_idx = 0 - 1
+    mut g_ext = -1
+    mut g_cext = -1
+    mut g_fn_idx = -1
     if scan_at_name() > 0 {
         // With the C library a function of an .extern line is one of C.
         // The lines are read in phase 0 then, so that both phases agree
@@ -1577,8 +1577,8 @@ fn read_operands(op: i64) (r: i64)
     let idx: i64 = 0
     mut g_a = 0
     mut g_b = 0
-    mut g_ext = 0 - 1
-    mut g_fn_idx = 0 - 1
+    mut g_ext = -1
+    mut g_fn_idx = -1
     if op == INS_PUSH_I64 { mut g_a = scan_int() }
     if op == INS_PUSH_STR { mut g_a = scan_string() }
     if op == INS_PUSH_FN { mut g_a = function_operand() }
@@ -1628,7 +1628,7 @@ fn read_operands(op: i64) (r: i64)
                 mut r = fail("the offset must fit in 32 bits")
                 mut g_a = 0
             }
-            if g_a < 0 - 2147483648 {
+            if g_a < -2147483648 {
                 mut r = fail("the offset must fit in 32 bits")
                 mut g_a = 0
             }
@@ -1677,7 +1677,7 @@ fn read_operands(op: i64) (r: i64)
                 mut r = fail("the offset must fit in 32 bits")
                 mut g_a = 0
             }
-            if g_a < 0 - 2147483648 {
+            if g_a < -2147483648 {
                 mut r = fail("the offset must fit in 32 bits")
                 mut g_a = 0
             }

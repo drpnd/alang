@@ -174,12 +174,12 @@ fn os_nr(call: i64) (r: i64)
     if call == SYS_CPU_COUNT { mut r = os_pick(202, 123, 204, 202) }
     if call == SYS_WAIT { mut r = os_pick(515, 98, 202, 454) }
     if call == SYS_WAKE { mut r = os_pick(516, 98, 202, 454) }
-    if call == SYS_YIELD { mut r = os_pick(0 - 59, 124, 24, 331) }
-    if call == SYS_THREAD_START { mut r = os_pick(0 - 47, 220, 56, 455) }
-    if call == SYS_TASK_SELF { mut r = 0 - 28 }
-    if call == SYS_MACH_REPLY_PORT { mut r = 0 - 26 }
-    if call == SYS_MACH_PORT_DEALLOCATE { mut r = 0 - 18 }
-    if call == SYS_MACH_PORT_MOD_REFS { mut r = 0 - 19 }
+    if call == SYS_YIELD { mut r = os_pick(-59, 124, 24, 331) }
+    if call == SYS_THREAD_START { mut r = os_pick(-47, 220, 56, 455) }
+    if call == SYS_TASK_SELF { mut r = -28 }
+    if call == SYS_MACH_REPLY_PORT { mut r = -26 }
+    if call == SYS_MACH_PORT_DEALLOCATE { mut r = -18 }
+    if call == SYS_MACH_PORT_MOD_REFS { mut r = -19 }
     if call == SYS_WRITEV { mut r = os_pick(121, 66, 20, 121) }
     if call == SYS_CLOCK_GETTIME { mut r = os_pick(0, 113, 228, 232) }
     if call == SYS_SOCKETPAIR { mut r = os_pick(135, 199, 53, 135) }
@@ -254,7 +254,7 @@ fn oc_arg(pos: i64, i: i64) (r: i64)
 // Argument pos of the system call is the number v.
 fn oc_num(pos: i64, v: i64) (r: i64)
 {
-    __mem_store(g_oc_src + pos * 8, 0 - 1)
+    __mem_store(g_oc_src + pos * 8, -1)
     __mem_store(g_oc_val + pos * 8, v)
     if g_oc_n <= pos {
         mut g_oc_n = pos + 1
@@ -294,7 +294,7 @@ fn oc_at() (r: i64)
                 mut i = i - 1
             }
             mut g_oc_n = g_oc_n + 1
-            mut r = oc_num(0, 0 - 100)
+            mut r = oc_num(0, -100)
             mut r = 1
         }
     }

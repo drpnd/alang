@@ -426,7 +426,7 @@ fn file_size(path: i64) (r: i64)
 {
     let fd: i64 = 0
     let e: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut fd = __os_open(path, 0)
     if fd >= 0 {
         mut r = __os_seek(fd, 0, 2)
@@ -467,7 +467,7 @@ fn source_size(home: string) (r: i64)
                     mut k = k + 1
                 }
                 mut one = file_size(str_join(str_join(home, "/selfhost/"), name) + 0)
-                if one < 0 { mut r = 0 - 1 } else { mut r = r + one }
+                if one < 0 { mut r = -1 } else { mut r = r + one }
                 mut i = j
             }
             mut i = i + 1

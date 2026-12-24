@@ -874,8 +874,8 @@ fn eg_graph_of_fn(fi: i64) (r: i64)
     let g: i64 = 0
     let name: i64 = 0
     mut r = __mem_load(g_eg_gfn + fi * 8)
-    if r == 0 - 2 {
-        mut r = 0 - 1
+    if r == -2 {
+        mut r = -1
         mut name = eg_fn_name(fi)
         while g < g_gp_graphs {
             if my_str_eq(name, gp_fn_name(__mem_load(g_gp_graph + g * 256))) == 1 { mut r = g }
@@ -945,7 +945,7 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                     if en < 0 {
                         mut en = gp_edge_find(ast_val(p))
                         if en >= 0 {
-                            if __mem_load(g_gp_edge + en * 48 + 40) != 0 { mut en = 0 - 1 }
+                            if __mem_load(g_gp_edge + en * 48 + 40) != 0 { mut en = -1 }
                         }
                     }
                     if en >= 0 && en < g_gp_edges { mut r = eg_key_of(5, en, gi) }
@@ -2551,7 +2551,7 @@ fn gp_param_index(name: string) (r: i64)
 {
     let p: i64 = 0
     let k: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut p = g_gp_params
     while p > 0 {
         if my_str_eq(ast_val(ast_a(p)), name) == 1 {
@@ -2824,7 +2824,7 @@ fn eg_init() (r: i64)
     mut g_eg_gfn = malloc(g_eg_nfn * 8 + 8)
     mut i = 0
     while i < g_eg_nfn {
-        __mem_store(g_eg_gfn + i * 8, 0 - 2)
+        __mem_store(g_eg_gfn + i * 8, -2)
         mut i = i + 1
     }
     mut r = 0
@@ -3198,7 +3198,7 @@ fn eg_write(path: string) (r: i64)
     let fp: i64 = 0
     let n: i64 = 0
     mut fp = fopen(path, "w")
-    mut n = 0 - 1
+    mut n = -1
     if fp >= 3 {
         mut n = sys_write(fp, g_eg_buf, g_eg_pos)
         mut r = fclose(fp)

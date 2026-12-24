@@ -33,7 +33,7 @@
 // dfvm_vk_x64.s.
 fn vk_id(bid: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if bid == BI_VEC_DOT_F32 { mut r = 0 }     // vec_dot_f32
     if bid == BI_VEC_DOT_BF16_F32 { mut r = 1 }     // vec_dot_bf16_f32
     if bid == BI_VEC_SUM_F32 { mut r = 2 }     // vec_sum_f32
@@ -412,7 +412,7 @@ fn vec_type_word() (r: i64)
 // The opcode of the vector instruction named by the last word, or -1.
 fn vec_mnemonic() (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if word_is("f32x8.splat") == 1 { mut r = INS_F32X8_SPLAT }
     if word_is("f32x8.load") == 1 { mut r = INS_F32X8_LOAD }
     if word_is("f32x8.load_bf16") == 1 { mut r = INS_F32X8_LOAD_BF16 }
@@ -736,7 +736,7 @@ fn kern_weigh_find(ptrs: i64, lens: i64, n: i64) (r: i64)
     let j: i64 = 0
     let p: i64 = 0
     let same: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = 0
     while i < n {
         if __mem_load(lens + i * 8) == g_wl {
@@ -763,7 +763,7 @@ fn kern_weigh_find(ptrs: i64, lens: i64, n: i64) (r: i64)
 // the frame (in a register function: kreg_sreg).
 fn kern_sreg(k: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if g_kreg == 1 {
         mut r = kreg_sreg(k)
     } else if g_isa == ISA_AARCH64 {
@@ -779,7 +779,7 @@ fn kern_sreg(k: i64) (r: i64)
 // lives in the frame.
 fn kern_vreg(k: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if g_isa == ISA_AARCH64 {
         if k < 11 { mut r = 6 + 2 * k }
     } else {
@@ -831,7 +831,7 @@ fn k_push() (r: i64)
     } else {
         mut g_kd = g_kd + 1
     }
-    __mem_store(g_ks_al + r * 8, 0 - 1)
+    __mem_store(g_ks_al + r * 8, -1)
     __mem_store(g_ks_ck + r * 8, 0)
 }
 
@@ -868,7 +868,7 @@ fn kv_push() (r: i64)
     } else {
         mut g_kvd = g_kvd + 1
     }
-    __mem_store(g_kv_al + r * 8, 0 - 1)
+    __mem_store(g_kv_al + r * 8, -1)
 }
 
 fn kv_pop() (r: i64)
@@ -890,7 +890,7 @@ fn kern_label_find() (r: i64)
     let j: i64 = 0
     let same: i64 = 0
     let lp: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = 0
     while i < g_kl_n {
         if __mem_load(g_kl_len + i * 8) == g_wl {
@@ -959,12 +959,12 @@ fn ks_forget() (r: i64)
     let d: i64 = 0
     mut d = 0
     while d < 16 {
-        __mem_store(g_ks_al + d * 8, 0 - 1)
+        __mem_store(g_ks_al + d * 8, -1)
         __mem_store(g_ks_ck + d * 8, 0)
-        __mem_store(g_kv_al + d * 8, 0 - 1)
+        __mem_store(g_kv_al + d * 8, -1)
         mut d = d + 1
     }
-    mut g_kpf_d = 0 - 1
+    mut g_kpf_d = -1
     mut g_kpc = 0
     mut g_kpo = 0
     mut g_kvpo = 0
@@ -1024,7 +1024,7 @@ fn ks_cset(d: i64) (r: i64)
     } else {
         mut r = x64_k_cset(x64_k_treg(d), g_kpf_c)
     }
-    mut g_kpf_d = 0 - 1
+    mut g_kpf_d = -1
     mut r = 0
 }
 
@@ -1118,7 +1118,7 @@ fn ks_own(d: i64) (r: i64)
         } else {
             mut r = x64_k_mov(t, al)
         }
-        __mem_store(g_ks_al + d * 8, 0 - 1)
+        __mem_store(g_ks_al + d * 8, -1)
     }
     if __mem_load(g_ks_ck + d * 8) == 1 {
         if g_isa == ISA_AARCH64 {
@@ -1204,7 +1204,7 @@ fn kv_own(d: i64) (r: i64)
         } else {
             mut r = x64_kv_mov(p, al)
         }
-        __mem_store(g_kv_al + d * 8, 0 - 1)
+        __mem_store(g_kv_al + d * 8, -1)
     }
     mut r = p
 }
@@ -1376,7 +1376,7 @@ fn a64_k_param(index: i64) (r: i64)
 // The entry at depth d is in its register now (written there).
 fn ks_set(d: i64) (r: i64)
 {
-    __mem_store(g_ks_al + d * 8, 0 - 1)
+    __mem_store(g_ks_al + d * 8, -1)
     __mem_store(g_ks_ck + d * 8, 0)
     mut r = 0
 }
@@ -1421,7 +1421,7 @@ fn a64_k_qpair(load: i64, p: i64, n: i64, off: i64) (r: i64)
         mut b = 99
     }
     if o > 1008 { mut b = 99 }
-    if o < 0 - 1024 { mut b = 99 }
+    if o < -1024 { mut b = 99 }
     if b == 99 {
         // mov x8, #off ; add x8, x<n>, x8 (sp allowed)
         mut r = a64_imm(8, o)
@@ -1456,7 +1456,7 @@ fn a64_k_dist(target: i64) (r: i64)
         if r >= 1048576 {
             mut r = fail("the branch target is more than 1 MiB away")
         }
-        if r < 0 - 1048576 {
+        if r < -1048576 {
             mut r = fail("the branch target is more than 1 MiB away")
         }
     }
@@ -1683,7 +1683,7 @@ fn a64_k_pop_local(slot: i64) (r: i64)
                 }
                 if g_kpf_d == d {
                     mut r = a64_k_cset(reg, g_kpf_c)
-                    mut g_kpf_d = 0 - 1
+                    mut g_kpf_d = -1
                 } else if al >= 0 {
                     mut r = a64_mov(reg, al)
                 } else if __mem_load(g_ks_ck + d * 8) == 1 {
@@ -2063,7 +2063,7 @@ fn a64_k_binary(op: i64) (r: i64)
         mut d = g_kd - 1
         mut dst = kern_treg(d - 1)
         mut done = 0
-        mut c = 0 - 1
+        mut c = -1
         if __mem_load(g_ks_ck + d * 8) == 1 {
             mut c = __mem_load(g_ks_cv + d * 8)
         }
@@ -2331,7 +2331,7 @@ fn a64_k_brcond(op: i64) (r: i64)
         if d >= 0 {
             mut kind = 2
             mut c = g_kpf_c
-            mut g_kpf_d = 0 - 1
+            mut g_kpf_d = -1
         }
     }
     if kind == 0 {
@@ -2398,7 +2398,7 @@ fn a64_k_ins(op: i64) (r: i64)
         mut d = g_kd - 1
         if g_kpc == 1 { mut g_kpc = 0 }
         if g_kpo == 1 { mut g_kpo = 0 }
-        if g_kpf_d == d { mut g_kpf_d = 0 - 1 }
+        if g_kpf_d == d { mut g_kpf_d = -1 }
         mut r = k_pop()
         mut done = 1
     }
@@ -2610,7 +2610,7 @@ fn a64_kv_ins(op: i64) (r: i64)
             mut q = kv_reg(g_kvd - 1)
             mut s = kv_reg(g_kvd - 2)
             mut r = kv_pop()
-            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
             mut g_kvpo = 1
             mut g_kvpo_op = op
             mut g_kvpo_a = s
@@ -2641,7 +2641,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         // fsqrt v<p>.4s, v<s>.4s, both halves
         mut s = kv_reg(g_kvd - 1)
         mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         mut r = a64(0x6EA1F800 | (s << 5) | p)
         mut r = a64(0x6EA1F800 | ((s + 1) << 5) | (p + 1))
     }
@@ -2661,7 +2661,7 @@ fn a64_kv_ins(op: i64) (r: i64)
             mut q = kv_reg(g_kvd - 1)
             mut s = kv_reg(g_kvd - 2)
             mut r = kv_pop()
-            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
             mut g_kvpo = 1
             mut g_kvpo_op = op
             mut g_kvpo_a = s
@@ -2693,7 +2693,7 @@ fn a64_kv_ins(op: i64) (r: i64)
             // a64_kv_po_write
             mut g_kvpo_i = g_a
             mut s = kv_reg(g_kvd - 1)
-            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
             mut g_kvpo = 1
             mut g_kvpo_op = op
             mut g_kvpo_a = s
@@ -2770,7 +2770,7 @@ fn a64_kv_ins(op: i64) (r: i64)
 // The register of the k-th scalar local, -1 when it lives in the frame.
 fn x64_k_sreg(k: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if k < 2 { mut r = 9 + k }
     if k >= 2 {
         if k < 6 { mut r = 10 + k }
@@ -2781,7 +2781,7 @@ fn x64_k_sreg(k: i64) (r: i64)
 // frame.
 fn x64_k_vreg(k: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if g_kavx == 1 {
         if k < 11 { mut r = 3 + k }
     } else if k < 4 { mut r = 6 + 2 * k }
@@ -2892,7 +2892,7 @@ fn x64_k_modrm_mem(reg: i64, base: i64, disp: i64) (r: i64)
 {
     let md: i64 = 0
     mut md = 2
-    if disp >= 0 - 128 {
+    if disp >= -128 {
         if disp <= 127 { mut md = 1 }
     }
     if disp == 0 {
@@ -2930,7 +2930,7 @@ fn x64_k_lea(dst: i64, base: i64, idx: i64, sh: i64, disp: i64) (r: i64)
         mut r = x64_k_rm(0, 1, 1, 0x8D, dst, base, disp)
     } else {
         mut md = 2
-        if disp >= 0 - 128 {
+        if disp >= -128 {
             if disp <= 127 { mut md = 1 }
         }
         if disp == 0 {
@@ -3011,12 +3011,12 @@ fn x64_k_ssem(pfx: i64, w: i64, op: i64, reg: i64, base: i64, disp: i64, vv: i64
 // movq xmm<x>, r<g> and movq r<g>, xmm<x>.
 fn x64_k_movq_to(x: i64, g: i64) (r: i64)
 {
-    mut r = x64_k_sse(0x66, 1, 0x6E, x, g, 0 - 1)
+    mut r = x64_k_sse(0x66, 1, 0x6E, x, g, -1)
 }
 
 fn x64_k_movq_from(g: i64, x: i64) (r: i64)
 {
-    mut r = x64_k_sse(0x66, 1, 0x7E, x, g, 0 - 1)
+    mut r = x64_k_sse(0x66, 1, 0x7E, x, g, -1)
 }
 
 // mov d, n (64 bits).
@@ -3045,7 +3045,7 @@ fn x64_k_imm(d: i64, v: i64) (r: i64)
         let neg32: i64 = 0
         mut neg32 = 0
         if v < 0 {
-            if v >= 0 - 2147483648 { mut neg32 = 1 }
+            if v >= -2147483648 { mut neg32 = 1 }
         }
         if neg32 == 1 {
             // mov r/m64, imm32 (sign-extended)
@@ -3070,7 +3070,7 @@ fn x64_kv_mov(d: i64, n: i64) (r: i64)
     if d != n {
         if g_kavx == 1 {
             // vmovaps ymm<d>, ymm<n>
-            mut r = x64_k_vrr(1, 0, 0, 1, 0x28, d, 0 - 1, n)
+            mut r = x64_k_vrr(1, 0, 0, 1, 0x28, d, -1, n)
         } else {
             // movaps xmm<d>, xmm<n> ; movaps xmm<d+1>, xmm<n+1>
             mut r = x64_k_rr(0, 0, 2, 0x0F28, d, n)
@@ -3350,9 +3350,9 @@ fn x64_k_po_write(dst: i64) (r: i64)
         if g_kpo_i == 1 {
             // lea dst, [a + b] (or a - b)
             if op == INS_I64_ADD {
-                mut r = x64_k_lea(dst, a, 0 - 1, 0, b)
+                mut r = x64_k_lea(dst, a, -1, 0, b)
             } else {
-                mut r = x64_k_lea(dst, a, 0 - 1, 0, 0 - b)
+                mut r = x64_k_lea(dst, a, -1, 0, 0 - b)
             }
         } else {
             mut r = x64_k_binop(op, dst, a, b)
@@ -3418,9 +3418,9 @@ fn x64_kv_rotl(dst: i64, s: i64, k: i64) (r: i64)
     if g_kavx == 1 {
         if k == 16 {
             // vpshuflw (vpshufhw) ymm<dst>: the two halves of each lane
-            mut r = x64_k_vrr(1, 3, 0, 1, 0x70, dst, 0 - 1, s)
+            mut r = x64_k_vrr(1, 3, 0, 1, 0x70, dst, -1, s)
             mut r = code8(0xB1)
-            mut r = x64_k_vrr(1, 2, 0, 1, 0x70, dst, 0 - 1, dst)
+            mut r = x64_k_vrr(1, 2, 0, 1, 0x70, dst, -1, dst)
             mut r = code8(0xB1)
         } else {
             // vpslld ymm14, ymm<s>, k ; vpsrld ymm<dst>, ymm<s>, 32 - k ;
@@ -3502,7 +3502,7 @@ fn x64_k_pop_local(slot: i64) (r: i64)
                 }
                 if g_kpf_d == d {
                     mut r = x64_k_cset(reg, g_kpf_c)
-                    mut g_kpf_d = 0 - 1
+                    mut g_kpf_d = -1
                 } else if al >= 0 {
                     mut r = x64_k_mov(reg, al)
                 } else if __mem_load(g_ks_ck + d * 8) == 1 {
@@ -3529,7 +3529,7 @@ fn x64_kv_mem(load: i64, p: i64, base: i64, off: i64) (r: i64)
     mut opc = 0x11
     if load == 1 { mut opc = 0x10 }
     if g_kavx == 1 {
-        mut r = x64_k_vrm(1, 0, 0, 1, opc, p, 0 - 1, base, off)
+        mut r = x64_k_vrm(1, 0, 0, 1, opc, p, -1, base, off)
     } else {
         mut r = x64_k_rm(0, 0, 2, 0x0F00 | opc, p, base, off)
         mut r = x64_k_rm(0, 0, 2, 0x0F00 | opc, p + 1, base, off + 16)
@@ -3614,7 +3614,7 @@ fn x64_k_memory(op: i64) (r: i64)
             // movzx t32, word [b + off] ; movd xmm14, t32 ;
             // pslld xmm14, 16 ; cvtss2sd xmm14, xmm14 ; movq t, xmm14
             mut r = x64_k_rm(0, 0, 2, 0x0FB7, t, b, g_a)
-            mut r = x64_k_sse(0x66, 0, 0x6E, 14, t, 0 - 1)
+            mut r = x64_k_sse(0x66, 0, 0x6E, 14, t, -1)
             mut r = x64_k_sse(0x66, 0, 0x72, 6, 14, 14)
             mut r = code8(16)
             mut r = x64_k_sse(0xF3, 0, 0x5A, 14, 14, 14)
@@ -3644,7 +3644,7 @@ fn x64_k_memory(op: i64) (r: i64)
         }
         if ty == MT_F32 {
             // movss [b + off], xmm14
-            mut r = x64_k_ssem(0xF3, 0, 0x11, 14, b, g_a, 0 - 1)
+            mut r = x64_k_ssem(0xF3, 0, 0x11, 14, b, g_a, -1)
         }
         if ty == MT_BF16 {
             // As x64_store: the upper half rounded to nearest even, a NaN
@@ -3652,7 +3652,7 @@ fn x64_k_memory(op: i64) (r: i64)
             // and v32, 1 ; lea v32, [r11 + v + 0x7fff] ; shr v32, 16 ;
             // ucomiss xmm14, xmm14 ; jnp done ; mov v32, r11d ;
             // shr v32, 16 ; or v32, 0x40 ; done: mov [b + off], v16
-            mut r = x64_k_sse(0x66, 0, 0x7E, 14, 11, 0 - 1)
+            mut r = x64_k_sse(0x66, 0, 0x7E, 14, 11, -1)
             mut r = x64_k_rr(0, 0, 1, 0x89, 11, v)
             mut r = x64_k_rr(0, 0, 1, 0xC1, 5, v)
             mut r = code8(16)
@@ -3666,7 +3666,7 @@ fn x64_k_memory(op: i64) (r: i64)
             mut r = code32(0x7FFF)
             mut r = x64_k_rr(0, 0, 1, 0xC1, 5, v)
             mut r = code8(16)
-            mut r = x64_k_sse(0, 0, 0x2E, 14, 14, 0 - 1)
+            mut r = x64_k_sse(0, 0, 0x2E, 14, 14, -1)
             // jnp: 7B, over the next 3 + 3 + 3 (or 4) bytes
             mut r = code8(0x7B)
             mut t = 3
@@ -3735,9 +3735,9 @@ fn x64_k_builtin() (r: i64)
             } else {
                 // as in x64_float_builtin: ucomisd ; seta or setae ; movzx
                 if g_a <= BI_FLE {
-                    mut r = x64_k_sse(0x66, 0, 0x2E, 15, 14, 0 - 1)
+                    mut r = x64_k_sse(0x66, 0, 0x2E, 15, 14, -1)
                 } else {
-                    mut r = x64_k_sse(0x66, 0, 0x2E, 14, 15, 0 - 1)
+                    mut r = x64_k_sse(0x66, 0, 0x2E, 14, 15, -1)
                 }
                 mut k = 0x0F97
                 if (g_a & 1) == 0 { mut k = 0x0F93 }
@@ -3760,7 +3760,7 @@ fn x64_k_builtin() (r: i64)
         // movq xmm14, t ; cvttsd2si u, xmm14
         mut r = x64_k_clobber()
         mut r = x64_k_movq_to(14, t)
-        mut r = x64_k_sse(0xF2, 1, 0x2C, u, 14, 0 - 1)
+        mut r = x64_k_sse(0xF2, 1, 0x2C, u, 14, -1)
         // a float out of range and NaN, as in x64_float_builtin:
         // cmp u, 1 ; jno done ; xorps xmm15, xmm15 ; ucomisd xmm14, xmm15 ;
         // jp nan ; jbe done ; dec u ; jmp done ; nan: xor u, u ; done:
@@ -3768,7 +3768,7 @@ fn x64_k_builtin() (r: i64)
         // (xorps has 5 bytes in the AVX2 body, 4 in the other)
         mut r = xb(3, 0x017115 + g_kavx)
         mut r = x64_k_sse(0, 0, 0x57, 15, 15, 15)
-        mut r = x64_k_sse(0x66, 0, 0x2E, 14, 15, 0 - 1)
+        mut r = x64_k_sse(0x66, 0, 0x2E, 14, 15, -1)
         mut r = xb(4, 0x7A077608)
         mut r = x64_k_rr(0, 1, 1, 0xFF, 1, u)
         mut r = xb(2, 0xEB03)
@@ -3851,7 +3851,7 @@ fn x64_k_binary(op: i64) (r: i64)
         mut d = g_kd - 1
         mut dst = kern_treg(d - 1)
         mut done = 0
-        mut c = 0 - 1
+        mut c = -1
         if __mem_load(g_ks_ck + d * 8) == 1 {
             mut c = __mem_load(g_ks_cv + d * 8)
         }
@@ -3948,7 +3948,7 @@ fn x64_k_brcond(op: i64) (r: i64)
         if d >= 0 {
             mut kind = 2
             mut c = g_kpf_c
-            mut g_kpf_d = 0 - 1
+            mut g_kpf_d = -1
         }
     }
     if kind == 0 {
@@ -4011,7 +4011,7 @@ fn x64_k_ins(op: i64) (r: i64)
         mut d = g_kd - 1
         if g_kpc == 1 { mut g_kpc = 0 }
         if g_kpo == 1 { mut g_kpo = 0 }
-        if g_kpf_d == d { mut g_kpf_d = 0 - 1 }
+        if g_kpf_d == d { mut g_kpf_d = -1 }
         mut r = k_pop()
         mut done = 1
     }
@@ -4154,7 +4154,7 @@ fn x64_kv_fold(p: i64, opc: i64) (r: i64)
     if opc == 0x5F {
         if g_kavx == 1 {
             // vextractf128 xmm14, ymm<p>, 1 ; vmaxps xmm14, xmm14, xmm<p>
-            mut r = x64_k_vrr(3, 1, 0, 1, 0x19, p, 0 - 1, 14)
+            mut r = x64_k_vrr(3, 1, 0, 1, 0x19, p, -1, 14)
             mut r = code8(1)
             mut r = x64_k_vrr(1, 0, 0, 0, opc, 14, 14, p)
         } else {
@@ -4166,13 +4166,13 @@ fn x64_kv_fold(p: i64, opc: i64) (r: i64)
         // pshufd xmm14, xmm15, 0x55 ; maxss xmm14, xmm15
         mut r = x64_k_sse(0, 0, 0x12, 15, 14, 15)
         mut r = x64_k_sse(0, 0, opc, 15, 14, 15)
-        mut r = x64_k_sse(0x66, 0, 0x70, 14, 15, 0 - 1)
+        mut r = x64_k_sse(0x66, 0, 0x70, 14, 15, -1)
         mut r = code8(0x55)
         mut r = x64_k_sse(0xF3, 0, opc, 14, 15, 14)
     } else {
     if g_kavx == 1 {
         // vextractf128 xmm14, ymm<p>, 1 ; vop xmm14, xmm<p>, xmm14
-        mut r = x64_k_vrr(3, 1, 0, 1, 0x19, p, 0 - 1, 14)
+        mut r = x64_k_vrr(3, 1, 0, 1, 0x19, p, -1, 14)
         mut r = code8(1)
         mut r = x64_k_vrr(1, 0, 0, 0, opc, 14, p, 14)
     } else {
@@ -4184,7 +4184,7 @@ fn x64_kv_fold(p: i64, opc: i64) (r: i64)
     // op (one float) xmm14, xmm15
     mut r = x64_k_sse(0, 0, 0x12, 15, 14, 15)
     mut r = x64_k_sse(0, 0, opc, 14, 15, 14)
-    mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, 0 - 1)
+    mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, -1)
     mut r = code8(0x55)
     mut r = x64_k_sse(0xF3, 0, opc, 14, 15, 14)
     }
@@ -4209,7 +4209,7 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut r = x64_k_movq_to(p, t)
         mut r = x64_k_sse(0xF2, 0, 0x5A, p, p, p)
         if g_kavx == 1 {
-            mut r = x64_k_vrr(2, 1, 0, 1, 0x18, p, 0 - 1, p)
+            mut r = x64_k_vrr(2, 1, 0, 1, 0x18, p, -1, p)
         } else {
             mut r = x64_k_rr(0, 0, 2, 0x0FC6, p, p)
             mut r = code8(0)
@@ -4230,7 +4230,7 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut p = kern_vtreg(kv_push())
         if g_kavx == 1 {
             // vpmovzxwd ymm<p>, [t + off] ; vpslld ymm<p>, ymm<p>, 16
-            mut r = x64_k_vrm(2, 1, 0, 1, 0x33, p, 0 - 1, t, g_a)
+            mut r = x64_k_vrm(2, 1, 0, 1, 0x33, p, -1, t, g_a)
             mut r = x64_k_vrr(1, 1, 0, 1, 0x72, 6, p, p)
             mut r = code8(16)
         } else {
@@ -4257,7 +4257,7 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut q = kv_reg(g_kvd - 1)
             mut s = kv_reg(g_kvd - 2)
             mut r = kv_pop()
-            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
             mut g_kvpo = 1
             mut g_kvpo_op = op
             mut g_kvpo_a = s
@@ -4285,9 +4285,9 @@ fn x64_kv_ins(op: i64) (r: i64)
         // sqrtps p, s
         mut s = kv_reg(g_kvd - 1)
         mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         if g_kavx == 1 {
-            mut r = x64_k_vrr(1, 0, 0, 1, 0x51, p, 0 - 1, s)
+            mut r = x64_k_vrr(1, 0, 0, 1, 0x51, p, -1, s)
         } else {
             mut r = x64_k_rr(0, 0, 2, 0x0F51, p, s)
             mut r = x64_k_rr(0, 0, 2, 0x0F51, p + 1, s + 1)
@@ -4324,7 +4324,7 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut q = kv_reg(g_kvd - 1)
         mut s = kv_reg(g_kvd - 2)
         mut r = kv_pop()
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         mut g_kvpo = 1
         mut g_kvpo_op = op
         mut g_kvpo_a = s
@@ -4333,7 +4333,7 @@ fn x64_kv_ins(op: i64) (r: i64)
     if op == INS_I32X8_ROTL {
         // i32x8.rotl: written by x64_kv_po_write
         mut s = kv_reg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         mut g_kvpo = 1
         mut g_kvpo_op = op
         mut g_kvpo_a = s
@@ -4346,9 +4346,9 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut t = ks_reg(g_kd - 1)
         mut r = k_pop()
         mut p = kern_vtreg(kv_push())
-        mut r = x64_k_sse(0x66, 0, 0x6E, p, t, 0 - 1)
+        mut r = x64_k_sse(0x66, 0, 0x6E, p, t, -1)
         if g_kavx == 1 {
-            mut r = x64_k_vrr(2, 1, 0, 1, 0x58, p, 0 - 1, p)
+            mut r = x64_k_vrr(2, 1, 0, 1, 0x58, p, -1, p)
         } else {
             mut r = x64_k_rr(0x66, 0, 2, 0x0F70, p, p)
             mut r = code8(0)
@@ -4362,20 +4362,20 @@ fn x64_kv_ins(op: i64) (r: i64)
         mut r = kv_pop()
         mut t = kern_treg(k_push())
         if g_kavx == 1 {
-            mut r = x64_k_vrr(3, 1, 0, 1, 0x39, p, 0 - 1, 14)
+            mut r = x64_k_vrr(3, 1, 0, 1, 0x39, p, -1, 14)
             mut r = code8(1)
             mut r = x64_k_vrr(1, 1, 0, 0, 0xFE, 14, 14, p)
         } else {
             mut r = x64_k_rr(0, 0, 2, 0x0F28, 14, p)
             mut r = x64_k_rr(0x66, 0, 2, 0x0FFE, 14, p + 1)
         }
-        mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, 0 - 1)
+        mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, -1)
         mut r = code8(0x4E)
         mut r = x64_k_sse(0x66, 0, 0xFE, 14, 15, 14)
-        mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, 0 - 1)
+        mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, -1)
         mut r = code8(0xB1)
         mut r = x64_k_sse(0x66, 0, 0xFE, 14, 15, 14)
-        mut r = x64_k_sse(0x66, 0, 0x7E, 14, t, 0 - 1)
+        mut r = x64_k_sse(0x66, 0, 0x7E, 14, t, -1)
         mut r = x64_k_rr(0, 1, 1, 0x63, t, t)
     }
     if op >= INS_I32X8_TO_F32 {
@@ -4385,9 +4385,9 @@ fn x64_kv_ins(op: i64) (r: i64)
             if op == INS_F32X8_TO_I32 { mut h = 0xF3 }
             mut s = kv_reg(g_kvd - 1)
             mut p = kern_vtreg(g_kvd - 1)
-            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
             if g_kavx == 1 {
-                mut r = x64_k_vrr(1, x64_k_pp(h), 0, 1, 0x5B, p, 0 - 1, s)
+                mut r = x64_k_vrr(1, x64_k_pp(h), 0, 1, 0x5B, p, -1, s)
             } else {
                 mut r = x64_k_rr(h, 0, 2, 0x0F5B, p, s)
                 mut r = x64_k_rr(h, 0, 2, 0x0F5B, p + 1, s + 1)
@@ -4430,7 +4430,7 @@ fn x64_kv_dot4v(p: i64, s: i64, q: i64) (r: i64)
 fn x64_kv_haddv(p: i64, s: i64, q: i64) (r: i64)
 {
     mut r = x64_k_vrr(2, 1, 0, 1, 0x02, p, s, q)
-    mut r = x64_k_vrr(3, 1, 1, 1, 0x00, p, 0 - 1, p)
+    mut r = x64_k_vrr(3, 1, 1, 1, 0x00, p, -1, p)
     mut r = code8(0xD8)
     mut r = 0
 }
@@ -4457,7 +4457,7 @@ fn x64_kv_dot4() (r: i64)
         mut s = kv_reg(g_kvd - 2)
         mut r = kv_pop()
         mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         mut r = x64_kv_dot4v(p, s, q)
     } else {
         // b in its own registers, which serve as scratch.  For each
@@ -4473,7 +4473,7 @@ fn x64_kv_dot4() (r: i64)
         mut s = kv_reg(g_kvd - 2)
         mut r = kv_pop()
         mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         mut h = 0
         while h < 2 {
             mut a = s + h
@@ -4513,7 +4513,7 @@ fn x64_kv_hadd() (r: i64)
         mut s = kv_reg(g_kvd - 2)
         mut r = kv_pop()
         mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         mut r = x64_kv_haddv(p, s, q)
     } else {
         // the even and the odd lanes of a (shufps 0x88 and 0xDD) added
@@ -4522,7 +4522,7 @@ fn x64_kv_hadd() (r: i64)
         mut s = kv_reg(g_kvd - 2)
         mut r = kv_pop()
         mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, -1)
         mut r = x64_k_rr(0, 0, 2, 0x0F28, 14, s)
         mut r = x64_k_rr(0, 0, 2, 0x0FC6, 14, s + 1)
         mut r = code8(0x88)

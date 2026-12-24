@@ -828,7 +828,7 @@ fn part_gone(p: *Part, why: string) (r: i64) {
                 mut p.lost_since = 0
             }
         }
-        mut r = part_miss(p, why, 0 - 1)
+        mut r = part_miss(p, why, -1)
         mut r = again_lost(g, p)
         if p.lost_since >= 5 {
             mut r = hub_over(g, why, p)
@@ -1125,7 +1125,7 @@ fn hub_commit(g: *Graph, p: *Part, e: i64, s: [u8], count: i64) (r: i64) {
     let cell: *Cell = hub_cell(g, e, i)
     let at: i64 = 8
     let k: i64 = 0
-    let last: i64 = 0 - 1
+    let last: i64 = -1
     let v: i64 = 0
     mut r = 0
     if s.len >= 8 {
@@ -1159,7 +1159,7 @@ fn hub_commit(g: *Graph, p: *Part, e: i64, s: [u8], count: i64) (r: i64) {
     }
     while k < count && r == 1 {
         let n: i64 = 8
-        let to: i64 = 0 - 1
+        let to: i64 = -1
         if at + 16 <= s.len {
             mut to = __mem_load(s.ptr + at)
             mut at = at + 8
@@ -1306,7 +1306,7 @@ fn hub_spare(g: *Graph) (r: i64) {
         let p: *Part = hub_part(g, i)
         let bits: i64 = p.bits
         if p.group != 0 && (bits & 8) == 0 && ((bits & 2) == 0 || (bits & 32) != 0) {
-            if hub_needs(g, p.group, 0 - 1) == 0 {
+            if hub_needs(g, p.group, -1) == 0 {
                 mut r = part_stop(p, 1, 0, 0)
                 mut r = part_over(p)
             }
@@ -1333,7 +1333,7 @@ fn hub_edge_now(g: *Graph, e: i64) (r: i64) {
         // the readers that can take something, and the next one of them
         // behind the one that got the last value
         let ready: i64 = 0
-        let next: i64 = 0 - 1
+        let next: i64 = -1
         mut i = 1
         while i <= parts {
             let k: i64 = (x.last + i) % parts
@@ -1579,7 +1579,7 @@ fn hub_go(g: *Graph) (r: i64) {
     mut r = buf_str(b, "{\"started\":true}")
     mut r = hub_line(g, b)
     while e < edges {
-        mut r = hub_share(g, e, 0 - 1)
+        mut r = hub_share(g, e, -1)
         mut e = e + 1
     }
     while i < g.nparts {
@@ -2093,7 +2093,7 @@ fn part_start(p: *Part) (r: i64) {
         }
         if r == 0 {
             // no pair: descriptors that do not exist
-            __mem_store(pairs + k * 8, 0 - 1)
+            __mem_store(pairs + k * 8, -1)
         }
         __mem_store(fds + k * 8, proc_pair_fd(pairs + k * 8, 1))
         mut k = k + 1
@@ -2161,7 +2161,7 @@ let g_ans_len: i64 = 0
 fn far_answer(b: *Buf) (r: i64) {
     let s: [u8] = buf_view(b)
     let i: i64 = 0
-    let end: i64 = 0 - 1
+    let end: i64 = -1
     mut r = 0
     while i + 4 <= s.len && end < 0 {
         if s[i] == 13 && s[i + 2] == 13 && s[i + 1] == 10 && s[i + 3] == 10 {
@@ -2170,10 +2170,10 @@ fn far_answer(b: *Buf) (r: i64) {
         mut i = i + 1
     }
     if end < 0 && s.len > 65536 {
-        mut r = 0 - 1
+        mut r = -1
     }
     if end >= 12 {
-        mut r = 0 - 1
+        mut r = -1
         mut g_ans_at = end + 4
         mut g_ans_len = 0
         if http_same(s.ptr, 9, "http/1.1 ") == 1 {
@@ -2198,7 +2198,7 @@ fn far_answer(b: *Buf) (r: i64) {
             mut i = i + 1
         }
         if g_ans_len < 0 {
-            mut r = 0 - 1
+            mut r = -1
         } else {
             if r > 0 && s.len < g_ans_at + g_ans_len {
                 mut r = 0
@@ -2296,7 +2296,7 @@ fn far_refused(p: *Part, status: i64) (r: i64) {
     let s: [u8] = view([u8], buf_ptr(b) + g_ans_at, g_ans_len)
     let tape: [i64] = make([i64], json_tape_words(s.len))
     let text: [u8] = make([u8], s.len + 1)
-    let n: i64 = 0 - 1
+    let n: i64 = -1
     let forever: i64 = 1
     if status >= 500 {
         mut forever = 0
@@ -2337,13 +2337,13 @@ fn far_gone(p: *Part) (r: i64) {
             if secure_refused(s) == 1 {
                 // "HTTP/1.1 401": a daemon of this kind, see conn_ready
                 let a: [u8] = buf_view(s + 296)
-                mut r = 0 - 1
+                mut r = -1
                 if a.len >= 12 {
                     if http_same(a.ptr, 12, "http/1.1 401") == 1 {
                         mut r = hub_fail(p, 1, url, " has another token", 0)
                     }
                 }
-                if r == 0 - 1 {
+                if r == -1 {
                     mut r = hub_fail(p, 1, url, ": no daemon of this version answers there", 0)
                 }
             } else {
@@ -2357,7 +2357,7 @@ coro part_far(p: *Part) {
     let g: *Graph = p.gr
     let fd: i64 = p.sock
     let b: *Buf = &p.got
-    let step: i64 = 0 - 1   // -1 the handshake, then the request; 3: frames come
+    let step: i64 = -1   // -1 the handshake, then the request; 3: frames come
     let go: i64 = 1
     let k: i64 = 0
     let l = link_new(3, fd, 0)
@@ -2442,7 +2442,7 @@ coro part_far(p: *Part) {
                 mut e = hub_next(g)
             }
         } else {
-            if e != 0 - 1 {
+            if e != -1 {
                 mut go = 0
                 mut e = far_gone(p)
             }
@@ -2687,7 +2687,7 @@ fn hub_new(c: *Http, id: i64, args: i64, seconds: i64) (r: *Graph) {
     mut r.seconds = seconds
     mut r.wake = __chan_create(1)
     mut r.behind_wake = __chan_create(1)
-    mut r.timer_fd = 0 - 1
+    mut r.timer_fd = -1
     let e: i64 = buf_init(&r.desc, 4096)
     mut e = buf_copy(i64(&r.id), id, 64)
     mut r.next = g_graphs
@@ -2805,7 +2805,7 @@ fn hub_args(s: [u8], tape: [i64]) (r: i64) {
     if list >= 0 {
         mut n = json_count(tape, list)
         if json_kind(tape, list) != 6 || n > 1000 {
-            mut n = 0 - 1
+            mut n = -1
         }
     }
     if n >= 0 {
@@ -2860,7 +2860,7 @@ fn hub_part_new(g: *Graph, name: i64, kind: i64) (r: *Part) {
         mut r.kind = kind
         let k: i64 = 0
         while k < 4 {
-            __mem_store(i64(&r.fds) + k * 8, 0 - 1)
+            __mem_store(i64(&r.fds) + k * 8, -1)
             mut k = k + 1
         }
         mut r.sock = 0
@@ -2896,7 +2896,7 @@ fn hub_part_has(p: *Part, name: [u8]) (r: i64) {
 // The part that has the host named name, or -1.
 fn hub_find_host(g: *Graph, name: [u8]) (r: i64) {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     while i < g.nparts {
         if hub_part_has(hub_part(g, i), name) == 1 {
             mut r = i
@@ -3214,7 +3214,7 @@ fn hub_edges(g: *Graph, d: [u8], tape: [i64]) (r: i64) {
         let part: i64 = hub_find_host(g, cs(host))
         let way: i64 = 0
         let group: i64 = 0
-        let reads: i64 = 0 - 1
+        let reads: i64 = -1
         if part >= 0 {
             mut group = hub_part(g, part).group
         }
@@ -3223,7 +3223,7 @@ fn hub_edges(g: *Graph, d: [u8], tape: [i64]) (r: i64) {
             if json_count(tape, k) == 1 {
                 mut reads = json_int(d, tape, json_item(tape, k, 0))
             }
-            if reads < 0 || reads >= n || hub_dep(g, group, 0 - 1, reads) == 0 {
+            if reads < 0 || reads >= n || hub_dep(g, group, -1, reads) == 0 {
                 mut r = 0
                 mut group = 0
             }
@@ -3313,20 +3313,20 @@ fn hub_ask(c: *Http, id: i64) (r: *Load) {
         if e >= 0 {
             mut seconds = json_int(s, tape, e)
             if json_kind(tape, e) != 4 || seconds < 1 || (g_max_seconds > 0 && seconds > g_max_seconds) {
-                mut seconds = 0 - 1
+                mut seconds = -1
             }
         }
         mut e = json_member(s, tape, 0, "hosts")
         if e >= 0 {
             if json_kind(tape, e) != 7 {
-                mut seconds = 0 - 2
+                mut seconds = -2
             }
         }
         mut args = hub_args(s, tape)
-        if seconds == 0 - 1 {
+        if seconds == -1 {
             mut e = refuse(c, 400, "seconds: not a number of seconds that this daemon allows")
         } else {
-        if seconds == 0 - 2 {
+        if seconds == -2 {
             mut e = refuse(c, 400, "hosts: not an object of names and places")
         } else {
         if args == 0 {
@@ -3335,7 +3335,7 @@ fn hub_ask(c: *Http, id: i64) (r: *Load) {
         if g_nruns >= g_max_runs {
             mut e = refuse(c, 503, "as many programs run as this daemon allows")
         } else {
-            let pid: i64 = 0 - 1
+            let pid: i64 = -1
             if proc_pair(pair) >= 0 {
                 let fd: i64 = proc_pair_fd(pair, 1)
                 let null: i64 = __os_open("/dev/null", 2)
@@ -3385,7 +3385,7 @@ fn hub_ask(c: *Http, id: i64) (r: *Load) {
 fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
     let s: [u8] = http_body(c)
     let b: *Buf = &t.got
-    let k: i64 = 0 - 1
+    let k: i64 = -1
     let e: i64 = proc_end(t.proc)
     let i: i64 = 0
     let ok: i64 = 0
@@ -3406,7 +3406,7 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
     let d: [u8] = buf_view(b)
     mut e = json_parse(s, tape)
     let hosts: i64 = json_member(s, tape, 0, "hosts")
-    let nodes: i64 = 0 - 1
+    let nodes: i64 = -1
     let version: i64 = 2
     mut r = 0
     if k == 0 {
@@ -3440,7 +3440,7 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
             let name: i64 = hub_string(d, desc, json_member(d, desc, json_item(desc, nodes, i), "host"))
             let group: i64 = json_member(d, desc, json_item(desc, nodes, i), "group")
             if hub_find_host(g, cs(name)) < 0 {
-                let v: i64 = 0 - 1
+                let v: i64 = -1
                 if hosts >= 0 {
                     mut v = json_member(s, tape, hosts, name)
                 }
@@ -3480,7 +3480,7 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
             mut e = stand_setup(g)
             mut e = again_setup(g, d, desc)
             mut e = hub_key(i64(&g.key))
-            mut g.client = http_open(0 - 1, 65536)
+            mut g.client = http_open(-1, 65536)
         }
         // edges directly between daemons (direct.al)
         let direct: i64 = json_member(s, tape, 0, "direct")
@@ -3502,7 +3502,7 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
         mut j.gr = g
         if g.standby == 0 {
             mut e = http_last(c)
-            mut e = http_head(c, 200, "application/x-ndjson", 0 - 1, "Cache-Control: no-store\r\n")
+            mut e = http_head(c, 200, "application/x-ndjson", -1, "Cache-Control: no-store\r\n")
             mut g.writer = writer_new(g, 0, http_fd(c), c, 0)
         }
         mut e = hub_first(g)
@@ -3586,7 +3586,7 @@ fn hub_work(g: *Graph) (r: i64) {
     if g.state == 2 {
         mut ms = 0
     }
-    mut g.timer_fd = 0 - 1
+    mut g.timer_fd = -1
     if ms > 0 {
         if proc_pair(i64(&g.timer_fd)) < 0 {
             mut r = hub_over(g, "no descriptor for the timer", 0)
@@ -3849,7 +3849,7 @@ coro part_up(g: *Graph) {
         mut e = link_reads(conn_link(c), 1)
         mut e = __io_wait(fd, 1)
         mut e = conn_recv(c)
-        if e == 0 || e < 0 - 1 {
+        if e == 0 || e < -1 {
             mut go = 0
         }
     }

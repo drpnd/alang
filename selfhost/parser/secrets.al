@@ -126,7 +126,7 @@ fn ct_add(id: i64, kind: i64) (r: i64)
     __mem_store(g_ct_vv + r * 8, 0)
     __mem_store(g_ct_vp + r * 8, r)
     __mem_store(g_ct_vd + r * 8, 0)
-    __mem_store(g_ct_vl + r * 8, 0 - 1)
+    __mem_store(g_ct_vl + r * 8, -1)
     __mem_store(g_ct_vm + r * 8, 0)
     __mem_store(g_ct_vic + r * 8, 0)
     if kind == 1 {
@@ -160,7 +160,7 @@ fn ct_add(id: i64, kind: i64) (r: i64)
 fn ct_find(id: i64, kind: i64) (r: i64)
 {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     while i < g_ct_vn && r < 0 {
         if __mem_load(g_ct_vid + i * 8) == id && __mem_load(g_ct_vk + i * 8) == kind { mut r = i }
         mut i = i + 1
@@ -454,7 +454,7 @@ fn ct_extent(nd: i64) (r: i64)
     let m: i64 = 0
     let name: i64 = 0
     let i: i64 = 0
-    mut r = 0 - 2
+    mut r = -2
     if nd > 0 {
         mut k = ast_kind(nd)
         if k == ND_VIEW {
@@ -703,11 +703,11 @@ fn ct_set(i: i64, nd: i64, b: i64) (r: i64)
     if i >= 0 {
         mut ext = ct_extent(nd)
         mut old = __mem_load(g_ct_vl + i * 8)
-        if old == 0 - 1 {
+        if old == -1 {
             __mem_store(g_ct_vl + i * 8, ext)
             if ext >= 0 { mut g_ct_grew = 1 }
-        } else if old != ext && old != 0 - 2 {
-            __mem_store(g_ct_vl + i * 8, 0 - 2)
+        } else if old != ext && old != -2 {
+            __mem_store(g_ct_vl + i * 8, -2)
             mut g_ct_grew = 1
         }
         mut g_ct_nroots = 0
@@ -1142,7 +1142,7 @@ fn ct_ctx(f: i64, d: i64, from: i64, line: i64, par: i64) (r: i64)
         }
         mut j = j + 1
     }
-    mut r = 0 - 1
+    mut r = -1
     mut c = eg_mget(g_ct_first, f) - 1
     while c >= 0 && r < 0 {
         if ct_desc_same(__mem_load(g_ct_cd + c * 8), d) == 1 { mut r = c }
@@ -1202,7 +1202,7 @@ fn ct_ctx(f: i64, d: i64, from: i64, line: i64, par: i64) (r: i64)
         __mem_store(g_ct_cfrom + r * 8, from)
         __mem_store(g_ct_cline + r * 8, line)
         __mem_store(g_ct_cpar + r * 8, par)
-        __mem_store(g_ct_cnext + r * 8, 0 - 1)
+        __mem_store(g_ct_cnext + r * 8, -1)
         if n == 0 {
             mut n = eg_mput(g_ct_first, f, r + 1)
         } else {
@@ -1904,7 +1904,7 @@ fn ct_run(c: i64) (r: i64)
     while p > 0 {
         if extract_name(p) != 0 {
             mut i = ct_ref(str_hash(extract_name(p)), 0)
-            __mem_store(g_ct_vl + i * 8, 0 - 2)
+            __mem_store(g_ct_vl + i * 8, -2)
             if j < __mem_load(d) {
                 mut q = d + 8 + j * 144
                 if (__mem_load(q) & 1) == 1 { mut r = ct_put(i, 1) }
@@ -1947,7 +1947,7 @@ fn ct_run(c: i64) (r: i64)
     mut r = ct_desc_clear(out, __mem_load(d))
     // a result that is an address (a slice, a pointer, a string) may be in
     // the memory of an argument
-    mut rr = 0 - 1
+    mut rr = -1
     if g_ct_rets > 0 {
         if extract_name(g_ct_rets) != 0 && ct_is_addr(extract_type(g_ct_rets)) == 1 { mut rr = ct_root(ct_find(str_hash(extract_name(g_ct_rets)), 0)) }
     }
@@ -2104,7 +2104,7 @@ fn ct_program() (r: i64)
         if nd > 0 {
             if ast_kind(nd) == ND_FUNC || ast_kind(nd) == ND_CORO {
                 mut r = ct_desc_clear(g_ct_kb, ct_nparams(nd))
-                mut c = ct_ctx(nd, g_ct_kb, 0 - 1, 0, 0)
+                mut c = ct_ctx(nd, g_ct_kb, -1, 0, 0)
             }
         }
         mut list = ast_b(list)

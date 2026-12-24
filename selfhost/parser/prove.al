@@ -157,7 +157,7 @@ fn vc_alloc(n: i64) (r: i64)
         mut g_vc_mem_end = g_vc_mem + 1048576
     }
     mut r = g_vc_mem_at
-    mut g_vc_mem_at = g_vc_mem_at + ((n + 8) & (0 - 8))
+    mut g_vc_mem_at = g_vc_mem_at + ((n + 8) & (-8))
 }
 
 fn vc_cat(a: string, b: string) (r: string)
@@ -459,7 +459,7 @@ fn vc_zero(t: i64) (r: string)
 fn vc_var(name: string) (r: i64)
 {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = g_vc_n - 1
     while i >= 0 {
         if my_str_eq(__mem_load(g_vc_vn + i * 8), name) == 1 {
@@ -645,7 +645,7 @@ fn vc_join(a: i64, b: i64) (r: i64)
         mut nb = __mem_load(b)
         mut m = 0
         while i < g_vc_n {
-            mut found = 0 - 1
+            mut found = -1
             mut j = 0
             while j < nb {
                 mut q = b + 272 + j * 40
@@ -1969,7 +1969,7 @@ fn vc_hash() (r: string)
 {
     let h: i64 = 0
     let i: i64 = 0
-    mut h = 0 - 3750763034362895579
+    mut h = -3750763034362895579
     while i < g_vc_pos {
         mut h = h ^ __byte_load(g_vc_buf, i)
         mut h = h * 1099511628211
@@ -2094,7 +2094,7 @@ fn vc_answers(path: string) (r: i64)
         mut text = read_whole(fd)
         mut size = g_read_size
         mut e = fclose(fd)
-        mut k = 0 - 1
+        mut k = -1
         mut a = text
         while a < text + size {
             mut e = a
@@ -2224,7 +2224,7 @@ fn vc_run(name: string, argv: i64, out: string) (r: i64)
     let slash: i64 = 0
     let i: i64 = 0
     mut r = 127
-    mut fd = 0 - 1
+    mut fd = -1
     if out != 0 { mut fd = __os_create(out, 420) }
     if fd >= 0 || out == 0 {
         mut pid = __os_fork()
@@ -2264,7 +2264,7 @@ fn vc_run(name: string, argv: i64, out: string) (r: i64)
             mut e = __os_exit(127)
         }
         if fd >= 0 { mut e = __os_close(fd) }
-        if pid < 0 { mut r = 0 - 1 }
+        if pid < 0 { mut r = -1 }
         if pid > 0 {
             mut a = malloc(16)
             __mem_store(a, 0)
@@ -2425,7 +2425,7 @@ fn vc_write(path: string) (r: i64)
     let fp: i64 = 0
     let n: i64 = 0
     mut fp = fopen(path, "w")
-    mut n = 0 - 1
+    mut n = -1
     if fp >= 3 {
         mut n = sys_write(fp, g_vc_buf, g_vc_pos)
         mut r = fclose(fp)

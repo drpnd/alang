@@ -123,7 +123,7 @@ fn wbs(b: i64, v: i64) (r: i64)
         if w == 0 {
             if (c & 64) == 0 { mut more = 0 }
         }
-        if w == 0 - 1 {
+        if w == -1 {
             if (c & 64) != 0 { mut more = 0 }
         }
         if more == 1 { mut c = c | 128 }
@@ -390,7 +390,7 @@ fn host_operand() (r: i64)
     mut idx = sym_find(5, 0, g_ws, g_wl)
     if idx < 0 {
         mut r = fail_word("unknown function (one of the host needs an .extern line)")
-        mut r = 0 - 1
+        mut r = -1
     } else {
         mut r = __mem_load(g_sym_val + idx * 8)
     }
@@ -543,7 +543,7 @@ fn wa_call(f: i64, n: i64) (r: i64)
 // A call of the function h of the host.
 fn wa_call_host(h: i64, n: i64) (r: i64)
 {
-    mut r = wa_use(0 - 2 - h)
+    mut r = wa_use(-2 - h)
     mut r = wa_add(WOP_HOST_CALL, h, n)
 }
 
@@ -574,7 +574,7 @@ fn wa_chan_poll() (r: i64)
     mut r = wa_add(WOP_COPY, 0, 0)
     mut r = wa_call(wa_rtl(95), 1)
     mut r = wa_add(WOP_COPY, 0, 0)
-    mut r = wa_add(INS_PUSH_I64, 0 - 1, 0)
+    mut r = wa_add(INS_PUSH_I64, -1, 0)
     mut r = wa_add(INS_I64_NE, 0, 0)
     mut r = wa_add(INS_BR_IF, top + 11, 0)
     mut r = wa_add(INS_POP, 0, 0)
@@ -591,7 +591,7 @@ fn wa_select_poll() (r: i64)
     mut r = wa_add(WOP_COPY, 0, 0)
     mut r = wa_call(wa_rtl(BI_SELECT_TRY), 1)
     mut r = wa_add(WOP_COPY, 0, 0)
-    mut r = wa_add(INS_PUSH_I64, 0 - 1, 0)
+    mut r = wa_add(INS_PUSH_I64, -1, 0)
     mut r = wa_add(INS_I64_NE, 0, 0)
     mut r = wa_add(INS_BR_IF, top + 11, 0)
     mut r = wa_add(INS_POP, 0, 0)
@@ -730,7 +730,7 @@ fn wa_coro_builtin() (r: i64)
         if is_coro() == 1 {
             mut r = fail("alloca cannot be used in a coroutine")
         }
-        mut r = wa_use(0 - 1)
+        mut r = wa_use(-1)
         mut r = wa_add(WOP_ALLOCA, 0, 0)
         mut done = 1
     }
@@ -753,7 +753,7 @@ fn wa_coro_builtin() (r: i64)
 fn wa_plain_builtin() (r: i64)
 {
     let want: i64 = 0
-    mut want = 0 - 1
+    mut want = -1
     if g_a >= BI_FADD {
         if g_a <= BI_FDIV {
             mut want = 2
@@ -800,7 +800,7 @@ fn wa_plain_builtin() (r: i64)
     if g_a == BI_THREAD_WAKE { mut want = 2  mut r = wa_add(WOP_DROP_PUSH, 2, 0) }
     if g_a == BI_THREAD_YIELD { mut want = 0  mut r = wa_add(INS_PUSH_I64, 0, 0) }
     if g_a == BI_CPU_COUNT { mut want = 0  mut r = wa_add(INS_PUSH_I64, 1, 0) }
-    if g_a == BI_THREAD_START { mut want = 1  mut r = wa_add(WOP_DROP_PUSH, 1, 0 - 38) }
+    if g_a == BI_THREAD_START { mut want = 1  mut r = wa_add(WOP_DROP_PUSH, 1, -38) }
     if g_a == BI_RT_DATA { mut want = 0  mut r = wa_add(INS_PUSH_I64, 4096, 0) }
     // the numbers of the target
     if g_a == BI_SOCKET_INET { mut want = 0  mut r = wa_add(INS_PUSH_I64, 2, 0) }
@@ -820,7 +820,7 @@ fn wa_os_builtin() (r: i64)
 {
     let want: i64 = 0
     let h: i64 = 0
-    mut want = 0 - 1
+    mut want = -1
     mut h = __mem_load(g_wh_bid + g_a * 8)
     if h > 0 {
         mut want = __mem_load(g_wh_np + (h - 1) * 8)
@@ -847,7 +847,7 @@ fn wa_os_builtin() (r: i64)
         if g_a == BI_OS_WAIT { mut want = 2 }
         if g_a == BI_OS_DUP2 { mut want = 2 }
         if want >= 0 {
-            mut r = wa_add(WOP_DROP_PUSH, g_b, 0 - 38)
+            mut r = wa_add(WOP_DROP_PUSH, g_b, -38)
         }
     }
     mut r = 0
@@ -1223,10 +1223,10 @@ fn wa_depths(n: i64) (r: i64)
     mut i = 0
     while i <= n {
         __mem_store(g_wp_tgt + i * 8, 0)
-        __mem_store(g_wp_tdep + i * 8, 0 - 1)
-        __mem_store(g_wp_blk + i * 8, 0 - 1)
+        __mem_store(g_wp_tdep + i * 8, -1)
+        __mem_store(g_wp_blk + i * 8, -1)
         __mem_store(g_wp_loop + i * 8, 0)
-        __mem_store(g_wp_head + i * 8, 0 - 1)
+        __mem_store(g_wp_head + i * 8, -1)
         mut i = i + 1
     }
     mut g_w_al = 0
@@ -1286,7 +1286,7 @@ fn wa_follow(n: i64) (r: i64)
         }
         if i <= n {
             if dead == 1 {
-                __mem_store(g_wp_dep + i * 8, 0 - 1)
+                __mem_store(g_wp_dep + i * 8, -1)
             } else {
                 __mem_store(g_wp_dep + i * 8, d)
             }
@@ -1390,7 +1390,7 @@ fn wa_shape(n: i64) (r: i64)
     }
     // the innermost loop around each place, not counting one that starts
     // there
-    mut q = 0 - 1
+    mut q = -1
     mut i = 0
     while i <= n {
         mut e = 1
@@ -1412,7 +1412,7 @@ fn wa_shape(n: i64) (r: i64)
     while p <= n {
         mut s = __mem_load(g_wp_blk + p * 8)
         if s >= 0 {
-            mut old = 0 - 1
+            mut old = -1
             while old != s {
                 mut old = s
                 // a block that ends inside this one starts inside it
@@ -1568,7 +1568,7 @@ fn w_dist(p: i64, back: i64) (r: i64)
             mut r = __mem_load(g_wp_seg + p * 8) - g_w_seg - 1
         }
     } else {
-        mut r = 0 - 1
+        mut r = -1
         mut k = g_ws_n
         while k > 0 {
             mut k = k - 1
@@ -1715,7 +1715,7 @@ fn w_safe_divisor(i: i64) (r: i64)
     mut r = 0
     if i > 0 {
         if __mem_load(g_wi_op + (g_wi_base + i - 1) * 8) == 1 {
-            if __mem_load(g_wi_a + (g_wi_base + i - 1) * 8) != 0 - 1 {
+            if __mem_load(g_wi_a + (g_wi_base + i - 1) * 8) != -1 {
                 if __mem_load(g_wp_tgt + i * 8) == 0 { mut r = 1 }
             }
         }
@@ -1735,7 +1735,7 @@ fn w_binary(op: i64, i: i64) (r: i64)
             mut r = w_set(g_w_t1)
             mut r = w_set(g_w_t0)
             mut r = w_get(g_w_t1)
-            mut r = w_i64(0 - 1)
+            mut r = w_i64(-1)
             mut r = w8(0x51)
             mut r = w8(0x04)
             mut r = w8(0x7E)
@@ -2249,7 +2249,7 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w8(0xA7)
         mut r = w_i32(15)
         mut r = w8(0x6A)
-        mut r = w_i32(0 - 16)
+        mut r = w_i32(-16)
         mut r = w8(0x71)
         mut r = w_set(g_w_pc)
         mut r = w8(0x23)
@@ -2435,7 +2435,7 @@ fn w_op(i: i64) (r: i64)
         mut r = w_i64(__mem_load(g_wf_tab + a * 8))
     } else if op == INS_I64_NEG {
         // times -1
-        mut r = w_i64(0 - 1)
+        mut r = w_i64(-1)
         mut r = w8(0x7E)
     } else if op == INS_I64_EQZ {
         mut r = w_cond(1)
@@ -2525,7 +2525,7 @@ fn w_scopes(i: i64) (r: i64)
         }
         mut r = w_open(0, p, p)
         mut p = __mem_load(g_wp_next + p * 8)
-        if p == 0 { mut p = 0 - 1 }
+        if p == 0 { mut p = -1 }
     }
     if e > 0 {
         mut r = w_open(1, i, e)
@@ -2781,7 +2781,7 @@ fn wt_number() (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     let found: i64 = 0
-    mut found = 0 - 1
+    mut found = -1
     mut n = __mem_load(g_w_tmp + 8)
     mut a = __mem_load(g_w_tmp)
     mut i = 0
@@ -2793,7 +2793,7 @@ fn wt_number() (r: i64)
                 mut j = 0
                 while j < n {
                     if __byte_load(a, j) != __byte_load(b, j) {
-                        mut found = 0 - 1
+                        mut found = -1
                         mut j = n
                     }
                     mut j = j + 1
@@ -3048,8 +3048,8 @@ fn wa_reach(f: i64, work: i64) (r: i64)
         mut e = __mem_load(g_we_head + g * 8)
         while e > 0 {
             mut t = __mem_load(g_we_to + (e - 1) * 8)
-            if t == 0 - 1 { mut g_w_alloca = 1 }
-            if t <= 0 - 2 { __mem_store(g_wh_imp + (0 - 2 - t) * 8, 1) }
+            if t == -1 { mut g_w_alloca = 1 }
+            if t <= -2 { __mem_store(g_wh_imp + (-2 - t) * 8, 1) }
             if t >= 4294967296 {
                 mut t = t - 4294967296
                 __mem_store(g_wf_tab + t * 8, 1)

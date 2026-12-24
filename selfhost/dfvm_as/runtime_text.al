@@ -8,7 +8,7 @@
 // alang implements it in machine code, and -1 for every other builtin.
 fn rtl_arity(bid: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if bid == BI_FPRINT { mut r = 1 }
     if bid == BI_MAKE_F64 { mut r = 3 }
     if bid == BI_CORO_RESUME { mut r = 1 }

@@ -226,13 +226,13 @@ fn pl_is_label() (r: i64)
 // is counted when count is 1.
 fn pl_local(count: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if scan_word() > 0 {
         mut r = kern_weigh_find(g_kw_ptr, g_kw_len, g_kw_n)
     }
     if r < 0 {
         mut r = pl_no("a local")
-        mut r = 0 - 1
+        mut r = -1
     } else if count == 1 { __mem_store(g_pls + r * 40 + 8, pl_sl(r, 1) + 1) }
 }
 
@@ -245,7 +245,7 @@ fn pl_bound() (r: i64)
     let lim: i64 = 0
     mut v = pl_local(0)
     mut c = scan_int()
-    mut lt = 0 - 1
+    mut lt = -1
     if scan_word() > 0 {
         if word_is("le") == 1 { mut lt = 0 }
         if word_is("lt") == 1 { mut lt = 1 }
@@ -317,7 +317,7 @@ fn pl_node(op: i64, a: i64, b: i64, imm: i64, off: i64, ver: i64) (r: i64)
 {
     let i: i64 = 0
     let same: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if op != 403 {
         mut i = 0
         while i < g_pln_n {
@@ -364,7 +364,7 @@ fn pl_node(op: i64, a: i64, b: i64, imm: i64, off: i64, ver: i64) (r: i64)
 fn pl_stream(f: i64) (r: i64)
 {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut i = 0
     while i < g_plt_n {
         if r < 0 {
@@ -411,7 +411,7 @@ fn pl_body(op: i64) (r: i64)
             mut a = pl_sl(k, 0) - 1
             if __mem_load(g_kw_vec + k * 8) == 1 {
                 if a < 0 {
-                    mut a = pl_node(1, 0 - 1, 0 - 1, k, 0, 0)
+                    mut a = pl_node(1, -1, -1, k, 0, 0)
                     mut r = pl_sls(k, 2, a + 1)
                 }
                 mut r = pl_vpush(a)
@@ -445,7 +445,7 @@ fn pl_body(op: i64) (r: i64)
         mut b = pl_pop()
         mut a = pl_pop()
         mut k = 1
-        if op == 17 { mut k = 0 - 1 }
+        if op == 17 { mut k = -1 }
         mut r = pl_push(pl_form_add(a, b, k))
     }
     if op == 18 || op == 52 {
@@ -469,7 +469,7 @@ fn pl_body(op: i64) (r: i64)
         mut done = 1
         mut k = 2
         if op == 418 { mut k = 3 }
-        mut r = pl_vpush(pl_node(k, 0 - 1, 0 - 1, pl_pop(), 0, 0))
+        mut r = pl_vpush(pl_node(k, -1, -1, pl_pop(), 0, 0))
     }
     if op == 401 || op == 402 || op == 413 {
         mut done = 1
@@ -477,14 +477,14 @@ fn pl_body(op: i64) (r: i64)
         if op == 413 { mut k = 401 }
         mut a = pl_pop()
         mut b = pl_f(a, 0) + pl_offset()
-        mut r = pl_vpush(pl_node(k, 0 - 1, 0 - 1, pl_stream(a), b, g_pl_ver))
+        mut r = pl_vpush(pl_node(k, -1, -1, pl_stream(a), b, g_pl_ver))
     }
     if op == 403 {
         mut done = 1
         mut k = pl_vpop()
         mut a = pl_pop()
         mut b = pl_f(a, 0) + pl_offset()
-        mut r = pl_node(403, k, 0 - 1, pl_stream(a), b, g_pl_ver)
+        mut r = pl_node(403, k, -1, pl_stream(a), b, g_pl_ver)
         mut g_pl_ver = g_pl_ver + 1
     }
     if (op >= 404 && op <= 409) || (op >= 414 && op <= 417) || op == 422 {
@@ -498,7 +498,7 @@ fn pl_body(op: i64) (r: i64)
         mut k = 0
         if op == 423 { mut k = scan_int() }
         mut a = pl_vpop()
-        mut r = pl_vpush(pl_node(op, a, 0 - 1, k, 0, 0))
+        mut r = pl_vpush(pl_node(op, a, -1, k, 0, 0))
     }
     if done == 0 { mut r = pl_no("an instruction of the body") }
     mut r = 0
@@ -588,7 +588,7 @@ fn pl_read() (r: i64)
 fn pl_log2(v: i64) (r: i64)
 {
     let k: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut k = 0
     while k < 62 {
         if v == 1 << k { mut r = k }
@@ -706,7 +706,7 @@ fn pl_check() (r: i64)
             if a < pl_st(k, 3) { mut r = pl_sts(k, 3, a) }
             if a + f > pl_st(k, 4) { mut r = pl_sts(k, 4, a + f) }
             if a > 65536 { mut r = pl_no("an address") }
-            if a < 0 - 65536 { mut r = pl_no("an address") }
+            if a < -65536 { mut r = pl_no("an address") }
         }
         if op >= 404 {
             mut inv = pl_nd(pl_nd(i, 1), 6)
@@ -1122,7 +1122,7 @@ fn pl_sched(ii: i64, scale: i64) (r: i64)
             }
             // from hi down to lo, at most ii cycles; without a later one
             // from lo up
-            mut step = 0 - 1
+            mut step = -1
             if hi == big {
                 mut hi = 0
                 if lo > 0 - big {
@@ -1136,7 +1136,7 @@ fn pl_sched(ii: i64, scale: i64) (r: i64)
                 mut v = 0
                 if step > 0 || t >= lo { mut v = pl_place(i, t, ii, 0) }
                 if v == 1 {
-                    mut left = 0 - 1
+                    mut left = -1
                 } else {
                     mut t = t + step
                     mut left = left - 1
@@ -1278,10 +1278,10 @@ fn pl_hoist() (r: i64)
     mut i = 0
     while i < g_pln_n {
         if pl_nd(i, 6) == 1 {
-            mut reg = 0 - 1
+            mut reg = -1
             if pl_nd(i, 0) == 1 { mut reg = pl_home(pl_nd(i, 3)) }
             if reg < 0 {
-                mut at = 0 - 1
+                mut at = -1
                 mut j = 0
                 while j < g_plp_n {
                     mut home = 0
@@ -1383,7 +1383,7 @@ fn pl_give(i: i64, j: i64, home: i64) (r: i64)
 fn pl_home_of(i: i64) (r: i64)
 {
     let k: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if pl_nd(i, 17) == 1 {
         mut k = 0
         while k < g_kw_n {
@@ -1607,16 +1607,16 @@ fn pe_addi(d: i64, a: i64, c: i64) (r: i64)
             mut r = a64_mov(d, a)
         } else if c > 0 && c < 4096 {
             mut r = a64(0x91000000 | (c << 10) | (a << 5) | d)
-        } else if c < 0 && c > 0 - 4096 {
+        } else if c < 0 && c > -4096 {
             mut r = a64(0xD1000000 | ((0 - c) << 10) | (a << 5) | d)
         } else {
             mut r = a64_imm(8, c)
             mut r = a64(0x8B080000 | (a << 5) | d)
         }
     } else if d != a {
-        mut r = x64_k_lea(d, a, 0 - 1, 0, c)
+        mut r = x64_k_lea(d, a, -1, 0, c)
     } else if c != 0 {
-        if c >= 0 - 128 && c <= 127 {
+        if c >= -128 && c <= 127 {
             mut r = x64_k_rr(0, 1, 1, 0x83, 0, d)
             mut r = code8(c & 255)
         } else {
@@ -1792,7 +1792,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
             mut r = a64(0x6E613BC0 | (d + 1))
         } else {
             // vpmovzxwd ymm<d>, [p + off] ; vpslld ymm<d>, ymm<d>, 16
-            mut r = x64_k_vrm(2, 1, 0, 1, 0x33, d, 0 - 1, p, off)
+            mut r = x64_k_vrm(2, 1, 0, 1, 0x33, d, -1, p, off)
             mut r = x64_k_vrr(1, 1, 0, 1, 0x72, 6, d, d)
             mut r = code8(16)
         }
@@ -1831,7 +1831,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
             mut r = a64(0x6EA1F800 | (a << 5) | d)
             mut r = a64(0x6EA1F800 | ((a + 1) << 5) | (d + 1))
         } else {
-            mut r = x64_k_vrr(1, 0, 0, 1, 0x51, d, 0 - 1, a)
+            mut r = x64_k_vrr(1, 0, 0, 1, 0x51, d, -1, a)
         }
     }
     mut h = 0
@@ -1847,7 +1847,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
         if op == 420 || op == 421 {
             mut o = 0
             if op == 421 { mut o = 2 }
-            mut r = x64_k_vrr(1, o, 0, 1, 0x5B, d, 0 - 1, a)
+            mut r = x64_k_vrr(1, o, 0, 1, 0x5B, d, -1, a)
             mut h = 1
         }
     }
@@ -1935,7 +1935,7 @@ fn pl_bias() (r: i64)
         if g_isa == ISA_AARCH64 {
             if pl_st(i, 6) == 1 {
                 mut b = lo
-            } else if lo < 0 - 1024 || hi > 1040 || (lo & 15) != 0 { mut b = lo + 1024 }
+            } else if lo < -1024 || hi > 1040 || (lo & 15) != 0 { mut b = lo + 1024 }
         } else if lo >= 0 && hi > 160 { mut b = lo + 128 }
         mut r = pl_sts(i, 2, b)
         mut i = i + 1
@@ -1980,7 +1980,7 @@ fn pl_turns(orig: i64, rn: i64, ra: i64, rb: i64, rc: i64) (r: i64)
             mut r = pe_sub(a, v)
             if lt == 1 {
                 mut r = pe_branch(13, orig)
-                mut r = pe_addi(a, a, 0 - 1)
+                mut r = pe_addi(a, a, -1)
             } else {
                 mut r = pe_branch(11, orig)
             }
@@ -2048,7 +2048,7 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
                 mut r = pe_mov(x, pl_ptr(t))
                 mut r = pe_sub(x, pl_ptr(s))
                 mut r = pe_addi(x, x, 0 - d)
-                mut j0 = 0 - 1
+                mut j0 = -1
                 if ss == st {
                     if g_isa == ISA_AARCH64 {
                         mut r = a64_k_cmp(x, 0, 1)
@@ -2196,7 +2196,7 @@ fn pl_locals(into: i64) (r: i64)
     let on: i64 = 0
     let t: i64 = 0
     mut t = g_pl_s - 2
-    if into == 1 { mut t = 0 - 1 }
+    if into == 1 { mut t = -1 }
     mut via = 0
     // pass 0: look for a conflict, 1: the stores, 2: the moves and loads
     mut pass = 0
@@ -2313,10 +2313,10 @@ fn pe_splat(op: i64, d: i64, t: i64) (r: i64)
     } else if op == 2 {
         mut r = x64_k_movq_to(d, t)
         mut r = x64_k_sse(0xF2, 0, 0x5A, d, d, d)
-        mut r = x64_k_vrr(2, 1, 0, 1, 0x18, d, 0 - 1, d)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x18, d, -1, d)
     } else {
-        mut r = x64_k_sse(0x66, 0, 0x6E, d, t, 0 - 1)
-        mut r = x64_k_vrr(2, 1, 0, 1, 0x58, d, 0 - 1, d)
+        mut r = x64_k_sse(0x66, 0, 0x6E, d, t, -1)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x58, d, -1, d)
     }
     mut r = 0
 }
@@ -2411,7 +2411,7 @@ fn pl_emit(orig: i64) (r: i64)
                 mut r = pl_ins(x, c - s, c - s - (g_pl_s - 1))
             }
             if s == c + 1 && pl_nd(x, 15) != 0 && pl_nd(x, 16) == 1 {
-                mut r = pe_vslot(1, pl_reg(x, 0 - 1), pl_nd(x, 15) - 1)
+                mut r = pe_vslot(1, pl_reg(x, -1), pl_nd(x, 15) - 1)
             }
             mut i = i + 1
         }

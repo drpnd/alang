@@ -314,7 +314,7 @@ fn err_num(n: i64) (r: i64)
 // The value of the hexadecimal digit c, or -1.
 fn hex_digit_val(c: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 48 { if c <= 57 { mut r = c - 48 } }
     if c >= 97 { if c <= 102 { mut r = c - 87 } }
     if c >= 65 { if c <= 70 { mut r = c - 55 } }
@@ -339,7 +339,7 @@ fn lex_escape() (r: i64)
     let ok: i64 = 0
     mut g_esc_cp = 0
     mut c = next_ch()
-    mut r = 0 - 1
+    mut r = -1
     if c == 'a' { mut r = 7 }
     if c == 'b' { mut r = 8 }
     if c == 'f' { mut r = 12 }
@@ -609,7 +609,7 @@ fn lex_number(c: i64) (r: i64)
             mut esign = 0
             if is_digit(nc) == 1 { mut esign = 1 }
             if nc == '+' { if is_digit(peek(2)) == 1 { mut esign = 1  mut c = next_ch() } }
-            if nc == '-' { if is_digit(peek(2)) == 1 { mut esign = 0 - 1  mut c = next_ch() } }
+            if nc == '-' { if is_digit(peek(2)) == 1 { mut esign = -1  mut c = next_ch() } }
             if esign != 0 {
                 mut is_float = 1
                 mut ev = 0
@@ -845,8 +845,8 @@ fn fl_encode(m: i64, x: i64) (r: i64)
         mut bl = fl_bitlen64(m)
         mut e2 = bl - 1 + x
         if e2 > 1023 {
-            mut r = 0 - 1
-        } else if e2 >= 0 - 1022 {
+            mut r = -1
+        } else if e2 >= -1022 {
             if bl <= 53 {
                 mut f = m << (53 - bl)
             } else {
@@ -889,8 +889,8 @@ fn fl_bits(nd: i64, e10: i64, p: i64) (r: i64)
     mut r = 0
     if __mem_load(g_fl_big) > 0 {
         if e10 + n > 400 {
-            mut r = 0 - 1
-        } else if e10 + n >= 0 - 400 {
+            mut r = -1
+        } else if e10 + n >= -400 {
             mut g_fl_sticky = 0
             mut k = 0
             if e10 >= 0 {
@@ -922,8 +922,8 @@ fn fl_bits(nd: i64, e10: i64, p: i64) (r: i64)
             // the value is big * 2^-k, with sticky when bits were lost
             mut len = fl_bitlen()
             mut e = len - 1 - k
-            mut emin = 0 - 1022
-            if p == 24 { mut emin = 0 - 126 }
+            mut emin = -1022
+            if p == 24 { mut emin = -126 }
             mut shift = len - p
             if e < emin { mut shift = shift + (emin - e) }
             mut m = 0
@@ -942,8 +942,8 @@ fn fl_bits(nd: i64, e10: i64, p: i64) (r: i64)
             }
             mut r = fl_encode(m, shift - k)
             if p == 24 {
-                if r != 0 - 1 {
-                    if fl_bitlen64(m) - 1 + shift - k > 127 { mut r = 0 - 1 }
+                if r != -1 {
+                    if fl_bitlen64(m) - 1 + shift - k > 127 { mut r = -1 }
                 }
             }
         }

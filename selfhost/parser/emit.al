@@ -137,7 +137,7 @@ fn dfvm_fn_lookup(sg: i64, name: string) (r: i64)
     let fns: i64 = 0
     let count: i64 = 0
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if g_dfvm_fn_map != 0 && sg == g_dfvm && __mem_load(sg + 80) < 49152 {
         mut r = eg_mget(g_dfvm_fn_map, str_hash(name))
     } else {
@@ -448,41 +448,41 @@ fn bi_init() (r: i64)
     // argument: dfvm_call_other), the floats, coroutines, channels, the
     // scheduler, strings and memory.  3 is what the assembler cannot
     // translate.
-    mut r = bi_asm(BI_PRINTLN_I64, "println_i64", 0 - 1, 0)
-    mut r = bi_asm(BI_PRINT_I64, "print_i64", 0 - 1, 0)
-    mut r = bi_asm(BI_UNKNOWN, "unknown", 0 - 1, 0)
-    mut r = bi_asm(BI_PRINTLN_STR, "println_str", 0 - 1, 0)
+    mut r = bi_asm(BI_PRINTLN_I64, "println_i64", -1, 0)
+    mut r = bi_asm(BI_PRINT_I64, "print_i64", -1, 0)
+    mut r = bi_asm(BI_UNKNOWN, "unknown", -1, 0)
+    mut r = bi_asm(BI_PRINTLN_STR, "println_str", -1, 0)
     mut r = bi_also(BI_PRINTLN_STR, "__print_str_ln")
-    mut r = bi(BI_PRINT_STR, "__print_str", 0 - 1, 0)
-    mut r = bi(BI_FADD, "__fadd", 0 - 1, 1)
-    mut r = bi(BI_FSUB, "__fsub", 0 - 1, 1)
-    mut r = bi(BI_FMUL, "__fmul", 0 - 1, 1)
-    mut r = bi(BI_FDIV, "__fdiv", 0 - 1, 1)
-    mut r = bi(BI_F2I, "__f2i", 0 - 1, 0)
-    mut r = bi(BI_I2F, "__i2f", 0 - 1, 1)
-    mut r = bi(BI_FPRINT, "__fprint", 0 - 1, 0)
-    mut r = bi_asm(BI_MAKE_F64, "make_f64", 0 - 1, 0)
-    mut r = bi(BI_CORO_CREATE, "__coro_create", 0 - 1, 0)
-    mut r = bi(BI_CORO_RESUME, "__coro_resume", 0 - 1, 0)
-    mut r = bi(BI_CORO_DONE, "__coro_done", 0 - 1, 0)
-    mut r = bi(BI_CHAN_CREATE, "__chan_create", 0 - 1, 0)
-    mut r = bi(BI_CHAN_SEND, "__chan_send", 0 - 1, 0)
-    mut r = bi(BI_CHAN_RECV, "__chan_recv", 0 - 1, 0)
-    mut r = bi(BI_SCHED_CREATE, "__sched_create", 0 - 1, 0)
-    mut r = bi(BI_SCHED_SPAWN, "__sched_spawn", 0 - 1, 0)
-    mut r = bi(BI_SCHED_RUN, "__sched_run", 0 - 1, 0)
-    mut r = bi(BI_CHAN_SEND_B, "__chan_send_b", 0 - 1, 0)
-    mut r = bi(BI_CHAN_RECV_B, "__chan_recv_b", 0 - 1, 0)
-    mut r = bi(BI_STR_FMT_INT, "__str_fmt_int", 0 - 1, 0)
-    mut r = bi(BI_STR_CAT, "__str_cat", 0 - 1, 0)
-    mut r = bi(BI_STR_CMP, "__str_cmp", 0 - 1, 0)
-    mut r = bi(BI_STR_LEN, "__str_len", 0 - 1, 0)
-    mut r = bi(BI_STR_EQ, "__str_eq", 0 - 1, 0)
-    mut r = bi(BI_STR_AT, "__str_at", 0 - 1, 0)
+    mut r = bi(BI_PRINT_STR, "__print_str", -1, 0)
+    mut r = bi(BI_FADD, "__fadd", -1, 1)
+    mut r = bi(BI_FSUB, "__fsub", -1, 1)
+    mut r = bi(BI_FMUL, "__fmul", -1, 1)
+    mut r = bi(BI_FDIV, "__fdiv", -1, 1)
+    mut r = bi(BI_F2I, "__f2i", -1, 0)
+    mut r = bi(BI_I2F, "__i2f", -1, 1)
+    mut r = bi(BI_FPRINT, "__fprint", -1, 0)
+    mut r = bi_asm(BI_MAKE_F64, "make_f64", -1, 0)
+    mut r = bi(BI_CORO_CREATE, "__coro_create", -1, 0)
+    mut r = bi(BI_CORO_RESUME, "__coro_resume", -1, 0)
+    mut r = bi(BI_CORO_DONE, "__coro_done", -1, 0)
+    mut r = bi(BI_CHAN_CREATE, "__chan_create", -1, 0)
+    mut r = bi(BI_CHAN_SEND, "__chan_send", -1, 0)
+    mut r = bi(BI_CHAN_RECV, "__chan_recv", -1, 0)
+    mut r = bi(BI_SCHED_CREATE, "__sched_create", -1, 0)
+    mut r = bi(BI_SCHED_SPAWN, "__sched_spawn", -1, 0)
+    mut r = bi(BI_SCHED_RUN, "__sched_run", -1, 0)
+    mut r = bi(BI_CHAN_SEND_B, "__chan_send_b", -1, 0)
+    mut r = bi(BI_CHAN_RECV_B, "__chan_recv_b", -1, 0)
+    mut r = bi(BI_STR_FMT_INT, "__str_fmt_int", -1, 0)
+    mut r = bi(BI_STR_CAT, "__str_cat", -1, 0)
+    mut r = bi(BI_STR_CMP, "__str_cmp", -1, 0)
+    mut r = bi(BI_STR_LEN, "__str_len", -1, 0)
+    mut r = bi(BI_STR_EQ, "__str_eq", -1, 0)
+    mut r = bi(BI_STR_AT, "__str_at", -1, 0)
     // alloc is memory of any size, from the heap up to 32768 bytes
     // (dfvm_rt.al, "The heap"); os_alloc is whole pages of the kernel,
     // and os_release gives them back
-    mut r = bi_asm(BI_ALLOC, "alloc", 0 - 1, 0)
+    mut r = bi_asm(BI_ALLOC, "alloc", -1, 0)
     mut r = bi_also(BI_ALLOC, "__malloc")
     mut r = bi(BI_OS_ALLOC, "__os_alloc", 1, 0)
     mut r = bi(BI_OS_RELEASE, "__os_release", 2, 0)
@@ -495,12 +495,12 @@ fn bi_init() (r: i64)
     // what the runtime of DFVM machine code (dfvm_rt.al) builds
     // coroutines from; __coro_port(c) is the port of the last __yield_to
     // of c
-    mut r = bi(BI_CORO_SELF, "__coro_self", 0 - 1, 0)
-    mut r = bi(BI_CORO_SWITCH, "__coro_switch", 0 - 1, 0)
-    mut r = bi(BI_YIELD_TO, "__yield_to", 0 - 1, 0)
-    mut r = bi(BI_CORO_PORT, "__coro_port", 0 - 1, 0)
+    mut r = bi(BI_CORO_SELF, "__coro_self", -1, 0)
+    mut r = bi(BI_CORO_SWITCH, "__coro_switch", -1, 0)
+    mut r = bi(BI_YIELD_TO, "__yield_to", -1, 0)
+    mut r = bi(BI_CORO_PORT, "__coro_port", -1, 0)
     // memory in the frame of the function
-    mut r = bi(BI_ALLOCA, "__alloca", 0 - 1, 0)
+    mut r = bi(BI_ALLOCA, "__alloca", -1, 0)
     // From 37 on: memory given back to the kernel, prefetch, the region
     // and slab allocators and the floats of 4 and 2 bytes in memory.
     mut r = bi(BI_RELEASE, "__release", 2, 0)
@@ -1512,7 +1512,7 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
     if code_is_vec(sw) == 1 {
         mut r = dfvm_vtop(nd, sw)
         mut done = 1
-        mut sw = 0 - 1
+        mut sw = -1
         mut t = 0
     }
     // a slice or a struct goes only where one is wanted, and that is
@@ -1526,12 +1526,12 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
         mut r = dfvm_ins_i64(0)
         mut done = 1
         mut t = 0
-        mut sw = 0 - 1
+        mut sw = -1
     }
     if sw == 2 {
         if t == 3 {
             if k == ND_FLOAT {
-                if ast_a(nd) == 0 - 1 {
+                if ast_a(nd) == -1 {
                     mut r = error_at(ast_line(nd), "a float literal too large for an f32", 0)
                 }
                 mut r = dfvm_ins_i64(ast_a(nd))

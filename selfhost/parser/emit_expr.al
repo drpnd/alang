@@ -915,7 +915,7 @@ fn dfvm_unop(op: i64) (r: i64)
     }
     // The bitwise not, ! of an integer: there is no opcode for it, so x ^ -1
     if op == '~' {
-        mut r = dfvm_ins_i64(0 - 1)
+        mut r = dfvm_ins_i64(-1)
         mut r = dfvm_ins(INS_I64_XOR)
     }
     mut r = 0
@@ -959,10 +959,10 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
         // An argument for a float parameter of a function of the program
         // is converted to its type; others are passed as they are.  A
         // slice or a struct takes an argument for each of its words.
-        mut pt = 0 - 1
+        mut pt = -1
         if afn > 0 {
             mut pt = dfvm_param_type(afn, pi)
-            if code_is_float(pt) + code_is_wide(pt) == 0 { mut pt = 0 - 1 }
+            if code_is_float(pt) + code_is_wide(pt) == 0 { mut pt = -1 }
         }
         if avalue == 1 {
             if code_is_wide(dfvm_type(actual)) == 1 { mut pt = dfvm_type(actual) }
@@ -1660,7 +1660,7 @@ fn dfvm_fn_param_count(name: i64) (r: i64)
     let nd: i64 = 0
     let p: i64 = 0
     let n: i64 = 0
-    mut n = 0 - 1
+    mut n = -1
     mut nd = dfvm_fn_node(name)
     if nd > 0 {
         mut n = 0
@@ -3019,7 +3019,7 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     // in a kernel: the checks of the value stored before anything else,
     // and an index that they checked already (dfvm_vcheck_index)
     mut st = 0
-    mut e = 0 - 1
+    mut e = -1
     if g_dfvm_kern == 1 {
         if store == 1 {
             mut st = dfvm_vpre_begin(value)
@@ -3259,7 +3259,7 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
     while w > 0 {
         mut c = ast_a(w)
         mut k = ast_c(c)
-        if k == 0 - 1 {
+        if k == -1 {
             mut all = 1
         } else {
             if k == 0 {
@@ -3395,7 +3395,7 @@ fn dfvm_match_arms(nd: i64) (r: i64)
         mut bind = ast_a(c)
         mut body = ast_b(c)
         mut what = ast_c(c)
-        mut nextp = 0 - 1
+        mut nextp = -1
         if what == 0 {
             // the number of the variant is the first word
             mut r = dfvm_push_name(mname)

@@ -254,8 +254,8 @@ fn gp_new(name: string, line: i64) (r: i64)
     mut g_gp_code = 0
     mut g_gp_last = 0
     mut g_gp_params = 0
-    mut g_gp_din = 0 - 1
-    mut g_gp_dout = 0 - 1
+    mut g_gp_din = -1
+    mut g_gp_dout = -1
     mut r = gp_keep()
     mut r = g_gp_cur
 }
@@ -264,7 +264,7 @@ fn gp_new(name: string, line: i64) (r: i64)
 fn gp_find(name: string) (r: i64)
 {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     while i < g_gp_graphs {
         if my_str_eq(__mem_load(g_gp_graph + i * 256), name) == 1 { mut r = i }
         mut i = i + 1
@@ -325,7 +325,7 @@ fn gp_args(a: i64, b: i64, c: i64) (r: i64)
 fn gp_edge_find(name: i64) (r: i64)
 {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     while i < g_gp_edges {
         if __mem_load(g_gp_edge + i * 48) != 0 {
             if my_str_eq(__mem_load(g_gp_edge + i * 48), name) == 1 { mut r = i }
@@ -351,7 +351,7 @@ fn gp_edge_add(name: string, el: i64, size: i64, line: i64) (r: i64)
         __mem_store(e + 16, line)
         __mem_store(e + 40, size)
         mut e = g_gp_eat + g_gp_edges * 64
-        __mem_store(e, 0 - 1)
+        __mem_store(e, -1)
         __mem_store(e + 8, 0)
         __mem_store(e + 16, 0)
         __mem_store(e + 24, 0)
@@ -753,8 +753,8 @@ fn gp_parse_node() (r: i64)
     mut ok = 1
     mut group = 0
     mut t0 = g_tok_idx
-    mut tc = 0 - 1
-    mut ta = 0 - 1
+    mut tc = -1
+    mut ta = -1
     if is_op('@') == 1 {
         mut e = advance()
         mut ok = 0
@@ -789,7 +789,7 @@ fn gp_parse_node() (r: i64)
         mut e = error_at(cur_line(), "too many nodes in a graph (limit 1024)", 0)
         mut ok = 0
     }
-    mut r = 0 - 1
+    mut r = -1
     if ok == 1 {
         mut name = cur_val()
         // route(F), the part of the library
@@ -996,7 +996,7 @@ fn gp_parse_chain() (r: i64)
     let p: i64 = 0
     let line: i64 = 0
     let many: i64 = 0
-    mut prev = 0 - 1
+    mut prev = -1
     mut more = 1
     mut first = 1
     // the edges of this item and of the item before it (their lists are
@@ -1007,11 +1007,11 @@ fn gp_parse_chain() (r: i64)
     mut before = malloc(16)
     while more == 1 {
         mut line = cur_line()
-        mut nd = 0 - 1
+        mut nd = -1
         __mem_store(here, 0)
         mut many = is_op('(')
         if many == 1 { mut r = advance() }
-        mut e = 0 - 1
+        mut e = -1
         if cur_type() == TK_IDENT && gp_is_spawn() == 0 { mut e = gp_edge_find(cur_val()) }
         if many == 1 || e >= 0 {
             mut p = 1
@@ -1021,7 +1021,7 @@ fn gp_parse_chain() (r: i64)
                     mut g_gp_pnext = cur_val()
                     mut r = advance()
                     mut r = advance()
-                    mut e = 0 - 1
+                    mut e = -1
                     if cur_type() == TK_IDENT { mut e = gp_edge_find(cur_val()) }
                 }
                 if e < 0 {
@@ -1045,7 +1045,7 @@ fn gp_parse_chain() (r: i64)
                 if many == 1 && is_op(',') == 1 && more == 1 {
                     mut r = advance()
                     mut p = 1
-                    mut e = 0 - 1
+                    mut e = -1
                     if cur_type() == TK_IDENT { mut e = gp_edge_find(cur_val()) }
                 }
             }
@@ -1995,7 +1995,7 @@ fn gp_order_list(nd: i64, a: i64, names: i64, n: i64) (r: i64)
     mut p = __mem_load(a)
     while p > 0 && m < 64 {
         mut nm = __mem_load(g_gp_pname + p * 8)
-        mut k = 0 - 1
+        mut k = -1
         if nm == 0 {
             mut r = error_at(__mem_load(nd + 16), "name every edge of the parentheses (NAME: EDGE) or none", __mem_load(nd))
             mut bad = 1
@@ -2128,7 +2128,7 @@ fn gp_check(before: i64) (r: i64)
         mut r = gp_order_ports(nd, f, g)
         if (__mem_load(nd + 56) & 2) == 2 {
             mut r = gp_check_spawn(nd)
-            mut f = 0 - 1
+            mut f = -1
         }
         if f > 0 {
             mut r = gp_check_node(nd, f)
@@ -2361,7 +2361,7 @@ fn gp_far(g: i64, inh: i64) (r: i64)
     while i < __mem_load(rec + 32) {
         mut e = __mem_load(rec + 24) + i * 48
         mut t = __mem_load(__mem_load(rec + 192) + i * 8)
-        if __mem_load(__mem_load(rec + 216) + i * 8) != 0 { mut t = 0 - 1 }
+        if __mem_load(__mem_load(rec + 216) + i * 8) != 0 { mut t = -1 }
         mut nd = 0
         while nd < __mem_load(rec + 48) && t == 0 {
             if __mem_load(__mem_load(rec + 40) + nd * 96 + 80) == PART_DELAY {
@@ -2748,7 +2748,7 @@ fn gp_uri_kind(uri: string) (r: i64)
     }
     if uri_starts_with(uri, "file:") == 1 {
         mut r = 3
-        if __byte_load(uri, 5) == 0 { mut r = 0 - 1 }
+        if __byte_load(uri, 5) == 0 { mut r = -1 }
     }
     if my_str_eq(uri, "stdin") == 1 { mut r = 4 }
     if my_str_eq(uri, "stdout") == 1 { mut r = 5 }
@@ -2762,17 +2762,17 @@ fn gp_uri_kind(uri: string) (r: i64)
     }
     if at > 0 {
         mut c = __byte_load(uri, at)
-        if c == 0 { mut r = 0 - 1 }
+        if c == 0 { mut r = -1 }
         while c != 0 {
             if c < '0' || c > '9' || i > 5 {
-                mut r = 0 - 1
+                mut r = -1
             } else {
                 mut port = port * 10 + c - 48
             }
             mut i = i + 1
             mut c = __byte_load(uri, at + i)
         }
-        if port > 65535 { mut r = 0 - 1 }
+        if port > 65535 { mut r = -1 }
     }
 }
 
@@ -2830,7 +2830,7 @@ fn gp_type_2(l: i64) (r: i64)
 fn gp_first_edge(nd: i64, way: i64) (r: i64)
 {
     let p: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut p = __mem_load(nd + 40 + way * 8)
     if p > 0 { mut r = __mem_load(g_gp_port + p * 16) }
 }
@@ -3029,7 +3029,7 @@ fn gp_arg(args: i64, k: i64) (r: i64)
 fn gp_second_edge(nd: i64) (r: i64)
 {
     let p: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut p = __mem_load(nd + 40)
     if p > 0 { mut p = __mem_load(g_gp_port + p * 16 + 8) }
     if p > 0 { mut r = __mem_load(g_gp_port + p * 16) }
@@ -3532,7 +3532,7 @@ fn gp_part_done() (r: i64)
         }
         if __mem_load(g_gp_nopt + i * 64) == ORDER_BY && gp_first_edge(nd, 0) >= 0 {
             mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
-            mut r = gp_part_fn_done(nd, 0 - 1, ast_a(__mem_load(g_gp_nopt + i * 64 + 8)), t, 0)
+            mut r = gp_part_fn_done(nd, -1, ast_a(__mem_load(g_gp_nopt + i * 64 + 8)), t, 0)
         }
         if gp_windows(kind) == 1 && gp_first_edge(nd, 0) >= 0 && gp_first_edge(nd, 1) >= 0 {
             mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
@@ -4165,8 +4165,8 @@ fn gp_new_closure(i: i64) (r: i64)
         }
         if ast_kind(fa) == ND_CLOSURE { mut c = gp_pck_add(q, fa, kind, t0, tout, line) }
         if kind == PART_JOIN {
-            if ast_kind(gp_arg(args, 0)) == ND_CLOSURE { mut c = gp_pck_add(q, gp_arg(args, 0), 0 - 1, t0, 0, line) }
-            if ast_kind(gp_arg(args, 1)) == ND_CLOSURE { mut c = gp_pck_add(q, gp_arg(args, 1), 0 - 1, t1, 0, line) }
+            if ast_kind(gp_arg(args, 0)) == ND_CLOSURE { mut c = gp_pck_add(q, gp_arg(args, 0), -1, t0, 0, line) }
+            if ast_kind(gp_arg(args, 1)) == ND_CLOSURE { mut c = gp_pck_add(q, gp_arg(args, 1), -1, t1, 0, line) }
         }
     }
     mut r = r + 0
@@ -4899,7 +4899,7 @@ fn gp_fuse_next(i: i64) (r: i64)
     let e: i64 = 0
     let j: i64 = 0
     let ed: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     if gp_fusable(i) == 1 {
         mut e = gp_first_edge(g_gp_node + i * 96, 1)
         mut ed = g_gp_edge + e * 48
@@ -4923,8 +4923,8 @@ fn gp_fuse_plan() (r: i64)
     let j: i64 = 0
     if g_gp_fplan == 0 { mut g_gp_fplan = malloc(1024 * 16 + 16) }
     while i < g_gp_nodes {
-        __mem_store(g_gp_fplan + i * 16, 0 - 1)
-        __mem_store(g_gp_fplan + i * 16 + 8, 0 - 1)
+        __mem_store(g_gp_fplan + i * 16, -1)
+        __mem_store(g_gp_fplan + i * 16 + 8, -1)
         mut i = i + 1
     }
     mut i = 0
@@ -5048,7 +5048,7 @@ fn gp_write_order(i: i64) (r: i64)
     // what a closure F gives is checked: a whole number (gp_ck_part)
     if __mem_load(o) == ORDER_BY {
         mut f = ast_a(__mem_load(o + 8))
-        if ast_kind(f) == ND_CLOSURE { mut r = gp_pck_add(c, f, 0 - 1, t, 0, __mem_load(g_gp_node + i * 96 + 16)) }
+        if ast_kind(f) == ND_CLOSURE { mut r = gp_pck_add(c, f, -1, t, 0, __mem_load(g_gp_node + i * 96 + 16)) }
     }
 }
 
@@ -5065,7 +5065,7 @@ fn gp_write_policy(i: i64) (r: i64)
     mut o = g_gp_nopt + i * 64
     mut k = emit_int(0)
     mut ms = emit_int(0)
-    mut e = emit_int(0 - 1)
+    mut e = emit_int(-1)
     if __mem_load(o + 16) == FAIL_RESTART {
         mut k = __mem_load(o + 24)
         mut ms = __mem_load(o + 32)
@@ -5143,18 +5143,18 @@ fn gp_edge_of_var(name: string) (r: i64)
     mut pre = "graph.e"
     mut r = 0
     while i < 7 && r == 0 {
-        if __byte_load(name, i) != __byte_load(pre, i) { mut r = 0 - 1 }
+        if __byte_load(name, i) != __byte_load(pre, i) { mut r = -1 }
         mut i = i + 1
     }
     if r == 0 {
         mut c = __byte_load(name, i)
-        if c < '0' || c > '9' { mut r = 0 - 1 }
+        if c < '0' || c > '9' { mut r = -1 }
         while c >= '0' && c <= '9' {
             mut r = r * 10 + c - 48
             mut i = i + 1
             mut c = __byte_load(name, i)
         }
-        if c != 0 { mut r = 0 - 1 }
+        if c != 0 { mut r = -1 }
     }
 }
 

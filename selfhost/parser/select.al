@@ -320,14 +320,14 @@ fn sl_lower(nd: i64) (r: i64)
     }
     mut l = sl_add(l, sl_at(emit_let(ix, TY_I64, sl_call("__select", sl_at(emit_ident(s), line), 0, 0, line)), line))
     // what runs: no arm (-2), then _, after and the arms, the last first
-    mut chain = sl_end(0, s, k, info, size, 0 - 1, line)
+    mut chain = sl_end(0, s, k, info, size, -1, line)
     if any > 0 {
-        mut arm = sl_add_body(sl_end(0, s, k, info, size, 0 - 1, line), ast_b(any))
+        mut arm = sl_add_body(sl_end(0, s, k, info, size, -1, line), ast_b(any))
         mut chain = sl_at(emit_if(sl_at(emit_binop(OP_EQ, sl_at(emit_ident(ix), line), sl_at(emit_int(k + 1), line)), line), arm, chain), line)
         mut chain = emit_stmtlist(chain, 0)
     }
     if after > 0 {
-        mut arm = sl_add_body(sl_end(0, s, k, info, size, 0 - 1, line), ast_b(after))
+        mut arm = sl_add_body(sl_end(0, s, k, info, size, -1, line), ast_b(after))
         mut chain = sl_at(emit_if(sl_at(emit_binop(OP_EQ, sl_at(emit_ident(ix), line), sl_at(emit_int(k), line)), line), arm, chain), line)
         mut chain = emit_stmtlist(chain, 0)
     }
@@ -335,7 +335,7 @@ fn sl_lower(nd: i64) (r: i64)
     while i >= 0 {
         // the arm number i
         mut w = ast_a(nd)
-        mut n = 0 - 1
+        mut n = -1
         while w > 0 && n < i {
             mut c = ast_a(w)
             if ast_val(c) == SL_RECV || ast_val(c) == SL_SEND { mut n = n + 1 }

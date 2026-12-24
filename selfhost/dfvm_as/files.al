@@ -59,7 +59,7 @@ fn write_file(path: i64, buf: i64, n: i64) (r: i64)
     let wrote: i64 = 0
     let c: i64 = 0
     mut fd = __os_create(path, 420)
-    mut wrote = 0 - 1
+    mut wrote = -1
     if fd >= 3 {
         mut wrote = sys_write(fd, buf, n)
         mut c = sys_close(fd)
@@ -533,7 +533,7 @@ fn dw_sleb(v: i64) (r: i64)
         mut more = 0
         if x == 0 {
             if (b & 64) != 0 { mut more = 1 }
-        } else if x == 0 - 1 {
+        } else if x == -1 {
             if (b & 64) == 0 { mut more = 1 }
         } else {
             mut more = 1
@@ -613,7 +613,7 @@ fn dw_pieces() (r: i64)
                     if __mem_load(g_dw_uf + (n - 1) * 8) == f {
                         if __mem_load(g_dw_ub + (n - 1) * 8) == a {
                             __mem_store(g_dw_ub + (n - 1) * 8, b)
-                            mut n = 0 - 1
+                            mut n = -1
                         }
                     }
                 }
@@ -816,7 +816,7 @@ fn dw_lines() (r: i64)
         mut fi = __mem_load(g_lt_ri + i * 8)
         mut l = __mem_load(g_lt_rl + i * 8)
         if __mem_load(g_lt_rf + i * 8) == 0 { mut fi = 0 }
-        if a >= g_dw_code_end { mut fi = 0 - 1 }
+        if a >= g_dw_code_end { mut fi = -1 }
         if fi <= 0 {
             if open == 1 {
                 mut r = dw_end_seq(a, cur_a)
@@ -843,7 +843,7 @@ fn dw_lines() (r: i64)
             mut dl = l - cur_line
             mut da = a - cur_a
             mut op = 256
-            if dl >= 0 - 5 {
+            if dl >= -5 {
                 if dl <= 8 {
                     if da <= 17 {
                         mut op = (dl + 5) + 14 * da + 13
@@ -1008,7 +1008,7 @@ fn elf_relocs() (r: i64)
         } else {
             // R_X86_64_PLT32, R_X86_64_PC32; both count from the end of
             // the four bytes they fill
-            mut add = 0 - 4
+            mut add = -4
             if kind == 1 { mut rtype = 4 }
             if kind == 2 { mut rtype = 2 }
         }
@@ -1621,7 +1621,7 @@ fn write_exec_file(path: i64, buf: i64, n: i64) (r: i64)
     let c: i64 = 0
     mut c = __os_unlink(path)
     mut fd = __os_create(path, 493)
-    mut wrote = 0 - 1
+    mut wrote = -1
     if fd >= 3 {
         mut wrote = sys_write(fd, buf, n)
         mut c = sys_close(fd)
