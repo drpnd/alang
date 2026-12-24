@@ -333,7 +333,7 @@ fn dfvm_ny_record() (r: i64)
     mut r = dfvm_ins_builtin(BI_CORO_SELF, 0)
     mut r = dfvm_ins_i64(64)
     mut r = dfvm_ins(INS_I64_ADD)
-    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_ins_mem(0, MT_I64)
 }
 
 // The word +off of the record in the slot ys.
@@ -342,7 +342,7 @@ fn dfvm_ny_word(ys: i64, off: i64) (r: i64)
     mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
     mut r = dfvm_ins_i64(off)
     mut r = dfvm_ins(INS_I64_ADD)
-    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_ins_mem(0, MT_I64)
 }
 
 // Form 2: take the next value of the edge that the record in the slot ys
@@ -370,7 +370,7 @@ fn dfvm_ny_take(ys: i64) (r: i64)
     mut r = dfvm_ins_builtin(BI_CORO_SELF, 0)
     mut r = dfvm_ins_i64(40)
     mut r = dfvm_ins(INS_I64_ADD)
-    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_ins_mem(0, MT_I64)
     mut r = dfvm_ins_call(dfvm_fn_lookup(g_dfvm, "graph_ydrop"), 2)
     mut r = dfvm_ins(INS_POP)
 }
@@ -448,7 +448,7 @@ fn dfvm_node_yield(port: i64, val: i64, to: i64) (r: i64)
         mut r = dfvm_ins_i64(8)
         mut r = dfvm_ins(INS_I64_ADD)
         mut r = dfvm_ins_i64(fixed)
-        mut r = dfvm_ins_mem(1, 0)
+        mut r = dfvm_ins_mem(1, MT_I64)
     }
     // chan_send_b(the channel of the port, v)
     mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
@@ -458,7 +458,7 @@ fn dfvm_node_yield(port: i64, val: i64, to: i64) (r: i64)
     mut r = dfvm_ins_i64(24)
     mut r = dfvm_ins(INS_I64_MUL)
     mut r = dfvm_ins(INS_I64_ADD)
-    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_ins_mem(0, MT_I64)
     mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yv, "__ny_v")
     mut r = dfvm_ins_builtin(BI_CHAN_SEND_B, 2)
     mut r = dfvm_ins_i64(1)
@@ -960,18 +960,18 @@ fn dfvm_ktype(name: i64, fa: i64) (r: i64)
     if g_dfvm_kern == 1 {
         mut a0 = dfvm_arg_node(fa, 0)
         if my_str_eq(name, "load") == 1 {
-            mut r = 40
+            mut r = TY_F32X8
             if ast_kind(a0) == ND_IDENT {
                 mut ta = vec_code(ast_val(a0))
                 if ta > 0 { mut r = ta }
             }
         }
         if my_str_eq(name, "store") == 1 { mut r = 0 }
-        if my_str_eq(name, "dot4") + my_str_eq(name, "hadd") + my_str_eq(name, "rotl") > 0 { mut r = 41 }
+        if my_str_eq(name, "dot4") + my_str_eq(name, "hadd") + my_str_eq(name, "rotl") > 0 { mut r = TY_I32X8 }
         if my_str_eq(name, "sum") + my_str_eq(name, "hmax") > 0 {
             mut r = 2
             mut ta = dfvm_type(a0)
-            if ta == 41 { mut r = 0 }
+            if ta == TY_I32X8 { mut r = 0 }
         }
         if my_str_eq(name, "min") + my_str_eq(name, "max") > 0 {
             mut ta = dfvm_type(a0)
@@ -1694,15 +1694,15 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
             mut t = vec_code(ast_val(a0))
         }
         mut c = dfvm_type(sn)
-        if t == 40 {
-            if c == 25 { mut ok = 1 }
-            if c == 27 { mut ok = 1 }
+        if t == TY_F32X8 {
+            if c == TY_SLICE_F32 { mut ok = 1 }
+            if c == TY_SLICE_BF16 { mut ok = 1 }
         }
-        if t == 41 {
-            if c == 21 || c == 22 { mut ok = 1 }
+        if t == TY_I32X8 {
+            if c == TY_SLICE_I32 || c == TY_SLICE_U32 { mut ok = 1 }
         }
-        if t == 43 {
-            if c == 17 { mut ok = 1 }
+        if t == TY_I8X32 {
+            if c == TY_SLICE_I8 { mut ok = 1 }
         }
     }
     if g_kvl_n >= 340 {
@@ -1821,10 +1821,10 @@ fn dfvm_vexpr_to(nd: i64, vt: i64) (r: i64)
         }
         mut r = dfvm_vexpr(nd)
     } else {
-        if vt > 41 {
+        if vt > TY_I32X8 {
             mut r = error_at(ast_line(nd), "a number is not a vector of this type", vec_code_name(vt))
         }
-        if vt == 40 {
+        if vt == TY_F32X8 {
             mut r = dfvm_expr_to(nd, 2)
         } else {
             mut r = dfvm_expr_to(nd, 0)
@@ -1842,15 +1842,15 @@ fn dfvm_vconvert(nd: i64, vt: i64) (r: i64)
     let t: i64 = 0
     mut t = dfvm_type(nd)
     mut r = 0
-    if vt == 40 {
-        if t == 41 {
+    if vt == TY_F32X8 {
+        if t == TY_I32X8 {
             mut r = dfvm_vexpr(nd)
             mut r = dfvm_vins(41, "to_f32", 0)
             mut r = 1
         }
     }
-    if vt == 41 {
-        if t == 40 {
+    if vt == TY_I32X8 {
+        if t == TY_F32X8 {
             mut r = dfvm_vexpr(nd)
             mut r = dfvm_vins(40, "to_i32", 0)
             mut r = 1
@@ -1890,8 +1890,8 @@ fn dfvm_vexpr(nd: i64) (r: i64)
         if v == '/' { mut op = "div" }
         if v == '^' { mut op = "xor" }
         if op != 0 {
-            if t != 40 {
-                if t != 41 {
+            if t != TY_F32X8 {
+                if t != TY_I32X8 {
                     mut r = error_at(ast_line(nd), "this vector type has no arithmetic", vec_code_name(t))
                 }
                 if v == '*' {
@@ -1911,7 +1911,7 @@ fn dfvm_vexpr(nd: i64) (r: i64)
     }
     if k == ND_UNOP {
         if v == '-' {
-            if t > 41 {
+            if t > TY_I32X8 {
                 mut r = error_at(ast_line(nd), "this vector type has no arithmetic", vec_code_name(t))
             }
             mut r = dfvm_vsplat_zero(t)
@@ -2029,7 +2029,7 @@ fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
         }
     }
     if r == 0 {
-        if t != 40 {
+        if t != TY_F32X8 {
             if my_str_eq(name, "min") + my_str_eq(name, "max") + my_str_eq(name, "sqrt") > 0 {
                 mut r = error_at(ast_line(nd), "this operation takes an f32x8", name)
             }
@@ -2089,10 +2089,10 @@ fn dfvm_kcall(name: i64, fa: i64, want: i64) (r: i64)
             if dfvm_arg_count(fa) != 1 {
                 mut at = 0
             }
-            if at > 41 {
+            if at > TY_I32X8 {
                 mut r = error_at(line, "sum takes an f32x8 or an i32x8, hmax an f32x8", name)
             }
-            if at == 41 {
+            if at == TY_I32X8 {
                 if my_str_eq(name, "hmax") == 1 {
                     mut r = error_at(line, "sum takes an f32x8 or an i32x8, hmax an f32x8", name)
                 }
@@ -2222,24 +2222,24 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
     mut sn = dfvm_arg_node(fa, 1)
     mut c = dfvm_type(sn)
     mut op = 0
-    if t == 40 {
-        if c == 25 {
+    if t == TY_F32X8 {
+        if c == TY_SLICE_F32 {
             mut op = "load"
             mut sz = 4
         }
-        if c == 27 {
+        if c == TY_SLICE_BF16 {
             mut op = "load_bf16"
             mut sz = 2
         }
     }
-    if t == 41 {
-        if c == 21 || c == 22 {
+    if t == TY_I32X8 {
+        if c == TY_SLICE_I32 || c == TY_SLICE_U32 {
             mut op = "load"
             mut sz = 4
         }
     }
-    if t == 43 {
-        if c == 17 {
+    if t == TY_I8X32 {
+        if c == TY_SLICE_I8 {
             mut op = "load"
             mut sz = 1
         }
@@ -2294,11 +2294,11 @@ fn dfvm_vstore(fa: i64) (r: i64)
     mut sn = dfvm_arg_node(fa, 0)
     mut c = dfvm_type(sn)
     mut t = 0
-    if c == 25 {
+    if c == TY_SLICE_F32 {
         mut t = 40
         mut sz = 4
     }
-    if c == 21 || c == 22 {
+    if c == TY_SLICE_I32 || c == TY_SLICE_U32 {
         mut t = 41
         mut sz = 4
     }
@@ -2646,7 +2646,7 @@ fn host_type(ty: i64) (r: string)
 {
     mut r = "i64"
     if ty >= TY_I8 && ty <= TY_STR { mut r = ty_name(ty) }
-    if ty >= 17 && ty <= 27 { mut r = ty_name(ty) }
+    if ty >= TY_SLICE_I8 && ty <= TY_SLICE_BF16 { mut r = ty_name(ty) }
 }
 
 fn dfvm_update_offset(name: string) (r: i64)

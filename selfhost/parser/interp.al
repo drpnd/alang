@@ -2341,15 +2341,15 @@ fn dfvm_op_native_only() (r: i64)
 fn dfvm_mem_size(ty: i64) (r: i64)
 {
     mut r = 0
-    if ty == 0 { mut r = 8 }
-    if ty == 4 { mut r = 4 }
-    if ty == 8 { mut r = 4 }
-    if ty == 11 { mut r = 4 }
-    if ty == 5 { mut r = 2 }
-    if ty == 9 { mut r = 2 }
-    if ty == 12 { mut r = 2 }
-    if ty == 6 { mut r = 1 }
-    if ty == 10 { mut r = 1 }
+    if ty == MT_I64 { mut r = 8 }
+    if ty == MT_I32 { mut r = 4 }
+    if ty == MT_U32 { mut r = 4 }
+    if ty == MT_F32 { mut r = 4 }
+    if ty == MT_I16 { mut r = 2 }
+    if ty == MT_U16 { mut r = 2 }
+    if ty == MT_BF16 { mut r = 2 }
+    if ty == MT_I8 { mut r = 1 }
+    if ty == MT_U8 { mut r = 1 }
 }
 
 // the N bytes at a, the lowest first
@@ -2497,15 +2497,15 @@ fn dfvm_op_load_store(op: i64) (r: i64)
     } else if dfvm_mem_ok(a, n) == 1 {
         if op == INS_LOAD {
             mut v = dfvm_mem_bytes(a, n)
-            if ty == 4 { mut v = (v << 32) >> 32 }
-            if ty == 5 { mut v = (v << 48) >> 48 }
-            if ty == 6 { mut v = (v << 56) >> 56 }
-            if ty == 11 { mut v = dfvm_f32_to_f64(v) }
-            if ty == 12 { mut v = dfvm_f32_to_f64(v << 16) }
+            if ty == MT_I32 { mut v = (v << 32) >> 32 }
+            if ty == MT_I16 { mut v = (v << 48) >> 48 }
+            if ty == MT_I8 { mut v = (v << 56) >> 56 }
+            if ty == MT_F32 { mut v = dfvm_f32_to_f64(v) }
+            if ty == MT_BF16 { mut v = dfvm_f32_to_f64(v << 16) }
             mut r = dfvm_push(v)
         } else {
-            if ty == 11 { mut v = dfvm_f64_to_f32(v) }
-            if ty == 12 { mut v = dfvm_f64_to_bf16(v) }
+            if ty == MT_F32 { mut v = dfvm_f64_to_f32(v) }
+            if ty == MT_BF16 { mut v = dfvm_f64_to_bf16(v) }
             mut r = dfvm_mem_put(a, n, v)
         }
     }

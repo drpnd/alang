@@ -37,7 +37,7 @@ The files in the order the compiler works:
 
 | File | What is in it |
 |---|---|
-| `names.al` | the constants: token types `TK_`, words `KW_`, operators `OP_`, node kinds `ND_` (with what the fields of each node hold), contracts `CONTRACT_`, graph parts `PART_`, DFVM instructions `INS_`, builtins `BI_` |
+| `names.al` | the constants: token types `TK_`, words `KW_`, operators `OP_`, node kinds `ND_` (with what the fields of each node hold), contracts `CONTRACT_`, graph parts `PART_`, DFVM instructions `INS_`, the types of loads and stores `MT_`, builtins `BI_` |
 | `base.al` | files, memory and output of the system; the globals that several files share |
 | `lexer.al` | the source text to tokens; the bits of float literals; the token helpers (`cur_type`, `is_op`, `is_kw`, `advance`, `unexpected`, `expect_op`) |
 | `tree.al` | the syntax tree (`emit_node` and one `emit_...` for each kind of node); the types (`TY_`, `ty_make`, `ty_name`) |

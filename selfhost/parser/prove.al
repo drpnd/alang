@@ -498,7 +498,7 @@ fn vc_set(name: string, t: i64, v: string, n: string) (r: i64)
 fn vc_class(c: i64) (r: i64)
 {
     mut r = 0
-    if c >= 17 && c <= 24 { mut r = c - 16 }
+    if c >= TY_SLICE_I8 && c <= TY_SLICE_U64 { mut r = c - TY_SLICE }
 }
 
 // The array of the kind k as it is now.

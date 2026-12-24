@@ -266,10 +266,24 @@ const TY_STR = 13
 const TY_INT = 14           // a whole number written in the source
 const TY_FLOAT = 15         // a float written in the source
 const TY_NONE = 16          // a call of a function without a result
-// 16 + T, so 17 to 27: the slice [T]
+const TY_SLICE = 16         // TY_SLICE + T, so 17 to 27, is the slice [T] of
+const TY_SLICE_I8 = 17      //   the number T
+const TY_SLICE_U8 = 18
+const TY_SLICE_I16 = 19
+const TY_SLICE_U16 = 20
+const TY_SLICE_I32 = 21
+const TY_SLICE_U32 = 22
+const TY_SLICE_I64 = 23
+const TY_SLICE_U64 = 24
+const TY_SLICE_F32 = 25
+const TY_SLICE_F64 = 26
+const TY_SLICE_BF16 = 27
 const TY_MSG = 28           // a message of lib/msg.al
 const TY_FN = 29            // a function value
-// 40 f32x8, 41 i32x8, 42 i16x16, 43 i8x32 (vec_code)
+const TY_F32X8 = 40         // the vectors of a kernel fn, 256 bits each
+const TY_I32X8 = 41         //   (vec_code)
+const TY_I16X16 = 42
+const TY_I8X32 = 43
 //
 // From 64 on are the types that the program makes, each with a kind in
 // g_ty_kind and what it is made of in g_ty_a:
@@ -297,7 +311,7 @@ fn ty_of(t: i64) (r: i64)
 {
     mut r = 0
     if t >= 64 { mut r = __mem_load(g_ty_a + t * 8) }
-    if t >= 17 && t <= 27 { mut r = t - 16 }
+    if t >= TY_SLICE_I8 && t <= TY_SLICE_BF16 { mut r = t - TY_SLICE }
 }
 
 // A new type.
@@ -373,8 +387,8 @@ fn ty_name(t: i64) (r: string)
     if t == TY_NONE { mut r = "nothing" }
     if t == TY_MSG { mut r = "msg" }
     if t == TY_FN { mut r = "a function value" }
-    if t >= 17 && t <= 27 { mut r = slice_code_name(t) }
-    if t >= 40 && t <= 43 { mut r = vec_code_name(t) }
+    if t >= TY_SLICE_I8 && t <= TY_SLICE_BF16 { mut r = slice_code_name(t) }
+    if t >= TY_F32X8 && t <= TY_I8X32 { mut r = vec_code_name(t) }
     if t >= 64 { mut r = __mem_load(g_ty_name + t * 8) }
 }
 
@@ -716,7 +730,7 @@ fn ty_slice(t: i64) (r: i64)
 {
     let s: string = 0
     if t >= TY_I8 && t <= TY_BF16 {
-        mut r = 16 + t
+        mut r = TY_SLICE + t
     } else {
         mut s = str_join("[", ty_name(t))
         mut r = ty_make(TYK_SLICE, t, str_join(s, "]"))

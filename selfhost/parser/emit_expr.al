@@ -77,7 +77,7 @@ fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_
     // the code
     mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__dfvm_cl")
     mut r = dfvm_ins_fn(cname, body_off)
-    mut r = dfvm_ins_mem(1, 0)
+    mut r = dfvm_ins_mem(1, MT_I64)
     // the copies
     mut i = 0
     while i < ncap {
@@ -85,7 +85,7 @@ fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_
         mut r = dfvm_ins_i64(8 + i * 8)
         mut r = dfvm_ins(INS_I64_ADD)
         mut r = dfvm_ins_slot(INS_PUSH_LOCAL, __mem_load(cap_off + i * 8), __mem_load(cap_name + i * 8))
-        mut r = dfvm_ins_mem(1, 0)
+        mut r = dfvm_ins_mem(1, MT_I64)
         mut i = i + 1
     }
     mut r = dfvm_ins_i64(0)
@@ -607,7 +607,7 @@ fn dfvm_expr_s(nd: i64) (r: i64)
     mut b = ast_b(nd)
     // a slice or a struct where one word is wanted (dfvm_wide_push writes
     // all words where one is wanted)
-    if ty_at(nd) >= 17 {
+    if ty_at(nd) >= TY_SLICE_I8 {
         if code_is_wide(dfvm_type(nd)) == 1 {
             mut r = dfvm_wide_error(nd, dfvm_type(nd))
             mut k = ND_INT
@@ -1355,7 +1355,7 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
         } else {
             if kind == 1 {
                 mut r = dfvm_expr(dfvm_arg(first_arg, 0))
-                mut r = dfvm_ins_mem(0, 0)
+                mut r = dfvm_ins_mem(0, MT_I64)
                 mut g_dfvm_left = 1
             }
             if kind == 2 {
@@ -1367,7 +1367,7 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
                 mut r = dfvm_expr(dfvm_arg(first_arg, 0))
                 mut r = dfvm_expr(dfvm_arg(first_arg, 1))
                 mut r = dfvm_ins(INS_I64_ADD)
-                mut r = dfvm_ins_mem(0, 10)
+                mut r = dfvm_ins_mem(0, MT_U8)
                 mut g_dfvm_left = 1
             }
             if kind == 4 {
@@ -1531,7 +1531,7 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
         mut r = dfvm_ins_i64(0)
         mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, tname)
         mut r = dfvm_ins(INS_I64_SUB)
-        mut r = dfvm_ins_mem(0, 0)
+        mut r = dfvm_ins_mem(0, MT_I64)
         mut b2 = dfvm_br_fwd(INS_BR)
         mut r = dfvm_br_here(b1)
         mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, tname)
@@ -2047,7 +2047,7 @@ fn dfvm_for_range(nd: i64) (r: i64)
 fn code_words(c: i64) (r: i64)
 {
     mut r = 1
-    if c >= 17 { mut r = type_words(c) }
+    if c >= TY_SLICE_I8 { mut r = type_words(c) }
 }
 
 // The name of the slot that lies off bytes into the local base: the
@@ -2157,7 +2157,7 @@ fn dfvm_mem_push(n: i64, ty: i64) (r: i64)
         while i < n {
             mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__pl")
             mut r = dfvm_add_off(g_pl_off + i * 8)
-            mut r = dfvm_ins_mem(0, 0)
+            mut r = dfvm_ins_mem(0, MT_I64)
             mut i = i + 1
         }
     }
@@ -2176,7 +2176,7 @@ fn dfvm_mem_pop(at: string, off: i64, n: i64) (r: i64)
         mut r = dfvm_push_name(at)
         mut r = dfvm_add_off(off + n * 8)
         mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__pv")
-        mut r = dfvm_ins_mem(1, 0)
+        mut r = dfvm_ins_mem(1, MT_I64)
     }
     mut r = 0
 }
@@ -2372,20 +2372,20 @@ fn dfvm_place_value(nd: i64) (r: i64)
     mut r = 1
 }
 
-// The type number of the load (store 0) or the store (store 1) of the place
-// nd in memory, when it is one word (dfvm_mem_name): an element or a value
-// behind an address takes the bytes of its type, a field takes 8.
+// The type of the load (store 0) or the store (store 1) of the place nd
+// in memory (MT_...), when it is one word (dfvm_mem_name): an element or a
+// value behind an address takes the bytes of its type, a field takes 8.
 fn dfvm_place_mem(nd: i64, store: i64) (r: i64)
 {
     let k: i64 = 0
     let t: i64 = 0
-    mut r = 0
+    mut r = MT_I64
     mut k = ast_kind(nd)
     if k == ND_INDEX || k == ND_DEREF {
         mut t = ty_at(ast_a(nd))
         if code_is_slice(t) == 1 || ty_kind(t) == TYK_PTR {
             mut t = ty_of(t)
-            if t >= TY_I8 && t <= TY_BF16 { mut r = slice_elem_mem(16 + t, store) }
+            if t >= TY_I8 && t <= TY_BF16 { mut r = slice_elem_mem(TY_SLICE + t, store) }
         }
     }
 }
@@ -2492,7 +2492,7 @@ fn dfvm_unbox(n: i64) (r: i64)
     mut r = dfvm_br_here(br)
     mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__bx")
     mut g_pl_off = 0
-    mut r = dfvm_mem_push(n, 0)
+    mut r = dfvm_mem_push(n, MT_I64)
     mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, "__bx")
     mut r = dfvm_box_free(n)
 }
@@ -2822,7 +2822,7 @@ fn dfvm_sl_base(base: i64, d: i64) (r: i64)
         mut tn = dfvm_sl_temp("__sl_n", d)
         if p == 0 { mut r = dfvm_wide_push(base, 0) }
         if p == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, 2) }
-        if p == 2 { mut r = dfvm_mem_push(2, 0) }
+        if p == 2 { mut r = dfvm_mem_push(2, MT_I64) }
         mut r = dfvm_assign(tn)
         mut r = dfvm_assign(tp)
     }
@@ -2872,7 +2872,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         mut p = dfvm_place(nd)
         if p == 0 { mut r = compile_error("undefined variable", v) }
         if p == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, n) }
-        if p == 2 { mut r = dfvm_mem_push(n, 0) }
+        if p == 2 { mut r = dfvm_mem_push(n, MT_I64) }
     } else if k == ND_STRUCT_LIT || k == ND_HEAP_VALUE {
         if k == ND_STRUCT_LIT {
             mut r = dfvm_lit_push(nd, t)

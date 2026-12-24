@@ -303,6 +303,19 @@ const INS_YIELD = 144
 const INS_CORO_RET = 145
 const INS_HALT = 255
 
+// The types of the loads and stores: the type byte of INS_LOAD and
+// INS_STORE in the bytecode (dfvm_mem_name has their names in the
+// assembly text).
+const MT_I64 = 0
+const MT_I32 = 4
+const MT_I16 = 5
+const MT_I8 = 6
+const MT_U32 = 8
+const MT_U16 = 9
+const MT_U8 = 10
+const MT_F32 = 11
+const MT_BF16 = 12
+
 // The builtins of DFVM by their numbers (call_builtin; bi_init has the
 // name, the arguments and the type of each).  The next free number is
 // 189.

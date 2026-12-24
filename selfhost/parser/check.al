@@ -1474,7 +1474,7 @@ fn ck_addr(nd: i64) (r: i64)
 fn ty_size(t: i64) (r: i64)
 {
     mut r = type_words(t) * 8
-    if t >= TY_I8 && t <= TY_BF16 { mut r = slice_elem_size(16 + t) }
+    if t >= TY_I8 && t <= TY_BF16 { mut r = slice_elem_size(TY_SLICE + t) }
 }
 
 // The value NAME { FIELD: VALUE, ... } of a struct.  A field that is not
@@ -2293,7 +2293,7 @@ fn ck_kcall(nd: i64, name: i64, args: i64) (r: i64)
     mut r = -1
     if args > 0 { mut a0 = ast_a(args) }
     if my_str_eq(name, "load") == 1 {
-        mut r = 40
+        mut r = TY_F32X8
         if ast_kind(a0) == ND_IDENT {
             mut t = vec_code(ast_val(a0))
             if t > 0 {
@@ -2303,7 +2303,7 @@ fn ck_kcall(nd: i64, name: i64, args: i64) (r: i64)
         }
     }
     if my_str_eq(name, "store") == 1 { mut r = TY_NONE }
-    if my_str_eq(name, "dot4") + my_str_eq(name, "hadd") + my_str_eq(name, "rotl") > 0 { mut r = 41 }
+    if my_str_eq(name, "dot4") + my_str_eq(name, "hadd") + my_str_eq(name, "rotl") > 0 { mut r = TY_I32X8 }
     if my_str_eq(name, "sum") + my_str_eq(name, "hmax") > 0 { mut r = TY_F32 }
     if my_str_eq(name, "min") + my_str_eq(name, "max") + my_str_eq(name, "sqrt") > 0 { mut r = 0 }
     if vec_code(name) > 0 { mut r = vec_code(name) }
@@ -2317,7 +2317,7 @@ fn ck_kcall(nd: i64, name: i64, args: i64) (r: i64)
             mut t = ty_at(ast_a(args))
             if ast_b(args) > 0 { mut a1 = ty_at(ast_a(ast_b(args))) }
         }
-        if r == TY_F32 && t == 41 { mut r = TY_I64 }
+        if r == TY_F32 && t == TY_I32X8 { mut r = TY_I64 }
         if r == 0 {
             if code_is_vec(a1) == 1 { mut r = a1 }
             if code_is_vec(t) == 1 { mut r = t }

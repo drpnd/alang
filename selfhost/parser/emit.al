@@ -834,9 +834,9 @@ fn dfvm_ins_slot(op: i64, slot: i64, name: string) (r: i64)
         mut r = dfvm_ins(INS_I64_ADD)
         if op == INS_POP_LOCAL {
             mut r = dfvm_ins_slot_raw(INS_PUSH_LOCAL, slot, name)
-            mut r = dfvm_ins_mem(1, 0)
+            mut r = dfvm_ins_mem(1, MT_I64)
         } else {
-            mut r = dfvm_ins_mem(0, 0)
+            mut r = dfvm_ins_mem(0, MT_I64)
         }
     }
     mut r = 0
@@ -990,28 +990,27 @@ fn dfvm_ins_mem(store: i64, ty: i64) (r: i64)
 }
 
 // The name of the load (store 0) or store (store 1) of the type ty in
-// memory: the type numbers of LOAD_PTR and STORE_PTR (0 i64, 4 i32, 5 i16,
-// 6 i8, 8 u32, 9 u16, 10 u8, 11 f32, 12 bf16).  A store of i32 and u32 is
-// the same, and so are those of i16 and u16 and of i8 and u8.
+// memory (MT_...).  A store of i32 and u32 is the same, and so are those
+// of i16 and u16 and of i8 and u8.
 fn dfvm_mem_name(store: i64, ty: i64) (r: string)
 {
     if store == 0 {
         mut r = "i64.load"
-        if ty == 4 { mut r = "i64.load32_s" }
-        if ty == 5 { mut r = "i64.load16_s" }
-        if ty == 6 { mut r = "i64.load8_s" }
-        if ty == 8 { mut r = "i64.load32_u" }
-        if ty == 9 { mut r = "i64.load16_u" }
-        if ty == 10 { mut r = "i64.load8_u" }
-        if ty == 11 { mut r = "f32.load" }
-        if ty == 12 { mut r = "bf16.load" }
+        if ty == MT_I32 { mut r = "i64.load32_s" }
+        if ty == MT_I16 { mut r = "i64.load16_s" }
+        if ty == MT_I8 { mut r = "i64.load8_s" }
+        if ty == MT_U32 { mut r = "i64.load32_u" }
+        if ty == MT_U16 { mut r = "i64.load16_u" }
+        if ty == MT_U8 { mut r = "i64.load8_u" }
+        if ty == MT_F32 { mut r = "f32.load" }
+        if ty == MT_BF16 { mut r = "bf16.load" }
     } else {
         mut r = "i64.store"
-        if ty == 4 { mut r = "i64.store32" }
-        if ty == 5 { mut r = "i64.store16" }
-        if ty == 10 { mut r = "i64.store8" }
-        if ty == 11 { mut r = "f32.store" }
-        if ty == 12 { mut r = "bf16.store" }
+        if ty == MT_I32 { mut r = "i64.store32" }
+        if ty == MT_I16 { mut r = "i64.store16" }
+        if ty == MT_U8 { mut r = "i64.store8" }
+        if ty == MT_F32 { mut r = "f32.store" }
+        if ty == MT_BF16 { mut r = "bf16.store" }
     }
 }
 

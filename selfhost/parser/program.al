@@ -1152,8 +1152,8 @@ fn type_code(ty: i64) (r: i64)
     if ty == TY_F64 { mut r = 1 }
     if ty == TY_F32 { mut r = 2 }
     if ty == TY_FLOAT { mut r = 3 }
-    if ty >= 17 && ty <= 27 { mut r = ty }
-    if ty >= 40 && ty <= 43 { mut r = ty }
+    if ty >= TY_SLICE_I8 && ty <= TY_SLICE_BF16 { mut r = ty }
+    if ty >= TY_F32X8 && ty <= TY_I8X32 { mut r = ty }
 }
 
 // The type code of the vector type named ty, 0 for any other name: 40
@@ -1162,35 +1162,35 @@ fn type_code(ty: i64) (r: i64)
 fn vec_code(ty: i64) (r: i64)
 {
     mut r = 0
-    if my_str_eq(ty, "f32x8") == 1 { mut r = 40 }
-    if my_str_eq(ty, "i32x8") == 1 { mut r = 41 }
-    if my_str_eq(ty, "i16x16") == 1 { mut r = 42 }
-    if my_str_eq(ty, "i8x32") == 1 { mut r = 43 }
+    if my_str_eq(ty, "f32x8") == 1 { mut r = TY_F32X8 }
+    if my_str_eq(ty, "i32x8") == 1 { mut r = TY_I32X8 }
+    if my_str_eq(ty, "i16x16") == 1 { mut r = TY_I16X16 }
+    if my_str_eq(ty, "i8x32") == 1 { mut r = TY_I8X32 }
 }
 
 // The name of the vector type of type code c.
 fn vec_code_name(c: i64) (r: string)
 {
     mut r = "f32x8"
-    if c == 41 { mut r = "i32x8" }
-    if c == 42 { mut r = "i16x16" }
-    if c == 43 { mut r = "i8x32" }
+    if c == TY_I32X8 { mut r = "i32x8" }
+    if c == TY_I16X16 { mut r = "i16x16" }
+    if c == TY_I8X32 { mut r = "i8x32" }
 }
 
 // The number of lanes of the vector type code t.
 fn vec_lanes(t: i64) (r: i64)
 {
     mut r = 8
-    if t == 42 { mut r = 16 }
-    if t == 43 { mut r = 32 }
+    if t == TY_I16X16 { mut r = 16 }
+    if t == TY_I8X32 { mut r = 32 }
 }
 
 // 1 when the type code t is a vector.
 fn code_is_vec(t: i64) (r: i64)
 {
     mut r = 0
-    if t >= 40 {
-        if t <= 43 { mut r = 1 }
+    if t >= TY_F32X8 {
+        if t <= TY_I8X32 { mut r = 1 }
     }
 }
 
@@ -1198,17 +1198,17 @@ fn code_is_vec(t: i64) (r: i64)
 fn slice_code_name(c: i64) (r: string)
 {
     mut r = "a slice"
-    if c == 17 { mut r = "[i8]" }
-    if c == 18 { mut r = "[u8]" }
-    if c == 19 { mut r = "[i16]" }
-    if c == 20 { mut r = "[u16]" }
-    if c == 21 { mut r = "[i32]" }
-    if c == 22 { mut r = "[u32]" }
-    if c == 23 { mut r = "[i64]" }
-    if c == 24 { mut r = "[u64]" }
-    if c == 25 { mut r = "[f32]" }
-    if c == 26 { mut r = "[f64]" }
-    if c == 27 { mut r = "[bf16]" }
+    if c == TY_SLICE_I8 { mut r = "[i8]" }
+    if c == TY_SLICE_U8 { mut r = "[u8]" }
+    if c == TY_SLICE_I16 { mut r = "[i16]" }
+    if c == TY_SLICE_U16 { mut r = "[u16]" }
+    if c == TY_SLICE_I32 { mut r = "[i32]" }
+    if c == TY_SLICE_U32 { mut r = "[u32]" }
+    if c == TY_SLICE_I64 { mut r = "[i64]" }
+    if c == TY_SLICE_U64 { mut r = "[u64]" }
+    if c == TY_SLICE_F32 { mut r = "[f32]" }
+    if c == TY_SLICE_F64 { mut r = "[f64]" }
+    if c == TY_SLICE_BF16 { mut r = "[bf16]" }
     if c >= 64 { mut r = ty_name(c) }
 }
 
@@ -1216,8 +1216,8 @@ fn slice_code_name(c: i64) (r: string)
 fn code_is_slice(t: i64) (r: i64)
 {
     mut r = 0
-    if t >= 17 {
-        if t <= 27 { mut r = 1 }
+    if t >= TY_SLICE_I8 {
+        if t <= TY_SLICE_BF16 { mut r = 1 }
         if t >= 64 {
             if __mem_load(g_ty_kind + t * 8) == TYK_SLICE { mut r = 1 }
         }
@@ -1257,40 +1257,40 @@ fn slice_elem_size(c: i64) (r: i64)
 {
     mut r = 8
     if c >= 64 { mut r = type_words(ty_of(c)) * 8 }
-    if c <= 18 { mut r = 1 }
-    if c >= 19 {
-        if c <= 20 { mut r = 2 }
+    if c <= TY_SLICE_U8 { mut r = 1 }
+    if c >= TY_SLICE_I16 {
+        if c <= TY_SLICE_U16 { mut r = 2 }
     }
-    if c >= 21 {
-        if c <= 22 { mut r = 4 }
+    if c >= TY_SLICE_I32 {
+        if c <= TY_SLICE_U32 { mut r = 4 }
     }
-    if c == 25 { mut r = 4 }
-    if c == 27 { mut r = 2 }
+    if c == TY_SLICE_F32 { mut r = 4 }
+    if c == TY_SLICE_BF16 { mut r = 2 }
 }
 
-// The type number of the load (store 0) or the store (store 1) of an
-// element of the slice type c (see dfvm_mem_name).
+// The type of the load (store 0) or the store (store 1) of an element of
+// the slice type c in memory (MT_...; see dfvm_mem_name).
 fn slice_elem_mem(c: i64, store: i64) (r: i64)
 {
-    mut r = 0
+    mut r = MT_I64
     if store == 0 {
-        if c == 17 { mut r = 6 }
-        if c == 18 { mut r = 10 }
-        if c == 19 { mut r = 5 }
-        if c == 20 { mut r = 9 }
-        if c == 21 { mut r = 4 }
-        if c == 22 { mut r = 8 }
+        if c == TY_SLICE_I8 { mut r = MT_I8 }
+        if c == TY_SLICE_U8 { mut r = MT_U8 }
+        if c == TY_SLICE_I16 { mut r = MT_I16 }
+        if c == TY_SLICE_U16 { mut r = MT_U16 }
+        if c == TY_SLICE_I32 { mut r = MT_I32 }
+        if c == TY_SLICE_U32 { mut r = MT_U32 }
     } else {
-        if c <= 18 { mut r = 10 }
-        if c >= 19 {
-            if c <= 20 { mut r = 5 }
+        if c <= TY_SLICE_U8 { mut r = MT_U8 }
+        if c >= TY_SLICE_I16 {
+            if c <= TY_SLICE_U16 { mut r = MT_I16 }
         }
-        if c >= 21 {
-            if c <= 22 { mut r = 4 }
+        if c >= TY_SLICE_I32 {
+            if c <= TY_SLICE_U32 { mut r = MT_I32 }
         }
     }
-    if c == 25 { mut r = 11 }
-    if c == 27 { mut r = 12 }
+    if c == TY_SLICE_F32 { mut r = MT_F32 }
+    if c == TY_SLICE_BF16 { mut r = MT_BF16 }
 }
 
 // The type code of an element of the slice type c as a value: f32 for
@@ -1299,9 +1299,9 @@ fn slice_elem_code(c: i64) (r: i64)
 {
     mut r = 0
     if c >= 64 { mut r = type_code(ty_of(c)) }
-    if c == 25 { mut r = 2 }
-    if c == 26 { mut r = 1 }
-    if c == 27 { mut r = 2 }
+    if c == TY_SLICE_F32 { mut r = 2 }
+    if c == TY_SLICE_F64 { mut r = 1 }
+    if c == TY_SLICE_BF16 { mut r = 2 }
 }
 
 // 1 when the type code t is a float (f64, f32 or a literal float).
