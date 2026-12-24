@@ -198,10 +198,8 @@ fn link_tick(l: *Link, now: i64) (r: i64) {
             if l.reads == 1 && secure_silent(s) > silence {
                 mut lost = 1
             }
-        } else {
-            if now > l.due {
-                mut lost = 1
-            }
+        } else if now > l.due {
+            mut lost = 1
         }
     }
     if kind == 2 {

@@ -145,12 +145,10 @@ fn writer_push(w: *Writer) (r: i64) {
             }
             if e > 0 {
                 mut at = at + e
+            } else if s == 0 {
+                mut r = net_again(e) - 1
             } else {
-                if s == 0 {
-                    mut r = net_again(e) - 1
-                } else {
-                    mut r = e + 1
-                }
+                mut r = e + 1
             }
         }
         if s != 0 && r == 1 {
@@ -181,10 +179,8 @@ coro writer_run(w: *Writer) {
         }
         if w.state > 0 {
             mut go = 0
-        } else {
-            if __chan_wait_recv(w.wake) == 1 {
-                mut e = __chan_recv(w.wake)
-            }
+        } else if __chan_wait_recv(w.wake) == 1 {
+            mut e = __chan_recv(w.wake)
         }
     }
     mut w.state = 3
@@ -712,59 +708,55 @@ fn part_lost(p: *Part, why: string, forever: i64) (r: i64) {
     if p.kind == 4 {
         mut r = stand_lost(p, why)
     } else {
-    mut top = event_begin(g, 76, p, forever, view([u8], why, buf_cstr_len(why) + 1))
-    if g.state < 2 && (bits & 40) == 0 {
-        if p.group == 0 {
-            if keeps == 1 && g.state + g.taken_over > 0 && forever == 0 {
-                mut r = part_gone(p, why)
-            } else {
-                if keeps == 2 {
+        mut top = event_begin(g, 76, p, forever, view([u8], why, buf_cstr_len(why) + 1))
+        if g.state < 2 && (bits & 40) == 0 {
+            if p.group == 0 {
+                if keeps == 1 && g.state + g.taken_over > 0 && forever == 0 {
+                    mut r = part_gone(p, why)
+                } else if keeps == 2 {
                     let s: i64 = cat(why, "; ", again_long())
                     mut r = hub_over(g, s, p)
                     mut r = cat_free(s)
                 } else {
                     mut r = hub_over(g, why, p)
                 }
-            }
-        } else {
-        if (bits & 4) != 0 {
-            // its work was done
-            mut r = part_stop(p, 1, 0, 0)
-            mut r = part_over(p)
-        } else {
-            mut p.bits = bits | 32 | (forever * 64)
-            while e < g.nedges {
-                let cell: *Cell = hub_cell(g, e, p.no)
-                if cell.writes > 0 {
-                    mut cell.writes = 3
-                }
-                if cell.reads > 0 {
-                    mut r = hub_back(g, e, p.no, 1)
-                    mut moved = moved + (r & 4294967295)
-                    if (r >> 32) > often {
-                        mut often = r >> 32
+            } else if (bits & 4) != 0 {
+                // its work was done
+                mut r = part_stop(p, 1, 0, 0)
+                mut r = part_over(p)
+            } else {
+                mut p.bits = bits | 32 | (forever * 64)
+                while e < g.nedges {
+                    let cell: *Cell = hub_cell(g, e, p.no)
+                    if cell.writes > 0 {
+                        mut cell.writes = 3
                     }
-                    mut cell.reads = 5
+                    if cell.reads > 0 {
+                        mut r = hub_back(g, e, p.no, 1)
+                        mut moved = moved + (r & 4294967295)
+                        if (r >> 32) > often {
+                            mut often = r >> 32
+                        }
+                        mut cell.reads = 5
+                    }
+                    mut cell.can_take = 0
+                    mut cell.may_send = 0
+                    mut cell.unsaid = 0
+                    mut cell.untaken = 0
+                    mut cell.readers = 0
+                    mut cell.work_no = 0
+                    mut e = e + 1
                 }
-                mut cell.can_take = 0
-                mut cell.may_send = 0
-                mut cell.unsaid = 0
-                mut cell.untaken = 0
-                mut cell.readers = 0
-                mut cell.work_no = 0
-                mut e = e + 1
+                mut r = part_miss(p, why, moved)
+                if often >= 5 {
+                    mut r = hub_over(g, "one value was on 5 hosts that were lost: the work on it may be the reason", p)
+                }
+                mut r = hub_edges_of(g, p)
+                mut r = hub_spare(g)
+                mut r = hub_look(g)
             }
-            mut r = part_miss(p, why, moved)
-            if often >= 5 {
-                mut r = hub_over(g, "one value was on 5 hosts that were lost: the work on it may be the reason", p)
-            }
-            mut r = hub_edges_of(g, p)
-            mut r = hub_spare(g)
-            mut r = hub_look(g)
         }
-        }
-    }
-    mut r = event_end(g, top)
+        mut r = event_end(g, top)
     }
 }
 
@@ -873,52 +865,48 @@ fn hub_ended(g: *Graph, p: *Part, k: i64, text: [u8]) (r: i64) {
             mut r = writer_end(p.writer, 2)
             mut r = part_over(p)
         } else {
-        // SIGHUP, SIGINT, SIGKILL and SIGTERM come from outside: the
-        // machine goes down, or has too little memory
-        if again != 0 && (k == 257 || k == 258 || k == 265 || k == 271) {
-            mut r = buf_init(b, 32)
-            mut r = buf_str(b, "ended by signal ")
-            mut r = buf_num(b, k - 256)
-            mut r = buf_byte(b, 0)
-            mut r = part_lost(p, buf_ptr(b), 0)
-            mut r = buf_free(b)
-        } else {
-        if p.group != 0 && k == 127 && (bits & 1) == 0 && text.len == 0 {
-            mut r = part_lost(p, "the program cannot start", 1)
-        } else {
-            mut r = buf_init(b, 256)
-            if k < 256 {
-                mut r = hub_event(g, p, "status", k)
-                if text.len > 0 {
-                    mut n = text.len
-                    if n > 2000 {
-                        mut n = 2000
-                    }
-                    mut r = buf_add(b, text[..n])
-                } else {
-                    if k == 127 && (bits & 1) == 0 {
+            // SIGHUP, SIGINT, SIGKILL and SIGTERM come from outside: the
+            // machine goes down, or has too little memory
+            if again != 0 && (k == 257 || k == 258 || k == 265 || k == 271) {
+                mut r = buf_init(b, 32)
+                mut r = buf_str(b, "ended by signal ")
+                mut r = buf_num(b, k - 256)
+                mut r = buf_byte(b, 0)
+                mut r = part_lost(p, buf_ptr(b), 0)
+                mut r = buf_free(b)
+            } else if p.group != 0 && k == 127 && (bits & 1) == 0 && text.len == 0 {
+                mut r = part_lost(p, "the program cannot start", 1)
+            } else {
+                mut r = buf_init(b, 256)
+                if k < 256 {
+                    mut r = hub_event(g, p, "status", k)
+                    if text.len > 0 {
+                        mut n = text.len
+                        if n > 2000 {
+                            mut n = 2000
+                        }
+                        mut r = buf_add(b, text[..n])
+                    } else if k == 127 && (bits & 1) == 0 {
                         mut r = buf_str(b, "the program cannot start")
                     } else {
                         mut r = buf_str(b, "ended with status ")
                         mut r = buf_num(b, k)
                         mut r = buf_str(b, " before the graph was done")
                     }
-                }
-            } else {
-                mut r = hub_event(g, p, "signal", k - 256)
-                if k == 256 + 14 {
-                    mut g.time_over = 1
-                    mut r = buf_str(b, "the time is over")
                 } else {
-                    mut r = buf_str(b, "ended by signal ")
-                    mut r = buf_num(b, k - 256)
+                    mut r = hub_event(g, p, "signal", k - 256)
+                    if k == 256 + 14 {
+                        mut g.time_over = 1
+                        mut r = buf_str(b, "the time is over")
+                    } else {
+                        mut r = buf_str(b, "ended by signal ")
+                        mut r = buf_num(b, k - 256)
+                    }
                 }
+                mut r = buf_byte(b, 0)
+                mut r = hub_over(g, buf_ptr(b), p)
+                mut r = buf_free(b)
             }
-            mut r = buf_byte(b, 0)
-            mut r = hub_over(g, buf_ptr(b), p)
-            mut r = buf_free(b)
-        }
-        }
         }
     }
     mut r = 0
@@ -1800,8 +1788,7 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
     mut r = 0
     if p.kind == 4 {
         mut r = stand_frame(p, kind, __mem_load(f + 8))
-    } else {
-    if g.only_part == 1 {
+    } else if g.only_part == 1 {
         // for the other daemon, or over a link to a third (direct.al)
         if g.state < 2 {
             if g.ndlinks == 0 || direct_from_part(g, f, n) == 0 {
@@ -1831,7 +1818,6 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
             }
         }
         mut r = event_end(g, top)
-    }
     }
 }
 
@@ -1872,10 +1858,8 @@ fn hub_step(g: *Graph, p: *Part, f: i64, n: i64) (r: i64) {
             mut r = hub_event(g, p, "ready", 1)
             if g.state == 1 {
                 mut r = part_join(g, p)
-            } else {
-                if hub_all_there(g) == 1 {
-                    mut r = hub_go(g)
-                }
+            } else if hub_all_there(g) == 1 {
+                mut r = hub_go(g)
             }
         }
         if kind == 90 && (bits & 6) == 2 && hub_done(g, p) == 1 {
@@ -1911,12 +1895,10 @@ fn hub_frames(p: *Part, b: *Buf) (r: i64) {
                     mut r = hub_over(p.gr, "a message is too long (over 256 MiB)", p)
                 }
                 mut at = buf_len(b)
-            } else {
-                if at + n <= buf_len(b) {
-                    mut r = hub_frame(p, buf_ptr(b) + at, n)
-                    mut at = at + n
-                    mut go = 1
-                }
+            } else if at + n <= buf_len(b) {
+                mut r = hub_frame(p, buf_ptr(b) + at, n)
+                mut at = at + n
+                mut go = 1
             }
         }
     }
@@ -1999,10 +1981,8 @@ coro part_link(p: *Part) {
                 mut e = __chan_recv_b(g.behind_wake)
             }
             mut e = hub_next(g)
-        } else {
-            if e == 0 || net_again(e) == 0 {
-                mut go = 0
-            }
+        } else if e == 0 || net_again(e) == 0 {
+            mut go = 0
         }
     }
     mut e = part_less(p)
@@ -2021,10 +2001,8 @@ coro part_text(p: *Part, fd: i64, which: i64) {
         mut e = net_recv(fd, f + 16 + have, 16384 - have)
         if e > 0 {
             mut have = have + e
-        } else {
-            if e == 0 || net_again(e) == 0 {
-                mut go = 0
-            }
+        } else if e == 0 || net_again(e) == 0 {
+            mut go = 0
         }
         mut whole = utf8_whole(view([u8], f + 16, have))
         if whole < 0 || go == 0 {
@@ -2199,10 +2177,8 @@ fn far_answer(b: *Buf) (r: i64) {
         }
         if g_ans_len < 0 {
             mut r = -1
-        } else {
-            if r > 0 && s.len < g_ans_at + g_ans_len {
-                mut r = 0
-            }
+        } else if r > 0 && s.len < g_ans_at + g_ans_len {
+            mut r = 0
         }
     }
 }
@@ -2333,22 +2309,20 @@ fn far_gone(p: *Part) (r: i64) {
             } else {
                 mut r = hub_fail(p, 0, "no daemon answers at ", url, 0)
             }
-        } else {
-            if secure_refused(s) == 1 {
-                // "HTTP/1.1 401": a daemon of this kind, see conn_ready
-                let a: [u8] = buf_view(s + 296)
-                mut r = -1
-                if a.len >= 12 {
-                    if http_same(a.ptr, 12, "http/1.1 401") == 1 {
-                        mut r = hub_fail(p, 1, url, " has another token", 0)
-                    }
+        } else if secure_refused(s) == 1 {
+            // "HTTP/1.1 401": a daemon of this kind, see conn_ready
+            let a: [u8] = buf_view(s + 296)
+            mut r = -1
+            if a.len >= 12 {
+                if http_same(a.ptr, 12, "http/1.1 401") == 1 {
+                    mut r = hub_fail(p, 1, url, " has another token", 0)
                 }
-                if r == -1 {
-                    mut r = hub_fail(p, 1, url, ": no daemon of this version answers there", 0)
-                }
-            } else {
-                mut r = hub_fail(p, 0, "the connection to ", url, " is gone")
             }
+            if r == -1 {
+                mut r = hub_fail(p, 1, url, ": no daemon of this version answers there", 0)
+            }
+        } else {
+            mut r = hub_fail(p, 0, "the connection to ", url, " is gone")
         }
     }
 }
@@ -2441,11 +2415,9 @@ coro part_far(p: *Part) {
                 }
                 mut e = hub_next(g)
             }
-        } else {
-            if e != -1 {
-                mut go = 0
-                mut e = far_gone(p)
-            }
+        } else if e != -1 {
+            mut go = 0
+            mut e = far_gone(p)
         }
         if part_stays(p) == 0 {
             mut go = 0
@@ -2602,10 +2574,8 @@ fn group_look(p: *Part, now: i64) (r: i64) {
             if open == 0 && fresh == 0 {
                 mut over = 1
             }
-        } else {
-            if now - p.none_since > g_group_wait * 1000000000 || maybe == 0 {
-                mut over = 1
-            }
+        } else if now - p.none_since > g_group_wait * 1000000000 || maybe == 0 {
+            mut over = 1
         }
         if over == 1 && why != 0 {
             let s: i64 = cat("no host of this group is left: ", why, 0)
@@ -2822,14 +2792,12 @@ fn hub_args(s: [u8], tape: [i64]) (r: i64) {
             __mem_store(r + 16 + i * 8, text)
             if json_kind(tape, a) == 5 {
                 mut k = json_str(s, tape, a, view([u8], text, room - 1))
+            } else if json_kind(tape, a) == 4 {
+                let from: i64 = tape[a * 4 + 1]
+                mut k = tape[a * 4 + 2] - from
+                let e: i64 = buf_copy(text, s.ptr + from, k)
             } else {
-                if json_kind(tape, a) == 4 {
-                    let from: i64 = tape[a * 4 + 1]
-                    mut k = tape[a * 4 + 2] - from
-                    let e: i64 = buf_copy(text, s.ptr + from, k)
-                } else {
-                    mut ok = 0
-                }
+                mut ok = 0
             }
             if k < 0 {
                 mut k = 0
@@ -2915,10 +2883,8 @@ fn hub_find_kind(g: *Graph, kind: i64, url: i64) (r: *Part) {
         if p.kind == kind && p.group == 0 && r == 0 {
             if url == 0 {
                 mut r = p
-            } else {
-                if same(cs(p.url), url) == 1 {
-                    mut r = p
-                }
+            } else if same(cs(p.url), url) == 1 {
+                mut r = p
             }
         }
         mut i = i + 1
@@ -3070,18 +3036,16 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
         if json_kind(tape, v) == 5 {
             if json_str_is(s, tape, v, "here") == 1 {
                 mut kind = 1
+            } else if json_str_is(s, tape, v, "join") == 1 {
+                mut kind = 3
             } else {
-                if json_str_is(s, tape, v, "join") == 1 {
-                    mut kind = 3
-                } else {
-                    let w: i64 = hub_string(s, tape, v)
-                    if hosts_file(cs(w)) == 1 {
-                        mut kind = 2
-                        mut url = g_host_url
-                        mut token = g_host_token
-                    }
-                    mut e = cat_free(w)
+                let w: i64 = hub_string(s, tape, v)
+                if hosts_file(cs(w)) == 1 {
+                    mut kind = 2
+                    mut url = g_host_url
+                    mut token = g_host_token
                 }
+                mut e = cat_free(w)
             }
         }
         if json_kind(tape, v) == 7 {
@@ -3238,25 +3202,23 @@ fn hub_edges(g: *Graph, d: [u8], tape: [i64]) (r: i64) {
                 let e: i64 = json_int(d, tape, json_item(tape, list, k))
                 if e < 0 || e >= n || part < 0 {
                     mut r = 0
+                } else if group == 0 {
+                    __mem_store(hub_cell(g, e, part) + way * 8, 1)
                 } else {
-                    if group == 0 {
-                        __mem_store(hub_cell(g, e, part) + way * 8, 1)
-                    } else {
-                        // for every host of the group: it is not there yet
-                        let q: i64 = 0
-                        while q < g.nparts {
-                            if hub_part(g, q).group == group {
-                                __mem_store(hub_cell(g, e, q) + way * 8, 3 + way * 2)
-                            }
-                            mut q = q + 1
+                    // for every host of the group: it is not there yet
+                    let q: i64 = 0
+                    while q < g.nparts {
+                        if hub_part(g, q).group == group {
+                            __mem_store(hub_cell(g, e, q) + way * 8, 3 + way * 2)
                         }
-                        let ex = edge_of(g, e)
-                        mut ex.hub = 1
-                        if way == 0 {
-                            mut ex.group = 1
-                            if hub_dep(g, group, e, reads) == 0 {
-                                mut r = 0
-                            }
+                        mut q = q + 1
+                    }
+                    let ex = edge_of(g, e)
+                    mut ex.hub = 1
+                    if way == 0 {
+                        mut ex.group = 1
+                        if hub_dep(g, group, e, reads) == 0 {
+                            mut r = 0
                         }
                     }
                 }
@@ -3302,11 +3264,9 @@ fn hub_ask(c: *Http, id: i64) (r: *Load) {
     mut r = 0
     if file_there(path) == 0 {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
-    } else {
-    if json_parse(s, tape) < 1 {
+    } else if json_parse(s, tape) < 1 {
         mut e = refuse(c, 400, "the body is no JSON object: {\"hosts\":{NAME:PLACE,...},\"args\":[...],\"seconds\":N}")
-    } else {
-    if json_kind(tape, 0) != 7 {
+    } else if json_kind(tape, 0) != 7 {
         mut e = refuse(c, 400, "the body is no JSON object: {\"hosts\":{NAME:PLACE,...},\"args\":[...],\"seconds\":N}")
     } else {
         mut e = json_member(s, tape, 0, "seconds")
@@ -3325,14 +3285,11 @@ fn hub_ask(c: *Http, id: i64) (r: *Load) {
         mut args = hub_args(s, tape)
         if seconds == -1 {
             mut e = refuse(c, 400, "seconds: not a number of seconds that this daemon allows")
-        } else {
-        if seconds == -2 {
+        } else if seconds == -2 {
             mut e = refuse(c, 400, "hosts: not an object of names and places")
-        } else {
-        if args == 0 {
+        } else if args == 0 {
             mut e = refuse(c, 400, "args: not a list of at most 1000 texts and numbers")
-        } else {
-        if g_nruns >= g_max_runs {
+        } else if g_nruns >= g_max_runs {
             mut e = refuse(c, 503, "as many programs run as this daemon allows")
         } else {
             let pid: i64 = -1
@@ -3367,14 +3324,9 @@ fn hub_ask(c: *Http, id: i64) (r: *Load) {
                 mut e = buf_init(&r.got, 4096)
             }
         }
-        }
-        }
-        }
         if r == 0 && args != 0 {
             mut e = __release(args, __mem_load(args))
         }
-    }
-    }
     }
     mut e = cat_free(path)
     mut e = __release(tape.ptr, tape.len * 8)
@@ -3760,20 +3712,15 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     let direct: i64 = query_find(q, "direct")
     if file_there(path) == 0 {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
-    } else {
-    if http_header_has(c, "upgrade", "dfvm-part") == 0 || hosts == 0 {
+    } else if http_header_has(c, "upgrade", "dfvm-part") == 0 || hosts == 0 {
         mut e = refuse(c, 400, "this address is for other daemons (Upgrade: dfvm-part)")
-    } else {
-    if conn_secure(c) == 0 {
+    } else if conn_secure(c) == 0 {
         mut e = refuse(c, 403, "a part of a graph needs an encrypted connection (DAEMON.md)")
-    } else {
-    if seconds < 0 {
+    } else if seconds < 0 {
         mut e = refuse(c, 400, "seconds: not a number of seconds that this daemon allows")
-    } else {
-    if args == 0 {
+    } else if args == 0 {
         mut e = refuse(c, 400, "more than 1000 arguments")
-    } else {
-    if g_nruns >= g_max_runs {
+    } else if g_nruns >= g_max_runs {
         mut e = refuse(c, 503, "as many programs run as this daemon allows")
     } else {
         mut r = hub_new(c, id, args, seconds)
@@ -3794,14 +3741,7 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
             // as an end of the part
             mut e = hub_head(&r.writer.buf, 81, 0, 127, 0)
             mut e = hub_over(r, 0, 0)
-        } else {
-            if r.ndlinks > 0 { mut e = direct_start(r) }
-        }
-    }
-    }
-    }
-    }
-    }
+        } else if r.ndlinks > 0 { mut e = direct_start(r) }
     }
     if hosts != 0 {
         mut e = cat_free(hosts)

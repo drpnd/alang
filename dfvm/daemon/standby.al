@@ -396,16 +396,14 @@ fn client_request(c: *Http) (r: *Graph) {
     }
     if g == 0 {
         mut e = refuse(c, 404, "no such graph: it has ended, or this daemon does not follow it")
+    } else if lines_find(g, from) < 0 {
+        mut e = refuse(c, 409, "this daemon does not have the line that comes next")
     } else {
-        if lines_find(g, from) < 0 {
-            mut e = refuse(c, 409, "this daemon does not have the line that comes next")
-        } else {
-            if g.follows == 1 {
-                mut e = stand_take(g)
-            }
-            mut g_from = from
-            mut r = g
+        if g.follows == 1 {
+            mut e = stand_take(g)
         }
+        mut g_from = from
+        mut r = g
     }
 }
 
@@ -1016,31 +1014,23 @@ fn stand_request(c: *Http, id: i64) (r: *Follow) {
     }
     if file_there(path) == 0 {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
-    } else {
-    if http_header_has(c, "upgrade", "dfvm-standby") == 0 || key == 0 {
+    } else if http_header_has(c, "upgrade", "dfvm-standby") == 0 || key == 0 {
         mut e = refuse(c, 400, "this address is for other daemons (Upgrade: dfvm-standby)")
-    } else {
-    if conn_secure(c) == 0 {
+    } else if conn_secure(c) == 0 {
         mut e = refuse(c, 403, "the state of a graph needs an encrypted connection (DAEMON.md)")
-    } else {
-    if here == 1 {
+    } else if here == 1 {
         mut e = refuse(c, 409, "this daemon runs the graph now, or has run it to its end")
-    } else {
-    if here == 3 {
+    } else if here == 3 {
         mut e = refuse(c, 409, "this daemon follows the graph for a daemon that took it over later")
-    } else {
-    if newer == 1 && g.follows == 0 {
+    } else if newer == 1 && g.follows == 0 {
         // the caller took it over after this daemon had it
         mut e = stand_taken(g, "a daemon that took it over later runs it now")
         mut e = refuse(c, 503, "this daemon ran the graph until another one took it over: ask again")
-    } else {
-    if here == 2 {
+    } else if here == 2 {
         mut e = refuse(c, 400, "a daemon is no standby for itself")
-    } else {
-    if seconds < 0 {
+    } else if seconds < 0 {
         mut e = refuse(c, 400, "seconds: not a number of seconds that this daemon allows")
-    } else {
-    if g_nruns >= g_max_runs {
+    } else if g_nruns >= g_max_runs {
         mut e = refuse(c, 503, "as many programs run as this daemon allows")
     } else {
         if newer == 1 {
@@ -1055,14 +1045,6 @@ fn stand_request(c: *Http, id: i64) (r: *Follow) {
         mut r.wake = __chan_create(1)
         mut e = http_last(c)
         mut e = buf_str(&c.out, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-standby\r\n\r\n")
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
     }
     if key != 0 {
         mut e = cat_free(key)
@@ -1163,8 +1145,7 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
                 mut r = 1
             }
         }
-    } else {
-    if g == 0 {
+    } else if g == 0 {
         mut r = 0
     } else {
         if i < g.nparts {
@@ -1202,7 +1183,6 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
             mut f.mode = 2
             mut r = 0
         }
-    }
     }
 }
 

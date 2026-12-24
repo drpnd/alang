@@ -570,11 +570,9 @@ coro direct_read(l: *DLink) {
             mut e = secure_recv(l.secure, l.fd, &l.got)
             if e > 0 {
                 mut e = direct_in(l)
-            } else {
-                if e != -1 {
-                    mut go = 0
-                    if e < -1 && l.gr.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
-                }
+            } else if e != -1 {
+                mut go = 0
+                if e < -1 && l.gr.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
             }
         }
         if direct_wind(l, l.fd) == 1 { mut go = 0 }

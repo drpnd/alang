@@ -518,10 +518,8 @@ coro pump(j: *Run, fd: i64, which: i64) (r: stream<i32>) {
         let n: i64 = net_recv(fd, buf + have, 16384 - have)
         if n > 0 {
             mut have = have + n
-        } else {
-            if n == 0 || net_again(n) == 0 {
-                mut go = 0
-            }
+        } else if n == 0 || net_again(n) == 0 {
+            mut go = 0
         }
         let s: [u8] = view([u8], buf, have)
         let whole: i64 = utf8_whole(s)
@@ -660,14 +658,11 @@ fn run_start(c: *Http, id: i64) (r: *Run) {
     let args: i64 = run_args(q)
     if file_there(path) == 0 {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
-    } else {
-    if seconds < 0 {
+    } else if seconds < 0 {
         mut e = refuse(c, 400, "seconds: not a number of seconds that this daemon allows")
-    } else {
-    if args == 0 {
+    } else if args == 0 {
         mut e = refuse(c, 400, "more than 1000 arguments")
-    } else {
-    if g_nruns >= g_max_runs {
+    } else if g_nruns >= g_max_runs {
         mut e = refuse(c, 503, "as many programs run as this daemon allows")
     } else {
         let input: i64 = temp_name()
@@ -737,9 +732,6 @@ fn run_start(c: *Http, id: i64) (r: *Run) {
                 mut r = j
             }
         }
-    }
-    }
-    }
     }
     if args != 0 {
         mut e = __release(args, __mem_load(args))
@@ -898,10 +890,8 @@ fn load_read(t: *Load) (r: i64) {
         mut n = net_recv(t.fd, buf_ptr(b) + buf_len(b), 4096)
         if n > 0 {
             __mem_store(b + 8, buf_len(b) + n)
-        } else {
-            if n == 0 || net_again(n) == 0 {
-                mut r = 1
-            }
+        } else if n == 0 || net_again(n) == 0 {
+            mut r = 1
         }
     }
 }
@@ -1036,17 +1026,13 @@ fn request(c: *Http, id: i64) (r: i64) {
     if http_method_is(c, "OPTIONS") == 1 {
         // a page asks before it sends a request with a token
         mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
-    } else {
-    if what == 12 {
+    } else if what == 12 {
         mut r = 8
-    } else {
-    if dl != 0 {
+    } else if dl != 0 {
         mut e = refuse(c, 403, "a connection for a link of two daemons takes that link only")
-    } else {
-    if what == 11 && get == 1 {
+    } else if what == 11 && get == 1 {
         mut r = 7
-    } else {
-    if what == 9 && del == 1 && p.len == 43 {
+    } else if what == 9 && del == 1 && p.len == 43 {
         let g: *Graph = graph_find(p)
         if g == 0 {
             mut e = refuse(c, 404, "no such graph: it has ended, or this daemon does not follow it")
@@ -1057,37 +1043,27 @@ fn request(c: *Http, id: i64) (r: i64) {
             mut e = buf_str(b, "{\"stopped\":true}")
             mut e = answer(c, 200, b)
         }
-    } else {
-    if what == 9 || what == 11 {
+    } else if what == 9 || what == 11 {
         // the key in the address is enough
         let part: i64 = page_part(p)
         if part == 0 || get == 0 {
             mut e = refuse(c, 404, "no graph waits for a page with this key")
-        } else {
-        if part == 1 {
+        } else if part == 1 {
             mut e = refuse(c, 409, "a page has taken this part of the graph already, or this daemon only follows the graph")
+        } else if ws_asked(c) == 1 && p.len == 43 {
+            mut r = 5
         } else {
-            if ws_asked(c) == 1 && p.len == 43 {
-                mut r = 5
-            } else {
-                mut e = page_about(c, part)
-            }
+            mut e = page_about(c, part)
         }
-        }
-    } else {
-    if allowed(c) == 0 {
+    } else if allowed(c) == 0 {
         mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
-    } else {
-    if what == 0 {
+    } else if what == 0 {
         mut e = refuse(c, 404, "no such address")
-    } else {
-    if what == 1 && get == 1 {
+    } else if what == 1 && get == 1 {
         mut e = about(c)
-    } else {
-    if what == 2 && post == 1 {
+    } else if what == 2 && post == 1 {
         mut r = 1
-    } else {
-    if what == 3 && get + del == 1 {
+    } else if what == 3 && get + del == 1 {
         let path: i64 = program_path(id)
         if file_there(path) == 0 {
             mut e = refuse(c, 404, "no such program")
@@ -1101,23 +1077,17 @@ fn request(c: *Http, id: i64) (r: i64) {
             mut e = load_answer(c, id, 200)
         }
         mut e = cat_free(path)
-    } else {
-    if what == 4 && post == 1 {
+    } else if what == 4 && post == 1 {
         mut r = 2
-    } else {
-    if what == 7 && post == 1 {
+    } else if what == 7 && post == 1 {
         mut r = 3
-    } else {
-    if what == 8 && post == 1 {
+    } else if what == 8 && post == 1 {
         mut r = 4
-    } else {
-    if what == 10 && post == 1 {
+    } else if what == 10 && post == 1 {
         mut r = 6
-    } else {
-    if what == 5 && get == 1 {
+    } else if what == 5 && get == 1 {
         mut e = list_runs(c)
-    } else {
-    if what == 6 && del == 1 {
+    } else if what == 6 && del == 1 {
         let j: *Run = run_find(number(p[9..]))
         if j == 0 {
             mut e = refuse(c, 404, "no such run")
@@ -1132,22 +1102,6 @@ fn request(c: *Http, id: i64) (r: i64) {
         }
     } else {
         mut e = refuse(c, 405, "this address does not take this method")
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
     }
 }
 
@@ -1174,10 +1128,8 @@ fn client_count(p: *Peer, add: i64) (r: i64) {
             if g_clients[i].ip.a == a && g_clients[i].ip.b == b {
                 mut at = i
             }
-        } else {
-            if free < 0 {
-                mut free = i
-            }
+        } else if free < 0 {
+            mut free = i
         }
         mut i = i + 1
     }
@@ -1249,16 +1201,14 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 mut k = link_reads(conn_link(c), 0)
                 if e == 0 || e == -2 {
                     mut k = -1
+                } else if e == -3 {
+                    mut k = -413
                 } else {
-                    if e == -3 {
-                        mut k = -413
-                    } else {
-                        if e > 0 && body == 1 {
-                            // the body goes on
-                            mut e = link_wait(rl, 1)
-                        }
-                        mut k = conn_ready(c, p.may)
+                    if e > 0 && body == 1 {
+                        // the body goes on
+                        mut e = link_wait(rl, 1)
                     }
+                    mut k = conn_ready(c, p.may)
                 }
             }
         }
@@ -1270,27 +1220,23 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
             if p.may == 0 {
                 mut e = http_last(c)
                 mut e = refuse(c, 403, "this client address may not come in")
-            } else {
-                if early == 1 {
-                    mut e = http_last(c)
-                    mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
-                } else {
-                if k < 0 {
-                    let why: string = http_reason(0 - k)
-                    if k == -401 {
-                        mut why = "this encrypted connection was made with another token"
-                    }
-                    mut e = http_last(c)
-                    mut e = refuse(c, 0 - k, why)
-                } else {
-                    mut todo = request(c, id)
-                    if conn_secure(c) != 0 && (todo == 2 || todo == 3 || todo == 5 || todo == 7) {
-                        // they look at the connection itself, not at what
-                        // comes over it
-                        mut todo = 0
-                        mut e = refuse(c, 400, "an encrypted connection takes programs and parts of graphs only")
-                    }
+            } else if early == 1 {
+                mut e = http_last(c)
+                mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
+            } else if k < 0 {
+                let why: string = http_reason(0 - k)
+                if k == -401 {
+                    mut why = "this encrypted connection was made with another token"
                 }
+                mut e = http_last(c)
+                mut e = refuse(c, 0 - k, why)
+            } else {
+                mut todo = request(c, id)
+                if conn_secure(c) != 0 && (todo == 2 || todo == 3 || todo == 5 || todo == 7) {
+                    // they look at the connection itself, not at what
+                    // comes over it
+                    mut todo = 0
+                    mut e = refuse(c, 400, "an encrypted connection takes programs and parts of graphs only")
                 }
             }
             if todo == 1 {
@@ -1622,13 +1568,11 @@ fn host_add(t: [u8]) (r: i64) {
                 }
             }
         }
-    } else {
-        if colons == 1 {
-            mut a = t[..last]
-            mut port = number(t[last + 1..])
-            if port < 1 || port > 65535 {
-                mut r = 0
-            }
+    } else if colons == 1 {
+        mut a = t[..last]
+        mut port = number(t[last + 1..])
+        if port < 1 || port > 65535 {
+            mut r = 0
         }
     }
     if g_hosts.len == 0 {

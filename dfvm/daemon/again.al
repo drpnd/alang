@@ -369,10 +369,8 @@ fn again_trim(g: *Graph) (r: i64) {
             if q.again == 1 {
                 if most == 0 {
                     mut most = q
-                } else {
-                    if q.record_bytes > most.record_bytes {
-                        mut most = q
-                    }
+                } else if q.record_bytes > most.record_bytes {
+                    mut most = q
                 }
             }
             mut i = i + 1
