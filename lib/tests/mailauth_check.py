@@ -852,6 +852,99 @@ m5 = (b'Authentication-Results: mx.receiver.test; spf=pass\r\nReceived: x\r\n'
 kept = b'Received: x\r\nAuthentication-Results: other.test; dkim=pass\r\nFrom: a@b.example\r\n\r\nbody\r\n'
 ask(f'strip {write("strip", m5)} mx.receiver.test', 'the fields of this server taken out', equal(f'2 {h(kept)}'))
 
+# === Signatures made: RSA and DKIM ===
+
+# RSA against the openssl command, keys of PKCS #8 and of PKCS #1
+for bits in (1024, 2048, 3072, 4096):
+    pem = rsa_key(bits)[0]
+    pkcs1 = os.path.join(work, f'rsa{bits}-pkcs1.pem')
+    ossl('rsa', '-in', pem, '-traditional', '-out', pkcs1)
+    for k, hash_ in enumerate((256, 384, 512)):
+        data = bytes(rnd.randrange(256) for _ in range(rnd.randrange(1, 300)))
+        digest = hashlib.new(f'sha{hash_}', data).digest()
+        want = ossl('dgst', f'-sha{hash_}', '-sign', pem, data=data)
+        for form, path in (('PKCS #8', pem), ('PKCS #1', pkcs1)):
+            def test(got, want=want, bits=bits):
+                w = got.split(' ')
+                if bits in (2048, 4096) and w[0] == '0':
+                    TIMES[bits] = w[1]
+                return w[0] == '0' and w[2] == want.hex(), got[:80]
+            ask(f'rsasign {path} {hash_} {digest.hex()}', f'RSA: {bits} bits, SHA-{hash_}, {form}, as openssl signs', test)
+TIMES = {}
+e3 = os.path.join(work, 'rsa-e3.pem')
+ossl('genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-pkeyopt', 'rsa_keygen_pubexp:3', '-out', e3)
+digest = hashlib.sha256(b'e3').digest()
+ask(f'rsasign {e3} 256 {digest.hex()}', 'RSA: a key with e = 3', equal('0 ' + 'X'))
+asks[-1] = (asks[-1][0], asks[-1][1], lambda got, w=ossl('dgst', '-sha256', '-sign', e3, data=b'e3'): (got.split(' ')[0] == '0' and got.split(' ')[2] == w.hex(), got[:60]))
+enc = os.path.join(work, 'rsa-enc.pem')
+ossl('pkcs8', '-topk8', '-in', rsa_key(2048)[0], '-v2', 'aes-256-cbc', '-passout', 'pass:x', '-out', enc)
+ask(f'rsasign {enc} 256 {digest.hex()}', 'RSA: an encrypted key is not read', lambda got: (got.startswith('-2 '), got))
+ask(f'rsasign {write("junk.pem", b"not a key")} 256 {digest.hex()}', 'RSA: no PEM', lambda got: (got.startswith('-1 '), got))
+ED_PKCS8 = bytes.fromhex('302e020100300506032b657004220420') + ED_SECRET
+ED_PEM = write('ed.pem', b'-----BEGIN PRIVATE KEY-----\n' + base64.encodebytes(ED_PKCS8) + b'-----END PRIVATE KEY-----\n')
+ask(f'rsasign {ED_PEM} 256 {digest.hex()}', 'RSA: a key of Ed25519 is no RSA key', lambda got: (got.startswith('-1 '), got))
+broken = open(rsa_key(2048)[0], 'rb').read()
+lines = broken.split(b'\n')
+lines[5] = lines[5][:10] + b'*' + lines[5][11:]
+broken_pem = write("broken.pem", b"\n".join(lines))
+ask(f'rsasign {broken_pem} 256 {digest.hex()}', 'RSA: PEM that is not base64', lambda got: (got.startswith('-1 '), got))
+ask(f'rsasign {rsa_key(2048)[0]} 256 {digest[:20].hex()}', 'RSA: a digest of the wrong length', lambda got: (got.startswith('-1 '), got))
+
+
+def ref_verify(m, pub_alg, key):
+    """The DKIM-Signature at the top of m checked here, in Python."""
+    raws, body = split_message(m)
+    sig = raws[0]
+    value = sig.split(b':', 1)[1]
+    tags = {}
+    for part in value.split(b';'):
+        if b'=' in part:
+            k, v = part.split(b'=', 1)
+            tags[k.strip().decode()] = re.sub(rb'[ \t\r\n]', b'', v).decode()
+    if base64.b64decode(tags['bh']) != hashlib.sha256(canon_body(body, 'relaxed')).digest():
+        return False
+    data, used = b'', {0}
+    for name in tags['h'].split(':'):
+        for k in range(len(raws) - 1, -1, -1):
+            if k not in used and raws[k].split(b':', 1)[0].strip().lower() == name.encode():
+                used.add(k)
+                data += canon_field(raws[k], 'relaxed')
+                break
+    data += canon_field(re.sub(rb'(;\s*b=)[^;]*', rb'\1', sig), 'relaxed')[:-2]
+    s = base64.b64decode(tags['b'])
+    if pub_alg == 'ed':
+        return ed25519_ref.verify(ED_PUBLIC, hashlib.sha256(data).digest(), s)
+    p = write('vdata', data)
+    sp = write('vsig', s)
+    pub = write('vpub.pem', ossl('pkey', '-in', key, '-pubout'))
+    return subprocess.run([OSSL, 'dgst', '-sha256', '-verify', pub, '-signature', sp, p], capture_output=True).returncode == 0
+
+
+SIGN_MSGS = [MSG, MSG.replace(b'\r\n', b'\n'), MSG.replace(b'To: ', b'To: x@y.example\r\nTo: '), MSG.split(b'\r\n\r\n')[0] + b'\r\n\r\n',
+             b'From: a@example.com\r\nSubject: ' + b'long ' * 40 + b'\r\n\r\nbody  with   spaces \r\n\r\n\r\n']
+for alg, pem, sel in (('rsa', rsa_key(2048)[0], 'sel'), ('ed', ED_PEM, 'ed')):
+    for i, m in enumerate(SIGN_MSGS):
+        def test(got, m=m, alg=alg, pem=pem, i=i):
+            w = got.split(' ')
+            if w[0] != '0':
+                return False, got
+            field = bytes.fromhex(w[1])
+            signed = field + m.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+            lines_ok = all(len(l) <= 78 for l in field.split(b'\r\n'))
+            SIGNED.append((signed, alg))
+            return ref_verify(signed, alg, pem) and lines_ok, field.decode()[:300]
+        ask(f'sign {pem} example.com {sel} {NOW} {write(f"s{alg}{i}", m)}', f'DKIM signing, {alg}, message {i}, checked by the reference', test)
+SIGNED = []
+nofrom = write("nofrom", b"To: a@b.example\r\n\r\nx\r\n")
+ask(f'sign {rsa_key(2048)[0]} example.com sel {NOW} {nofrom}', 'DKIM signing: no From',
+    lambda got: (got.startswith('-1 '), got))
+ask(f'sign {rsa_key(768)[0]} example.com sel {NOW} {write("k768m", MSG)}', 'DKIM signing: a key below 1024 bits',
+    lambda got: (got.startswith('-9 '), got))
+ask(f'sign {enc} example.com sel {NOW} {write("encm", MSG)}', 'DKIM signing: an encrypted key',
+    lambda got: (got.startswith('-9 '), got))
+ask(f'sign {ED_PEM} bad..domain sel {NOW} {write("baddom", MSG)}', 'DKIM signing: a domain that is no name',
+    lambda got: (got.startswith('-9 '), got))
+
 # === Damage at random ===
 
 base = sign(sign(MSG, alg='ed', s='ed', fold=True), l=40, i='joe@example.com', t=NOW - 5, x=NOW + 1000)
@@ -883,6 +976,22 @@ check('as many answers', len(out) == len(asks), f'{len(out)} {len(asks)}')
 for got, (line, name, test) in zip(out, asks):
     ok, more = test(got)
     check(name, ok, more)
+# what lib/dkim.al signed, checked by lib/dkim.al
+if SIGNED:
+    lines2, want2 = [], []
+    for k, (m, alg) in enumerate(SIGNED):
+        lines2.append(f'dkim {write(f"back{k}", m)} {NOW + 10} 4')
+        changed = write(f"backx{k}", m.replace(b"Subject:", b"Subject: X"))
+        lines2.append(f'dkim {changed} {NOW + 10} 4')
+    p2 = subprocess.run([prog], input=CONF + '\n' + '\n'.join(lines2) + '\n', capture_output=True, text=True, timeout=120)
+    o2 = p2.stdout.split('\n')[1:]
+    for k in range(len(SIGNED)):
+        good, bad = (o2[2 * k] if 2 * k < len(o2) else ''), (o2[2 * k + 1] if 2 * k + 1 < len(o2) else '')
+        hasfrom = True
+        check(f'DKIM signing: signed message {k} checked by lib/dkim.al', good.startswith('1 pass,'), good[:120])
+        check(f'DKIM signing: signed message {k} changed fails', bad.startswith('1 fail,') or b'Subject:' not in SIGNED[k][0], bad[:120])
+if TIMES:
+    print('mailauth: an RSA signature takes ' + ', '.join(f'{v} us with {k} bits' for k, v in sorted(TIMES.items())))
 shutil.rmtree(work, ignore_errors=True)
 if fails:
     print(f'{fails} of {count} checks of the checks of mail failed')

@@ -3531,7 +3531,9 @@ The libraries say what is secret and where the protocols make a value
 public: `lib/secure.al` (X25519, ChaCha20-Poly1305, the keys of a
 connection), `lib/mlkem.al`, `lib/aes.al`, `lib/tls.al` with
 `lib/p256.al` and `lib/mldsa.al`, `lib/ed25519.al` (the secret of a key
-and of a signature), the hashes and HMAC, the key of `lib/blake2b.al`,
+and of a signature), `lib/rsa.al` (the private exponent of a signature,
+and the PEM and DER it is read from, their shape public) with
+`lib/dkim.al` (the key of a signer), the hashes and HMAC, the key of `lib/blake2b.al`,
 `lib/argon2.al` (the password, the secret and the tag; the blocks that
 its second half reads by their data are public, as RFC 9106 has it),
 `lib/bls12381.al` and `lib/ristretto255.al` (the scalars of a product),

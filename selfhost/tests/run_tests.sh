@@ -5217,6 +5217,36 @@ fn main() (r: i64) {
     mut r = 0
 }' "1"
 
+# lib/rsa.al signs with its private exponent marked secret: the checker
+# of secrets takes the key from PEM to the signature (a test key of 1024
+# bits, made for this test only).
+compile_and_run "secret_rsa" 'import "lib/rsa.al"
+
+fn sign(pem: [u8], digest: [u8], sig: [u8], key: *RsaKey) (r: i64) secret pem {
+    mut r = public(rsa_key_pem(pem, key))
+    if r == 0 { mut r = rsa_sign_pkcs1(key.n, key.e, key.d, 256, digest, sig) }
+}
+
+fn main() (r: i64) {
+    let text: string = "-----BEGIN PRIVATE KEY-----\nMIICeQIBADANBgkqhkiG9w0BAQEFAASCAmMwggJfAgEAAoGBALZlq59W4j9Nv25q\n0UdWydAv9yT/5KIkw4nAaYVbsmuoeIzM+3x77VQ8yEokHk2CYPn9ZVkn8qH9+ItD\n7YHHfpOfPFsIn+Gwp4yhk/74Ql+/crybLScDnYyLtCqXadMWA6gHlXg+2GlhXtoS\nyIOigZOVPU3YGkYc6UOspAt6LAAtAgMBAAECgYEAk5MlTdF9Utyz80GnvAGjXbdB\nToVgVjRKpUyx072CWYrApqM/ItQeDJb1Ms+QWQQRNJLqCj3BGYIkM4GtS+C+LpIl\n4rW4oz45oHMjn7HPvO9VQzogeof8YpL4MLpmmJJKBpZBeGL5B6bBJKt8kpuLCmnm\nQo2BXl/72Q43kfR3RYECQQDnEGE5scOOIv0cjgR7WJWE1O8Fyl/wfoXoyxtce7hH\nR3Rfu8o7O0+svgRXCguqo1FuhCz9wWnqz81Alz9nE0eNAkEAyhTEy4Aqwq81BsD5\nU7+V6JbZIUkg631BH/MZIlv6fDkoi5efBDhQk2nI9ePk5lvrY5++7fVd+5TkjR4/\nzeWjIQJBAIKVwTzH+ArmP0HaCTJkd+vgI02Ud/AEsU1FLCtySE0QVvabvMkI1hh8\nMxu1s642KplY3cxzeJaZ5hfw4oYwYSkCQQDDrUCyXTUKt2V9WLcVJVsfkZJG7Oz3\nmp3JNjiMUMxIJYDhSrwr9evwEmsJztcDSNax7SmQehu7VP3KuBPIaCiBAkEAx6CA\nGwSQ1cgRUn6qp44c4p3CdjV/+f2j7EzXQ4MxiPP+lfbepc/hzQtMKEJrMdGWebQi\nt5Ti4PdZOEo0mIjb8w==\n-----END PRIVATE KEY-----\n"
+    // a copy: the text itself stays public
+    let pem: [u8] = make([u8], str_len(text))
+    for i in 0..pem.len {
+        mut pem[i] = u8(str_at(text, i))
+    }
+    let digest: [u8] = make([u8], 32)
+    let msg: string = "the message"
+    let e: i64 = sha256(view([u8], msg, str_len(msg)), digest)
+    let key = make(RsaKey)
+    let sig: [u8] = make([u8], 128)
+    mut e = sign(pem, digest, sig, key)
+    println(public(e))
+    println(rsa_verify_pkcs1(key.n, key.e, 256, digest, sig))
+    rsa_key_free(key)
+    mut r = 0
+}' "0
+true"
+
 # Contracts: requires, ensures with old(X), invariant and assert hold, or
 # end the program with the file and the line; the words are names
 # elsewhere.

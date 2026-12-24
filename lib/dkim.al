@@ -1,5 +1,6 @@
 // lib/dkim.al: DKIM signatures of mail checked (RFC 6376, with the
-// algorithms of RFC 8301 and RFC 8463).
+// algorithms of RFC 8301 and RFC 8463), and made (at the end of this
+// file: dkim_signer, dkim_sign).
 //
 //   import "lib/dkim.al"
 //
@@ -887,4 +888,270 @@ fn dkim_results_free(res: [DkimResult], n: i64) {
         free(res[i].auid)
         free(res[i].b)
     }
+}
+
+// === Signing (RFC 6376, 5; RFC 8463) ===
+//
+//   let k: *DkimSigner = dkim_signer(pem, "example.com", "sel")   // 0: g_dkim_err says why
+//   let b = make(Buf)
+//   let e: i64 = dkim_sign(k, msg, DKIM_FIELDS, now, b)   // the field, with CR LF
+//   // the message that goes out is the field, then msg
+//   dkim_signer_free(k)
+//
+// The key is a private key in PEM: RSA ("PRIVATE KEY" of PKCS #8 or "RSA
+// PRIVATE KEY" of PKCS #1; 1024 bits or more, rsa-sha256) or Ed25519
+// ("PRIVATE KEY" of PKCS #8, ed25519-sha256), marked secret: the time of a
+// signature does not depend on it (lib/rsa.al, lib/ed25519.al).  The
+// signature is relaxed/relaxed, with t= (now) and h= the names of fields
+// that the message has (each as often as it has it; From once more, so
+// that a From added later breaks the signature), bh= the hash of the whole
+// body.
+
+const DKIM_FIELDS = "from:to:cc:subject:date:message-id:reply-to:in-reply-to:references:mime-version:content-type:content-transfer-encoding:list-id:list-unsubscribe"
+
+struct DkimSigner {
+    algorithm: i64,     // DKIM_RSA_SHA256 or DKIM_ED25519_SHA256
+    rsa: *RsaKey,       // the key of RSA
+    ed: [u8],           // the secret of Ed25519 (32 bytes)
+    domain: [u8],       // d=
+    selector: [u8]      // s=
+}
+
+let g_dkim_err: string = ""
+
+// The Ed25519 key of the PKCS #8 der (RFC 8410) into out (32 bytes): 0,
+// or -1 when it is not one.
+fn dkim_ed25519_der(der: [u8], out: [u8]) (r: i64) secret der {
+    mut r = 0 - 1
+    let o: i64 = rsa_pkcs8(der)
+    if o < 0 || !rsa_is(der, g_rsa_oid, g_rsa_oid_len, "2b6570") { return }
+    // CurvePrivateKey: an OCTET STRING of 32 bytes
+    let oe: i64 = g_rsa_end
+    let v: i64 = rsa_der_want(der, o, oe, 4)
+    if v < 0 || g_rsa_end - v != 32 { return }
+    for i in 0..32 {
+        mut out[i] = der[v + i]
+    }
+    mut r = 0
+}
+
+// A signer for the domain with the selector and the private key of the
+// PEM text pem: 0 when the key cannot be read (g_dkim_err says why).
+fn dkim_signer(pem: [u8], domain: string, selector: string) (r: *DkimSigner) secret pem {
+    mut r = 0
+    mut g_dkim_err = "the domain or the selector is not a name"
+    let d: [u8] = mail_text(domain)
+    let s: [u8] = mail_text(selector)
+    if !dkim_domain_ok(d) || !dkim_domain_ok(s) { return }
+    let der: [u8] = make([u8], pem.len)
+    let n: i64 = rsa_pem(pem, der)
+    let k = make(DkimSigner)
+    let e: i64 = 0 - 1
+    mut g_dkim_err = "no private key in the PEM (PKCS #8 or PKCS #1)"
+    if g_rsa_pem == 3 { mut g_dkim_err = "the key is encrypted" }
+    if n > 0 && g_rsa_pem == 1 {
+        mut k.ed = make([u8], 32)
+        mut e = dkim_ed25519_der(der[0..n], k.ed)
+        if e == 0 {
+            mut k.algorithm = DKIM_ED25519_SHA256
+        } else {
+            free(k.ed)
+            mut k.ed = k.ed[0..0]
+        }
+    }
+    if e < 0 && n > 0 && (g_rsa_pem == 1 || g_rsa_pem == 2) {
+        mut k.rsa = make(RsaKey)
+        mut e = rsa_key_der(der[0..n], k.rsa)
+        if e == 0 {
+            mut k.algorithm = DKIM_RSA_SHA256
+            if k.rsa.k < 128 {
+                mut e = 0 - 1
+                mut g_dkim_err = "an RSA key below 1024 bits (RFC 8301)"
+            }
+        }
+    }
+    for i in 0..der.len {
+        mut der[i] = 0
+    }
+    free(der)
+    if e < 0 {
+        dkim_signer_free(k)
+        return
+    }
+    mut k.domain = dkim_copy(d)
+    mut k.selector = dkim_copy(s)
+    mut g_dkim_err = ""
+    mut r = k
+}
+
+fn dkim_signer_free(k: *DkimSigner) {
+    if k.rsa != 0 { rsa_key_free(k.rsa) }
+    for i in 0..k.ed.len {
+        mut k.ed[i] = 0
+    }
+    if k.ed.len > 0 { free(k.ed) }
+    if k.domain.len > 0 { free(k.domain) }
+    if k.selector.len > 0 { free(k.selector) }
+    free(k)
+}
+
+// A tag of the signature at the end of b, on a new line when the line
+// would be longer than 78: the column after it.
+fn dkim_put_tag(b: *Buf, tag: [u8], col: i64) (r: i64) {
+    mut r = col
+    let e: i64 = 0
+    if col + tag.len + 2 > 78 {
+        mut e = buf_str(b, "\r\n\t")
+        mut r = 8
+    } else if col > 8 {
+        mut e = buf_byte(b, ' ')
+        mut r = r + 1
+    }
+    mut e = buf_add(b, tag)
+    mut e = buf_byte(b, ';')
+    mut r = r + tag.len + 1
+}
+
+// The DKIM-Signature field of the message msg signed with k, the fields
+// of the names of the list fields (with colons between, as DKIM_FIELDS)
+// that it has, at the time now (seconds since 1970), at the end of out
+// with CR LF after it: 0, or -1 when the message has no From, -2 when the
+// signature could not be made.
+fn dkim_sign(k: *DkimSigner, msg: [u8], fields: string, now: i64, out: *Buf) (r: i64) {
+    mut r = 0 - 1
+    let m: [u8] = mail_crlf(msg)
+    let copied: bool = g_mail_copy
+    let h: *MailHead = mail_head(m, 1000)
+    let e: i64 = 0
+    if mail_count(h, "from") < 1 {
+        mut g_dkim_err = "the message has no From"
+    } else {
+        // h=: the names that the message has, each as often as it has it
+        let hl = make(Buf)
+        let f: [u8] = mail_text(fields)
+        let i: i64 = 0
+        while i <= f.len {
+            let j: i64 = i
+            while j < f.len && f[j] != ':' {
+                mut j = j + 1
+            }
+            let name: [u8] = f[i..j]
+            if name.len > 0 {
+                let n: i64 = 0
+                for q in 0..h.count {
+                    if mail_same(h.fields[q].name, name) { mut n = n + 1 }
+                }
+                if mail_is(name, "from") { mut n = n + 1 }
+                for q in 0..n {
+                    if hl.len > 0 { mut e = buf_byte(hl, ':') }
+                    for c in 0..name.len {
+                        mut e = buf_byte(hl, mail_lower(name[c]))
+                    }
+                }
+            }
+            mut i = j + 1
+        }
+        // the hash of the body
+        let body = make(Buf)
+        mut e = dkim_body(body, m, h.body, DKIM_RELAXED)
+        let digest: [u8] = make([u8], 32)
+        mut e = sha256(buf_view(body), digest)
+        // the field with b= empty
+        let sf = make(Buf)
+        mut e = buf_init(sf, 512)
+        mut e = buf_str(sf, "DKIM-Signature: v=1;")
+        let col: i64 = 20
+        let t = make(Buf)
+        if k.algorithm == DKIM_RSA_SHA256 { mut e = buf_str(t, "a=rsa-sha256") } else { mut e = buf_str(t, "a=ed25519-sha256") }
+        mut col = dkim_put_tag(sf, buf_view(t), col)
+        mut col = dkim_put_tag(sf, mail_text("c=relaxed/relaxed"), col)
+        mut e = buf_clear(t)
+        mut e = buf_str(t, "d=")
+        mut e = buf_add(t, k.domain)
+        mut col = dkim_put_tag(sf, buf_view(t), col)
+        mut e = buf_clear(t)
+        mut e = buf_str(t, "s=")
+        mut e = buf_add(t, k.selector)
+        mut col = dkim_put_tag(sf, buf_view(t), col)
+        mut e = buf_clear(t)
+        mut e = buf_str(t, "t=")
+        mut e = buf_num(t, now)
+        mut col = dkim_put_tag(sf, buf_view(t), col)
+        // h= in lines of 70 at most, folded at its colons
+        let hv: [u8] = buf_view(hl)
+        mut e = buf_str(sf, "\r\n\th=")
+        mut col = 10
+        let a: i64 = 0
+        while a < hv.len {
+            let z: i64 = a
+            while z < hv.len && hv[z] != ':' {
+                mut z = z + 1
+            }
+            if col + z - a + 1 > 76 {
+                mut e = buf_str(sf, "\r\n\t ")
+                mut col = 9
+            }
+            mut e = buf_add(sf, hv[a..z])
+            mut col = col + z - a
+            if z < hv.len {
+                mut e = buf_byte(sf, ':')
+                mut col = col + 1
+            }
+            mut a = z + 1
+        }
+        mut e = buf_str(sf, ";\r\n\tbh=")
+        mut e = b64_put(sf, digest)
+        mut e = buf_str(sf, ";\r\n\tb=")
+        // what is signed: the fields, then this one
+        let hb = make(Buf)
+        mut e = buf_init(hb, 4096)
+        let used: [u8] = make([u8], h.count + 1)
+        mut e = dkim_fields(hb, h, hv, DKIM_RELAXED, used, 0 - 1)
+        mut e = dkim_field(hb, buf_view(sf), DKIM_RELAXED, false)
+        mut e = sha256(buf_view(hb), digest)
+        let sig: [u8] = make([u8], 1024)
+        let sn: i64 = 0 - 1
+        if k.algorithm == DKIM_RSA_SHA256 {
+            if rsa_sign_pkcs1(k.rsa.n, k.rsa.e, k.rsa.d, 256, digest, sig[0..k.rsa.k]) == 0 { mut sn = k.rsa.k }
+        } else {
+            if ed25519_sign(sig[0..64], k.ed, digest) == 0 { mut sn = 64 }
+        }
+        if sn < 0 {
+            mut g_dkim_err = "the signature could not be made"
+            mut r = 0 - 2
+        } else {
+            // b= in lines of 64 characters
+            let bb = make(Buf)
+            mut e = b64_put(bb, sig[0..sn])
+            let bv: [u8] = buf_view(bb)
+            let q: i64 = 0
+            while q < bv.len {
+                let z: i64 = q + 64
+                if z > bv.len { mut z = bv.len }
+                if q > 0 { mut e = buf_str(sf, "\r\n\t  ") }
+                mut e = buf_add(sf, bv[q..z])
+                mut q = z
+            }
+            mut e = buf_str(sf, "\r\n")
+            mut e = buf_add(out, buf_view(sf))
+            mut e = buf_free(bb)
+            free(bb)
+            mut r = 0
+        }
+        free(sig)
+        free(used)
+        free(digest)
+        mut e = buf_free(hl)
+        mut e = buf_free(body)
+        mut e = buf_free(sf)
+        mut e = buf_free(t)
+        mut e = buf_free(hb)
+        free(hl)
+        free(body)
+        free(sf)
+        free(t)
+        free(hb)
+    }
+    mail_head_free(h)
+    if copied { free(m) }
 }

@@ -40,7 +40,7 @@ that before you use one.
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
 | `lib/p256.al` | the curve P-256: ECDSA with SHA-256, ECDH | buf, sha256 |
 | `lib/mldsa.al` | ML-DSA-65 signatures (post-quantum) | sha3 |
-| `lib/bigint.al`, `lib/rsa.al`, `lib/p384.al` | numbers of any size; the checks of RSA signatures (PKCS #1 v1.5, PSS) and of ECDSA on P-384 | sha256, sha512 |
+| `lib/bigint.al`, `lib/rsa.al`, `lib/p384.al` | numbers of any size; the checks of RSA signatures (PKCS #1 v1.5, PSS) and of ECDSA on P-384; RSA signatures (PKCS #1 v1.5) made with a private key of PKCS #8 or PKCS #1 in a time that does not depend on it | sha256, sha512 |
 | `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
 | `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
@@ -847,7 +847,7 @@ reads:
 | Check | File | What it asks |
 |---|---|---|
 | SPF (RFC 7208) | `lib/spf.al` | may the client's address send for the domain of MAIL FROM (or of HELO, for a bounce)? |
-| DKIM (RFC 6376, 8301, 8463) | `lib/dkim.al` | did the domain d= of each signature sign these bytes? `rsa-sha256` and `ed25519-sha256` |
+| DKIM (RFC 6376, 8301, 8463) | `lib/dkim.al` | did the domain d= of each signature sign these bytes? `rsa-sha256` and `ed25519-sha256`; and the signature of a mail that goes out |
 | DMARC (RFC 7489) | `lib/dmarc.al` | did SPF or DKIM pass for a domain aligned with that of From, and what does that domain ask for a message that fails? |
 
 `mailauth_check(c, psl, msg, ip, helo, mail_from, receiver, max)` takes
@@ -956,13 +956,62 @@ to: carl at example.net in group 1
 QXQgb25lPw==
 ```
 
+A server that sends for its own domain signs what goes out: `dkim_signer(pem,
+"example.com", "sel")` reads its private key from PEM (RSA of 1024 bits
+or more, as PKCS #8 or PKCS #1, or Ed25519 as PKCS #8; 0 and `g_dkim_err`
+when it cannot), and `dkim_sign(k, msg, DKIM_FIELDS, now, b)` writes the
+field `DKIM-Signature` (relaxed/relaxed, `t=`, `bh=`, `h=` the fields of
+the list that the message has, From once more, in lines of 78) into a
+buffer: the message that goes out is that field, then the message. Its
+key is published as the TXT record of `sel._domainkey.example.com`
+(`v=DKIM1; k=rsa; p=` and the SubjectPublicKeyInfo in base64, or
+`k=ed25519; p=` and the 32 bytes); `dkim_signer_free(k)` wipes the key.
+The key is marked secret, and the compiler checks that the time of a
+signature does not depend on it: `rsa_sign_pkcs1(n, e, d, 256, digest,
+sig)` of `lib/rsa.al` takes the power modulo n in windows of 4 bits, with
+each multiple chosen with masks and products of Montgomery that end with
+a masked subtraction, and checks the signature with the public key before
+it gives it (16.8 ms for 2048 bits and 133 ms for 4096 on an Apple M5
+Max, 42 ms and 317 ms on Linux x86-64, Zen 3). `rsa_key_pem(pem, key)` reads a key into an `RsaKey` (`n`, `e`, `d`,
+`k`) for other uses; making keys is left to another tool (`openssl genpkey
+-algorithm RSA -pkeyopt rsa_keygen_bits:2048`).
+
+<!-- check: compile -->
+```alang
+import "lib/dkim.al"
+import "lib/os.al"
+import "lib/time.al"
+
+fn main(args: [string]) (r: i64) {
+    let pem: [u8] = os_read_file("dkim-private.pem")
+    let k: *DkimSigner = dkim_signer(pem, "example.com", "sel")
+    if k == 0 {
+        println(g_dkim_err)
+        mut r = 1
+        return
+    }
+    let msg: [u8] = os_read_file("message.eml")
+    let b = make(Buf)
+    let e: i64 = dkim_sign(k, msg, DKIM_FIELDS, time_now_s(), b)
+    if public(e) == 0 {
+        let x: i64 = buf_add(b, msg)
+        // b is the signed message, ready for smtp_mail
+    }
+    dkim_signer_free(k)
+    mut r = 0
+}
+```
+
 `lib/tests/mailauth_check.py` checks them with name servers in Python:
 DKIM against messages that a second implementation in Python signs (RSA
 by the openssl command, Ed25519 by `ed25519_ref.py`), changed in every
 way that must fail and in the ways that relaxed forms let pass; SPF
 against records of every mechanism and limit, and its macros against the
 examples of RFC 7208, section 7.4; DMARC with records of every kind and a
-list of public suffixes; the field; and messages damaged at random.
+list of public suffixes; the field; RSA signatures against those of the
+openssl command (1024 to 4096 bits, SHA-256, -384 and -512, PKCS #8 and
+PKCS #1); signatures of DKIM made here, checked by the second
+implementation and by `lib/dkim.al`; and messages damaged at random.
 
 ## QUIC
 

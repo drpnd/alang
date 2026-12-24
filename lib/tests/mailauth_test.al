@@ -21,6 +21,10 @@
 //   auth FILE IP HELO FROM      mailauth_check: the field, | for CR LF,
 //                               and the values of DMARC
 //   strip FILE ID               mailauth_strip: how many, and the message
+//   sign PEM DOMAIN SEL NOW FILE   dkim_sign: 0 and the field, or the error
+//                               and g_dkim_err
+//   rsasign PEM HASH DIGEST     rsa_key_pem and rsa_sign_pkcs1: the result,
+//                               the time in microseconds and the signature
 
 import "lib/mailauth.al"
 import "lib/base64.al"
@@ -293,6 +297,46 @@ fn main() (r: i64) {
             mut e = buf_free(b)
             free(b)
             free(m)
+        } else if is(w, "sign") {
+            let pem: [u8] = file(word())
+            let dom: string = str_from(word())
+            let sel: string = str_from(word())
+            let now: i64 = num(word())
+            let m: [u8] = file(word())
+            let signer: *DkimSigner = dkim_signer(pem, dom, sel)
+            if signer == 0 {
+                print("-9 ")
+                hex(mail_text(g_dkim_err))
+            } else {
+                let b = make(Buf)
+                let got: i64 = dkim_sign(signer, m, DKIM_FIELDS, now, b)
+                print(got)
+                print(" ")
+                if got == 0 { hex(buf_view(b)) } else { hex(mail_text(g_dkim_err)) }
+                dkim_signer_free(signer)
+            }
+            println("")
+        } else if is(w, "rsasign") {
+            let pem: [u8] = file(word())
+            let hash: i64 = num(word())
+            let digest: [u8] = unhex(word())
+            let key = make(RsaKey)
+            let got: i64 = rsa_key_pem(pem, key)
+            let us: i64 = 0
+            let sig: [u8] = make([u8], 1)
+            if got == 0 {
+                mut sig = make([u8], key.k)
+                let t0: i64 = __time_ns()
+                mut got = rsa_sign_pkcs1(key.n, key.e, key.d, hash, digest, sig)
+                mut us = (__time_ns() - t0) / 1000
+            }
+            print(got)
+            print(" ")
+            print(us)
+            print(" ")
+            if got == 0 { hex(sig) } else { print("-") }
+            println("")
+            rsa_key_free(key)
         } else if is(w, "strip") {
             let m: [u8] = file(word())
             let b = make(Buf)
