@@ -45,6 +45,8 @@ that before you use one.
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
 | `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
 | `lib/imap.al` | a client of IMAP: log in (password or OAuth), search, fetch whole messages in pieces, flags, move, IDLE; TLS, STARTTLS or plain | tls, dns, base64 |
+| `lib/mime.al` | a mail read and written with MIME: the tree of its parts, their texts in UTF-8, encoded words, the parameters of RFC 2231; a message from its fields and parts | mail, charset, base64 |
+| `lib/charset.al` | text in the character sets of mail and the web to UTF-8, as the Encoding Standard of WHATWG decodes it (ISO-2022-JP, Shift_JIS, EUC-JP, GB18030, Big5, EUC-KR, KOI8, ISO-8859, windows-125x, UTF-16) | buf |
 | `lib/base64.al` | base64, written and read (with the folds of MIME) | buf |
 | `lib/mail.al` | the header of a mail: its fields, unfolded, and the addresses in them (RFC 5322); the words of the results of checks | buf |
 | `lib/spf.al`, `lib/dkim.al`, `lib/dmarc.al` | the checks of a mail's sender: SPF, DKIM signatures, DMARC and organizational domains | mail, dns, base64, x509, map |
@@ -76,6 +78,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Lists, maps and sets](#lists-maps-and-sets) · [JSON](#json) ·
 [Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) ·
 [Reading a mailbox: IMAP](#reading-a-mailbox-imap) ·
+[A mail and its parts: MIME](#a-mail-and-its-parts-mime) ·
 [The checks of a mail's sender](#the-checks-of-a-mails-sender) · [QUIC](#quic) ·
 [Agents and bots](#agents-and-bots) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
@@ -735,6 +738,104 @@ login, literals and LITERAL+, SEARCH, FETCH in pieces and whole, STORE,
 MOVE and its fallbacks, LIST in modified UTF-7, IDLE, commands given
 together, and servers that are wrong; with `IMAP_WORLD=1` it also greets
 the servers of Gmail and Outlook.
+
+### A mail and its parts: MIME
+
+`lib/mime.al` reads a mail into the tree of its parts and writes one;
+`lib/charset.al` turns text in the character sets of mail into UTF-8.
+Both work on every target, the web included.
+
+`mime_parse(msg)` gives a `*MimeTree`: `t.parts[0..t.count]`, the message
+first and every part after its parent (`p.parent`, `p.depth`,
+`p.children`). A part has its fields (`p.head`, a `*MailHead` of
+`lib/mail.al`), its body as it is in the message (`p.body`), its type in
+lower case (`p.type`, `"text/plain"` when it has none), its `charset`,
+the name of its file in UTF-8 (`filename`, from `filename` or `name`,
+with the continuations, charsets and escapes of RFC 2231, and the encoded
+words some programs put there), `encoding` (`MIME_7BIT`, `MIME_QP`,
+`MIME_BASE64`, ...), `disposition` (`MIME_INLINE`, `MIME_ATTACHMENT`) and
+`id`. A multipart is cut at its boundaries, a `message/rfc822` part has
+the message in it as its child. `mime_body(t, i, b)` writes the bytes of
+part `i` without base64 or quoted-printable into a buffer, and
+`mime_text(t, i, b)` its text in UTF-8: both give how many bytes were not
+right, and `mime_text` gives -1 (and nothing) for a charset it does not
+know: it never guesses. `mime_field(h, "subject", b)` is a field unfolded
+with its encoded words of RFC 2047 decoded (words of one charset next to
+each other joined first, as a character may be split between them);
+`mime_words(b, text)` does that for any text, `mime_names(b, value)` for
+the display names of an address list. What a message can make it do is
+bounded: `mime_parse_with(msg, parts, depth)` (1000 parts and 20 deep for
+`mime_parse`); what lies beyond is counted in `t.bad`.
+
+`charset_find(label)` gives the encoding of a label (any case, white
+space around it), or -1; `charset_decode(cs, bytes, b)` writes the text
+in UTF-8 and gives how many errors became U+FFFD. The encodings and their
+labels are those of the [Encoding Standard](https://encoding.spec.whatwg.org/)
+of WHATWG, which browsers and the mail programs built on them follow:
+UTF-8 (checked), UTF-16; ISO-8859-2 to -16, windows-874 and windows-1250
+to -1258, KOI8-R and KOI8-U, IBM866, macintosh; gb18030 (also for GBK
+and GB2312), Big5 with HKSCS, EUC-JP, ISO-2022-JP, Shift_JIS (Windows-31J)
+and EUC-KR (UHC). As there, ISO-8859-1 and US-ASCII are windows-1252, and
+a part without a charset is read so. The tables are in
+`lib/charset_tables.al`, written by `lib/tests/charset_gen.js` from the
+decoders of deno.
+
+<!-- check: run -->
+```alang
+import "lib/mime.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    let msg: string = "From: =?ISO-2022-JP?B?GyRCOzNFRBsoQg==?= <yamada@example.jp>\r\nSubject: =?UTF-8?B?5pel5pys6Kqe?= report\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=E9 at noon\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename*=utf-8''%E5%A0%B1%E5%91%8A.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--b--\r\n"
+    let t: *MimeTree = mime_parse(str_bytes(msg))
+    let b = make(Buf)
+    let e: i64 = mime_field(t.parts[0].head, "subject", b)
+    println(str_from(buf_view(b)))
+    mut e = buf_clear(b)
+    mut e = mime_names(b, t.parts[0].head.fields[0].value)
+    print(str_from(buf_view(b)))
+    for i in 1..t.count {
+        let p: *MimePart = &t.parts[i]
+        mut e = buf_clear(b)
+        if str_eq(str_from(p.type), "text/plain") {
+            mut e = mime_text(t, i, b)
+            println(str_from(buf_view(b)))
+        } else {
+            mut e = mime_body(t, i, b)
+            println(format("{}: {} ({} bytes)", str_from(p.type), str_from(p.filename), b.len))
+        }
+    }
+    mime_free(t)
+    mut r = 0
+}
+```
+
+```output
+日本語 report
+山田
+Café at noon
+application/pdf: 報告.pdf (8 bytes)
+```
+
+To write one, `mime_new()` gives a `*MimeOut`; `mime_set(w, "Subject",
+text)` sets a field (its text in encoded words of UTF-8 where it is not
+ASCII, lines folded at 78), `mime_set_addrs(w, "To", addrs, n)` one of
+addresses (`MailAddr`s, their names encoded where they need it);
+`mime_add_text(w, "plain", text)`, `mime_add_alt(w, plain, html)`,
+`mime_add_file(w, "application/pdf", name, bytes)` and `mime_add_inline`
+add parts (text as 7bit or quoted-printable, files as base64, names of
+files as RFC 2231 has them); `mime_write(w, "example.org", b)` writes the
+message with `Date`, `Message-ID` (random, at that domain) and
+`MIME-Version` unless they were set, a `multipart/mixed` for more than one
+part, every line in CR LF. `mime_date(b, seconds)` is the date of RFC
+5322 alone.
+
+`lib/tests/charset_check.js` checks every label, byte, pair of bytes and
+pointer of the encodings against the decoders of deno (181,566 checks),
+and `lib/tests/mime_check.py` the trees, bodies, texts, names, fields
+and parameters against Python's `email` package, messages that
+`lib/mime.al` writes read back by Python, the bounds, and damaged
+messages; both also as WebAssembly.
 
 ### The checks of a mail's sender
 

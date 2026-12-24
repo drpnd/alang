@@ -147,7 +147,21 @@ let g_mail_next: i64 = 0
 // mail_head_free gives back.
 fn mail_head(msg: [u8], max: i64) (r: *MailHead) {
     let h = make(MailHead)
+    // room for the lines that start a field, at most max
+    let lines: i64 = 0
+    let j: i64 = 0
+    let counting: bool = true
+    while counting && j < msg.len {
+        let e: i64 = mail_line_end(msg, j)
+        if e == j {
+            mut counting = false
+        } else {
+            if !mail_wsp(msg[j]) { mut lines = lines + 1 }
+            mut j = g_mail_next
+        }
+    }
     let cap: i64 = max
+    if lines < cap { mut cap = lines }
     if cap < 1 { mut cap = 1 }
     mut h.fields = make([MailField], cap)
     mut h.count = 0

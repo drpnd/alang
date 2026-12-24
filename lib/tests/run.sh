@@ -32,7 +32,9 @@
 # of a mail's sender (lib/base64.al, lib/mail.al, lib/spf.al, lib/dkim.al,
 # lib/dmarc.al, lib/mailauth.al) against a second DKIM in Python, the
 # records of RFC 7208 and name servers in Python (mailauth_check.py),
-# lib/imap.al with a server of IMAP in Python (imap_check.py), lib/udp.al
+# lib/imap.al with a server of IMAP in Python (imap_check.py), lib/charset.al
+# against the decoders of deno (charset_check.js), lib/mime.al against
+# Python's email package (mime_check.py), both also as WebAssembly, lib/udp.al
 # with Python's sockets (udp_check.py), lib/quic.al with itself over a
 # line that loses datagrams, with the QUIC of deno both ways and with the
 # client of OpenSSL (quic_check.py), lib/sse.al against a reader written
@@ -105,7 +107,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp mailauth imap udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp mailauth imap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -130,6 +132,25 @@ for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs 
         python3 "$ROOT/lib/tests/mailauth_check.py" "$WORK/mailauth_test" "$((PORT + 33))" || fails=$((fails + 1))
     elif [ "$t" = imap ]; then
         python3 "$ROOT/lib/tests/imap_check.py" "$WORK/imap_test" "$((PORT + 34))" || fails=$((fails + 1))
+    elif [ "$t" = charset ]; then
+        if command -v deno > /dev/null; then
+            deno run --allow-read "$ROOT/lib/tests/charset_gen.js" --check "$ROOT/lib/charset_tables.al" || fails=$((fails + 1))
+            deno run --allow-run --allow-read "$ROOT/lib/tests/charset_check.js" "$WORK/charset_test" || fails=$((fails + 1))
+            if "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web >> "$WORK/$t.log" 2>&1; then
+                deno run --allow-run --allow-read "$ROOT/lib/tests/charset_check.js" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+            else
+                cat "$WORK/$t.log"
+                echo "FAIL: lib/tests/charset_test.al does not build for the web"
+                fails=$((fails + 1))
+            fi
+        else
+            echo "charset: no deno, left out"
+        fi
+    elif [ "$t" = mime ]; then
+        python3 "$ROOT/lib/tests/mime_check.py" "$WORK/mime_test" || fails=$((fails + 1))
+        if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web >> "$WORK/$t.log" 2>&1; then
+            python3 "$ROOT/lib/tests/mime_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+        fi
     elif [ "$t" = udp ]; then
         python3 "$ROOT/lib/tests/udp_check.py" "$WORK/udp_test" "$((PORT + 20))" || fails=$((fails + 1))
     elif [ "$t" = quic ]; then
