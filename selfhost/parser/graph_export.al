@@ -2668,26 +2668,32 @@ fn eg_b_graphs() (r: i64)
                 mut r = eg_field("copies")
                 mut r = eg_text(__mem_load(nd + 24))
             }
-            if __mem_load(g_gp_nopt + i * 48) == ORDER_KEEP { mut r = eg_field_num("ordered", 1) }
-            if __mem_load(g_gp_nopt + i * 48) == ORDER_BY {
+            if __mem_load(g_gp_nopt + i * 64) == ORDER_KEEP { mut r = eg_field_num("ordered", 1) }
+            if __mem_load(g_gp_nopt + i * 64) == ORDER_BY {
                 mut r = eg_field("by")
-                mut r = eg_text(__mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 48 + 8) * 8))
+                mut r = eg_text(__mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 64 + 8) * 8))
             }
             // a run of functions that runs as one node: the number of its
             // first node
             mut f = i
             while gp_fuse_prev(f) >= 0 { mut f = gp_fuse_prev(f) }
             if f != i || gp_fuse_first(i) == 1 { mut r = eg_field_num("fused", f) }
-            mut f = __mem_load(g_gp_nopt + i * 48 + 16)
+            mut f = __mem_load(g_gp_nopt + i * 64 + 16)
             if f == FAIL_STOP { mut r = eg_field_str("fail", "stop") }
             if f == FAIL_SKIP { mut r = eg_field_str("fail", "skip") }
             if f == FAIL_RESTART { mut r = eg_field_str("fail", "restart") }
-            if f == FAIL_EDGE { mut r = eg_field_str("fail", __mem_load(g_gp_edge + __mem_load(g_gp_nopt + i * 48 + 40) * 48)) }
-            if __mem_load(nd + 32) != 0 {
+            if f == FAIL_EDGE { mut r = eg_field_str("fail", __mem_load(g_gp_edge + __mem_load(g_gp_nopt + i * 64 + 40) * 48)) }
+            // the arguments as written: with state, graph_state() is not
+            mut f = __mem_load(nd + 32)
+            if __mem_load(g_gp_nopt + i * 64 + 48) == 1 {
+                mut r = eg_field_num("state", 1)
+                mut f = __mem_load(g_gp_nopt + i * 64 + 56)
+            }
+            if f != 0 {
                 mut r = eg_field("args")
                 mut g_eg_tlen = 0
                 mut r = eg_ch('"')
-                mut r = eg_targs(__mem_load(nd + 32))
+                mut r = eg_targs(f)
                 mut r = eg_ch('"')
             }
             mut r = eg_field("reads")

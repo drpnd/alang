@@ -193,7 +193,9 @@ of the source:
   is 1 when its copies keep the order of the values, `by` the text of F
   when each value goes to the copy of its key, `fail` what a failure in
   it does (`stop`, `skip`, `restart`, or the name of the edge that gets
-  the texts). `fused` is the number of the first node of the run of
+  the texts), `state` 1 when the library keeps the state of its copies
+  (`args` then leaves out the last parameter, which the library gives).
+  `fused` is the number of the first node of the run of
   functions that runs as one node with it (`SYNTAX.md`, "Parts of the
   library"). `kind` says what `fn` names:
 

@@ -1460,7 +1460,43 @@ the program. What the coroutine held is not given back. A failure in a node
 without the option stops the graph as before, with its message. A page has
 no guards, and its failures stop the graph. `ordered`, `spawn`, a group of
 hosts and a graph in a graph take no `fail:`; a failure in a copy that
-`spawn` started stops the graph.
+`spawn` started stops the graph. A node with `state` keeps what it knew
+before the value that failed ("The state of a node").
+
+#### The state of a node
+
+A coroutine whose last parameter is the address of a struct may leave that
+struct to the library with `state` in its brackets:
+
+    struct Flows { n: i64, bytes: i64, last: i64 }
+
+    coro track(from: stream<Pkt>, st: *Flows) (to: stream<i64>) {
+        for p in from {
+            mut st.n = st.n + 1
+            mut st.bytes = st.bytes + p.len
+            mut st.last = p.at
+        }
+        yield st.bytes
+    }
+
+    graph main {
+        packets() |> track[4, by flow_of, state, fail: restart(3, 60000)] |> totals
+    }
+
+- The node's arguments leave out the last parameter: each copy gets a
+  struct of its own from the library, all 0 at the start.
+- A copy gets one value at a time. When it asks for the next value, it is
+  done with the last one, and the library copies the bytes of its state
+  aside.
+- When the copy fails and the node starts it again (`fail: skip`,
+  `restart(K, MS)` or `EDGE`), the new coroutine gets the state as it was
+  before the value that failed. That value is lost, and what the copy sent
+  for it stays sent; without `state` a new copy begins with nothing.
+- The struct holds numbers, `bool` and structs of those, as a value that
+  goes from one host to another ("Types on the edges"): its bytes are all
+  of it. The coroutine reads one edge; with `by F` each key stays with the
+  state of its copy. `ordered`, `spawn`, a group of hosts, a graph in a
+  graph and a graph that `spawn` starts take no `state`.
 
 #### A function that gives a Result
 

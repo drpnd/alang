@@ -72,9 +72,12 @@ let g_gp_efirst: i64 = 0    // for each edge the list of its first values
                             //   (NAME = chan<T>(SIZE, first: [V, ...])),
                             //   0 for none
 let g_gp_nopt: i64 = 0      // for each node its options (NAME[N, OPTION]),
-                            //   48 bytes: +0 ORDER_..., +8 F of by F, +16
+                            //   64 bytes: +0 ORDER_..., +8 F of by F, +16
                             //   FAIL_..., +24 K and +32 MS of restart(K,
-                            //   MS), +40 the edge of fail: EDGE
+                            //   MS), +40 the edge of fail: EDGE, +48 1 for
+                            //   state, +56 then the arguments as written
+                            //   (+32 of the node has graph_state() behind
+                            //   them)
 let g_gp_efull: i64 = 0     // for each edge what it does when it is full
                             //   (FULL_...), 0: its writers wait
 let g_gp_din: i64 = 0       // a graph with ports (stream<T> parameters
@@ -242,7 +245,7 @@ fn gp_new(name: string, line: i64) (r: i64)
     mut g_gp_ecall = malloc(8192)
     mut g_gp_efirst = malloc(8192)
     mut g_gp_efull = malloc(8192)
-    mut g_gp_nopt = malloc(49152)
+    mut g_gp_nopt = malloc(65536)
     mut g_gp_pat = malloc(1024)
     mut g_gp_npat = 0
     mut g_gp_kw = 0
@@ -805,8 +808,8 @@ fn gp_parse_node() (r: i64)
         if host != 0 { mut e = gp_check_group(nd, host, group) }
         if sp == 1 { __mem_store(nd + 56, group + 2) }
         mut e = 0
-        while e < 48 {
-            __mem_store(g_gp_nopt + g_gp_nodes * 48 + e, 0)
+        while e < 64 {
+            __mem_store(g_gp_nopt + g_gp_nodes * 64 + e, 0)
             mut e = e + 8
         }
         // on the same line: the next one may begin with a parenthesis
@@ -814,7 +817,7 @@ fn gp_parse_node() (r: i64)
             mut tc = g_tok_idx
             mut e = advance()
             if gp_opt_word() == 0 { __mem_store(nd + 24, parse_expr()) }
-            mut e = gp_parse_opts(g_gp_nopt + g_gp_nodes * 48, line, name)
+            mut e = gp_parse_opts(g_gp_nopt + g_gp_nodes * 64, line, name)
             if is_op(']') == 1 {
                 mut e = advance()
             } else {
@@ -827,6 +830,13 @@ fn gp_parse_node() (r: i64)
             __mem_store(nd + 32, gp_parse_args(name))
             __mem_store(nd + 64, clo_free_names(ta, g_tok_idx, 0, 0))
             mut ta = (ta << 20) + g_tok_idx - 1
+        }
+        // state: the library gives the last parameter, graph_state()
+        if __mem_load(g_gp_nopt + g_gp_nodes * 64 + 48) == 1 {
+            __mem_store(g_gp_nopt + g_gp_nodes * 64 + 56, __mem_load(nd + 32))
+            mut e = emit_call("graph_state", 0)
+            __mem_store(g_ast_line + e * 8, line)
+            __mem_store(nd + 32, gp_args_plus(__mem_load(nd + 32), e))
         }
         // where it is
         mut nd = g_gp_nat + g_gp_nodes * 88
@@ -855,7 +865,7 @@ fn gp_opt_word() (r: i64)
     mut r = 0
     if cur_type() == TK_IDENT {
         mut k = __mem_load(g_tok_type + (g_tok_idx + 1) * 8)
-        if my_str_eq(cur_val(), "ordered") == 1 {
+        if my_str_eq(cur_val(), "ordered") == 1 || my_str_eq(cur_val(), "state") == 1 {
             if tok_is_op(g_tok_idx + 1, ',') == 1 || tok_is_op(g_tok_idx + 1, ']') == 1 { mut r = 1 }
         }
         if my_str_eq(cur_val(), "by") == 1 {
@@ -866,8 +876,8 @@ fn gp_opt_word() (r: i64)
 }
 
 // The options of a node behind its number of copies, each behind a comma,
-// into the 48 bytes at o (g_gp_nopt): ordered, by F, fail: stop, fail:
-// skip, fail: restart(K, MS), fail: EDGE.
+// into the 64 bytes at o (g_gp_nopt): ordered, by F, state, fail: stop,
+// fail: skip, fail: restart(K, MS), fail: EDGE.
 fn gp_parse_opts(o: i64, line: i64, name: i64) (r: i64)
 {
     let more: i64 = 1
@@ -885,8 +895,12 @@ fn gp_parse_opts(o: i64, line: i64, name: i64) (r: i64)
         mut first = 0
         if more == 1 {
             if gp_opt_word() == 0 {
-                mut w = unexpected("an option of a node is ordered, by F or fail: stop, skip, restart(K, MS) or an edge")
+                mut w = unexpected("an option of a node is ordered, by F, state or fail: stop, skip, restart(K, MS) or an edge")
                 mut more = 0
+            } else if my_str_eq(cur_val(), "state") == 1 {
+                mut w = advance()
+                if __mem_load(o + 48) != 0 { mut w = error_at(line, "a node says state once", name) }
+                __mem_store(o + 48, 1)
             } else if my_str_eq(cur_val(), "ordered") == 1 {
                 mut w = advance()
                 if __mem_load(o) != 0 { mut w = error_at(line, "a node takes its values in order or by a key, not both", name) }
@@ -924,6 +938,19 @@ fn gp_parse_opts(o: i64, line: i64, name: i64) (r: i64)
                 }
             }
         }
+    }
+}
+
+// A new list of the expressions of the list l (0: none, or one
+// expression alone) and x behind them; l stays as it is.
+fn gp_args_plus(l: i64, x: i64) (r: i64)
+{
+    if l == 0 {
+        mut r = emit_stmtlist(x, 0)
+    } else if __mem_load(g_ast_kind + l * 8) == ND_LIST {
+        mut r = emit_stmtlist(__mem_load(g_ast_a + l * 8), gp_args_plus(__mem_load(g_ast_b + l * 8), x))
+    } else {
+        mut r = emit_stmtlist(l, emit_stmtlist(x, 0))
     }
 }
 
@@ -1090,8 +1117,8 @@ fn gp_directions() (r: i64)
             mut p = __mem_load(g_gp_port + p * 16 + 8)
         }
         // fail: EDGE writes the edge too
-        if __mem_load(g_gp_nopt + i * 48 + 16) == FAIL_EDGE {
-            mut e = g_gp_edge + __mem_load(g_gp_nopt + i * 48 + 40) * 48
+        if __mem_load(g_gp_nopt + i * 64 + 16) == FAIL_EDGE {
+            mut e = g_gp_edge + __mem_load(g_gp_nopt + i * 64 + 40) * 48
             __mem_store(e + 24, __mem_load(e + 24) + 1)
         }
         mut i = i + 1
@@ -3023,7 +3050,8 @@ fn gp_check_count(nd: i64, a: i64, what: string) (r: i64)
 
 // The options of node i in its brackets (gp_parse_opts): ordered and by F
 // are for the copies of a node that reads one edge, and by F gives a whole
-// number for a value.
+// number for a value; state is for a coroutine whose last parameter is the
+// address of a struct of values.
 fn gp_check_opts(i: i64) (r: i64)
 {
     let nd: i64 = 0
@@ -3031,8 +3059,9 @@ fn gp_check_opts(i: i64) (r: i64)
     let line: i64 = 0
     mut r = 0
     mut nd = g_gp_node + i * 96
-    mut o = g_gp_nopt + i * 48
+    mut o = g_gp_nopt + i * 64
     mut line = __mem_load(nd + 16)
+    if __mem_load(o + 48) == 1 { mut r = gp_check_state(i) }
     if __mem_load(o) != 0 {
         if (__mem_load(nd + 56) & 2) == 2 {
             mut r = error_at(line, "spawn starts a copy for every value: ordered and by F are for the copies of a node", __mem_load(nd))
@@ -3068,6 +3097,83 @@ fn gp_check_opts(i: i64) (r: i64)
             }
         }
     }
+}
+
+// Node i has state: a coroutine of the program, not spawn, not on a group,
+// that reads one edge, whose last parameter is *S with S a struct of
+// numbers and bools (gp_flat), which the library copies.
+fn gp_check_state(i: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let line: i64 = 0
+    let f: i64 = 0
+    let l: i64 = 0
+    let par: i64 = 0
+    let t: i64 = 0
+    mut r = 0
+    mut nd = g_gp_node + i * 96
+    mut line = __mem_load(nd + 16)
+    mut f = gp_function(__mem_load(nd))
+    if (__mem_load(nd + 56) & 2) == 2 {
+        mut r = error_at(line, "spawn starts a copy for every value: state is for the copies of a node", __mem_load(nd))
+    } else if (__mem_load(nd + 56) & 1) == 1 {
+        mut r = error_at(line, "a node on a group of hosts keeps no state: a host that is lost would take it along", __mem_load(nd))
+    } else if __mem_load(nd + 72) != 0 {
+        mut r = error_at(line, "the copies of a graph in a graph keep no state of their own; its nodes can", __mem_load(nd))
+    } else if __mem_load(g_gp_nopt + i * 64) == ORDER_KEEP {
+        mut r = error_at(line, "a node with state takes its values as they come or by a key: state and ordered do not go together", __mem_load(nd))
+    } else if f <= 0 || __mem_load(nd + 80) != 0 {
+        mut r = error_at(line, "state is for a coroutine of the program, whose last parameter *S is the address of its state", __mem_load(nd))
+    } else if __mem_load(g_ast_kind + f * 8) != ND_CORO {
+        mut r = error_at(line, "state is for a coroutine of the program, whose last parameter *S is the address of its state", __mem_load(nd))
+    } else if gp_port_count(__mem_load(nd + 40)) != 1 {
+        mut r = error_at(line, "a node with state reads one edge: the library hands its copies one value at a time", __mem_load(nd))
+    } else {
+        mut l = __mem_load(g_ast_a + f * 8)
+        while l != 0 {
+            mut par = __mem_load(g_ast_a + l * 8)
+            mut l = __mem_load(g_ast_b + l * 8)
+        }
+        if par != 0 { mut t = __mem_load(g_ast_a + par * 8) }
+        if ty_kind(t) != TYK_PTR || code_is_struct(ty_of(t)) == 0 {
+            if par == 0 {
+                mut r = error_at(line, "the last parameter of a coroutine with state is *S, the address of its state, a struct; this one has no parameter", __mem_load(nd))
+            } else {
+                mut r = error_at(line, "the last parameter of a coroutine with state is *S, the address of its state, a struct, and this one is", __mem_load(g_ast_val + par * 8))
+            }
+        } else if gp_flat(ty_of(t)) == 0 {
+            mut r = error_at(line, "the library copies the state of a node as bytes, so its struct holds numbers, bools and such structs", __mem_load(nd))
+            mut r = gp_flat_why(ty_of(t))
+        }
+    }
+}
+
+// The type S of the state of node i (gp_check_state): what its last
+// parameter *S points at.
+fn gp_state_type(i: i64) (r: i64)
+{
+    let f: i64 = 0
+    let l: i64 = 0
+    let par: i64 = 0
+    mut r = 0
+    mut f = gp_function(__mem_load(g_gp_node + i * 96))
+    mut l = __mem_load(g_ast_a + f * 8)
+    while l != 0 {
+        mut par = __mem_load(g_ast_a + l * 8)
+        mut l = __mem_load(g_ast_b + l * 8)
+    }
+    if par != 0 { mut r = ty_of(__mem_load(g_ast_a + par * 8)) }
+}
+
+// Node i keeps a state of S in each copy (NAME[N, state]):
+//   graph_state_node(graph.nI, __size_of(S))
+fn gp_write_state(i: i64) (r: i64)
+{
+    let c: i64 = 0
+    mut c = emit_node(ND_SIZE_OF, gp_state_type(i), 0, 0, 0)
+    mut c = emit_call("graph_state_node", gp_args(emit_ident(gp_node_var(i)), c, 0))
+    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + 16))
+    mut r = gp_stmt(c)
 }
 
 // KA or KB of join, or F of by F: a function or closure e of a value of
@@ -3424,9 +3530,9 @@ fn gp_part_done() (r: i64)
             }
             mut r = gp_part_fn_done(nd, kind, a, t, t0)
         }
-        if __mem_load(g_gp_nopt + i * 48) == ORDER_BY && gp_first_edge(nd, 0) >= 0 {
+        if __mem_load(g_gp_nopt + i * 64) == ORDER_BY && gp_first_edge(nd, 0) >= 0 {
             mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
-            mut r = gp_part_fn_done(nd, 0 - 1, __mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 48 + 8) * 8), t, 0)
+            mut r = gp_part_fn_done(nd, 0 - 1, __mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 64 + 8) * 8), t, 0)
         }
         if gp_windows(kind) == 1 && gp_first_edge(nd, 0) >= 0 && gp_first_edge(nd, 1) >= 0 {
             mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
@@ -4652,8 +4758,9 @@ fn gp_write() (r: i64)
             if __mem_load(nd + 56) == 1 {
                 mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
             }
-            if __mem_load(g_gp_nopt + i * 48) != 0 { mut r = gp_write_order(i) }
-            if __mem_load(g_gp_nopt + i * 48 + 16) > FAIL_STOP { mut r = gp_write_policy(i) }
+            if __mem_load(g_gp_nopt + i * 64) != 0 { mut r = gp_write_order(i) }
+            if __mem_load(g_gp_nopt + i * 64 + 16) > FAIL_STOP { mut r = gp_write_policy(i) }
+            if __mem_load(g_gp_nopt + i * 64 + 48) == 1 { mut r = gp_write_state(i) }
             mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
             mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
             mut f = gp_function(__mem_load(nd))
@@ -4755,8 +4862,8 @@ fn gp_fusable(i: i64) (r: i64)
     }
     if r == 1 {
         mut a = 0
-        while a < 48 {
-            if __mem_load(g_gp_nopt + i * 48 + a) != 0 { mut r = 0 }
+        while a < 56 {
+            if __mem_load(g_gp_nopt + i * 64 + a) != 0 { mut r = 0 }
             mut a = a + 8
         }
     }
@@ -4919,7 +5026,7 @@ fn gp_write_order(i: i64) (r: i64)
     let tx: string = 0
     let v: string = 0
     let c: i64 = 0
-    mut o = g_gp_nopt + i * 48
+    mut o = g_gp_nopt + i * 64
     mut f = emit_int(0)
     if __mem_load(o) == ORDER_BY {
         mut f = __mem_load(g_ast_a + __mem_load(o + 8) * 8)
@@ -4955,7 +5062,7 @@ fn gp_write_policy(i: i64) (r: i64)
     let ms: i64 = 0
     let e: i64 = 0
     let c: i64 = 0
-    mut o = g_gp_nopt + i * 48
+    mut o = g_gp_nopt + i * 64
     mut k = emit_int(0)
     mut ms = emit_int(0)
     mut e = emit_int(0 - 1)

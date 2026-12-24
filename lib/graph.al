@@ -176,7 +176,9 @@ struct GraphNode {
     fedge: i64,         // the edge of fail: EDGE, or -1
     fails: i64,         // how many failures it had, and when the first
     fsince: i64,        //   of those that count for restart(K, MS) was
-    skip: i64           // 1 for a source that --graph-replay leaves out
+    skip: i64,          // 1 for a source that --graph-replay leaves out
+    stsize: i64         // NAME[N, state]: the bytes of the state of a
+                        // copy, 0 for a node without
 }
 
 // The results of one value of a node whose copies keep the order: its
@@ -349,6 +351,8 @@ let g_gr_group: i64 = 0     // 1 when this part is a host of a group
 let g_gr_order: i64 = 0     // the GraphNode of the copy that starts, when
                             // its values are in order or by a key
 let g_gr_work: *GraphWork = 0   // the copy that starts, for graph_reads
+let g_gr_st: i64 = 0        // the GraphState of the copy with state that
+                            // starts, for graph_reads and graph_state
 let g_gr_made: i64 = 0      // the GraphPart of the copy that starts, or 0
                                 // and graph_writes: see graph_worker
 let g_gr_lockc: i64 = 0     // the lock of what follows, and of the tables
@@ -1448,6 +1452,11 @@ fn graph_reads(e: i64) (r: i64) {
         if n.order == 1 { mut r = g_gr_work.rd }
         if n.order == 2 { mut r = __mem_load(n.own + n.started * 8) }
     }
+    // a copy with state reads the channel that its worker fills
+    if g_gr_st != 0 {
+        let st: *GraphState = g_gr_st
+        mut r = st.rd
+    }
 }
 fn graph_writes(e: i64) (r: i64) {
     let x: i64 = e
@@ -1481,6 +1490,10 @@ fn graph_more(i: i64) (r: i64) {
             if n.order == 1 { mut g_gr_work = graph_work(n) }
             mut r = 1
         }
+        if n.stsize > 0 {
+            mut r = graph_state_start(n)
+            mut r = 1
+        }
     }
 }
 
@@ -1498,6 +1511,13 @@ fn graph_start(i: i64, c: i64) (r: i64) {
         mut g_gr_work.co = co
         mut co = __coro_create(graph_oworker, g_gr_work, n)
         if co == 0 { mut r = graph_fail("not enough memory") }
+    }
+    if g_gr_st != 0 {
+        let st: *GraphState = g_gr_st
+        mut st.co = co
+        mut co = __coro_create(graph_sworker, st)
+        if co == 0 { mut r = graph_fail("not enough memory") }
+        mut g_gr_st = 0
     }
     mut g_gr_order = 0
     mut n.started = n.started + 1
@@ -3778,6 +3798,173 @@ coro graph_reorder(n: *GraphNode) (r: stream<i32>) {
     }
     mut s = __release(wait, w * 8)
     mut s = __chan_close(n.own)
+}
+
+// --- the state of a node ------------------------------------------------------
+//
+// NAME[N, state] (SYNTAX.md, "The state of a node"): the last parameter of
+// the coroutine, *S, is a struct of this library, one for each copy, all
+// 0 at the start (graph_state).  Each copy runs under graph_sworker, which
+// hands it one value at a time through a channel of its own.  When the
+// copy asks for the next value it is done with the last one, and the
+// worker copies the bytes of its state aside.  A failure in the copy comes
+// back to its worker (graph_sresume); when the node says that the copy
+// starts again (fail: skip, restart(K, MS) or EDGE), the new coroutine
+// gets the state as it was before the value that failed, and that value
+// is lost.  What the copy sent for it stays sent.
+
+struct GraphState {
+    co: i64,            // the coroutine of the copy
+    rd: i64,            // the channel that it reads, one value at a time
+    src: i64,           // where the values come from: the edge, or the
+                        // channel of the copy (by F)
+    live: i64,          // the state that the copy changes
+    saved: i64,         // its bytes when the copy last asked for a value
+    size: i64,          // how many bytes
+    node: *GraphNode,
+    copy: i64,          // the number of the copy (graph_copy)
+    ft: i64,            // a failure: its text, its length, and the status
+    flen: i64,          //   that the program would end with
+    fstatus: i64
+}
+
+// Node i keeps a state of size bytes in each copy (the compiler writes
+// this for NAME[N, state]).
+fn graph_state_node(i: i64, size: i64) (r: i64) {
+    let n = graph_n(i)
+    mut n.stsize = size
+    if size < 8 { mut n.stsize = 8 }
+    mut r = 0
+}
+
+// The state of the copy that starts: the last argument of its coroutine.
+fn graph_state() (r: i64) {
+    mut r = 0
+    if g_gr_st == 0 { mut r = graph_fail("graph_state() is the argument that the library gives the last parameter of a node with state") }
+    let st: *GraphState = g_gr_st
+    mut r = st.live
+}
+
+// Before copy n.started of the node n starts: the record of its worker,
+// which graph_reads, graph_state and graph_start take.
+fn graph_state_start(n: *GraphNode) (r: i64) {
+    if g_gr_mk != 0 { mut r = graph_fail(__str_cat(n.name, ": a node with state does not run in a graph that spawn starts")) }
+    let st: *GraphState = __malloc(__size_of(GraphState))
+    if st == 0 { mut r = graph_fail("not enough memory") }
+    mut *st = GraphState { node: n, size: n.stsize, copy: n.started }
+    mut st.rd = __chan_create(1)
+    mut st.live = __malloc(st.size)
+    mut st.saved = __malloc(st.size)
+    if st.rd == 0 || st.live == 0 || st.saved == 0 { mut r = graph_fail("not enough memory") }
+    for k in 0..st.size / 8 {
+        __mem_store(st.live + k * 8, 0)
+        __mem_store(st.saved + k * 8, 0)
+    }
+    if n.order == 2 {
+        mut st.src = __mem_load(n.own + n.started * 8)
+    } else {
+        mut st.src = graph_e(graph_p(n.reads).edge).rd
+    }
+    mut g_gr_st = i64(st)
+    mut r = 0
+}
+
+// Run the copy of st until it waits or ends, under a guard of its own, on
+// the worker of me (its worker coroutine).  1 when it failed: then the
+// text, its length and the status are in st.
+fn graph_sresume(st: *GraphState, me: i64) (r: i64) {
+    let c: i64 = st.co
+    let rec: i64 = __mem_load(me + 56)
+    let g: i64 = __alloca(208)
+    mut r = 0
+    // the copy runs on the worker of me: rt_bounds_guard and graph_guard
+    // find the guard there
+    __mem_store(c + 48, __mem_load(me + 48))
+    __mem_store(c + 56, rec)
+    __mem_store(g + 200, __mem_load(rec + 48))
+    if __catch_set(g) == 0 {
+        __mem_store(rec + 48, g)
+        let e: i64 = __coro_resume(c)
+        __mem_store(rec + 48, __mem_load(g + 200))
+    } else {
+        __mem_store(rec + 48, __mem_load(g + 200))
+        mut st.ft = __mem_load(g + 176)
+        mut st.flen = __mem_load(g + 184)
+        mut st.fstatus = __mem_load(g + 192)
+        mut r = 1
+    }
+}
+
+coro graph_sworker(st: *GraphState) (r: stream<i32>) {
+    let me: i64 = __coro_self()
+    let n: *GraphNode = st.node
+    let one: i64 = __malloc(8)
+    let e: i64 = 0
+    let c: i64 = 0
+    let go: i64 = 1
+    let open: i64 = 1
+    let got: i64 = 0
+    while go == 1 {
+        mut c = st.co
+        if graph_sresume(st, me) == 1 {
+            // graph_failed ends the program unless the copy starts again
+            mut e = graph_failed(n, st.ft, st.flen, st.fstatus, 1)
+            // the text of the failure for an edge (fail: EDGE) goes before
+            // the copy may end, which ends that edge
+            if g_gr_texts != 0 {
+                let q: i64 = graph_texts()
+                while q != 0 {
+                    let fe = graph_e(__mem_load(q))
+                    if __chan_send_b(fe.wr, __mem_load(q + 8)) != 1 { mut e = __release(__mem_load(q + 8), __str_len(__mem_load(q + 8)) + 1) }
+                    let next: i64 = __mem_load(q + 16)
+                    mut e = __release(q, 24)
+                    mut q = next
+                }
+            }
+            // with the state from before the value that failed
+            mut e = msg_move(st.live, st.saved, st.size)
+            while __chan_recv_b(g_gr_lockc) != 1 { }
+            mut g_gr_st = i64(st)
+            mut g_gr_copy = st.copy
+            mut g_gr_made = 0
+            mut c = __call_fn(n.made)
+            mut g_gr_st = 0
+            mut g_gr_made = 0
+            mut e = __chan_send(g_gr_lockc, 1)
+            if c == 0 { mut e = graph_fail("a node cannot start again: not enough memory") }
+            mut st.co = c
+        } else if __coro_done(c) == 1 {
+            mut go = 0
+        } else {
+            let why: i64 = __mem_load(c + 32)
+            let ch: i64 = __mem_load(c + 40)
+            if why == 2 && ch == st.rd && __chan_len(st.rd) == 0 {
+                // it asks for the next value: it is done with the last one
+                mut e = msg_move(st.saved, st.live, st.size)
+                mut got = 0
+                while got == 0 && open == 1 {
+                    if __chan_wait_recv(st.src) == 1 {
+                        if __chan_recv_n(st.src, one, 1) == 1 { mut got = 1 }
+                    } else {
+                        mut open = 0
+                    }
+                }
+                if got == 1 {
+                    mut e = __chan_send(st.rd, __mem_load(one))
+                } else {
+                    mut e = __chan_close(st.rd)
+                }
+            } else {
+                // it waits for something else, or lets others run
+                __mem_store(me + 32, why)
+                __mem_store(me + 40, ch)
+                yield 0
+                __mem_store(me + 32, 0)
+                __mem_store(me + 40, 0)
+            }
+        }
+    }
+    mut e = __release(one, 8)
 }
 
 // by F: every value of the channel from to the channel of the copy of its

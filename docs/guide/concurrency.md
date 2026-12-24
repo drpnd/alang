@@ -1539,6 +1539,44 @@ graph main {
 `pick` fails for 3 and 4, which are lost; nothing fails in `inverse`, so
 `errors` gets nothing. `--graph-stats` counts the failures of each node.
 
+A coroutine that starts again begins with nothing. With `state` in its
+brackets, its last parameter is a struct that the library keeps for each
+copy: it copies the bytes aside whenever the copy asks for its next value,
+and a copy that starts again after a failure gets them as they were before
+the value that failed:
+
+```alang
+struct Tally { n: i64, sum: i64 }
+
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+coro total(from: stream<i64>, st: *Tally) (to: stream<i64>) {
+    for v in from {
+        mut st.n = st.n + 1
+        if v == 3 { let e: i64 = graph_fail("no 3") }
+        mut st.sum = st.sum + v
+    }
+    yield st.n
+    yield st.sum
+}
+
+graph main {
+    count(6) |> total[state, fail: skip] |> sink("stdout")
+}
+```
+
+```output
+5
+12
+```
+
+The node is written without its last argument; the struct holds numbers,
+`bool` and structs of those, and starts as all 0. The 3 was counted when
+it failed, and that count is gone with it. With `by F` each key stays with
+the state of its copy (SYNTAX.md, "The state of a node").
+
 A function that gives a `Result` may write two edges: the payloads of `Ok`
 go to the first, those of `Err` to the second:
 

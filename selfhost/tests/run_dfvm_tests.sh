@@ -2207,7 +2207,7 @@ count(3) |> @left/sq |> a |> sink(\"stdout\") }" \
 dfvm_compile_error_test "dfvm_err_graph_option" \
     "$PORT_SRC
 graph main { count(3) |> sq[4, sorted] |> sink(\"stdout\") }" \
-    "error: line 3: an option of a node is ordered, by F or fail: stop, skip, restart(K, MS) or an edge, not: sorted"
+    "error: line 3: an option of a node is ordered, by F, state or fail: stop, skip, restart(K, MS) or an edge, not: sorted"
 dfvm_compile_error_test "dfvm_err_graph_order_both" \
     "$PORT_SRC
 graph main { count(3) |> sq[4, by sq, ordered] |> sink(\"stdout\") }" \
@@ -2234,6 +2234,46 @@ graph main { e = chan<i64>(2)
 count(3) |> sq[fail: e] |> sink(\"stdout\")
 e |> sink(\"stdout\") }" \
     "error: line 4: fail: EDGE sends the text of a failure, so the edge carries strings, and this one carries: i64"
+# NAME[N, state]: a coroutine whose last parameter is the address of a
+# struct of values, which reads one edge
+STATE_SRC="$PORT_SRC
+struct T { n: i64 }
+struct W { s: string }
+coro tally(from: stream<i64>, st: *T) (to: stream<i64>) { for v in from { mut st.n = st.n + v } yield st.n }"
+dfvm_compile_error_test "dfvm_err_graph_state_twice" \
+    "$STATE_SRC
+graph main { count(3) |> tally[state, state] |> sink(\"stdout\") }" \
+    "error: line 6: a node says state once: tally"
+dfvm_compile_error_test "dfvm_err_graph_state_group" \
+    "$STATE_SRC
+graph main { count(3) |> @w[]/tally[state] |> sink(\"stdout\") }" \
+    "error: line 6: a node on a group of hosts keeps no state: a host that is lost would take it along: tally"
+dfvm_compile_error_test "dfvm_err_graph_state_ordered" \
+    "$STATE_SRC
+graph main { count(3) |> tally[2, ordered, state] |> sink(\"stdout\") }" \
+    "error: line 6: a node with state takes its values as they come or by a key: state and ordered do not go together: tally"
+dfvm_compile_error_test "dfvm_err_graph_state_part" \
+    "$STATE_SRC
+graph main { count(3) |> map[state](|v| v) |> sink(\"stdout\") }" \
+    "error: line 6: state is for a coroutine of the program, whose last parameter *S is the address of its state: map"
+dfvm_compile_error_test "dfvm_err_graph_state_param" \
+    "$STATE_SRC
+graph main { count(3) |> sq[state] |> sink(\"stdout\") }" \
+    "error: line 6: the last parameter of a coroutine with state is *S, the address of its state, a struct, and this one is: from"
+dfvm_compile_error_test "dfvm_err_graph_state_flat" \
+    "$STATE_SRC
+coro words(from: stream<i64>, st: *W) (to: stream<i64>) { for v in from { yield v } }
+graph main { count(3) |> words[state] |> sink(\"stdout\") }" \
+    "  it carries W, whose field s is of the type string"
+dfvm_compile_error_test "dfvm_err_graph_state_reads" \
+    "$STATE_SRC
+coro two(a: stream<i64>, b: stream<i64>, st: *T) (to: stream<i64>) { for v in a { yield v } }
+graph main { x = chan<i64>(2)
+y = chan<i64>(2)
+count(3) |> x
+count(3) |> y
+(x, y) |> two[state] |> sink(\"stdout\") }" \
+    "error: line 11: a node with state reads one edge: the library hands its copies one value at a time: two"
 dfvm_compile_error_test "dfvm_err_graph_result_edges" \
     "$PORT_SRC
 fn twice(v: i64) (r: i64) { mut r = v * 2 }
