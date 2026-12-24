@@ -347,6 +347,17 @@ They are marked `(* planned *)`, and the compiler rejects them.
     region_stmt =
             "region" block      (* "region" is a name anywhere else *)
 
+    select_arm =
+            ( identifier "<-" expression        (* NAME, or _, takes a value *)
+            | p_expr "<-" expression            (* a channel gets one *)
+            | "after" "(" expression ")"         (* milliseconds *)
+            | "_" )
+            "=>" ( block | statement )
+
+    select_stmt =
+            "select" "{"        (* "select" is a name anywhere else *)
+            [ select_arm ( ( "," | NEWLINE ) select_arm )* [ "," ] ] "}"
+
     statement =
             declaration
             | reassign
@@ -359,6 +370,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             | for_stmt
             | loop_stmt
             | region_stmt
+            | select_stmt
             | "break" | "continue"
             | fndef
             | crdef
@@ -659,6 +671,7 @@ cannot name a struct, an enum, a variant or a field either.
 later and mean nothing yet. Every other word may be a name: the types
 (`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
 in one place only (`region` and `spawn` before a block or a node,
+`select` before a block and `after` in one,
 `kernel` and `test` before `fn`, `const` before a name at the top of a file,
 `impl` before a type at the top of a file, `self` and `Self` in an impl
 block ("Methods"),
@@ -1862,6 +1875,46 @@ A route of the program is a node that reads one edge:
 `route(F)` of the library sends the values on as they are, to the edge
 whose number a function gives; a route of the program names its edges by
 conditions and changes the values with its handlers.
+
+### select
+
+`select` waits until one of its arms can go, and runs it:
+
+    select {
+        job <- jobs => work(job),          // takes a value of jobs
+        results <- r => sent(),            // puts r into results
+        _ <- quit => mut going = false,    // takes a value, and no name
+        after(100) => tick(),              // 100 ms and no arm could go
+    }
+
+- `NAME <- CHANNEL` takes a value of the channel into a new variable of
+  the arm (`_` gives it no name); `CHANNEL <- VALUE` puts the value into
+  the channel. The left of `<-` is a channel when it is a variable or a
+  global of the program (or a field, `p.out`), else the name of a new
+  one. A channel is a `chan<T>`, or a `stream<T>` parameter that a
+  coroutine reads; its values may be structs and slices, as with
+  `chan_send` and `chan_recv`.
+- The channels and the values to send are found once, in their order,
+  when the select starts. Then the arms are tried in their order, and
+  the first one that can go runs: put the one that matters most first.
+- `_ => ...` runs when no arm can go at once: the select does not wait.
+  `after(MS) => ...` runs when no arm could go for `MS` milliseconds.
+  A select has at most one of each, and not both.
+- A closed channel lets no arm go: one that is empty has no value for a
+  receive, and one that is closed takes no send. When every channel of a
+  select is closed and it has no `after` or `_`, it ends without running
+  an arm, as `for v in c` ends.
+- In a coroutine that a scheduler runs, the select waits as `chan_recv`
+  does: the coroutine is put on the waiting list of every channel of
+  the select, and with `after` on the times of the scheduler, and any of
+  them lets it go on; the thread runs other coroutines meanwhile, and
+  sleeps when none can run. Elsewhere (in `main`, in a function) the
+  thread sleeps until a channel lets it go on, or, with `after`, looks
+  again every millisecond.
+
+The compiler makes the select a record on the heap and a call of the
+builtin `__select` (dfvm/ASSEMBLY.md, "select"), whose result says which
+arm went; `__select_try` does the same without waiting.
 
 ### Waiting for descriptors
 
@@ -3652,6 +3705,8 @@ does not have, these are errors:
   type parameters, or with anything but `fn` in it ("Methods");
 - `hash(x)` of a value that is not a whole number, a `bool` or a string,
   and `region_arena()` outside a region block or in a closure;
+- a `select` with two arms `_` or `after`, or both, an arm whose
+  channel is no channel, and a send to a `stream<T>` parameter;
 - a `format` or `buf_format` whose text is no string literal, a name in
   its braces that the function does not see, a value that has no text, a
   spec that does not fit its value, a lone `{` or `}`, and more or fewer

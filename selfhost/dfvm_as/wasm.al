@@ -581,6 +581,23 @@ fn wa_chan_poll() (r: i64)
     mut r = wa_wait(2, 0, top)
 }
 
+// The loop of select in a coroutine, with the record on top: wait while
+// rt.select_try gives -1 (see a64_select_poll).  It ends with the record
+// and that result on the stack.
+fn wa_select_poll() (r: i64)
+{
+    let top: i64 = 0
+    mut top = wa_here()
+    mut r = wa_add(WOP_COPY, 0, 0)
+    mut r = wa_call(wa_rtl(BI_SELECT_TRY), 1)
+    mut r = wa_add(WOP_COPY, 0, 0)
+    mut r = wa_add(INS_PUSH_I64, 0 - 1, 0)
+    mut r = wa_add(INS_I64_NE, 0, 0)
+    mut r = wa_add(INS_BR_IF, top + 11, 0)
+    mut r = wa_add(INS_POP, 0, 0)
+    mut r = wa_wait(6, 0, top)
+}
+
 // The builtins of coroutines (see a64_coro_builtin), and alloca.  Returns
 // 1 when g_a is one of them.
 fn wa_coro_builtin() (r: i64)
@@ -652,6 +669,14 @@ fn wa_coro_builtin() (r: i64)
         if is_coro() == 1 {
             if g_b != 1 { mut r = fail_count(1) }
             mut r = wa_chan_poll()
+            mut r = wa_add(WOP_DROP_BELOW, 1, 0)
+            mut done = 1
+        }
+    }
+    if g_a == BI_SELECT {
+        if is_coro() == 1 {
+            if g_b != 1 { mut r = fail_count(1) }
+            mut r = wa_select_poll()
             mut r = wa_add(WOP_DROP_BELOW, 1, 0)
             mut done = 1
         }

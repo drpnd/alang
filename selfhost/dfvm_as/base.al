@@ -1296,6 +1296,8 @@ fn builtin_id_vec() (r: i64)
     if word_is("hash_str") == 1 { mut r = BI_HASH_STR }
     if word_is("catch_set") == 1 { mut r = BI_CATCH_SET }
     if word_is("catch_jump") == 1 { mut r = BI_CATCH_JUMP }
+    if word_is("select") == 1 { mut r = BI_SELECT }
+    if word_is("select_try") == 1 { mut r = BI_SELECT_TRY }
     if word_is("u2f") == 1 { mut r = BI_U2F }
     if word_is("f2u") == 1 { mut r = BI_F2U }
     if word_is("print_num") == 1 { mut r = BI_PRINT_NUM }

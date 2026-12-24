@@ -168,6 +168,14 @@ const PT_FIELD = 8          // F: P of a struct pattern: a the name, b P, c
                             //   the number of the field + 1
 const PT_OR = 9             // P | Q | ...: b the list of the patterns
 
+const ND_SELECT = 48        // select { ARMS } (=== Select ===): a the list of
+                            //   arms (ND_CASE: val SL_..., a the left of <-,
+                            //   c the channel, the value or the time, b the
+                            //   body); the pass "Names and types" makes it
+                            //   an if (sl_lower)
+const ND_AS = 49            // the word a as a value of the type val, its bits
+                            //   as they are (a value that a select took)
+
 // The spec of a value of format, one word that the functions of the
 // format text read (=== Formatting ===): the fill, a code point, in bits
 // 0 to 20 (0 for a space), then these bits, and the kind, the bits of a
@@ -296,7 +304,7 @@ const INS_HALT = 255
 
 // The builtins of DFVM by their numbers (call_builtin; bi_init has the
 // name, the arguments and the type of each).  The next free number is
-// 185.
+// 189.
 const BI_PRINTLN_I64 = 1
 const BI_PRINT_I64 = 2
 const BI_UNKNOWN = 3
@@ -464,3 +472,5 @@ const BI_IO_WAIT_UNTIL = 183
 const BI_HASH_STR = 184
 const BI_CATCH_SET = 185     // catch_set(buf): 0, or the code of a catch_jump to buf
 const BI_CATCH_JUMP = 186    // catch_jump(buf, code): back to the catch_set of buf
+const BI_SELECT = 187        // select(s): the arm of the select of the record s that went (dfvm_rt.al, "select")
+const BI_SELECT_TRY = 188    // select_try(s): the same without waiting: -1 when no arm can go

@@ -718,6 +718,9 @@ fn dfvm_expr_s(nd: i64) (r: i64)
         mut r = dfvm_send(a)
     } else if k == ND_TRY {
         mut r = dfvm_load(nd)
+    } else if k == ND_AS {
+        // a word as a value of another type: its bits as they are
+        mut r = dfvm_expr(a)
     } else {
         mut r = dfvm_ins(INS_PUSH_NULL)
     }

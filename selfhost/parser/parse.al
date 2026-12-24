@@ -2288,6 +2288,9 @@ fn parse_stmt_kind() (r: i64)
         mut r = emit_continue()
     } else if is_region_start() == 1 {
         mut r = parse_region()
+    } else if sl_starts() == 1 {
+        // select { ... } (=== Select ===)
+        mut r = parse_select()
     } else {
         mut r = parse_expr_stmt()
     }

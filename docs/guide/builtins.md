@@ -16,7 +16,7 @@ all, as a reference.
 | floats | `sqrt(x)` |
 | clocks | `lib/time.al`: `time_clock_ns()`, `time_now_ns()`, `time_now_s()` |
 | the system, random bytes, memory | `lib/sys.al`: `sys_os()` (an enum `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`), `sys_cpu()`, `sys_cpus()`, `sys_random(buf)` (a `bool`), `sys_random_u64()`, `sys_mem_peak()` |
-| channels | `chan_new(size)`, `chan_send(c, v)` and `chan_recv(c)` (they wait in a coroutine), `chan_try_send`, `chan_try_recv` (never wait), `chan_close`, `chan_free`, `chan_len`; `for v in c` |
+| channels | `chan_new(size)`, `chan_send(c, v)` and `chan_recv(c)` (they wait in a coroutine), `chan_try_send`, `chan_try_recv` (never wait), `chan_close`, `chan_free`, `chan_len`; `for v in c`; `select { v <- a => ..., b <- x => ..., after(ms) => ..., _ => ... }` ([concurrency](concurrency.md#waiting-for-several-channels-select)) |
 | coroutines and schedulers | `coro_new(f, args...)`, `coro_resume(c)`, `coro_done(c)`, `coro_self()`; `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, n)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coroutine, and with a limit `io_wait_read_for(fd, ms)`, `io_wait_write_for(fd, ms)`, `io_wait_read_until(fd, t)`, `io_wait_write_until(fd, t)` (0 when the time came first) |
 | loops over all processors, atomic memory | `par_for(n, f, ctx)`, `par_workers()`, `par_set_workers(n)`; `atomic_load`, `atomic_store`, `atomic_add`, `atomic_swap`, `atomic_cas`, `fence` |
 | networks, buffers, JSON, HTTP, processes | `lib/net.al`, `lib/buf.al`, `lib/json.al`, `lib/http.al`, `lib/proc.al` ([libraries](libraries.md)) |
@@ -325,6 +325,7 @@ true
 | `__chan_wait_recv(c)` | waits until that is not -1, then gives it |
 | `__chan_take(c)` | in a coroutine: 1 when it took a value (then in the word +40 of its frame) |
 | `__chan_send_n(c, p, n)`, `__chan_recv_n(c, p, n)` | never wait: up to `n` values, 8 bytes each at the address `p`, with one call; how many went in (0 full, -1 closed) or came out (0 empty) |
+| `__select(s)`, `__select_try(s)` | what `select { ... }` is made of: the record `s` of its arms (`dfvm/ASSEMBLY.md`, "select"); the number of the arm that went, after the wait while none can go (`__select_try` -1 then) |
 | `__sched_create()` | a scheduler |
 | `__sched_spawn(q, c)` | adds a coroutine |
 | `__sched_set_workers(q, n)` | runs it on up to `n` threads (0: one per processor) |

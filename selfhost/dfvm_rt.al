@@ -385,7 +385,12 @@ fn rt_chan_ready_all(co: i64) (r: i64)
     mut p = co
     while p != 0 {
         mut nx = __mem_load(p + 56)
-        mut res = rt_chan_ready(p)
+        // a proxy of a select (see "select") lets it go on once
+        if __mem_load(p + 8) == 0 - 1 {
+            mut res = rt_select_fire(p)
+        } else {
+            mut res = rt_chan_ready(p)
+        }
         mut p = nx
     }
     mut r = 0
@@ -821,6 +826,359 @@ fn rt_chan_free(c: i64) (r: i64)
         }
     }
     mut r = k
+}
+
+// === select ===
+//
+// select { v <- a => ..., b <- x => ..., after(ms) => ..., _ => ... } waits
+// until one of its arms can go (SYNTAX.md, "select").  The compiler
+// writes the record of a select on the heap (64 + 88 bytes for each arm
+// with a channel, all 0 but what it fills) and gives it to __select (rt_select): a .func lets
+// its thread wait in it.  In a coroutine the machine code is a loop
+// around __select_try (rt_select_try), which suspends with the kind 6 and
+// the record at +40 of the frame while no arm can go; the worker that
+// ran the coroutine parks it then (rt_sched_select).  The record:
+//   +0   n, the number of arms with a channel
+//   +8   1 with an arm _ (no waiting), 2 with after (a time), 4 while the
+//        coroutine waits for that time as for a descriptor
+//   +16  the time of after (clock_ns)
+//   +24  the value that a receive took
+//   +32  the wait: 0 open, 1 let go on, 2 being parked, 3 let go on while
+//        being parked
+//   +40  how many proxies and parkers may still touch the record and the
+//        frame; the record goes back only at 0 (rt_select_unpark)
+//   +48  the coroutine that waits, 0 for a thread
+//   +56  a word that the thread sleeps on
+//   +64  the arms, 24 bytes each: the channel, 1 to receive or 2 to send,
+//        the value to send
+//   then a proxy of 64 bytes for each arm.
+// A coroutine is in one list at a time (the word +56 of its frame), so a
+// proxy stands for it in the waiting list of the channel of an arm (+64
+// for a value, +72 for room): +0 the record, +8 -1 (no code: what tells a
+// proxy from the frame of a coroutine), +16 1 while it is in a list, +56
+// the next in the list.  rt_chan_ready_all lets a proxy go with
+// rt_select_fire, which lets the coroutine (or the thread) go on once.  A
+// coroutine with a time waits as for a descriptor with that time and no
+// descriptor; a proxy that fires sets the time to 0 instead, so that only
+// the poller lets it go on.
+
+// The proxy of the arm i of the record s.
+fn rt_select_proxy(s: i64, i: i64) (r: i64)
+{
+    mut r = s + 64 + __mem_load(s) * 24 + i * 64
+}
+
+// Take the oldest value of the channel c into +24 of the record s: 1, 0
+// when the channel is empty, -1 when it is empty and closed.
+fn rt_select_take(c: i64, s: i64) (r: i64)
+{
+    let tail: i64 = 0
+    let wl: i64 = 0
+    let res: i64 = 0
+    mut r = 0
+    mut res = rt_chan_lock(c)
+    if __mem_load(c + 24) != 0 {
+        mut tail = __mem_load(c + 16)
+        __mem_store(s + 24, __mem_load(c + 80 + tail * 8))
+        mut tail = tail + 1
+        if tail >= __mem_load(c) {
+            mut tail = 0
+        }
+        __mem_store(c + 16, tail)
+        __mem_store(c + 24, __mem_load(c + 24) - 1)
+        mut wl = __mem_load(c + 72)
+        __mem_store(c + 72, 0)
+        mut r = 1
+    } else if __mem_load(c + 40) != 0 {
+        mut r = 0 - 1
+    }
+    mut res = rt_chan_unlock(c)
+    if wl != 0 {
+        mut res = rt_chan_ready_all(wl)
+    }
+}
+
+// The proxies of the record s out of the lists they are in, and a wait
+// until no proxy and no parker touches the record any more.
+fn rt_select_unpark(s: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let p: i64 = 0
+    let a: i64 = 0
+    let c: i64 = 0
+    let l: i64 = 0
+    let x: i64 = 0
+    let prev: i64 = 0
+    let res: i64 = 0
+    let k: i64 = 0
+    mut n = __mem_load(s)
+    while i < n {
+        mut p = rt_select_proxy(s, i)
+        if __atomic_load(p + 16) == 1 {
+            mut a = s + 64 + i * 24
+            mut c = __mem_load(a)
+            mut l = c + 64
+            if __mem_load(a + 8) == 2 {
+                mut l = c + 72
+            }
+            mut res = rt_chan_lock(c)
+            mut prev = 0
+            mut x = __mem_load(l)
+            while (x != 0) & (x != p) {
+                mut prev = x
+                mut x = __mem_load(x + 56)
+            }
+            if x == p {
+                if prev == 0 {
+                    __mem_store(l, __mem_load(p + 56))
+                } else {
+                    __mem_store(prev + 56, __mem_load(p + 56))
+                }
+                __atomic_store(p + 16, 0)
+                mut res = __atomic_add(s + 40, 0 - 1)
+            }
+            mut res = rt_chan_unlock(c)
+        }
+        mut i = i + 1
+    }
+    // the proxies that a channel took out of its list, and a parker
+    mut k = 0
+    while __atomic_load(s + 40) != 0 {
+        mut k = k + 1
+        if k > 100 {
+            mut res = __thread_yield()
+            mut k = 0
+        }
+    }
+    mut r = 0
+}
+
+// The arm of the record s that can go, done: its number, n for after
+// when its time has come, n + 1 for _, -1 when the select waits, -2 when
+// no arm can ever go (every channel is closed, and there is no time).
+// The arms are tried in their order.
+fn rt_select_try(s: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let a: i64 = 0
+    let k: i64 = 0
+    let closed: i64 = 0
+    let co: i64 = 0
+    let res: i64 = 0
+    mut res = rt_select_unpark(s)
+    __atomic_store(s + 32, 0)
+    __mem_store(s + 8, __mem_load(s + 8) & 3)
+    // a late proxy may have left the time of a wait in the frame
+    mut co = __coro_self()
+    if co != 0 {
+        __mem_store(co + 32, 0)
+        __mem_store(co + 40, 0)
+    }
+    mut n = __mem_load(s)
+    mut r = 0 - 1
+    while (i < n) & (r < 0) {
+        mut a = s + 64 + i * 24
+        if __mem_load(a + 8) == 1 {
+            mut k = rt_select_take(__mem_load(a), s)
+        } else {
+            mut k = rt_chan_send(__mem_load(a), __mem_load(a + 16))
+        }
+        if k == 1 {
+            mut r = i
+        }
+        if k < 0 {
+            mut closed = closed + 1
+        }
+        mut i = i + 1
+    }
+    if r < 0 {
+        if (__mem_load(s + 8) & 1) != 0 {
+            mut r = n + 1
+        } else if (__mem_load(s + 8) & 2) != 0 {
+            if __clock_ns() >= __mem_load(s + 16) {
+                mut r = n
+            }
+        } else if closed == n {
+            mut r = 0 - 2
+        }
+    }
+}
+
+// The proxy p was in a waiting list that a channel let go: the select of
+// its record goes on, once.
+fn rt_select_fire(p: i64) (r: i64)
+{
+    let s: i64 = 0
+    let v: i64 = 0
+    let done: i64 = 0
+    let res: i64 = 0
+    mut s = __mem_load(p)
+    while done == 0 {
+        mut v = __atomic_load(s + 32)
+        if v == 0 {
+            if __atomic_cas(s + 32, 0, 1) == 0 {
+                mut res = rt_select_wake(s)
+                mut done = 1
+            }
+        } else if v == 2 {
+            if __atomic_cas(s + 32, 2, 3) == 2 {
+                mut done = 1
+            }
+        } else {
+            mut done = 1
+        }
+    }
+    __atomic_store(p + 16, 0)
+    mut res = __atomic_add(s + 40, 0 - 1)
+    mut r = 0
+}
+
+// Let the select of the record s go on: its thread, its coroutine, or
+// the time of the coroutine's wait to 0, which the poller then finds.
+fn rt_select_wake(s: i64) (r: i64)
+{
+    let co: i64 = 0
+    let res: i64 = 0
+    mut co = __mem_load(s + 48)
+    if co == 0 {
+        mut res = __atomic_add(s + 56, 1)
+        mut res = __thread_wake(s + 56, 1)
+    } else if (__mem_load(s + 8) & 4) != 0 {
+        __mem_store(co + 32, 5)
+        mut res = rt_io_kick(__mem_load(co + 48))
+    } else {
+        mut res = rt_chan_ready(co)
+    }
+    mut r = 0
+}
+
+// The proxies of the record s into the waiting lists of the channels of
+// its arms, unless an arm can go: 1 then, else 0.  The caller has set
+// the state of the wait to 2 and counted itself at +40.
+fn rt_select_park(s: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let a: i64 = 0
+    let c: i64 = 0
+    let p: i64 = 0
+    let res: i64 = 0
+    let cap: i64 = 0
+    mut r = 0
+    mut n = __mem_load(s)
+    while (i < n) & (r == 0) {
+        mut a = s + 64 + i * 24
+        mut c = __mem_load(a)
+        mut p = rt_select_proxy(s, i)
+        mut res = rt_chan_lock(c)
+        if __mem_load(c + 40) == 0 {
+            mut cap = __mem_load(c)
+            if __mem_load(a + 8) == 1 {
+                if __mem_load(c + 24) > 0 {
+                    mut r = 1
+                } else {
+                    __mem_store(p, s)
+                    __mem_store(p + 8, 0 - 1)
+                    __atomic_store(p + 16, 1)
+                    __mem_store(p + 56, __mem_load(c + 64))
+                    __mem_store(c + 64, p)
+                    mut res = __atomic_add(s + 40, 1)
+                }
+            } else {
+                // room, or a channel that drops a value when it is full
+                if (__mem_load(c + 24) < cap) | ((__mem_load(c + 88 + cap * 8) & 255) != 0) {
+                    mut r = 1
+                } else {
+                    __mem_store(p, s)
+                    __mem_store(p + 8, 0 - 1)
+                    __atomic_store(p + 16, 1)
+                    __mem_store(p + 56, __mem_load(c + 72))
+                    __mem_store(c + 72, p)
+                    mut res = __atomic_add(s + 40, 1)
+                }
+            }
+        } else if __mem_load(a + 8) == 1 {
+            // closed, and a value still in it
+            if __mem_load(c + 24) > 0 {
+                mut r = 1
+            }
+        }
+        mut res = rt_chan_unlock(c)
+        mut i = i + 1
+    }
+    if r == 0 {
+        if (__mem_load(s + 8) & 2) != 0 {
+            if __clock_ns() >= __mem_load(s + 16) {
+                mut r = 1
+            }
+        }
+    }
+}
+
+// End the parking of the record s (the state 2) of the coroutine c of
+// the scheduler q (0 for a thread): 1 when the select is to go on at
+// once, because an arm could go (go 1) or a proxy fired while it was
+// parked.  A coroutine that waits for its time gets the time 0 then, and
+// the poller lets it go.  The parker does not count at +40 any more after
+// this.
+fn rt_select_parked(s: i64, go: i64, c: i64, q: i64) (r: i64)
+{
+    let old: i64 = 0
+    let res: i64 = 0
+    mut r = go
+    if go == 1 {
+        __atomic_store(s + 32, 1)
+    } else {
+        // open (2 to 0), unless a proxy fired meanwhile (3 to 1): the
+        // state never passes 0 then, so no proxy lets it go on as well
+        mut old = __atomic_cas(s + 32, 2, 0)
+        if old == 3 {
+            __atomic_store(s + 32, 1)
+            if (__mem_load(s + 8) & 4) != 0 {
+                __mem_store(c + 32, 5)
+                mut res = rt_io_kick(q)
+            } else {
+                mut r = 1
+            }
+        }
+    }
+    mut res = __atomic_add(s + 40, 0 - 1)
+}
+
+// __select(s) in a .func: the thread waits until an arm can go (see
+// rt_select_try for the result).  With a time it looks again every
+// millisecond; without one it sleeps until a proxy wakes it.
+fn rt_select(s: i64) (r: i64)
+{
+    let go: i64 = 0
+    let w: i64 = 0
+    let res: i64 = 0
+    let left: i64 = 0
+    mut r = rt_select_try(s)
+    while r == 0 - 1 {
+        __mem_store(s + 48, 0)
+        mut res = __atomic_add(s + 40, 1)
+        __atomic_store(s + 32, 2)
+        mut w = __atomic_load(s + 56) & 4294967295
+        mut go = rt_select_park(s)
+        mut go = rt_select_parked(s, go, 0, 0)
+        if go == 0 {
+            if (__mem_load(s + 8) & 2) != 0 {
+                mut left = (__mem_load(s + 16) - __clock_ns() + 999999) / 1000000
+                if left > 1 {
+                    mut left = 1
+                }
+                if left > 0 {
+                    mut res = __poll(0, 0, left)
+                }
+            } else if __atomic_load(s + 32) == 0 {
+                mut res = __thread_wait(s + 56, w)
+            }
+        }
+        mut r = rt_select_try(s)
+    }
 }
 
 // The time of day: nanoseconds since 1970-01-01 00:00 UTC (time_ns).
@@ -1743,6 +2101,30 @@ fn rt_sched_io_park(q: i64, c: i64) (r: i64)
     mut r = rt_io_kick(q)
 }
 
+// The coroutine c of the scheduler q waits in a select (kind 6, its
+// record at +40; see "select"): its proxies into the waiting lists of the
+// channels, and with a time it waits for that as for a descriptor.  1
+// when it can go on at once.
+fn rt_sched_select(q: i64, c: i64) (r: i64)
+{
+    let s: i64 = 0
+    let go: i64 = 0
+    let res: i64 = 0
+    mut s = __mem_load(c + 40)
+    __mem_store(s + 48, c)
+    mut res = __atomic_add(s + 40, 1)
+    __atomic_store(s + 32, 2)
+    mut go = rt_select_park(s)
+    if (go == 0) & ((__mem_load(s + 8) & 2) != 0) {
+        // the time in milliseconds, rounded up, and no descriptor
+        __mem_store(c + 32, 5 + ((__mem_load(s + 16) + 999999) / 1000000) * 256)
+        __mem_store(c + 40, 4294967295)
+        __mem_store(s + 8, __mem_load(s + 8) | 4)
+        mut res = rt_sched_io_park(q, c)
+    }
+    mut r = rt_select_parked(s, go, c, q)
+}
+
 // The socket pair that wakes a worker waiting in poll: 1 when it is
 // there, 2 when it could not be made.  Made when it is first needed, both
 // ends without blocking (AF_UNIX 1, SOCK_STREAM 1 on every system).
@@ -2176,6 +2558,9 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                 if kind == 4 {
                     mut go = rt_sched_park(__mem_load(c + 40), c)
                 }
+                if kind == 6 {
+                    mut go = rt_sched_select(q, c)
+                }
                 if go == 1 {
                     mut res = rt_sched_push(own, c)
                 }
@@ -2265,6 +2650,11 @@ fn rt_sched_run(q: i64) (r: i64)
                     if __atomic_load(q) > 0 {
                         mut res = rt_sched_workers(q, 1)
                     }
+                } else if __mem_load(c + 32) == 6 {
+                    // a select: the rest of the run is one of one worker,
+                    // which parks it on its channels (rt_sched_select)
+                    mut res = rt_sched_push(q + 24, c)
+                    mut res = rt_sched_workers(q, 1)
                 } else {
                     mut res = rt_sched_push(q + 24, c)
                 }
@@ -4575,13 +4965,37 @@ fn rt_web_coro_create(f: i64, n: i64) (r: i64)
 }
 
 // 1 when the coroutine c stopped because of a channel that is still full
-// or still empty (or not empty yet): to resume it would change nothing.
+// or still empty (or not empty yet), or in a select without a time none
+// of whose arms can go: to resume it would change nothing.
 fn rt_web_stuck(c: i64) (r: i64)
 {
     let kind: i64 = 0
     let ch: i64 = 0
+    let s: i64 = 0
+    let i: i64 = 0
+    let a: i64 = 0
     mut kind = __mem_load(c + 32)
     mut r = 0
+    if kind == 6 {
+        mut s = __mem_load(c + 40)
+        if (__mem_load(s + 8) & 2) == 0 {
+            mut r = 1
+            while i < __mem_load(s) {
+                mut a = s + 64 + i * 24
+                mut ch = __mem_load(a)
+                if __mem_load(ch + 40) == 0 {
+                    if __mem_load(a + 8) == 1 {
+                        if __mem_load(ch + 24) > 0 { mut r = 0 }
+                    } else if __mem_load(ch + 24) < __mem_load(ch) {
+                        mut r = 0
+                    }
+                } else if __mem_load(a + 8) == 1 {
+                    if __mem_load(ch + 24) > 0 { mut r = 0 }
+                }
+                mut i = i + 1
+            }
+        }
+    }
     if (kind == 1) | (kind == 2) | (kind == 4) {
         mut ch = __mem_load(c + 40)
         if __mem_load(ch + 40) == 0 {

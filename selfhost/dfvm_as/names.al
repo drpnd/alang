@@ -423,3 +423,5 @@ const BI_IO_WAIT_UNTIL = 183
 const BI_HASH_STR = 184
 const BI_CATCH_SET = 185     // catch_set(buf): 0, or the code of a catch_jump to buf
 const BI_CATCH_JUMP = 186    // catch_jump(buf, code): back to the catch_set of buf
+const BI_SELECT = 187        // select(s): the arm of the select of the record s that went (dfvm_rt.al, "select")
+const BI_SELECT_TRY = 188    // select_try(s): the same without waiting: -1 when no arm can go

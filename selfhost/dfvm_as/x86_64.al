@@ -830,6 +830,27 @@ fn x64_chan_poll() (r: i64)
     }
 }
 
+// The loop of select in a coroutine (see a64_select_poll): loop:
+// push qword [rsp] ; call rt.select_try ; add rsp, 8 ; cmp rax, -1 ;
+// jne ready ; wait with the kind 6 ; jmp loop ; ready:
+fn x64_select_poll() (r: i64)
+{
+    let top: i64 = 0
+    let out: i64 = 0
+    mut top = g_code_pos
+    mut r = xb(3, 0xFF3424)
+    mut r = x64_rtl_call(BI_SELECT_TRY, 1)
+    mut r = xb(6, 0x4883F8FF0F85)
+    mut out = g_code_pos + 4 + 28 + x64_coro_save_len() + 18 + 5
+    mut r = x64_rel32(out)
+    mut r = x64_chan_wait(6, 0)
+    mut r = code8(0xE9)
+    mut r = x64_rel32(top)
+    if g_code_pos != out {
+        mut r = fail("internal: the length of the wait of a select")
+    }
+}
+
 // The builtins of coroutines that are machine code (see a64_coro_builtin).
 fn x64_coro_builtin() (r: i64)
 {
@@ -972,6 +993,18 @@ fn x64_coro_builtin() (r: i64)
                 mut r = fail("this builtin takes 1 argument")
             }
             mut r = x64_chan_poll()
+            mut r = xb(4, 0x48890424)
+            mut done = 1
+        }
+    }
+    if g_a == BI_SELECT {
+        if is_coro() == 1 {
+            // select(s) in a coroutine (see a64_coro_builtin): the loop,
+            // then mov [rsp], rax
+            if g_b != 1 {
+                mut r = fail("this builtin takes 1 argument")
+            }
+            mut r = x64_select_poll()
             mut r = xb(4, 0x48890424)
             mut done = 1
         }

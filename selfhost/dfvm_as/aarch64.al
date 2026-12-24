@@ -375,6 +375,29 @@ fn a64_chan_poll() (r: i64)
     }
 }
 
+// The loop of select in a coroutine, with the record of the select on
+// top of the stack: wait while rt.select_try gives -1, with the kind 6
+// and the record at +40 of the frame (dfvm_rt.al, "select").  It ends
+// with the result of select_try in x0 and the record on the stack.
+fn a64_select_poll() (r: i64)
+{
+    let top: i64 = 0
+    let out: i64 = 0
+    mut top = g_code_pos
+    mut r = a64(0xF94003E0)
+    mut r = a64_push()
+    mut r = a64_branch(0x94000000, rtl_function(BI_SELECT_TRY))
+    mut r = a64(0x910043FF)
+    mut r = a64(0xB100041F)
+    mut out = g_code_pos + 4 + 8 * 4 + a64_coro_save_len() + 4
+    mut r = a64_cond_branch(0x54000001, out)
+    mut r = a64_chan_wait(6, 0)
+    mut r = a64_branch(0x14000000, top)
+    if g_code_pos != out {
+        mut r = fail("internal: the length of the wait of a select")
+    }
+}
+
 // The builtins of coroutines that are machine code: coro_self,
 // coro_switch, coro_create, yield_to and the blocking channel builtins;
 // and alloca, which works on the stack too.  Returns 1 when g_a is one
@@ -554,6 +577,19 @@ fn a64_coro_builtin() (r: i64)
             mut done = 1
         }
         // in a .func: rt.chan_wait_recv, which lets the thread sleep
+    }
+    if g_a == BI_SELECT {
+        if is_coro() == 1 {
+            // select(s) in a coroutine: wait while no arm can go, then put
+            // the arm in the place of s: str x0, [sp]
+            if g_b != 1 {
+                mut r = fail("this builtin takes 1 argument")
+            }
+            mut r = a64_select_poll()
+            mut r = a64(0xF90003E0)
+            mut done = 1
+        }
+        // in a .func: rt.select, which lets the thread wait
     }
     if g_a == BI_IO_WAIT {
         if is_coro() == 1 {

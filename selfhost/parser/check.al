@@ -771,6 +771,11 @@ fn ck_expr_of(nd: i64) (r: i64)
             put_a(nd, ck_value(a))
             mut t = v
         }
+        // the word a as a value of the type v (=== Select ===)
+        if k == ND_AS {
+            put_a(nd, ck_value(a))
+            mut t = v
+        }
         if k == ND_SUBSLICE {
             put_a(nd, ck_value(a))
             put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
@@ -2459,6 +2464,14 @@ fn ck_stmt_of(nd: i64) (r: i64)
     mut c = ast_field(nd, g_ast_c)
     mut line = ast_line(nd)
     if nd == g_ck_last { mut last = 1 }
+    // select: the if that does it (=== Select ===)
+    if k == ND_SELECT {
+        mut r2 = sl_lower(nd)
+        mut k = ND_IF
+        mut a = ast_field(nd, g_ast_a)
+        mut b = ast_field(nd, g_ast_b)
+        mut c = ast_field(nd, g_ast_c)
+    }
     if k == ND_LET || k == ND_IF || k == ND_RETURN { mut g_dfvm_stmt_line = line }
     if k == ND_LIST {
         if last == 1 { mut g_ck_last = 0 }

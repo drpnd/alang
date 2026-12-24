@@ -447,6 +447,7 @@ and the names without `__` that the compiler turns into builtins
 | 178 | `os_exec` | 179 | `os_wait` | 180 | `os_dup2` |
 | 181 | `socket_sendto` | 182 | `socket_recvfrom` | 183 | `io_wait_until` |
 | 184 | `hash_str` | 185 | `catch_set` | 186 | `catch_jump` |
+| 187 | `select` | 188 | `select_try` | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name; 169 to 173 and 177 to 182 are system calls
@@ -511,6 +512,32 @@ times 0x9e3779b97f4a7c15, with its high 32 bits xored into the low ones;
 whole number or a `bool` is no builtin: the compiler writes `x` times
 0x9e3779b97f4a7c15, with the same xor, so that two equal values have the
 same hash whatever their type.
+
+`select(s)` waits until an arm of the select of the record `s` can go,
+does it and gives its number; `select_try(s)` does the same without
+waiting and gives -1 when no arm can go (`SYNTAX.md`, "select"). Both
+give `n` for `after` when its time has come, `n + 1` for `_`, and -2
+when every channel is closed and there is no time. The record, which the
+compiler writes on the heap (`alloc`) and gives back after the call:
+
+| Offset | What |
+|---|---|
+| +0 | `n`, the number of arms with a channel |
+| +8 | 1 with an arm `_` (no waiting), 2 with `after`; the runtime uses 4 |
+| +16 | the time of `after` (`time_ns`) |
+| +24 | the value that a receive took |
+| +32 to +63 | the runtime's: the state of the wait, how many may still touch the record, the coroutine or the word a thread sleeps on |
+| +64 | for each arm 24 bytes: the channel, 1 to receive or 2 to send, the value to send |
+| then | 64 bytes for each arm, the runtime's |
+
+The arms are tried in their order. While none can go, a coroutine is on
+the waiting list of every channel of the select through a proxy of 64
+bytes in the record that stands for it there (+8 of a proxy is -1, where
+a frame has its code), and with a time it waits for that as for a
+descriptor (see "Coroutines in machine code"); a thread sleeps on a word
+of the record that a proxy wakes, or looks again every millisecond with
+a time. Both run in machine code and in a WebAssembly module, not in the
+interpreter.
 
 `catch_set(buf)` keeps in the 176 bytes at `buf` the registers that a
 function keeps for its caller (`x19` to `x30` and `d8` to `d15` on aarch64;
@@ -1745,8 +1772,8 @@ The frame, 8 bytes a word:
 | +8 | the code address of the coroutine |
 | +16 | 1 when the coroutine has finished |
 | +24 | the value of its last `yield`, or its result |
-| +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel, 3 a descriptor, 4 a channel that is to become empty |
-| +40 | the channel it waits for; for a descriptor, the 8 bytes of its `pollfd` (descriptor, events, and the events that came) as one word |
+| +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel, 3 a descriptor, 4 a channel that is to become empty, 5 plus 256 times a time in milliseconds a descriptor or that time, 6 a select |
+| +40 | the channel it waits for; for a descriptor, the 8 bytes of its `pollfd` (descriptor, events, and the events that came) as one word; for a select its record |
 | +48, +56 | for a scheduler: its address, and the next coroutine in a queue or on a waiting list; `coro_create` sets them to 0 and the code of a coroutine never writes them |
 | +64 | the port of its last `yield_to`; in a coroutine that runs as a node of a graph and yields to its edges, the record of those edges (`lib/graph.al`, `GraphYield`) |
 | +72 | its slots, the parameters first; then the number of values that lay on its operand stack at the last `yield`, and up to 16 of them |
@@ -1793,6 +1820,12 @@ aarch64 and `r12` on x86-64. The entry point sets it to 0.
   that came or an error. While it gives 0 it has noted 3 and the `pollfd`
   at +32 and +40, and the coroutine yields 0. In a `.func` it is
   `@rt.io_wait`, which waits in `poll`.
+- `select` in a `.coro` is a loop too: `@rt.select_try` until it gives
+  another number than -1; while it gives -1 the coroutine notes 6 and
+  the record at +32 and +40 and yields 0, and the worker of its
+  scheduler puts it on the waiting lists of the channels of the select
+  (`@rt.sched_select`). In a `.func` it is `@rt.select`, which lets the
+  thread sleep.
 - `io_wait_until` in a `.coro` is the same loop with
   `@rt.io_ready_until`, which also gives 65536 when the time has come
   (the loop turns that into 0) and notes 5 plus 256 times the time in

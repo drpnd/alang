@@ -352,6 +352,13 @@
 | 9
 | 16
 | 25
+== select 0
+| ping: 100 sent, 100 back
+| sum 55, names 71
+| nothing waits
+| 10 ms passed
+| took 5
+| a closed channel lets no arm go
 == simple 0
 | abcd"
 | 

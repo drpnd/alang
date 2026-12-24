@@ -7418,6 +7418,137 @@ pattern_error float 'let f = 0.5 match f { 0.5 => println(1), _ => println(0) }'
 pattern_error literal_type 'match n { "a" => println(1), x if x > 2 => println(0), _ => println(2) }' \
     'line 7: expected i64, and this is string'
 
+echo "--- Select ---"
+# select waits until one of its arms can go (examples/select.al has more):
+# coroutines on the waiting lists of several channels at once, with and
+# without a time, on 8 workers and on one thread; main waits on its
+# thread; _, after, closed channels, structs on the channels.
+compile_and_run "select_workers" 'coro prod(c: chan<i64>, n: i64, k: i64, fin: chan<i64>) {
+    for i in 0..n { chan_send(c, k) }
+    chan_send(fin, 1)
+}
+coro cons(a: chan<i64>, b: chan<i64>, res: chan<i64>, stop: chan<i64>, timed: bool) {
+    let sum = 0
+    let going = true
+    while going {
+        if timed {
+            select {
+                v <- a => mut sum = sum + v,
+                w <- b => mut sum = sum + w,
+                _ <- stop => mut going = false,
+                after(1) => mut sum = sum + 0,
+            }
+        } else {
+            select {
+                v <- a => mut sum = sum + v,
+                w <- b => mut sum = sum + w,
+                _ <- stop => mut going = false,
+            }
+        }
+    }
+    chan_send(res, sum)
+}
+coro boss(res: chan<i64>, stop: chan<i64>, a: chan<i64>, b: chan<i64>, nc: i64, fin: chan<i64>, np: i64) {
+    for p in 0..np { let f = chan_recv(fin) }
+    while chan_len(a) + chan_len(b) > 0 {
+        select { after(1) => {} }
+    }
+    select { after(20) => {} }
+    for i in 0..nc { chan_send(stop, 1) }
+    let total = 0
+    for i in 0..nc { mut total = total + chan_recv(res) }
+    println(total)
+}
+fn main() (r: i64) {
+    let a: chan<i64> = chan_new(4)
+    let b: chan<i64> = chan_new(2)
+    let res: chan<i64> = chan_new(64)
+    let stop: chan<i64> = chan_new(64)
+    let fin: chan<i64> = chan_new(64)
+    let q = sched_new()
+    sched_workers(q, 8)
+    for p in 0..6 {
+        if p % 2 == 0 { sched_spawn(q, coro_new(prod, a, 20000, p + 1, fin)) }
+        else { sched_spawn(q, coro_new(prod, b, 20000, p + 1, fin)) }
+    }
+    for c in 0..10 { sched_spawn(q, coro_new(cons, a, b, res, stop, c % 2 == 0)) }
+    sched_spawn(q, coro_new(boss, res, stop, a, b, 10, fin, 6))
+    sched_run(q)
+    mut r = 0
+}' "420000"
+compile_and_run "select_one_thread_and_main" 'struct Job { id: i64, name: string }
+coro producer(c: chan<i64>, n: i64, base: i64) {
+    for i in 0..n { chan_send(c, base + i) }
+    chan_close(c)
+}
+coro jobs(c: chan<Job>) {
+    chan_send(c, Job { id: 3, name: "abc" })
+    chan_close(c)
+}
+coro consumer(a: chan<i64>, b: chan<i64>, j: chan<Job>) {
+    let total = 0
+    let open = true
+    while open {
+        select {
+            v <- a => mut total = total + v,
+            w <- b => mut total = total + w * 1000,
+            x <- j => mut total = total + x.id * str_len(x.name) * 100000,
+            after(100) => mut open = false,
+        }
+    }
+    println(total)
+}
+fn main() (r: i64) {
+    let a: chan<i64> = chan_new(4)
+    let b: chan<i64> = chan_new(4)
+    let j: chan<Job> = chan_new(1)
+    let q = sched_new()
+    sched_spawn(q, coro_new(producer, a, 10, 0))
+    sched_spawn(q, coro_new(producer, b, 5, 1))
+    sched_spawn(q, coro_new(jobs, j))
+    sched_spawn(q, coro_new(consumer, a, b, j))
+    sched_run(q)
+    let s: chan<string> = chan_new(1)
+    let f: chan<f64> = chan_new(1)
+    select { s <- "first" => println("sent"), x <- f => println(x) }
+    select { s <- "second" => println("again"), y <- s => println(y) }
+    select { y <- s => println(y), _ => println("none") }
+    select { y <- s => println(y), after(5) => println("time") }
+    chan_send(f, 2.5)
+    select { y <- s => println(y), x <- f => println(x * 2.0) }
+    chan_close(s)
+    select { y <- s => println(y) }
+    println("end")
+    mut r = 0
+}' "915045
+sent
+first
+none
+time
+5.0
+end" exact
+select_error() {
+    compile_fails "select_$1" "fn main() (r: i64) {
+    let a: chan<i64> = chan_new(1)
+    let n = 5
+$2
+    mut r = 0 }" "$3"
+}
+select_error two_rests 'select { v <- a => println(v), _ => println(1), _ => println(2) }' \
+    'line 4: a select has one arm _'
+select_error rest_and_after 'select { v <- a => println(v), _ => println(1), after(5) => println(2) }' \
+    'line 4: after never runs in a select with the arm _, which runs when no other arm can go at once'
+select_error no_channel 'select { v <- n => println(v), _ => println(1) }' \
+    'line 4: select takes values from channels and sends them to channels, and this is i64'
+select_error send_type 'select { a <- "x" => println(1), _ => println(2) }' \
+    'line 4: expected i64, and this is string'
+select_error no_arrow 'select { a => println(1) }' \
+    'line 4: an arm of select is NAME <- CHANNEL, CHANNEL <- VALUE, after(MS) or _; expected <-'
+select_error after_type 'select { v <- a => println(v), after("x") => println(1) }' \
+    'line 4: expected i64, and this is string'
+compile_fails "select_stream_send" 'coro c(from: stream<i64>) { select { from <- 1 => println(1), _ => println(2) } }
+fn main() (r: i64) { mut r = 0 }' 'line 1: a stream<T> parameter is an edge that the coroutine reads: it does not send to it'
+
 set -e
 
 echo ""

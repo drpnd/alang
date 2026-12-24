@@ -258,6 +258,74 @@ without a type carries whole numbers.
 - In a function (not a coroutine), `chan_send` and `chan_recv`
   do not wait: they are `chan_try_send` and `chan_try_recv`.
 
+### Waiting for several channels: select
+
+`select` waits until one of its arms can go and runs it: `NAME <- CHANNEL`
+takes a value into a new variable of the arm, `CHANNEL <- VALUE` sends
+one, `after(MS)` runs when no arm could go for `MS` milliseconds, and `_`
+runs at once when none can go (then the select does not wait):
+
+```alang
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 1..n + 1 { chan_send(out, i) }
+    chan_close(out)
+}
+
+coro words(out: chan<string>) {
+    chan_send(out, "one")
+    chan_send(out, "two")
+    chan_close(out)
+}
+
+coro both(nums: chan<i64>, ws: chan<string>) {
+    let sum = 0
+    let count = 0
+    let going = true
+    while going {
+        select {
+            n <- nums => mut sum = sum + n,
+            w <- ws => mut count = count + str_len(w),
+            after(50) => mut going = false,      // 50 ms and nothing came
+        }
+    }
+    println(format("sum {sum}, {count} letters"))
+}
+
+fn main() (r: i64) {
+    let nums: chan<i64> = chan_new(4)
+    let ws: chan<string> = chan_new(4)
+    let q = sched_new()
+    sched_workers(q, 2)
+    sched_spawn(q, coro_new(numbers, nums, 10))
+    sched_spawn(q, coro_new(words, ws))
+    sched_spawn(q, coro_new(both, nums, ws))
+    sched_run(q)
+    let spare: chan<i64> = chan_new(1)
+    select {
+        v <- spare => println(v),
+        _ => println("nothing waits"),
+    }
+    mut r = 0
+}
+```
+
+```output
+sum 55, 6 letters
+nothing waits
+```
+
+- The arms are tried in their order: the first one that can go runs.
+  The channels and the values to send are found once, when the select
+  starts.
+- A coroutine that waits in a select is on the waiting list of every
+  channel of it, and with `after` on the times of its scheduler; it
+  takes no processor while it waits, and the first channel (or the time)
+  lets it go on. In a function or `main` the thread waits.
+- A closed channel lets no arm go. When every channel of a select is
+  closed and it has neither `after` nor `_`, it runs no arm; a loop
+  around it ends with a condition of its own, as above.
+- The values may be structs and slices, as with `chan_send`.
+
 ## Waiting for sockets and pipes
 
 `io_wait_read(fd)` in a coroutine waits until a descriptor has data to
