@@ -44,6 +44,7 @@ that before you use one.
 | `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
 | `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
+| `lib/imap.al` | a client of IMAP: log in (password or OAuth), search, fetch whole messages in pieces, flags, move, IDLE; TLS, STARTTLS or plain | tls, dns, base64 |
 | `lib/base64.al` | base64, written and read (with the folds of MIME) | buf |
 | `lib/mail.al` | the header of a mail: its fields, unfolded, and the addresses in them (RFC 5322); the words of the results of checks | buf |
 | `lib/spf.al`, `lib/dkim.al`, `lib/dmarc.al` | the checks of a mail's sender: SPF, DKIM signatures, DMARC and organizational domains | mail, dns, base64, x509, map |
@@ -74,6 +75,7 @@ error text, tables made on first use): use them from one thread, or ask.
 Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) ·
 [Lists, maps and sets](#lists-maps-and-sets) · [JSON](#json) ·
 [Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) ·
+[Reading a mailbox: IMAP](#reading-a-mailbox-imap) ·
 [The checks of a mail's sender](#the-checks-of-a-mails-sender) · [QUIC](#quic) ·
 [Agents and bots](#agents-and-bots) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
@@ -666,6 +668,73 @@ SMTPUTF8 and CHUNKING. `lib/tests/smtp_check.py` checks the server with
 Python's `smtplib` and the client with a server in Python, in all three
 modes; `examples/net/smtp_mail.al` is a program that sends a mail and one
 that takes mail in.
+
+### Reading a mailbox: IMAP
+
+`lib/imap.al` is a client of IMAP (RFC 3501): it reads the mail of a
+mailbox at a server, such as a person's account at a provider, and moves
+it. `imap_new(cfg, host, port, mode)` gives an `*Imap` with the mode
+`IMAP_TLS` (port 993, RFC 8314), `IMAP_STARTTLS` (143) or `IMAP_PLAIN`;
+the server's certificate is checked against the roots of `cfg` and the
+name `host`. Each call that asks the server something gives an
+`*ImapCmd`; the commands go out one after another, and a program waits
+for the one it needs with `imap_wait(c, ms)` (poll, which holds the
+thread), or in a coroutine for `imap_fd(c)` as `imap_events(c)` says,
+with `imap_step(c)` after each wait.
+
+| Call | |
+|---|---|
+| `imap_login(c, user, password)`, `imap_oauth(c, user, token)` | log in: AUTHENTICATE PLAIN or LOGIN; OAUTHBEARER (RFC 7628) or XOAUTH2 for a token of OAuth 2.0; only over TLS unless the mode is `IMAP_PLAIN` |
+| `imap_select(c, name)`, `imap_examine(c, name)` | open a mailbox (its name in UTF-8; modified UTF-7 on the wire); `imap_exists(c)`, `imap_uidvalidity(c)`, `imap_uidnext(c)` |
+| `imap_search(c, "UNSEEN")` | UID SEARCH: `imap_uids(cmd)` |
+| `imap_fetch(c, uid, max)` | the whole message, not marked read (`BODY.PEEK[]`), in pieces of `imap_piece(c, n)` (1 MiB): `imap_data`, `imap_size`, `imap_flags_of` |
+| `imap_flags(c, uid, IMAP_ADD, "\Seen")` | UID STORE (`IMAP_REMOVE`, `IMAP_SET`) |
+| `imap_move(c, uid, "Archive")` | UID MOVE, or COPY, `\Deleted` and UID EXPUNGE (or EXPUNGE) where the server has no MOVE |
+| `imap_list(c, "", "*")` | the names of the mailboxes: `imap_list_count`, `imap_list_name` (UTF-8), `imap_list_flags` |
+| `imap_idle(c)`, `imap_idle_done(c)` | IDLE (RFC 2177): news while it waits (`imap_news(c)`, `imap_exists(c)`); a command given ends it; sent again after 28 minutes (`imap_due(c)` is the most a wait may last) |
+| `imap_command(c, text)`, `imap_noop(c)`, `imap_logout(c)` | any other command (its untagged lines in `imap_data`); NOOP; LOGOUT when nothing waits |
+
+`imap_done(cmd)` says whether a command is done, `imap_status(cmd)`
+how: `IMAP_OK`, `IMAP_NO`, `IMAP_BAD`, or -1 the connection ended, -2 an
+argument that cannot be sent, -3 no connection, -4 no login this client
+can do (or no TLS for a password), -5 a message larger than `max`, -6 no
+such message; `imap_text(cmd)` is the server's text and `g_imap_err` why a
+failure happened. A response of the server may have at most `imap_max(c,
+n)` bytes (64 MiB and a little), a line without a literal 64 KiB.
+
+<!-- check: compile -->
+```alang
+import "lib/imap.al"
+
+fn main() (r: i64) {
+    let cfg: *TlsConfig = tls_config()
+    let n: i64 = tls_config_system_roots(cfg)
+    let c: *Imap = imap_new(cfg, "imap.example.com", 993, IMAP_TLS)
+    let login: *ImapCmd = imap_login(c, "me@example.com", "app password")
+    let sel: *ImapCmd = imap_examine(c, "INBOX")
+    let s: *ImapCmd = imap_search(c, "UNSEEN")
+    while !imap_done(s) && imap_wait(c, 10000) { }
+    if !imap_ok(s) {
+        println(format("search: {} {}", imap_status(s), str_from(imap_text(s))))
+    }
+    for uid in imap_uids(s) {
+        let f: *ImapCmd = imap_fetch(c, uid, 50000000)
+        while !imap_done(f) && imap_wait(c, 10000) { }
+        println(format("{uid}: {} bytes", imap_data(f).len))
+    }
+    imap_logout(c)
+    while !imap_closed(c) && imap_wait(c, 10000) { }
+    imap_free(c)
+    mut r = 0
+}
+```
+
+`lib/tests/imap_check.py` checks the client against a server of IMAP in
+Python (which Python's `imaplib` checks first): the three modes, every
+login, literals and LITERAL+, SEARCH, FETCH in pieces and whole, STORE,
+MOVE and its fallbacks, LIST in modified UTF-7, IDLE, commands given
+together, and servers that are wrong; with `IMAP_WORLD=1` it also greets
+the servers of Gmail and Outlook.
 
 ### The checks of a mail's sender
 
