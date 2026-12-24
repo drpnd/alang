@@ -14,6 +14,8 @@ all, as a reference.
 | files, the standard streams, the end of the program | `lib/os.al`: `os_open(path)`, `os_create(path)`, `os_read(fd, buf)`, `os_write(fd, bytes)`, `os_write_str(fd, s)`, `os_read_file(path)`, `os_write_file(path, bytes)`, `os_close(fd)`, `os_seek_to`, `os_seek_end`, `os_size(fd)`, `os_remove(path)`, `os_stdout()`, `os_eprintln(s)`, `os_exit(status)`, `os_ok(n)` |
 | strings | `format("n = {n:>6}")` and `buf_format(b, "...")` ([language](language.md#formatting)); `str_len(s)`, `str_cmp(a, b)`, `str_at(s, i)`, `str_cat(a, b)`, `str_of_int(n)`, `str_of_u64(n)`, `str_of_f64(x)`, `str_of_f32(x)`; `lib/str.al`: `str_eq` (a `bool`), `str_bytes(s)` (a `[u8]`), `str_from(bytes)`, `str_starts`, `str_ends`, `str_find`, `str_part`, `str_free` |
 | floats | `sqrt(x)` |
+| the bits of a whole number | `popcount(x)` (the bits that are 1), `clz(x)` and `ctz(x)` (the 0 bits above the highest and below the lowest 1 bit; 64 for 0): one instruction of the processor each, also in a `kernel fn` |
+| memory that will be read soon | `prefetch(p)`: asks the processor to fetch the memory at the address `p` early (`s.ptr + i * 8` for `s[i]` of a `[u64]`); it changes nothing |
 | clocks | `lib/time.al`: `time_clock_ns()`, `time_now_ns()`, `time_now_s()` |
 | the system, random bytes, memory | `lib/sys.al`: `sys_os()` (an enum `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`), `sys_cpu()`, `sys_cpus()`, `sys_random(buf)` (a `bool`), `sys_random_u64()`, `sys_mem_peak()` |
 | channels | `chan_new(size)`, `chan_send(c, v)` and `chan_recv(c)` (they wait in a coroutine), `chan_try_send`, `chan_try_recv` (never wait), `chan_close`, `chan_free`, `chan_len`; `for v in c`; `select { v <- a => ..., b <- x => ..., after(ms) => ..., _ => ... }` ([concurrency](concurrency.md#waiting-for-several-channels-select)) |
@@ -170,6 +172,15 @@ operations as calls, and a few more:
 | `__f64_bits(x)`, `__f64_from_bits(n)` | the 64 bits of a float as a whole number, and back |
 | `__fsqrt(x)` | the square root, a float (a whole number is made a float first) |
 | `__f32_round(x)` | `x` rounded to the nearest f32, as a float of 8 bytes |
+
+The bits of a whole number (`popcount(x)`, `clz(x)`, `ctz(x)` for
+programs; these work in the interpreter too):
+
+| Call | Result |
+|---|---|
+| `__popcount(x)` | the number of bits of `x` that are 1 |
+| `__clz(x)` | the 0 bits above the highest 1 bit of `x`; 64 for 0 |
+| `__ctz(x)` | the 0 bits below the lowest 1 bit of `x`; 64 for 0 |
 
 ## Files and the system
 

@@ -1018,17 +1018,25 @@ fn dfvm_kexpr(nd: i64) (r: i64)
 // comparison of the condition, V + C <= LIMIT (or <) with a local V of
 // a whole number, a whole number C and a local LIMIT.  They are written
 // when the condition is such comparisons joined by && and nothing else,
-// and the body is a list of let, assignments and store.  Both are hints:
-// the code of the loop follows as always.
+// and the body is a list of let, assignments and store, or the turns of
+// the loop are independent.  Both are hints: the code of the loop
+// follows as always.
 fn dfvm_loop_hint(cond: i64, body: i64) (r: i64)
 {
+    let turns: i64 = 0
+    let flag: string = 0
     if g_dfvm_text == 1 {
         if dfvm_hint_cond(cond, 0) == 1 {
-            if dfvm_hint_body(body) == 1 {
+            // a loop whose turns are independent gets a .turns line too
+            // (=== Turns of a loop ===); the code for its flag comes first
+            mut turns = tn_check(cond, body)
+            if turns == 1 { mut flag = tn_flag() }
+            if dfvm_hint_body(body) == 1 || turns == 1 {
                 mut r = da_str("    .loop L")
                 mut r = da_int(g_da_labels + 1)
                 mut r = da_ch('\n')
                 mut r = dfvm_hint_cond(cond, 1)
+                if turns == 1 { mut r = tn_line(flag) }
             }
         }
     }

@@ -472,7 +472,9 @@ fn x64_k_param(index: i64) (r: i64)
     let np: i64 = 0
     let off: i64 = 0
     let reg: i64 = 0
-    mut np = param_count()
+    // the number of parameters from the lines of the kernel (kern_weigh),
+    // which both phases know: the offset decides the size of the code
+    mut np = g_kw_np
     if np <= index {
         mut np = index + 1
     }
@@ -730,8 +732,9 @@ fn x64_k_push_local(slot: i64) (r: i64)
     if reg >= 0 {
         __mem_store(g_ks_al + d * 8, reg)
     } else {
-        // mov T(d), [rbp + slot]
-        mut r = x64_k_rm(0, 1, 1, 0x8B, kern_treg(d), 5, x64_kslot_off(slot))
+        // mov T(d), [rbp + slot] (in a copy of a loop: where il_mbase
+        // and il_moff say)
+        mut r = x64_k_rm(0, 1, 1, 0x8B, kern_treg(d), il_mbase(slot), il_moff(slot))
     }
     mut r = 0
 }
@@ -775,7 +778,7 @@ fn x64_k_pop_local(slot: i64) (r: i64)
         } else {
             // mov [rbp + slot], v
             mut v = ks_reg(d)
-            mut r = x64_k_rm(0, 1, 1, 0x89, v, 5, x64_kslot_off(slot))
+            mut r = x64_k_rm(0, 1, 1, 0x89, v, il_mbase(slot), il_moff(slot))
         }
         mut r = k_pop()
     }
@@ -843,6 +846,51 @@ fn x64_kv_pop_local(slot: i64) (r: i64)
     mut r = 0
 }
 
+// frame_new of the local of bytes in slot (see a64_k_frame_new): its
+// address into the register of a new entry of the stack, and its bytes
+// 0, 16 at a time.  The slots of a local of bytes lie downwards from its
+// own, so its first byte is that of its last slot.
+fn x64_k_frame_new(slot: i64) (r: i64)
+{
+    let d: i64 = 0
+    let t: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let head: i64 = 0
+    mut r = x64_k_clobber()
+    mut d = k_push()
+    mut t = kern_treg(d)
+    mut n = kslot_bytes(slot)
+    if g_il_mode == 2 && il_s(slot, IS_OFF) != 0 {
+        mut r = il_lea(t, il_creg(), il_s(slot, IS_OFF) - 1)
+    } else {
+        mut r = il_lea(t, 5, x64_kslot_off(slot + n / 32 - 1))
+    }
+    // pxor xmm15, xmm15
+    mut r = x64_k_sse(0x66, 0, 0xEF, 15, 15, 15)
+    if n <= 256 {
+        // movdqu [t + 16 * i], xmm15
+        mut i = 0
+        while i < n / 16 {
+            mut r = x64_k_ssem(0xF3, 0, 0x7F, 15, t, i * 16, -1)
+            mut i = i + 1
+        }
+    } else {
+        // lea r11, [t + n] ; loop: movdqu [t], xmm15 ; add t, 16 ;
+        // cmp t, r11 ; jb loop ; sub t, n
+        mut r = il_lea(11, t, n)
+        mut head = g_code_pos
+        mut r = x64_k_ssem(0xF3, 0, 0x7F, 15, t, 0, -1)
+        mut r = x64_k_rr(0, 1, 1, 0x83, 0, t)
+        mut r = code8(16)
+        mut r = x64_k_cmp(t, 11, 0)
+        mut r = x64_k_jcc(3, head)
+        mut r = x64_k_rr(0, 1, 1, 0x81, 5, t)
+        mut r = code32(n)
+    }
+    mut r = ks_set(d)
+}
+
 // The memory instructions in a kernel: the address in a register, the
 // offset in g_a.
 fn x64_k_memory(op: i64) (r: i64)
@@ -854,6 +902,9 @@ fn x64_k_memory(op: i64) (r: i64)
     let b: i64 = 0
     mut ty = mem_type(op)
     if (op & 1) == 1 {
+        // in the interleaved copy of a loop: a load that waits
+        mut d = il_wait_here()
+        if d > 0 { mut r = il_wait(d) }
         mut d = k_top()
         mut b = ks_reg(d)
         mut t = kern_treg(d)
@@ -1065,6 +1116,44 @@ fn x64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
+    if g_a == BI_POPCOUNT {
+        if g_b != 1 { mut r = fail_count(1) }
+        // popcnt u, t
+        mut r = x64_k_clobber()
+        mut r = x64_k_rr(0xF3, 1, 2, 0x0FB8, u, t)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == BI_CLZ || g_a == BI_CTZ {
+        if g_b != 1 { mut r = fail_count(1) }
+        // bsr r11, t (bsf for ctz) ; mov u, 127 (64) ; cmovnz u, r11 ;
+        // xor u, 63 (clz only).  Of 0 the scan sets the zero flag and
+        // leaves r11 as it was, and mov changes no flag.
+        mut r = x64_k_clobber()
+        if g_a == BI_CLZ {
+            mut r = x64_k_rr(0, 1, 2, 0x0FBD, 11, t)
+            mut r = x64_k_imm(u, 127)
+        } else {
+            mut r = x64_k_rr(0, 1, 2, 0x0FBC, 11, t)
+            mut r = x64_k_imm(u, 64)
+        }
+        mut r = x64_k_rr(0, 1, 2, 0x0F45, u, 11)
+        if g_a == BI_CLZ {
+            mut r = x64_k_rr(0, 1, 1, 0x83, 6, u)
+            mut r = code8(63)
+        }
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == BI_PREFETCH {
+        if g_b != 1 { mut r = fail_count(1) }
+        // prefetcht0 [t] ; the result is 0
+        mut r = x64_k_rm(0, 0, 2, 0x0F18, 1, t, 0)
+        mut r = x64_k_clobber()
+        mut r = x64_k_imm(u, 0)
+        mut r = ks_set(d)
+        mut done = 1
+    }
     if g_a == BI_BOUNDS_FAIL {
         // bounds_fail(file, line, i, n): push the four ; call ;
         // add rsp, 32 (it does not return)
@@ -1090,7 +1179,7 @@ fn x64_k_builtin() (r: i64)
         mut done = 1
     }
     if done == 0 {
-        mut r = fail("a .kernel calls no builtin but fadd, fsub, fmul, fdiv, flt, fle, fgt, fge, feq, f2i, i2f, f32_round, fsqrt and bounds_fail")
+        mut r = fail("a .kernel calls no builtin but fadd, fsub, fmul, fdiv, flt, fle, fgt, fge, feq, f2i, i2f, f32_round, fsqrt, popcount, clz, ctz, prefetch and bounds_fail")
     }
     mut r = 0
 }
@@ -1359,6 +1448,10 @@ fn x64_k_ins(op: i64) (r: i64)
         mut r = kern_label_note(g_kd)
         mut r = x64_k_jmp(g_a)
         mut prev = 1
+        mut done = 1
+    }
+    if op == INS_FRAME_NEW {
+        mut r = x64_k_frame_new(g_a)
         mut done = 1
     }
     if op == INS_RET {

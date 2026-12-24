@@ -7579,6 +7579,65 @@ select_error after_type 'select { v <- a => println(v), after("x") => println(1)
 compile_fails "select_stream_send" 'coro c(from: stream<i64>) { select { from <- 1 => println(1), _ => println(2) } }
 fn main() (r: i64) { mut r = 0 }' 'line 1: a stream<T> parameter is an edge that the coroutine reads: it does not send to it'
 
+# The bits of a whole number counted: popcount, clz and ctz, in a
+# function, in a kernel fn and in a coroutine (which is written value by
+# value on the machine stack); a function of the program with one of
+# these names comes first.
+compile_and_run "bit_counts" 'fn show(x: u64) { println(popcount(x) * 10000 + clz(x) * 100 + ctz(x)) }
+kernel fn k(x: u64) (r: i64) { mut r = popcount(x) * 10000 + clz(x) * 100 + ctz(x) }
+coro c(x: u64) (r: i64) { yield popcount(x) * 10000 + clz(x) * 100 + ctz(x) }
+fn main() (r: i64) {
+    let xs: [u64] = [0, 1, 0x8000000000000000, 0xffffffffffffffff, 0x00f0, 0x0123456789abcdef]
+    for x in xs {
+        show(x)
+        println(k(x))
+        let g = coro_new(c, x)
+        println(coro_resume(g))
+    }
+    mut r = 0
+}' '6464 6464 6464 16300 16300 16300 10063 10063 10063 640000 640000 640000 45604 45604 45604 320700 320700 320700'
+compile_and_run "bit_counts_own_function_first" 'fn popcount(x: i64) (r: i64) { mut r = x + 1 }
+fn main() (r: i64) { println(popcount(7)) println(clz(1)) mut r = 0 }' '8 63'
+compile_fails "bit_counts_argument_count" 'fn main() (r: i64) { println(popcount(1, 2)) mut r = 0 }' \
+    'line 1'
+# prefetch asks for memory early and changes nothing
+compile_and_run "prefetch_name" 'kernel fn k(a: [i64]) (r: i64) { prefetch(a.ptr + 8) mut r = a[1] }
+fn main() (r: i64) { let a: [i64] = [4, 5, 6] prefetch(a.ptr) println(k(a)) mut r = 0 }' '5'
+
+# frame([T], N): a slice in the frame of a kernel fn, all 0 at every let
+compile_and_run "frame_slice" 'kernel fn k(x: [i64]) (r: i64) {
+    let i: i64 = 0
+    let sum: i64 = 0
+    while i < x.len {
+        let st: [u16] = frame([u16], 40)
+        let big: [i64] = frame([i64], 100)
+        mut sum = sum + st[i] + big[99 - i] + st.len + big.len
+        mut st[i] = x[i]
+        mut big[99 - i] = x[i] * 1000
+        mut sum = sum + st[i] + big[99 - i]
+        mut i = i + 1
+    }
+    mut r = sum
+}
+fn main() (r: i64) { let x: [i64] = [1, 2, 3] println(k(x)) mut r = 0 }' '6426'
+compile_fails "frame_outside_a_kernel" 'fn main() (r: i64) { let s: [i64] = frame([i64], 4) mut r = s[0] }' \
+    'line 1: frame(\[T\], N) is memory in the frame of a kernel fn; make(\[T\], n) takes memory anywhere'
+compile_fails "frame_not_in_a_let" 'kernel fn k(n: i64) (r: i64) { let s: [i64] = frame([i64], 4) mut s = frame([i64], 4) mut r = s[0] }
+fn main() (r: i64) { mut r = 0 }' 'line 1: frame(\[T\], N) is the value of a let'
+compile_fails "frame_size_not_a_number" 'kernel fn k(n: i64) (r: i64) { let s: [i64] = frame([i64], n) mut r = s[0] }
+fn main() (r: i64) { mut r = 0 }' 'line 1: frame(\[T\], N) takes a number N that is written there'
+compile_fails "frame_too_large" 'kernel fn k(n: i64) (r: i64) { let s: [i64] = frame([i64], 513) mut r = s[0] }
+fn main() (r: i64) { mut r = 0 }' 'line 1: a slice of frame() has 1 element to 4096 bytes'
+compile_fails "frame_slice_as_a_value" 'kernel fn k(n: i64) (r: [i64]) { let s: [i64] = frame([i64], 4) mut r = s }
+fn main() (r: i64) { mut r = 0 }' 'line 1: a slice of frame() is used as NAME\[i\] and NAME.len only: s'
+compile_fails "frame_slice_address" 'kernel fn k(n: i64) (r: i64) { let s: [i64] = frame([i64], 4) mut r = s.ptr }
+fn main() (r: i64) { mut r = 0 }' 'line 1: a slice of frame() is used as NAME\[i\] and NAME.len only: s'
+compile_and_run_fails "frame_index_out_of_range" 'kernel fn k(n: i64) (r: i64) {
+    let s: [i64] = frame([i64], 4)
+    mut r = s[n]
+}
+fn main() (r: i64) { println(k(3)) mut r = k(4) }' 101 "frame_index_out_of_range.al:3: index 4 out of range for length 4"
+
 set -e
 
 echo ""

@@ -1712,6 +1712,29 @@ fn dfvm_op_fcmp(bid: i64) (r: i64)
 // made in g_dfvm_num.
 let g_dfvm_num: i64 = 0
 
+// popcount, clz and ctz of v: the bits that are 1, the 0 bits above the
+// highest 1 bit, the 0 bits below the lowest one (64 for 0).
+fn dfvm_bits(bid: i64, v: i64) (r: i64)
+{
+    let i: i64 = 0
+    let done: i64 = 0
+    mut r = 0
+    mut i = 0
+    mut done = 0
+    while i < 64 && done == 0 {
+        if bid == BI_POPCOUNT {
+            mut r = r + ((v >> i) & 1)
+        } else if bid == BI_CLZ {
+            if ((v >> (63 - i)) & 1) == 1 { mut done = 1 } else { mut r = r + 1 }
+        } else if ((v >> i) & 1) == 1 {
+            mut done = 1
+        } else {
+            mut r = r + 1
+        }
+        mut i = i + 1
+    }
+}
+
 fn dfvm_op_num(bid: i64) (r: i64)
 {
     let v: i64 = 0
@@ -2203,6 +2226,12 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
             mut r = dfvm_push(dfvm_fsqrt(dfvm_pop()))
         } else if bid == BI_HASH_STR {
             mut r = dfvm_push(dfvm_hash_str(sg, dfvm_pop()))
+        } else if bid >= BI_POPCOUNT && bid <= BI_CTZ {
+            mut r = dfvm_push(dfvm_bits(bid, dfvm_pop()))
+        } else if bid == BI_PREFETCH {
+            // prefetch: nothing to fetch early here
+            mut r = dfvm_pop()
+            mut r = dfvm_push(0)
         } else {
             if bid >= BI_MEM_LOAD_F32 {
                 if bid <= BI_MEM_LOAD_BF16 { mut r = dfvm_op_mem_float(bid) }

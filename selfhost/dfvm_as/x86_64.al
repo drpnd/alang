@@ -228,6 +228,31 @@ fn x64_mem_builtin() (r: i64)
         mut r = code32(0)
         mut done = 1
     }
+    if g_a >= BI_POPCOUNT && g_a <= BI_CTZ {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // mov rax, [rsp] ; the count ; mov [rsp], rax
+        mut r = xb(4, 0x488B0424)
+        if g_a == BI_POPCOUNT {
+            // popcnt rax, rax
+            mut r = xb(5, 0xF3480FB8C0)
+        } else if g_a == BI_CLZ {
+            // bsr rcx, rax ; mov eax, 127 ; cmovnz rax, rcx ; xor rax, 63
+            // (bsr of 0 leaves rcx as it was and sets the zero flag)
+            mut r = xb(4, 0x480FBDC8)
+            mut r = xb(5, 0xB87F000000)
+            mut r = xb(4, 0x480F45C1)
+            mut r = xb(4, 0x4883F03F)
+        } else {
+            // bsf rcx, rax ; mov eax, 64 ; cmovnz rax, rcx
+            mut r = xb(4, 0x480FBCC8)
+            mut r = xb(5, 0xB840000000)
+            mut r = xb(4, 0x480F45C1)
+        }
+        mut r = xb(4, 0x48890424)
+        mut done = 1
+    }
     if g_a == BI_MEM_LOAD_F32 {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")

@@ -1143,6 +1143,10 @@ fn kreg_kbuiltin(bid: i64) (r: i64)
     if bid >= BI_FLT {
         if bid <= BI_FEQ { mut r = 1 }
     }
+    if bid >= BI_POPCOUNT {
+        if bid <= BI_CTZ { mut r = 1 }
+    }
+    if bid == BI_PREFETCH { mut r = 1 }
 }
 
 // 1 for the instructions the code writer of the kernels has code for

@@ -776,6 +776,9 @@ fn wa_plain_builtin() (r: i64)
     if g_a == BI_F32_ROUND { mut want = 1  mut r = wa_add(WOP_F32_ROUND, 0, 0) }
     if g_a == BI_FSQRT { mut want = 1  mut r = wa_add(WOP_FSQRT, 0, 0) }
     if g_a == BI_PREFETCH { mut want = 1  mut r = wa_add(WOP_DROP_PUSH, 1, 0) }
+    if g_a == BI_POPCOUNT { mut want = 1  mut r = wa_add(WOP_BITS, 0x7B, 0) }
+    if g_a == BI_CLZ { mut want = 1  mut r = wa_add(WOP_BITS, 0x79, 0) }
+    if g_a == BI_CTZ { mut want = 1  mut r = wa_add(WOP_BITS, 0x7A, 0) }
     if g_a == BI_MEM_LOAD_F32 { mut want = 1  mut r = wa_add(INS_F32_LOAD, 0, 0) }
     if g_a == BI_MEM_STORE_F32 {
         mut want = 2
@@ -1050,7 +1053,11 @@ fn wa_k_ins(op: i64) (r: i64)
                 mut r = wa_unsupported("a vector on the stack at a branch is not available on the web")
             }
         }
-        mut r = wa_ins(op)
+        if op == INS_FRAME_NEW {
+            mut r = wa_add(WOP_FRAME_NEW, g_a, kslot_bytes(g_a))
+        } else {
+            mut r = wa_ins(op)
+        }
     }
     mut r = 0
 }
@@ -1125,6 +1132,7 @@ fn wa_pops(op: i64, a: i64, b: i64) (r: i64)
         if op == WOP_CORO_CREATE { mut r = b }
         if op == WOP_CORO_END { mut r = 1 }
         if op == WOP_THREAD_WAIT { mut r = 2 }
+        if op == WOP_BITS { mut r = 1 }
         if op >= WV_F32X8_SPLAT {
             mut r = 0
             if (op <= WV_F32X8_STORE) | (op == WV_I8X32_LOAD) | (op == WV_I32X8_SPLAT) { mut r = 1 }
@@ -1239,7 +1247,7 @@ fn wa_depths(n: i64) (r: i64)
                 __mem_store(g_wp_tgt + a * 8, 1)
             }
             if op == WOP_SUSPEND { __mem_store(g_wp_tgt + (i + 1) * 8, 1) }
-            if op == WOP_ALLOCA { mut g_w_al = 1 }
+            if op == WOP_ALLOCA || op == WOP_FRAME_NEW { mut g_w_al = 1 }
         }
         mut i = i + 1
     }
@@ -2116,6 +2124,41 @@ fn w_vec(op: i64, a: i64, k: i64) (r: i64)
     mut r = 0
 }
 
+// alloca: the size (an i64) on the stack of WebAssembly becomes the
+// address of that many bytes of the stack of the module, rounded up to
+// 16, which the function gives back when it returns.
+fn w_alloca() (r: i64)
+{
+    // The size, rounded up to 16 bytes, must fit between the stack
+    // pointer (global 0) and the start of the stack.
+    mut r = w8(0xA7)
+    mut r = w_i32(15)
+    mut r = w8(0x6A)
+    mut r = w_i32(-16)
+    mut r = w8(0x71)
+    mut r = w_set(g_w_pc)
+    mut r = w8(0x23)
+    mut r = w8(0)
+    mut r = w_i32(g_w_astk)
+    mut r = w8(0x6B)
+    mut r = w_get(g_w_pc)
+    mut r = w8(0x49)
+    mut r = w8(0x04)
+    mut r = w8(0x40)
+    mut r = w8(0)
+    mut r = w8(0x0B)
+    mut r = w8(0x23)
+    mut r = w8(0)
+    mut r = w_get(g_w_pc)
+    mut r = w8(0x6B)
+    mut r = w8(0x24)
+    mut r = w8(0)
+    mut r = w8(0x23)
+    mut r = w8(0)
+    mut r = w8(0xAD)
+    mut r = 0
+}
+
 // The operations from 500 on (see wa_pops).
 fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
 {
@@ -2231,6 +2274,9 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w8(0x9F)
         mut r = w8(0xBD)
     }
+    if op == WOP_BITS {
+        mut r = w8(a)
+    }
     if op == WOP_DROP_PUSH {
         mut k = 0
         while k < a {
@@ -2244,33 +2290,32 @@ fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
         mut r = w_i64(0)
     }
     if op == WOP_ALLOCA {
-        // The size, rounded up to 16 bytes, must fit between the stack
-        // pointer (global 0) and the start of the stack.
-        mut r = w8(0xA7)
-        mut r = w_i32(15)
-        mut r = w8(0x6A)
-        mut r = w_i32(-16)
-        mut r = w8(0x71)
-        mut r = w_set(g_w_pc)
-        mut r = w8(0x23)
-        mut r = w8(0)
-        mut r = w_i32(g_w_astk)
-        mut r = w8(0x6B)
-        mut r = w_get(g_w_pc)
-        mut r = w8(0x49)
+        mut r = w_alloca()
+    }
+    if op == WOP_FRAME_NEW {
+        // frame_new of the local a, b bytes: the local holds their
+        // address, taken with alloca the first time; memory.fill sets
+        // them to 0.
+        // local.get a ; i64.eqz ; if ; i64.const b ; alloca ;
+        // local.set a ; end
+        mut r = w_get(a)
+        mut r = w8(0x50)
         mut r = w8(0x04)
         mut r = w8(0x40)
-        mut r = w8(0)
+        mut r = w_i64(b)
+        mut r = w_alloca()
+        mut r = w_set(a)
         mut r = w8(0x0B)
-        mut r = w8(0x23)
+        // local.get a ; i32.wrap_i64 ; i32.const 0 ; i32.const b ;
+        // memory.fill ; local.get a
+        mut r = w_get(a)
+        mut r = w8(0xA7)
+        mut r = w_i32(0)
+        mut r = w_i32(b)
+        mut r = w8(0xFC)
+        mut r = wu(11)
         mut r = w8(0)
-        mut r = w_get(g_w_pc)
-        mut r = w8(0x6B)
-        mut r = w8(0x24)
-        mut r = w8(0)
-        mut r = w8(0x23)
-        mut r = w8(0)
-        mut r = w8(0xAD)
+        mut r = w_get(a)
     }
     if op == WOP_ATOMIC_ADD {
         mut r = w_set(g_w_t0)

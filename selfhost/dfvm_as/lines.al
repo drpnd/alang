@@ -54,8 +54,10 @@ fn do_slot_decl(kind: i64) (r: i64)
     let vk: i64 = 0
     let nws: i64 = 0
     let nwl: i64 = 0
+    let nb: i64 = 0
     mut added = 0
     mut vk = 0
+    mut nb = 0
     if g_depth == 0 {
         mut r = fail("declaration outside a function")
         mut g_lp = g_le
@@ -80,6 +82,18 @@ fn do_slot_decl(kind: i64) (r: i64)
             mut r = fail("expected a type")
         } else {
             mut vk = vec_type_word()
+            if word_is("bytes") == 1 {
+                // "local NAME: bytes N": memory in the frame of a .kernel,
+                // for frame_new
+                mut nb = scan_int()
+                if g_kern == 0 || g_kreg == 1 || kind != 3 {
+                    mut r = fail("bytes are a local of a .kernel only")
+                    mut nb = 0
+                } else if nb < 1 || nb > 4096 {
+                    mut r = fail("a local has 1 to 4096 bytes")
+                    mut nb = 0
+                }
+            }
         }
         if vk > 0 {
             if g_kern == 0 {
@@ -93,9 +107,13 @@ fn do_slot_decl(kind: i64) (r: i64)
         }
         if added == 1 {
             if g_kern == 1 {
-                if g_isa != ISA_WASM {
+                if nb > 0 {
+                    mut r = kern_slot_bytes(nb)
+                } else if g_isa != ISA_WASM {
                     mut r = kern_slot(vk)
                 } else {
+                    // (its kind is noted here too: frame_new asks for it)
+                    __mem_store(g_loc_kk + (g_loc_n - 1) * 8, vk)
                     mut r = wa_kern_slot(vk)
                 }
             }
@@ -172,6 +190,22 @@ fn emit_ins(op: i64) (r: i64)
     mut g_prev_a = g_a
     mut g_prev_op = op
     mut eop = op
+    if op == INS_FRAME_NEW {
+        if g_kern == 0 || g_kreg == 1 {
+            mut r = fail("frame_new belongs in a .kernel")
+            mut eop = INS_PUSH_NULL
+        } else if kslot_kind(g_a) != 5 {
+            mut r = fail("frame_new takes a local of bytes")
+            mut eop = INS_PUSH_NULL
+        }
+    } else if op == INS_PUSH_LOCAL || op == INS_POP_LOCAL {
+        if g_kern == 1 && g_kreg == 0 {
+            if kslot_kind(g_a) == 5 {
+                mut r = fail("a local of bytes is used with frame_new only")
+                mut g_a = 0
+            }
+        }
+    }
     // push_fn_name is another name of push_fn
     if op == INS_PUSH_FN_NAME { mut eop = INS_PUSH_FN }
     // A .kernel has a code writer of its own; vector instructions are
@@ -181,7 +215,16 @@ fn emit_ins(op: i64) (r: i64)
             mut r = fail_word("vector instructions belong in a .kernel")
         }
     }
-    if g_kern == 1 {
+    if g_il_back == 1 {
+        // the end of a turn in a copy of a loop
+        if op == INS_BR {
+            mut r = il_back()
+        } else {
+            mut r = fail("a turn ends with a br alone")
+            mut g_il_back = 0
+            mut g_il_stop = 1
+        }
+    } else if g_kern == 1 {
         if g_fmt >= 2 {
             if g_isa == ISA_WASM {
                 mut r = wa_k_ins(eop)
@@ -452,6 +495,8 @@ fn do_line() (r: i64)
         }
     } else if g_phase == 0 {
         mut handled = 0
+        // a loop of independent turns gets words among the globals
+        if word_is(".turns") == 1 { mut r = il_reserve() }
         // with the C library the .extern lines are read here (see
         // function_operand)
         if g_libc == 1 {
@@ -473,10 +518,15 @@ fn do_line() (r: i64)
             mut r = do_extern()
         } else if word_is(".export") == 1 {
             mut r = do_export()
+        } else if g_il_mode != 0 && (word_is(".loop") == 1 || word_is(".bound") == 1 || word_is(".turns") == 1) {
+            // a loop inside a copy of a loop stays as it is written
+            mut g_lp = g_le
         } else if word_is(".loop") == 1 {
             mut r = do_loop()
         } else if word_is(".bound") == 1 {
             mut r = do_bound()
+        } else if word_is(".turns") == 1 {
+            mut r = do_turns()
         } else if word_is(".line") == 1 {
             mut r = do_dir_line()
         } else if word_is(".file") == 1 {
@@ -496,7 +546,12 @@ fn do_line() (r: i64)
             mut r = wa_kern_label()
         }
         if g_phase == 1 {
-            mut idx = sym_add(3, g_scope, g_ws, g_wl)
+            // a label in a copy of a loop is the copy's own
+            if g_il_mode != 0 {
+                mut idx = sym_add(3, g_il_scope, g_ws, g_wl)
+            } else {
+                mut idx = sym_add(3, g_scope, g_ws, g_wl)
+            }
             if idx >= 0 {
                 __mem_store(g_sym_val + idx * 8, g_code_pos)
                 if is_web() == 1 {
@@ -515,7 +570,10 @@ fn do_line() (r: i64)
             if at_end() == 0 { mut decl = 2 }
         }
         if word_is("local") == 1 { mut decl = 3 }
-        if decl > 0 {
+        if decl == 3 && g_ws < g_il_done {
+            // declared already, when the copies of its loop were written
+            mut g_lp = g_le
+        } else if decl > 0 {
             mut r = do_slot_decl(decl)
         } else {
             mut op = mnemonic_op()
@@ -527,6 +585,7 @@ fn do_line() (r: i64)
                 mut g_lp = g_le
             } else {
                 mut g_par_open = 0
+                mut g_il_ws = g_ws
                 mut r = emit_ins(op)
             }
         }
@@ -557,6 +616,10 @@ fn run_pass() (r: i64)
     mut g_par_open = 0
     mut g_wi_n = 0
     mut g_wi_base = 0
+    mut g_il_done = 0
+    mut g_il_count = 0
+    mut g_il_mode = 0
+    mut g_il_spoff = 0
     mut r = lt_reset()
     mut more = 1
     while more == 1 {

@@ -120,7 +120,9 @@ const ND_CLOSURE = 27       // a closure: val the number of parameters, a the
                             //   CLOSURE_INFO
 const ND_CLOSURE_INFO = 28  // of a closure: val 1 with a block, a the
                             //   results, b the names it uses
-const ND_MAKE_SLICE = 29    // make([T], n): val the code of the type, a n
+const ND_MAKE_SLICE = 29    // make([T], n): val the code of the type, a n; b
+                            //   1 for frame([T], N), a slice in the frame of
+                            //   a kernel fn
 const ND_VIEW = 30          // view([T], address, n): val the code of the
                             //   type, a the address, b n
 const ND_SUBSLICE = 31      // S[A..B]: a the slice, b and c the bounds
@@ -318,7 +320,7 @@ const MT_BF16 = 12
 
 // The builtins of DFVM by their numbers (call_builtin; bi_init has the
 // name, the arguments and the type of each).  The next free number is
-// 189.
+// 192.
 const BI_PRINTLN_I64 = 1
 const BI_PRINT_I64 = 2
 const BI_UNKNOWN = 3
@@ -488,3 +490,6 @@ const BI_CATCH_SET = 185     // catch_set(buf): 0, or the code of a catch_jump t
 const BI_CATCH_JUMP = 186    // catch_jump(buf, code): back to the catch_set of buf
 const BI_SELECT = 187        // select(s): the arm of the select of the record s that went (dfvm_rt.al, "select")
 const BI_SELECT_TRY = 188    // select_try(s): the same without waiting: -1 when no arm can go
+const BI_POPCOUNT = 189      // popcount(x): the number of bits of x that are 1
+const BI_CLZ = 190           // clz(x): the number of 0 bits above the highest 1 bit of x; 64 for 0
+const BI_CTZ = 191           // ctz(x): the number of 0 bits below the lowest 1 bit of x; 64 for 0

@@ -447,7 +447,8 @@ and the names without `__` that the compiler turns into builtins
 | 178 | `os_exec` | 179 | `os_wait` | 180 | `os_dup2` |
 | 181 | `socket_sendto` | 182 | `socket_recvfrom` | 183 | `io_wait_until` |
 | 184 | `hash_str` | 185 | `catch_set` | 186 | `catch_jump` |
-| 187 | `select` | 188 | `select_try` | | |
+| 187 | `select` | 188 | `select_try` | 189 | `popcount` |
+| 190 | `clz` | 191 | `ctz` | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name; 169 to 173 and 177 to 182 are system calls
@@ -459,6 +460,16 @@ scheduler, waiting for descriptors and the memory of a channel given
 back (see "Threads and atomic memory"). The builtins from 100 to 139 are the
 vector kernels (see "Vector kernels"); 122 to 139 are kept for more of
 them.
+
+`popcount`, `clz` and `ctz` take a whole number of 64 bits and count
+bits: `popcount` those that are 1, `clz` the 0 bits above the highest 1
+bit and `ctz` the 0 bits below the lowest one; `clz` and `ctz` of 0 are
+64. Each is an instruction or two of the processor (`cnt` and `addv` on
+the vector registers, `clz`, `rbit`; `popcnt`, `bsr`, `bsf`, so the
+x86-64 code needs a processor that has `popcnt`: every one since 2008;
+`i64.popcnt`, `i64.clz`, `i64.ctz` on the web), in every kind of
+function, and the interpreter has them too. In alang they are
+`popcount(x)`, `clz(x)` and `ctz(x)`.
 
 `f32_round` takes a double and gives the nearest float of 4 bytes, as a
 double again (round to nearest even): the compiler writes it after every
@@ -1220,8 +1231,8 @@ A kernel function is a leaf:
 
 - it calls no function, makes no system call and is no coroutine; the
   builtins it may call are `fadd`, `fsub`, `fmul`, `fdiv`, `flt`, `fle`,
-  `fgt`, `fge`, `feq`, `f2i`, `i2f`, `f32_round`, `fsqrt` and
-  `bounds_fail`;
+  `fgt`, `fge`, `feq`, `f2i`, `i2f`, `f32_round`, `fsqrt`, `popcount`,
+  `clz`, `ctz`, `prefetch` and `bounds_fail`;
 - it stands outside every other function and holds none;
 - it is machine code (`--object`, `--exec`, `--run`) or WebAssembly
   (`--target=web`), not bytecode.
@@ -1284,6 +1295,25 @@ the vector stack; a vector local has no value before its first
 An address needs no alignment. The results are the same bits on NEON,
 SSE2 and AVX2, except for a NaN (its sign and payload) and for
 `f32x8.to_i32` of a value out of its range.
+
+A kernel function may have memory of its own in its frame. `local NAME:
+bytes N` declares N bytes (1 to 4096; they are rounded up to a multiple
+of 32), and `frame_new NAME` sets them to 0 and leaves their address on
+the stack:
+
+```
+    local st: bytes 256
+    ...
+    frame_new st        ; the 256 bytes are 0; their address
+    pop_local p
+```
+
+The memory is gone when the function returns. Such a local is no value:
+`push_local` and `pop_local` of it are errors, and so is `frame_new` of
+any other local or outside a `.kernel`. The compiler writes both for
+`frame([T], N)` of alang. On the web the bytes come from the stack of
+the module the first time `frame_new` runs in a call (as `alloca`
+does), and `memory.fill` sets them to 0.
 
 `i8x32.dot4` and `i32x8.hadd` are what a product of 8-bit vectors
 needs: `hadd(hadd(hadd(d0, d1), hadd(d2, d3)), hadd(hadd(d4, d5),
@@ -1407,6 +1437,134 @@ for small processors that run instructions in the order of the code. So
 far that is only a simulation: for the loops of `lib/kernels.al`
 `llvm-mca` counts 7 to 54 % fewer cycles with `--pipeline=2` than with
 `--pipeline=1` on a Cortex-A55 and a Cortex-A510.
+
+### Turns that wait for memory
+
+A loop that does one thing for each of many keys (a lookup in a table
+for every packet) spends most of its time waiting: a turn loads a word
+of the table at an address that it has only just computed, and the
+processor has to fetch it from memory first. When the turns do not
+depend on each other, several of them can be on their way at once, each
+waiting for its own memory. A third line beside `.loop` and `.bound`
+says that they do not:
+
+```
+    .loop L91
+    .bound i 0 lt keys.8
+    .bound i 0 lt out.8
+    .turns i 1 ok
+L91:
+    ...                  the condition: to L92 when a bound does not hold
+    br_ifz L92
+    ...                  the body
+    br L91
+L92:
+```
+
+`.turns V STEP FLAG` names a local `V`, a number `STEP` (1, 2, 4 or 8)
+and a local `FLAG`. It says that, whenever the loop is entered with
+`FLAG` not 0,
+
+- every `.bound` of the loop is on `V`, every turn adds `STEP` to `V` as
+  its last step, and `V` changes nowhere else;
+- every other local that the body changes is set in a turn before the
+  turn reads it: no turn uses a value that another turn left;
+- no turn loads what another turn stores, and no two turns store to the
+  same place (the memory of a `frame_new` in the body is the turn's
+  own);
+- the body branches out of the loop only to end the program (a check
+  that failed), and to its own label only at its end;
+- behind the loop, of the locals that the body changes only `V` is read
+  before it is set again.
+
+The assembler does not check this: the line is a promise of whoever
+wrote the text. The compiler writes it for the `while` loops of a
+`kernel fn` for which it can see all of it (`SYNTAX.md`, "Kernel
+functions"); `FLAG` is then a local that it computes in front of the
+loop, 1 when the slices the loop stores into share no memory with the
+other slices it uses. Like `.loop` the line changes no result.
+
+A loop with `.turns` whose body is no vector code (that gets a counted
+loop, see above) gets two copies in front of it and a little code that
+chooses, the driver:
+
+```
+        the plain copy: a number of turns, one after the other
+        the interleaved copy: a number of turns, several at once
+    the driver: how many turns there are, and which copy takes them
+LABEL:  the loop as it is written
+```
+
+In the **interleaved copy** a turn has a *context*: a piece of the
+stack for the locals that the body changes and for the memory of its
+`frame_new`. The assembler walks the body with the values on the operand
+stack as sums of locals, and finds the loads whose address depends on a
+value that was loaded in the turn: those are the **waits**. A load from an address that is a sum of
+locals of the function and of `V` (the next key) is none, since the
+processor fetches such memory ahead by itself; neither is a load from
+memory of `frame_new`, nor one at an address that differs by less than
+64 bytes from one the turn has just waited for (the fields of one
+record), unless a label lies between the two. At a wait the code asks
+the processor for the memory (`prfm`, `prefetcht0`), puts the context
+at the end of the queue of that wait, and goes on with another turn.
+The queues are served one after the other, round and round, each for
+as many contexts as it holds when its turn comes. So every turn goes one
+step in every round, the memory it asked for has the time of a whole
+round to arrive, and the processor runs the same piece of code for one
+context after the other, which its branch prediction follows. A turn
+that ends takes the next value of `V` for its context; when none is
+left the context is gone, and with the last one the copy ends.
+
+Between two waits the code is that of the loop as written: a local that
+has a register keeps it. Only at a wait the locals of the turn go into
+its context, and of them only those whose values are read later before
+the turn sets them again (the assembler finds them by following the
+branches of the body backwards from every use); they come back when the
+turn goes on. A local that the body changes and that has no register
+lives in the context all the time.
+
+The contexts are on the stack only while the copies run, and a check
+that fails in a turn (`bounds_fail`) reports the turn's own numbers:
+its locals are brought to where the loop as written has them first.
+When checks fail in several turns, the program may end with the message
+of another one than the loop as written would have reached first.
+
+Whether turns that wait help depends on the table. When it lies in the
+caches of the processor, a turn does not wait and the plain loop is
+faster; when it does not, the interleaved copy is faster, 1.7 times on
+an Apple M5 Max and 3 times on an AMD Zen 3 for the lookups of a
+routing table of 118 MB (`examples/trie/README.md`). So with
+`--pipeline=1`, the default, the driver measures: it runs 2048 turns in
+the plain copy and 2048 in the interleaved one, 512 of the one and then
+512 of the other so that both get the same kind of work, between
+readings of a clock (`cntvct_el0`, the time stamp counter), takes the
+faster for 64 times as long as that took, and then measures again. A
+loop of very many turns looks at the clock every 10000 turns, so it
+measures again while it runs, at places that have nothing to do with
+how its keys repeat. What the driver has found stays in 8 words among
+the globals, so a loop of few turns that runs very often (40 packets at
+a time) learns over its runs. A loop of fewer than 8 turns runs as it
+is written.
+
+| Option | Loops with `.turns` |
+|---|---|
+| `--pipeline=0` | as they are written |
+| `--pipeline=1` (the default) | interleaved when that is measured to be faster |
+| `--pipeline=2` | always interleaved (but a single turn) |
+| `--turns=4`, `8`, `16`, `32`, `64` | the contexts: how many turns are on their way at once (16) |
+
+With `--loops` the assembler prints `turns interleaved, 16 at once, 4
+loads that wait` for such a loop, with `when that is measured to be
+faster` for `--pipeline=1`, or why it stays as it is written: `no load
+that waits`, `a vector`, `an instruction of the body`, `a builtin`, `a
+branch to the start of the loop`, `too much memory of its own`. More
+contexts help when memory is slow and the turns are short (32 are 10 %
+faster than 16 on the M5 Max for that table, and 8 % slower on the Zen
+3); each takes 48 bytes, 8 for every local that the body changes, and
+the memory of the body's `frame_new`.
+
+In a WebAssembly module `.turns` changes nothing, as `.loop` and
+`.bound`.
 
 ## Errors
 

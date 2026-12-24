@@ -220,6 +220,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "make" "(" type ")"                         (* one T: its address *)
             | "make" "(" slice_type "," expression ")"
             | "view" "(" slice_type "," expression "," expression ")"
+            | "frame" "(" slice_type "," expression ")" (* in a kernel fn *)
             | "__size_of" "(" type ")"
 
     closure =
@@ -679,6 +680,7 @@ block ("Methods"),
 after the results of a function, `invariant` and `decreases` after the
 condition of a `while`,
 `node`, `type`, `as`, `export`), and the names of `make`, `free`, `view`,
+`frame` ("Kernel functions"),
 `assert`, `old` ("Contracts") and `public` ("Secrets and time").
 
 ### Comments
@@ -744,6 +746,14 @@ the line after the arm before.
 A whole number is written in decimal, in hexadecimal (`0xff`) or in binary
 (`0b101`), with at most 64 bits. A letter or another digit right after it is
 an error (`12ab`, `0b102`, `1_000`).
+
+Three functions count the bits of a whole number, each with an
+instruction of the processor: `popcount(x)` the bits that are 1,
+`clz(x)` the 0 bits above the highest 1 bit and `ctz(x)` the 0 bits
+below the lowest one (64 for 0). `prefetch(p)` asks the processor to
+fetch the memory at the address `p` before the program reads it, and
+changes nothing. A function of the program with one of these names
+comes first.
 
 ### Types
 
@@ -2624,7 +2634,8 @@ loops.
     }
 
 A kernel function is a leaf: it calls no function (only the operations
-below), does not allocate, print or yield, and is machine code or
+below, and `sqrt`, `popcount`, `clz`, `ctz` and `prefetch`), does not
+allocate, print or yield, and is machine code or
 WebAssembly (not `--dfvm` bytecode, not the interpreter). On the web
 (`--target=web`) its vectors are pairs of the 128-bit vectors of
 WebAssembly (SIMD128), with the same bits as the machine code. `kernel` is a word of its own
@@ -2681,6 +2692,73 @@ operations, `load` and `store`. The assembler then knows the number of
 turns before the first one and writes a loop without checks and with
 moving pointers (`dfvm/ASSEMBLY.md`, "Loops of a kernel"). The first loop
 of `dot` above is one, its second is not.
+
+### Memory in the frame
+
+    let st: [u32] = frame([u32], 64)
+
+`frame([T], N)` is a slice of `N` elements in the frame of the kernel
+function, all 0: memory that needs no allocation and is gone when the
+function returns. `N` is a number that is written there (or a constant),
+and the slice has at most 4096 bytes. It is the value of a `let` only,
+and the variable is used as `st[i]` and `st.len` only, so that the
+memory cannot leave the function: `st.ptr`, `mut t = st`, a part
+`st[a..b]` and `st` as a result are errors. Every time the `let` runs
+the elements are 0 again; in a loop that is once a turn.
+
+### Loops whose turns are independent
+
+A loop that looks something up for each of many keys waits for memory
+most of the time, when the table is larger than the caches of the
+processor:
+
+    kernel fn lookup_all(table: [u64], next: [u32], keys: [u32], out: [u64]) (r: i64)
+    {
+        let i: i64 = 0
+        while i < keys.len && i < out.len {
+            let a: u64 = next[keys[i]]         // waits for next
+            let v: u64 = table[a]              // waits for table
+            if (v & 1) != 0 {
+                mut v = table[next[a]]         // waits twice more
+            }
+            mut out[i] = v
+            mut i = i + 1
+        }
+        mut r = i
+    }
+
+No turn of this loop needs what another turn did. The compiler sees
+that and says so to the assembler, which writes the loop a second time
+with several turns on their way at once: where a turn would wait, it
+asks for the memory and goes on with another turn (`dfvm/ASSEMBLY.md`,
+"Turns that wait for memory"). The program measures as it runs which of
+the two is faster, and takes that one; the results are the same.
+
+The compiler takes a `while` loop of a kernel function for one of
+independent turns when
+
+- its condition is comparisons `V < LIMIT` (or `V + C <= LIMIT` and the
+  like) joined by `&&`, all on one `i64` variable `V` of the function,
+  and the last statement of its body is `mut V = V + STEP` with `STEP`
+  1, 2, 4 or 8; nothing else changes `V`;
+- every other variable that the body changes is declared in the body
+  (a `let`, or the variable of a `for`);
+- the body stores only into its own variables, into slices of `frame()`
+  that it declares, and into `S[V]` of slices of the function: the
+  element of the turn;
+- it loads only from slices (`S[e]`, `S.len`, `S.ptr`) and from its own
+  variables: no `*p`, no field behind an address, no global;
+- it calls nothing but `popcount`, `clz`, `ctz`, `prefetch`, `sqrt` and
+  the conversions of numbers;
+- it has no `return`, and `break` and `continue` only in loops of its
+  own.
+
+A slice that the loop stores into must share no memory with another
+slice that the loop uses: the loop compares their addresses when it
+starts, and runs as it is written when they overlap. Such a slice is
+read at `S[V]` only. A value that a turn needs across its own steps
+(the stack of a search) lives in a slice of `frame()`, which every turn
+has for itself.
 
 `lib/kernels.al` writes the f32, bf16 and q8 kernels of the
 assembler (`__vec_dot_f32`, `__vec_matvec_q8` and others) as kernel
@@ -3662,6 +3740,10 @@ does not have, these are errors:
 - `break` and `continue` outside of a loop, and `yield` in a `fn`;
 - a value that may be memory of a region going where it would outlive
   the region ("Regions"), and a region in a kernel fn;
+- `frame([T], N)` outside a kernel fn, anywhere but as the value of a
+  `let`, with an `N` that is no number or with more than 4096 bytes, and
+  a slice of `frame()` used in another way than `s[i]` and `s.len`
+  ("Kernel functions");
 - a parameter of `main` other than one slice of strings, and a result of
   `main` that is no whole number ("The function main");
 - a Result that nothing looks at, such as a call as a statement that gives

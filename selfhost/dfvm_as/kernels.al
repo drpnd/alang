@@ -463,6 +463,7 @@ fn kern_begin() (r: i64)
     mut g_knv = 0
     mut g_kl_n = 0
     mut g_kprev = 0
+    mut g_il_done = 0
     mut r = ks_forget()
     mut r = kern_weigh()
     if g_fmt >= 2 {
@@ -541,6 +542,41 @@ fn kern_slot(vk: i64) (r: i64)
     mut r = 0
 }
 
+// The local just declared (the last one) in a kernel is nb bytes of its
+// frame: the slots it takes, 32 bytes each, are the next ones, and the
+// slots behind the first have no name.  Its kind is 5, and in place of a
+// register it has its bytes, rounded up to whole slots.
+fn kern_slot_bytes(nb: i64) (r: i64)
+{
+    let i: i64 = 0
+    let m: i64 = 0
+    mut i = g_loc_n - 1
+    mut m = (nb + 31) / 32
+    __mem_store(g_loc_kk + i * 8, 5)
+    __mem_store(g_loc_kr + i * 8, m * 32)
+    if g_isa != ISA_WASM {
+        while m > 1 {
+            if g_loc_n < 65536 {
+                __mem_store(g_loc_ptr + g_loc_n * 8, 0)
+                __mem_store(g_loc_len + g_loc_n * 8, 0)
+                __mem_store(g_loc_kk + g_loc_n * 8, 5)
+                __mem_store(g_loc_kr + g_loc_n * 8, 0)
+                mut g_loc_n = g_loc_n + 1
+            }
+            mut m = m - 1
+        }
+    } else {
+        mut r = wa_kern_slot(0)
+    }
+    mut r = 0
+}
+
+// The bytes of the local of bytes in slot.
+fn kslot_bytes(slot: i64) (r: i64)
+{
+    mut r = __mem_load(g_loc_kr + (g_loc_base + slot) * 8)
+}
+
 // The weights of the locals of the kernel that starts at the next line,
 // read ahead to its .endfunc: every use of a local in an instruction
 // counts 8 to the power of the number of loops around it (6 at most), a
@@ -572,6 +608,7 @@ fn kern_weigh() (r: i64)
     mut ws = g_ws
     mut wl = g_wl
     mut g_kw_n = 0
+    mut g_kw_np = 0
     mut g_kwl_n = 0
     mut g_kwp_n = 0
     mut pass = 0
@@ -646,7 +683,10 @@ fn kern_weigh_line(pass: i64) (r: i64)
         }
     }
     if kind == 0 {
-        if word_is("param") == 1 { mut kind = 1 }
+        if word_is("param") == 1 {
+            mut kind = 1
+            if pass == 0 { mut g_kw_np = g_kw_np + 1 }
+        }
         if word_is("local") == 1 { mut kind = 1 }
         if word_is("ret") == 1 {
             if at_end() == 0 { mut kind = 1 }
@@ -661,14 +701,34 @@ fn kern_weigh_line(pass: i64) (r: i64)
                     __mem_store(g_kw_vec + g_kw_n * 8, 0)
                     __mem_store(g_kw_w + g_kw_n * 8, 0)
                     __mem_store(g_kw_use + g_kw_n * 8, 0)
+                    __mem_store(g_kw_blk + g_kw_n * 8, 0)
+                    mut k = 1
                     if skip_char(':') == 1 {
                         if scan_word() > 0 {
                             if vec_type_word() > 0 {
                                 __mem_store(g_kw_vec + g_kw_n * 8, 1)
                             }
+                            if word_is("bytes") == 1 {
+                                // bytes of the frame: kind 2, and a place
+                                // for each of its slots (kern_slot_bytes)
+                                mut k = (scan_int() + 31) / 32
+                                if k < 1 || k > 128 { mut k = 1 }
+                                __mem_store(g_kw_vec + g_kw_n * 8, 2)
+                                __mem_store(g_kw_blk + g_kw_n * 8, k * 32)
+                            }
                         }
                     }
                     mut g_kw_n = g_kw_n + 1
+                    while k > 1 && g_kw_n < 4096 {
+                        __mem_store(g_kw_ptr + g_kw_n * 8, 0)
+                        __mem_store(g_kw_len + g_kw_n * 8, 0)
+                        __mem_store(g_kw_vec + g_kw_n * 8, 2)
+                        __mem_store(g_kw_w + g_kw_n * 8, 0)
+                        __mem_store(g_kw_use + g_kw_n * 8, 0)
+                        __mem_store(g_kw_blk + g_kw_n * 8, 0)
+                        mut g_kw_n = g_kw_n + 1
+                        mut k = k - 1
+                    }
                 }
             }
         }
@@ -797,11 +857,15 @@ fn kslot_kind(slot: i64) (r: i64)
 fn kslot_reg(slot: i64) (r: i64)
 {
     mut r = __mem_load(g_loc_kr + (g_loc_base + slot) * 8)
+    // in the interleaved copy of a loop the locals of a turn live in
+    // its context (see "Turns that wait for memory")
+    if g_il_mode == 2 { mut r = il_reg(slot, r) }
 }
 
+// (g_il_spoff: in the copies of a loop the stack pointer is lower)
 fn kslot_off(slot: i64) (r: i64)
 {
-    mut r = 128 + 32 * slot
+    mut r = 128 + 32 * slot + g_il_spoff
 }
 
 // The size of the frame of the kernel being read: the place of the saved

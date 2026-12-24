@@ -727,19 +727,21 @@ fn ty_slice(t: i64) (r: i64)
     }
 }
 
-// 1 for make and 2 for view, the two ways to get a slice, 0 for any
-// other name.
+// 1 for make and 2 for view, the two ways to get a slice, and 3 for
+// frame, a slice in the frame of a kernel fn; 0 for any other name.
 fn slice_form(name: i64) (r: i64)
 {
     mut r = 0
     if my_str_eq(name, "make") == 1 { mut r = 1 }
     if my_str_eq(name, "view") == 1 { mut r = 2 }
+    if my_str_eq(name, "frame") == 1 { mut r = 3 }
 }
 
 // make([T], n): a new slice of n elements of type T, all 0 (node ND_MAKE_SLICE,
 // the type code and n).  view([T], address, n): the n elements of type T
-// at the address (node ND_VIEW, the type code, the address and n).  The
-// ( is read; the [ is next.
+// at the address (node ND_VIEW, the type code, the address and n).
+// frame([T], N): a new slice of N elements, all 0, in the frame of a
+// kernel fn (node ND_MAKE_SLICE with b 1).  The ( is read; the [ is next.
 fn parse_slice_form(form: i64) (r: i64)
 {
     let ty: i64 = 0
@@ -762,9 +764,14 @@ fn parse_slice_form(form: i64) (r: i64)
     if is_op(')') == 1 {
         mut r2 = advance()
     } else {
-        mut r2 = error_at(line, "expected ) after the arguments of make or view", 0)
+        mut r2 = error_at(line, "expected ) after the arguments of make, view or frame", 0)
     }
-    mut r = emit_node(28 + form, type_code(ty), a, b, 0)
+    if form == 3 {
+        mut r = emit_node(ND_MAKE_SLICE, type_code(ty), a, 1, 0)
+    } else {
+        mut r = emit_node(28 + form, type_code(ty), a, b, 0)
+    }
+    __mem_store(g_ast_line + r * 8, line)
 }
 
 // A parameter: its name and its type.

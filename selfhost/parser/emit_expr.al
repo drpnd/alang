@@ -1201,6 +1201,32 @@ fn dfvm_make_slice(nd: i64, t: i64) (r: i64)
     mut r = dfvm_push_name(tn)
 }
 
+// frame([T], N) (node nd of the slice type t) in a kernel fn: a local of
+// bytes of the function, which frame_new sets to 0 and gives the address
+// of (dfvm/ASSEMBLY.md, "Kernel functions"); then N.
+fn dfvm_frame(nd: i64, t: i64) (r: i64)
+{
+    let n: i64 = 0
+    let name: string = 0
+    mut n = 1
+    if ast_kind(ast_a(nd)) == ND_INT { mut n = ast_val(ast_a(nd)) }
+    mut g_dfvm_frames = g_dfvm_frames + 1
+    mut name = dfvm_field_slot_name("__frame", g_dfvm_frames)
+    if g_dfvm_text == 1 {
+        mut r = da_str("    local ")
+        mut r = da_str(name)
+        mut r = da_str(": bytes ")
+        mut r = da_int(n * slice_elem_size(t))
+        mut r = da_ch('\n')
+        mut r = da_ins_start("frame_new ")
+        mut r = da_str(name)
+        mut r = da_ch('\n')
+    } else {
+        mut r = dfvm_ins_i64(0)
+    }
+    mut r = dfvm_ins_i64(n)
+}
+
 // [a, b, c] (node nd of the slice type t): memory for the elements as
 // make([T], n) takes it, the elements stored one after the other, and the
 // two words of the slice on the stack.
@@ -2908,7 +2934,13 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             }
         }
     } else if k == ND_MAKE_SLICE || k == ND_SLICE_LIT {
-        if k == ND_MAKE_SLICE { mut r = dfvm_make_slice(nd, t) } else { mut r = dfvm_slice_lit(nd, t) }
+        if k == ND_SLICE_LIT {
+            mut r = dfvm_slice_lit(nd, t)
+        } else if ast_b(nd) == 1 {
+            mut r = dfvm_frame(nd, t)
+        } else {
+            mut r = dfvm_make_slice(nd, t)
+        }
     } else if k == ND_VIEW {
         // view([T], address, n)
         mut d = g_dfvm_sl_depth

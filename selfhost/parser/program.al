@@ -841,6 +841,7 @@ let g_dfvm_multi_call: i64 = 0  // 1 for the call of let (a, b) = f(...)
 // indexes are not checked (--no-bounds-check); the name of the source
 // file, for the message of a failed check.
 let g_dfvm_sl_depth: i64 = 0
+let g_dfvm_frames: i64 = 0   // the slices of frame() so far
 let g_sl_p: string = 0
 let g_sl_n: string = 0
 // Where the words of a place lie, as dfvm_place found them: in the slots of

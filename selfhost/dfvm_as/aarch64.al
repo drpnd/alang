@@ -895,6 +895,26 @@ fn a64_mem_builtin() (r: i64)
         mut r = a64(0xF90003FF)
         mut done = 1
     }
+    if g_a >= BI_POPCOUNT && g_a <= BI_CTZ {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // ldr x0, [sp] ; the count ; str x0, [sp]
+        mut r = a64(0xF94003E0)
+        if g_a == BI_POPCOUNT {
+            // fmov d0, x0 ; cnt v0.8b, v0.8b ; addv b0, v0.8b ; fmov w0, s0
+            mut r = a64(0x9E670000)
+            mut r = a64(0x0E205800)
+            mut r = a64(0x0E31B800)
+            mut r = a64(0x1E260000)
+        } else {
+            // rbit x0, x0 (ctz only) ; clz x0, x0
+            if g_a == BI_CTZ { mut r = a64(0xDAC00000) }
+            mut r = a64(0xDAC01000)
+        }
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
     if g_a == BI_MEM_LOAD_F32 {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")

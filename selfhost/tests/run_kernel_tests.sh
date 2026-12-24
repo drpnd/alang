@@ -12,6 +12,13 @@
 #     of them are counted loops (kernel_tests.py loops and counted);
 #   - the vector loops of lib/kernels.al are counted loops;
 #   - wrong .loop and .bound lines are refused;
+#   - loops whose turns are independent (dfvm/ASSEMBLY.md, "Turns that
+#     wait for memory"): the loops of selfhost/tests/turns.al and random
+#     ones in alang (kernel_tests.py turns) print the same with
+#     --pipeline=0, 1 and 2 and with 4, 16 and 64 turns at once, a check
+#     that fails in a turn ends the program with the same message, and
+#     the loops are interleaved; wrong .turns lines and wrong uses of
+#     frame_new and of locals of bytes are refused;
 #   - the kernels of lib/kernels.al, written in alang, give the bits
 #     of the assembler's kernels (examples/kernels_check.al);
 #   - with deno, the same programs of vector instructions, random
@@ -71,7 +78,18 @@ for seed in $SEEDS; do
     python3 "$PY" random "$seed" "$TMPDIR/r$seed" || exit 1
     python3 "$PY" loops "$seed" "$TMPDIR/r$seed" || exit 1
     python3 "$PY" regs "$seed" "$TMPDIR/r$seed" || exit 1
+    python3 "$PY" turns "$seed" "$TMPDIR/r$seed" || exit 1
+    if ! compile_asm "$TMPDIR/r$seed/turns.al" "$TMPDIR/r$seed/turns.dfasm" "$TMPDIR/compile.log"; then
+        echo "FAIL: the random loops of independent turns, seed $seed, were not compiled"
+        tail -5 "$TMPDIR/compile.log"
+        FAIL=$((FAIL + 1))
+    fi
 done
+if ! compile_asm "$ROOT/selfhost/tests/turns.al" "$TMPDIR/turns.dfasm" "$TMPDIR/compile.log"; then
+    echo "FAIL: selfhost/tests/turns.al was not compiled"
+    tail -5 "$TMPDIR/compile.log"
+    FAIL=$((FAIL + 1))
+fi
 if ! compile_asm "$ROOT/examples/kernels_check.al" "$TMPDIR/kernels_check.dfasm" "$TMPDIR/compile.log"; then
     echo "FAIL: examples/kernels_check.al was not compiled"
     tail -5 "$TMPDIR/compile.log"
@@ -112,6 +130,86 @@ run_all() {
             *) count_loops "$1 --pipeline=$level" "$2" $level ;;
         esac
     done
+    run_turns "$1" "$2"
+}
+
+# run_turns LABEL SIMD_OPTION: the loops of independent turns print the
+# same as they are written (--pipeline=0), when the program measures
+# which way is faster (1) and interleaved (2), with 4, 16 and 64 turns at
+# once; the check that fails in turn 100 of turns.al ends the program
+# with the same message; and the loops of turns.al are interleaved
+run_turns() {
+    local asm name ref level w opts ok n
+    for asm in "$TMPDIR/turns.dfasm" "$TMPDIR"/r*/turns.dfasm; do
+        [ -f "$asm" ] || continue
+        case "$asm" in
+            */r*/turns.dfasm) name="random loops of independent turns, seed ${asm#$TMPDIR/r}"; name="${name%/turns.dfasm}" ;;
+            *) name="loops of independent turns" ;;
+        esac
+        ref="$asm.ref"
+        if ! "$DFVM_AS" "$asm" "$ref" --exec $TARGET_FLAGS $2 --pipeline=0 > "$ref.log" 2>&1; then
+            echo "FAIL: $name, $1 --pipeline=0 - not assembled"
+            tail -3 "$ref.log"
+            FAIL=$((FAIL + 1))
+            continue
+        fi
+        "$ref" > "$ref.out" 2>&1
+        "$ref" fail > "$ref.fail" 2>&1
+        for level in 1 2; do
+            for w in 4 16 64; do
+                # the random loops: three of the six
+                case "$asm" in
+                    */r*/turns.dfasm) case "$level$w" in 14 | 164 | 216) continue ;; esac ;;
+                esac
+                opts="--pipeline=$level --turns=$w"
+                ok=1
+                "$DFVM_AS" "$asm" "$asm.x" --exec $TARGET_FLAGS $2 $opts > "$asm.log" 2>&1 || ok=0
+                if [ $ok -eq 1 ]; then
+                    "$asm.x" > "$asm.out" 2>&1
+                    cmp -s "$ref.out" "$asm.out" || ok=0
+                    "$asm.x" fail > "$asm.fail" 2>&1
+                    cmp -s "$ref.fail" "$asm.fail" || ok=0
+                fi
+                if [ $ok -eq 1 ] && [ -s "$ref.out" ]; then
+                    echo "PASS: $name, $1 $opts"
+                    PASS=$((PASS + 1))
+                else
+                    echo "FAIL: $name, $1 $opts prints other values than --pipeline=0"
+                    tail -2 "$asm.log"
+                    FAIL=$((FAIL + 1))
+                fi
+            done
+        done
+    done
+    if grep -q "turns.al:[0-9]*: index 1024 out of range for length 1024" "$TMPDIR/turns.dfasm.ref.fail"; then
+        echo "PASS: a check that fails in a turn has its message, $1"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: a check that fails in a turn has its message, $1"
+        head -2 "$TMPDIR/turns.dfasm.ref.fail"
+        FAIL=$((FAIL + 1))
+    fi
+    n=$("$DFVM_AS" "$TMPDIR/turns.dfasm" "$TMPDIR/turns.x" --exec $TARGET_FLAGS $2 --pipeline=2 --loops 2>&1 | grep -c "turns interleaved, 16 at once")
+    case "$2" in
+        *auto*) n=$((n / 2)) ;;     # both bodies report
+    esac
+    if [ "$n" -eq 11 ]; then
+        echo "PASS: the loops of turns.al are interleaved, $1"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $n of the 11 loops of independent turns of turns.al are interleaved, $1"
+        FAIL=$((FAIL + 1))
+    fi
+    if [ "${DFVM_RUN:-1}" != 0 ]; then
+        "$DFVM_AS" "$TMPDIR/turns.dfasm" $2 --pipeline=2 --run > "$TMPDIR/turns.run" 2>&1
+        if cmp -s "$TMPDIR/turns.run" "$TMPDIR/turns.dfasm.ref.out"; then
+            echo "PASS: loops of independent turns, run from memory, $1"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL: loops of independent turns, run from memory, $1"
+            FAIL=$((FAIL + 1))
+        fi
+    fi
 }
 
 # count_loops LABEL SIMD_OPTION LEVEL: enough of the random loops are
@@ -268,6 +366,67 @@ L1:
 .endfunc
 END
 
+check_error ".turns outside of a kernel" "dfasm:3: error: .turns belongs in a .kernel" << 'END'
+.func @main
+    ret r: i64
+    .turns r 1 r
+    push_i64 0
+    ret
+.endfunc
+END
+check_error ".turns with an unknown local" "dfasm:6: error: unknown local: flag" << 'END'
+.kernel @k
+    param n: i64
+    ret r: i64
+    .loop L1
+    .bound r 0 lt n
+    .turns r 1 flag
+L1:
+    push_i64 0
+    ret
+.endfunc
+END
+check_error "frame_new outside of a kernel" "dfasm:4: error: frame_new belongs in a .kernel" << 'END'
+.func @main
+    ret r: i64
+    local b: i64
+    frame_new b
+    ret
+.endfunc
+END
+check_error "bytes that are no local of a kernel" "dfasm:3: error: bytes are a local of a .kernel only" << 'END'
+.func @main
+    ret r: i64
+    local b: bytes 64
+    push_i64 0
+    ret
+.endfunc
+END
+check_error "frame_new of a local that is no bytes" "dfasm:4: error: frame_new takes a local of bytes" << 'END'
+.kernel @k
+    ret r: i64
+    local b: i64
+    frame_new b
+    ret
+.endfunc
+END
+check_error "a local of bytes as a value" "dfasm:4: error: a local of bytes is used with frame_new only" << 'END'
+.kernel @k
+    ret r: i64
+    local b: bytes 64
+    push_local b
+    ret
+.endfunc
+END
+check_error "a local of too many bytes" "dfasm:3: error: a local has 1 to 4096 bytes" << 'END'
+.kernel @k
+    ret r: i64
+    local b: bytes 5000
+    push_i64 0
+    ret
+.endfunc
+END
+
 case "$(uname -m)" in
     x86_64 | amd64)
         run_all "x86-64 --simd=auto" "--simd=auto"
@@ -318,8 +477,30 @@ run_web() {
         fi
     done
 }
+# run_web_turns: turns.al as a WebAssembly module prints what the
+# machine code prints (the web runs the loops as they are written, with
+# the bit counts and the memory of frame_new)
+run_web_turns() {
+    local wasm="$TMPDIR/turns.wasm"
+    if "$DFVM_AS" "$TMPDIR/turns.dfasm" "$wasm" --exec --target=web > "$wasm.log" 2>&1; then
+        perl -e 'alarm 120; exec @ARGV' deno run -A "$ROOT/selfhost/tests/web_run.js" "$wasm" < /dev/null > "$wasm.out" 2>&1
+        if cmp -s "$wasm.out" "$TMPDIR/turns.dfasm.ref.out"; then
+            echo "PASS: loops of independent turns, the web prints what the machine code prints"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL: loops of independent turns, the web prints other values than the machine code"
+            head -3 "$wasm.out"
+            FAIL=$((FAIL + 1))
+        fi
+    else
+        echo "FAIL: loops of independent turns, the web - dfvm-as --target=web did not write the module"
+        tail -3 "$wasm.log"
+        FAIL=$((FAIL + 1))
+    fi
+}
 if command -v deno > /dev/null 2>&1; then
     run_web
+    run_web_turns
 else
     echo "SKIP: kernel functions on the web (no deno)"
     SKIP=$((SKIP + 1))

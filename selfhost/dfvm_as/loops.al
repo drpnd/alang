@@ -2538,15 +2538,14 @@ fn do_loop() (r: i64)
     let errors: i64 = 0
     let mute: i64 = 0
     let on: i64 = 0
+    let sse: i64 = 0
     if g_kern == 0 { mut r = fail(".loop belongs in a .kernel") }
     if scan_word() == 0 { mut r = fail("expected the label of the loop") }
     mut g_pl_lp = g_ws
     mut g_pl_ll = g_wl
     mut on = 0
-    if g_kern == 1 && g_fmt >= 2 && g_isa < 2 && g_errors == 0 { mut on = 1 }
-    // AVX2 only on x86-64: SSE2 has half the registers
-    if g_isa == ISA_X86_64 && g_kavx == 0 { mut on = 0 }
-    if g_pl_lvl == 0 || g_kprev == 1 { mut on = 0 }
+    if g_kern == 1 && g_kreg == 0 && g_fmt >= 2 && g_isa < 2 && g_errors == 0 { mut on = 1 }
+    if g_pl_lvl == 0 || g_kprev == 1 || g_il_mode != 0 { mut on = 0 }
     if on == 1 {
         mut r = kern_label_sync()
         if g_kd + g_kvd != 0 { mut on = 0 }
@@ -2560,28 +2559,62 @@ fn do_loop() (r: i64)
         mut mute = g_kb_mute
         mut g_kb_mute = 1
         mut g_pl_ok = 1
-        mut r = pl_read()
+        // AVX2 only on x86-64: SSE2 has half the registers
+        mut sse = 0
+        if g_isa == ISA_X86_64 && g_kavx == 0 {
+            mut sse = 1
+            mut g_pl_ok = 0
+        }
+        if g_pl_ok == 1 { mut r = pl_read() }
         if g_pl_ok == 1 { mut r = pl_check() }
         if g_pl_ok == 1 { mut r = pl_edges() }
         if g_pl_ok == 1 { mut r = pl_search() }
         if g_pl_ok == 1 { mut r = pl_fits() }
+        // no counted loop: the turns interleaved, when the loop has a
+        // .turns line (see "Turns that wait for memory")
+        mut g_il_ok = 0
+        mut g_il_has = 0
+        if g_pl_ok == 0 {
+            mut g_pos = pos
+            mut g_line = line
+            mut g_il_ok = 1
+            mut r = il_read()
+            if g_il_ok == 1 { mut r = il_layout() }
+            // (il_read reads the bounds as pl_read does)
+            mut g_pl_ok = 0
+        }
         // an error in these lines is found again when they are read as
         // the loop itself
         mut g_errors = errors
-        mut g_kb_mute = mute
         mut g_pos = pos
         mut g_line = line
         mut g_lp = lp
         mut g_le = le
-        if g_pl_ok == 1 {
-            mut orig = g_code_pos
-            if g_phase == 2 {
-                mut idx = sym_find(3, g_scope, g_pl_lp, g_pl_ll)
-                if idx >= 0 { mut orig = __mem_load(g_sym_val + idx * 8) }
-            }
-            mut r = pl_emit(orig)
+        mut orig = g_code_pos
+        if g_phase == 2 {
+            mut idx = sym_find(3, g_scope, g_pl_lp, g_pl_ll)
+            if idx >= 0 { mut orig = __mem_load(g_sym_val + idx * 8) }
         }
-        if g_phase == 2 && g_pl_rep == 1 { mut r = pl_report() }
+        if g_pl_ok == 1 {
+            mut g_kb_mute = mute
+            mut r = pl_emit(orig)
+        } else if g_il_ok == 1 {
+            mut r = il_emit(pos, line, orig)
+            mut g_errors = errors
+            mut g_kb_mute = mute
+            mut g_pos = pos
+            mut g_line = line
+            mut g_lp = lp
+            mut g_le = le
+        }
+        mut g_kb_mute = mute
+        if g_phase == 2 && g_pl_rep == 1 {
+            if g_pl_ok == 0 && g_il_has == 1 {
+                mut r = il_report()
+            } else if sse == 0 {
+                mut r = pl_report()
+            }
+        }
     }
     mut r = 0
 }

@@ -214,7 +214,7 @@ let g_kprev: i64 = 0
 // kern_weigh: by declaration of the kernel (param, ret NAME and local, in
 // their order) g_kw_ptr and g_kw_len the name, g_kw_vec 1 for a vector,
 // g_kw_w the weight, g_kw_use the number of uses and g_kw_rank the place
-// among those of its kind;
+// among those of its kind; g_kw_np is the number of its parameters;
 // g_kwl_* the labels with their lines, g_kwp_a and g_kwp_b the lines of
 // the loops (a label and a later branch to it).
 let g_kw_ptr: i64 = 0
@@ -224,6 +224,7 @@ let g_kw_w: i64 = 0
 let g_kw_rank: i64 = 0
 let g_kw_use: i64 = 0
 let g_kw_n: i64 = 0
+let g_kw_np: i64 = 0
 let g_kwl_ptr: i64 = 0
 let g_kwl_len: i64 = 0
 let g_kwl_line: i64 = 0
@@ -369,6 +370,92 @@ let g_plm: i64 = 0
 let g_plo: i64 = 0
 let g_plc: i64 = 0
 let g_pl_at: i64 = 0
+
+// Turns that wait for memory (see there).  g_il_w is --turns, the most
+// turns at once.  While a loop is read: g_il_ok is 0 when it gets no
+// copies, for the reason g_il_why; g_il_has is 1 when it has a .turns
+// line, at g_il_gw, with the local g_il_v, the step g_il_step and the
+// flag g_il_flag; g_il_part, g_il_dead (the walk is behind a br) and
+// g_il_again (a local was found to depend on a load: once more) are the
+// state of the walk; g_il_bpos and g_il_bline are where the body starts
+// and g_il_epos is where it ends.  The tables and the number of rows in
+// each: g_ilv values, g_ils locals (by slot), g_il_st the stack with its
+// depth g_il_sd, g_il_rec the addresses asked for last, g_il_sw the loads
+// that wait, g_il_lab the labels of the body, g_il_out the labels outside
+// it that it branches to, g_il_gl the .turns lines with their words
+// among the globals (from phase 0), g_ili the events of the body with
+// the sets of locals in front of them in g_ilw, g_il_rl the locals that
+// keep their registers in the interleaved copy, g_il_lv by wait the set
+// of them that is needed behind it.  A context has g_il_ctx bytes, there
+// are g_il_n of them, from g_il_cbase on, and with the words of the
+// driver and the queues they take g_il_area bytes of the stack;
+// g_il_pend is the branch of the queue written last to the one behind
+// it.  While the copies are written: g_il_mode
+// is 1 in the plain copy and 2 in the interleaved one, whose labels have
+// the scope g_il_scope; g_il_ws is where the name of the instruction
+// being written starts; g_il_back is 1 when its operand is the label of
+// the loop, g_il_stop 1 when the copy has ended; g_il_start is where a
+// copy takes its next turn, g_il_plain and g_il_inter are the entries of
+// the copies; g_il_cslot is the local kept from the register of the
+// contexts (-1: none), g_il_g the first word of the loop among the
+// globals, g_il_spoff what the stack pointer is below its place in the
+// function, g_il_done the place in the text up to which the locals are
+// declared already, g_il_count the loops with copies so far.  g_kw_blk
+// has, by declaration of the kernel, the bytes of a local of bytes.
+let g_il_w: i64 = 16
+let g_il_ok: i64 = 0
+let g_il_why: string = 0
+let g_il_has: i64 = 0
+let g_il_gw: i64 = 0
+let g_il_v: i64 = 0
+let g_il_step: i64 = 0
+let g_il_flag: i64 = 0
+let g_il_part: i64 = 0
+let g_il_dead: i64 = 0
+let g_il_again: i64 = 0
+let g_il_bpos: i64 = 0
+let g_il_bline: i64 = 0
+let g_il_epos: i64 = 0
+let g_ilv: i64 = 0
+let g_ilv_n: i64 = 0
+let g_ils: i64 = 0
+let g_il_st: i64 = 0
+let g_il_sd: i64 = 0
+let g_il_rec: i64 = 0
+let g_il_rec_n: i64 = 0
+let g_il_sw: i64 = 0
+let g_il_sw_n: i64 = 0
+let g_il_lab: i64 = 0
+let g_il_lab_n: i64 = 0
+let g_il_out: i64 = 0
+let g_il_out_n: i64 = 0
+let g_il_gl: i64 = 0
+let g_il_gl_n: i64 = 0
+let g_ili: i64 = 0
+let g_ili_n: i64 = 0
+let g_ilw: i64 = 0
+let g_il_rl: i64 = 0
+let g_il_rl_n: i64 = 0
+let g_il_lv: i64 = 0
+let g_il_ctx: i64 = 0
+let g_il_cbase: i64 = 0
+let g_il_pend: i64 = 0
+let g_il_n: i64 = 0
+let g_il_area: i64 = 0
+let g_il_mode: i64 = 0
+let g_il_scope: i64 = 0
+let g_il_ws: i64 = 0
+let g_il_back: i64 = 0
+let g_il_stop: i64 = 0
+let g_il_start: i64 = 0
+let g_il_plain: i64 = 0
+let g_il_inter: i64 = 0
+let g_il_cslot: i64 = 0
+let g_il_g: i64 = 0
+let g_il_spoff: i64 = 0
+let g_il_done: i64 = 0
+let g_il_count: i64 = 0
+let g_kw_blk: i64 = 0
 
 // The runtime written in alang (selfhost/dfvm_rt.al): the builtins that
 // are DFVM functions instead of machine code written here.  Its DFVM
@@ -1083,6 +1170,7 @@ fn mnemonic_op() (r: i64)
         if word_is("yield") == 1 { mut r = INS_YIELD }
         if word_is("coro_ret") == 1 { mut r = INS_CORO_RET }
         if word_is("halt") == 1 { mut r = INS_HALT }
+        if word_is("frame_new") == 1 { mut r = INS_FRAME_NEW }
     }
 }
 
@@ -1298,6 +1386,9 @@ fn builtin_id_vec() (r: i64)
     if word_is("catch_jump") == 1 { mut r = BI_CATCH_JUMP }
     if word_is("select") == 1 { mut r = BI_SELECT }
     if word_is("select_try") == 1 { mut r = BI_SELECT_TRY }
+    if word_is("popcount") == 1 { mut r = BI_POPCOUNT }
+    if word_is("clz") == 1 { mut r = BI_CLZ }
+    if word_is("ctz") == 1 { mut r = BI_CTZ }
     if word_is("u2f") == 1 { mut r = BI_U2F }
     if word_is("f2u") == 1 { mut r = BI_F2U }
     if word_is("print_num") == 1 { mut r = BI_PRINT_NUM }
@@ -1479,6 +1570,9 @@ fn label_operand() (r: i64)
     if scan_word() == 0 {
         mut r = fail("expected a label")
         mut r = 0
+    } else if g_il_mode != 0 {
+        // in a copy of a loop (see "Turns that wait for memory")
+        mut r = il_target()
     } else {
         mut idx = sym_find(3, g_scope, g_ws, g_wl)
         if idx < 0 {
@@ -1634,16 +1728,14 @@ fn read_operands(op: i64) (r: i64)
             }
         }
     }
-    if op >= INS_PUSH_LOCAL {
-        if op <= INS_POP_LOCAL {
-            if scan_word() == 0 {
-                mut r = fail("expected the name of a local")
-            } else {
-                mut g_a = local_find()
-                if g_a < 0 {
-                    mut r = fail_word("unknown local")
-                    mut g_a = 0
-                }
+    if (op >= INS_PUSH_LOCAL && op <= INS_POP_LOCAL) || op == INS_FRAME_NEW {
+        if scan_word() == 0 {
+            mut r = fail("expected the name of a local")
+        } else {
+            mut g_a = local_find()
+            if g_a < 0 {
+                mut r = fail_word("unknown local")
+                mut g_a = 0
             }
         }
     }

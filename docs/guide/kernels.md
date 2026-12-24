@@ -13,6 +13,11 @@ numbers gets its speed three ways, which combine:
 | kernel functions (`kernel fn`) | your own loops, with vectors of 8 floats, more locals in registers and loops without checks | [below](#kernel-functions) |
 | threads (`par_for`) | the same loop on every core | [concurrency](concurrency.md#threads-and-atomic-memory) |
 
+A fourth way is for loops that do not compute much but look things up in
+large tables: a `kernel fn` whose loop has independent turns runs several
+turns at once, each going on while the others wait for memory
+([below](#lookups-that-wait-for-memory)).
+
 The vector builtins are machine code only: the interpreter does not run
 them, and for the web (`--target=web`) they are errors of the
 assembler. Kernel functions are machine code or WebAssembly: on the web
@@ -24,6 +29,7 @@ except for the sign and payload of a NaN.
 
 Contents: [Vector builtins](#vector-builtins) ·
 [Kernel functions](#kernel-functions) · [Fast loops](#fast-loops) ·
+[Lookups that wait for memory](#lookups-that-wait-for-memory) ·
 [Kernels on all cores](#kernels-on-all-cores) ·
 [x86-64 and the options](#x86-64-and-the-options) ·
 [Examples to read](#examples-to-read)
@@ -127,8 +133,12 @@ Rules (the compiler reports a break of them):
 
 - A kernel function is a leaf: it calls no function (`error: a kernel fn
   calls no function: NAME`), allocates, prints and yields nothing. It may
-  use `+ - * /`, comparisons, `if`, `while`, slices of its parameters and
-  the operations below.
+  use `+ - * /`, comparisons, `if`, `while`, slices of its parameters,
+  the operations below, and `sqrt`, `popcount`, `clz`, `ctz` and
+  `prefetch`.
+- `&&` and `||` compute both sides in a kernel function: `i < s.len &&
+  s[i] != 0` checks `s[i]` also when `i` is too large. Write an `if`
+  inside the other.
 - Parameters and the result are numbers, floats or slices; vector types
   are for its locals only.
 - An expression holds at most 3 vectors and 6 numbers at a time: give a
@@ -187,6 +197,126 @@ float at a time, for the rest) are not, and need not be.
 (the default), or counted with turns that overlap (software pipelining).
 On an M5 Max and an AMD Zen 3, `1` is what helps; `2` is for small
 in-order processors. The results are the same bits in every mode.
+
+## Lookups that wait for memory
+
+A loop that looks something up for each of many keys (a route for every
+packet, a row for every id) mostly waits: each step loads from a place
+that the step before has only just found, and when the table is larger
+than the caches of the processor every such load takes 50 to 100 ns.
+The turns do not need each other, so the waiting can overlap. Write the
+loop over the keys as a `kernel fn`; the compiler sees that its turns
+are independent, and the assembler writes it a second time with 16 turns
+on their way at once. Where a turn would wait it asks for the memory and
+goes on with another turn.
+
+<!-- check: run -->
+```alang
+// For every key: follow next from the key until it is 0, and give the
+// value there plus the steps it took.
+kernel fn chase(next: [u32], val: [u64], keys: [u32], out: [u64]) (r: i64)
+{
+    let i: i64 = 0
+    while i < keys.len && i < out.len {
+        let p: u64 = keys[i]
+        let steps: u64 = 0
+        let n: u64 = next[p]
+        while n != 0 {
+            mut p = n
+            mut steps = steps + 1
+            mut n = next[p]
+        }
+        mut out[i] = val[p] + steps
+        mut i = i + 1
+    }
+    mut r = i
+}
+
+fn main() (r: i64) {
+    let next: [u32] = make([u32], 2000)
+    let val: [u64] = make([u64], 2000)
+    for i in 0..2000 {
+        mut next[i] = i / 2
+        mut val[i] = i * 10
+    }
+    let keys: [u32] = [1000, 37, 5, 0]
+    let out: [u64] = make([u64], 4)
+    let e: i64 = chase(next, val, keys, out)
+    for v in out {
+        println(v)
+    }
+    mut r = 0
+}
+```
+
+```output
+19
+15
+12
+0
+```
+
+```bash
+dfvm-as prog.dfasm prog --exec --loops
+```
+
+```
+prog.dfasm:68: turns interleaved, 16 at once, 3 loads that wait, when that is measured to be faster
+```
+
+The program measures as it runs which way is faster, and takes it: for a
+table in the caches that is the plain loop, for a large one the
+interleaved turns, which are 1.7 to 3 times as fast then (70 instead of
+41 million lookups a second in a routing table of 118 MB on an M5 Max,
+23 instead of 7.5 on an AMD Zen 3; `examples/trie/README.md`). The
+results are the same either way. `--pipeline=0` leaves every loop as it
+is written, `--pipeline=2` always interleaves, and `--turns=32` has 32
+turns on their way instead of 16, which helps where memory is slow and
+the turns are short.
+
+Between two places where it waits, a turn runs as the loop is written,
+with its variables in registers; only where it waits those that it still
+needs are kept aside.
+
+The compiler takes a `while` loop of a kernel function for one of
+independent turns when
+
+- its condition is comparisons of one `i64` variable with limits
+  (`i < keys.len && i < out.len`), and the body ends with `mut i = i +
+  1` (or 2, 4, 8) and changes `i` nowhere else;
+- every other variable that the body changes is declared in the body;
+- the body stores only into `out[i]`, the element of its turn (any
+  number of such slices), into its own variables, and into slices of
+  `frame()` that it declares;
+- it reads memory only through slices: no `*p`, no field behind an
+  address, no global; and it calls only `popcount`, `clz`, `ctz`,
+  `prefetch`, `sqrt` and conversions;
+- it has no `return`, and `break` and `continue` only in its own loops.
+
+When a slice that the loop writes shares memory with another slice of
+the loop, the turns do depend on each other; the loop finds that out
+when it starts (it compares the addresses) and runs as it is written.
+
+Three things make such a loop fast:
+
+- **Read the fields of a record together.** A turn waits once for a
+  record when the loads of its fields follow each other (`let a =
+  nodes[n * 3]`, `let b = nodes[n * 3 + 1]`); with an `if` or the end of
+  a loop between them it waits again.
+- **Keep the table in slices of numbers**, a record being some elements
+  of a `[u64]`: the loop reads memory only through slices.
+- **A stack or a buffer of a turn's own is a slice of `frame()`**:
+
+  ```
+  let st: [u32] = frame([u32], 64)    // 64 elements in the frame, all 0
+  ```
+
+  It lives in the frame of the kernel function, needs no allocation, and
+  every turn has its own. It is used as `st[i]` and `st.len` only, and
+  holds at most 4096 bytes.
+
+`examples/trie/` has two tables searched this way: Poptrie, a routing
+table, and Palmtrie, a table of ternary keys for packet filters.
 
 ## Kernels on all cores
 
@@ -273,4 +403,6 @@ There is no AVX-512. On aarch64 the option changes nothing; `dot4` is
 - `lib/llm/` (`team.al`, `attn.al`): language models on every core,
   built from these pieces ([libraries](libraries.md#language-models)).
 - `lib/secure.al`: ChaCha20 with `i32x8` (`^`, `rotl`).
+- `examples/trie/`: Poptrie and Palmtrie, lookups of many keys at once
+  in loops of independent turns.
 - `selfhost/tests/run_kernel_tests.sh`, `run_vec_tests.sh`: the tests.

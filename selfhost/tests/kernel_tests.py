@@ -5,6 +5,7 @@ dfvm/ASSEMBLY.md, "Kernel functions"); run_kernel_tests.sh runs them.
     kernel_tests.py random SEED DIR  writes DIR/random.dfasm
     kernel_tests.py loops SEED DIR   writes DIR/loops.dfasm
     kernel_tests.py regs SEED DIR    writes DIR/regs.dfasm and DIR/regs.expect
+    kernel_tests.py turns SEED DIR   writes DIR/turns.al
     kernel_tests.py pairs FILE       checks the output of random.dfasm or
                                      loops.dfasm
     kernel_tests.py counted FILE N   checks the report of --loops for
@@ -28,6 +29,14 @@ twice: as it is (the oracle) and with .loop and .bound in front of its
 loops, so that the assembler may write counted loops for them.  The
 loops carry values from turn to turn, load and store through addresses
 that may overlap, and take from 0 to 40 turns.
+
+turns: a program in alang with random kernels whose loops have
+independent turns (dfvm/ASSEMBLY.md, "Turns that wait for memory"):
+lookups in tables at indexes that come from other lookups, with ifs,
+loops inside the turn, a stack of the turn's own (frame) and more
+locals than registers.  It prints sums of what the kernels give for
+many numbers of turns; run_kernel_tests.sh builds it with --pipeline=0,
+1 and 2, which must print the same.
 
 regs: random functions for the code writer of the register functions
 (dfvm/ASSEMBLY.md, "Register functions"): more locals than registers, an
@@ -1272,6 +1281,209 @@ def loops(seed, d, nfn=80, ncase=8):
         f.write("\n".join(L) + "\n")
 
 
+class TurnGen:
+    """Random kernels of alang whose while loop has independent turns."""
+
+    def __init__(self, R):
+        self.R = R
+
+    def simple(self):
+        """A value without a load from a table: a variable, the key, a
+        number, a local of the function, the turn's own element."""
+        R = self.R
+        k = R.randrange(7)
+        if k < 3 and self.vars:
+            return R.choice(self.vars)
+        if k < 4:
+            return "u64(x[i])"
+        if k < 5:
+            return str(R.choice([0, 1, 2, 3, 5, 7, 63, 255, 1000003, 0xffffffff]))
+        if k < 6 or not self.own:
+            return "u64(%s)" % R.choice(self.outer)
+        return "out[i]"
+
+    def load(self):
+        """A load at an index made of simple values: every value is a
+        u64.  (A load inside the index of a load, with its checks, needs
+        more than the 6 numbers that a kernel's expression may hold; the
+        chains of loads go through variables.)"""
+        R = self.R
+        ix = self.simple()
+        if R.randrange(2):
+            ix = "(%s %s %s)" % (ix, R.choice(["+", "^", "*"]), self.simple())
+        if self.stack and R.randrange(4) == 0:
+            return "st[%s & 7]" % ix
+        t = R.choice(["t0", "t0", "t1", "t2"])
+        return "u64(%s[%s %% u64(%s.len)])" % (t, ix, t)
+
+    def term(self, depth):
+        if depth <= 1 and self.R.randrange(3) == 0:
+            return self.load()
+        return self.simple()
+
+    def expr(self, depth=0):
+        R = self.R
+        if depth >= 2 or R.randrange(3) == 0:
+            return self.term(depth)
+        k = R.randrange(8)
+        a = self.expr(depth + 1)
+        if k == 0:
+            return "u64(popcount(%s))" % a
+        if k == 1:
+            return "(%s >> %d)" % (a, R.randrange(1, 40))
+        b = self.term(depth + 1)
+        return "(%s %s %s)" % (a, R.choice(["+", "+", "-", "*", "^", "&", "|"]), b)
+
+    def cond(self):
+        R = self.R
+        return "(%s & %d) %s %d" % (self.expr(1), R.choice([1, 3, 7, 15]), R.choice(["==", "!=", "<"]), R.randrange(1, 4))
+
+    def stmts(self, n, depth, pad):
+        R = self.R
+        L = []
+        for _ in range(n):
+            k = R.randrange(10)
+            if k < 4 or not self.vars:
+                v = "v%d" % self.nv
+                self.nv += 1
+                L.append("%slet %s: u64 = %s" % (pad, v, self.load() if R.randrange(2) else self.expr()))
+                self.new.append(v)
+            elif k < 6:
+                L.append("%smut %s = %s" % (pad, R.choice(self.vars), self.expr()))
+            elif k < 8 and depth < 2:
+                L.append("%sif %s {" % (pad, self.cond()))
+                L.extend(self.block(R.randrange(1, 3), depth + 1, pad + "    "))
+                if R.randrange(2):
+                    L.append("%s} else {" % pad)
+                    L.extend(self.block(R.randrange(1, 3), depth + 1, pad + "    "))
+                L.append("%s}" % pad)
+            elif k < 9 and depth < 2:
+                j = "j%d" % self.nv
+                self.nv += 1
+                L.append("%slet %s: u64 = 0" % (pad, j))
+                L.append("%swhile %s < (%s & 7) {" % (pad, j, R.choice(self.vars)))
+                L.extend(self.block(R.randrange(1, 3), depth + 1, pad + "    "))
+                if R.randrange(4) == 0:
+                    L.append("%s    if %s {" % (pad, self.cond()))
+                    L.append("%s        break" % pad)
+                    L.append("%s    }" % pad)
+                L.append("%s    mut %s = %s + 1" % (pad, j, j))
+                L.append("%s}" % pad)
+            elif self.stack:
+                # (the value first: behind the address of a store an
+                # expression with a check has no room on the stack)
+                v = "v%d" % self.nv
+                self.nv += 1
+                L.append("%slet %s: u64 = %s" % (pad, v, self.expr()))
+                L.append("%smut st[%s & 7] = %s" % (pad, self.simple(), v))
+            else:
+                L.append("%smut %s = %s" % (pad, R.choice(self.vars), self.expr()))
+            # a variable is known to the statements behind its let, in
+            # its block
+            self.vars.extend(self.new)
+            self.new = []
+        return L
+
+    def block(self, n, depth, pad):
+        keep = list(self.vars)
+        L = self.stmts(n, depth, pad)
+        self.vars = keep
+        return L
+
+    def function(self, n):
+        R = self.R
+        self.nv = 0
+        self.vars = []
+        self.new = []
+        self.nc = R.choice([1, 2, 6, 12])
+        self.own = R.randrange(4) == 0
+        self.stack = R.randrange(3) == 0
+        step = R.choice([1, 1, 1, 2, 4])
+        L = ["kernel fn k%d(t0: [u64], t1: [u32], t2: [u16], x: [u32], out: [u64]%s) (r: i64) {"
+             % (n, "".join(", c%d: i64" % c for c in range(self.nc)))]
+        L.append("    let i: i64 = 0")
+        # locals of the function that the loop reads: with 12 parameters
+        # more than there are registers
+        self.outer = ["c%d" % c for c in range(self.nc)]
+        for c in range(self.nc):
+            if R.randrange(2):
+                L.append("    let d%d: i64 = c%d * %d + %d" % (c, c, R.randrange(1, 9), R.randrange(100)))
+                self.outer.append("d%d" % c)
+        L.append("    while i < x.len && i < out.len {")
+        if self.stack:
+            L.append("        let st: [u64] = frame([u64], 8)")
+        L.extend(self.stmts(R.randrange(2, 7), 0, "        "))
+        L.append("        let res: u64 = %s" % self.expr())
+        L.append("        mut out[i] = res")
+        L.append("        mut i = i + %d" % step)
+        L.append("    }")
+        L.append("    mut r = i")
+        L.append("}")
+        return L, self.nc
+
+
+def turns(seed, d, nfn=24):
+    R = random.Random(5000 + seed)
+    g = TurnGen(R)
+    L = ["// written by kernel_tests.py turns %d" % seed, ""]
+    fns = []
+    for n in range(nfn):
+        body, nc = g.function(n)
+        L.extend(body)
+        L.append("")
+        fns.append(nc)
+    L.append("""fn mix(s: u64) (r: u64) {
+    let x: u64 = s
+    mut x = x ^ (x >> 12)
+    mut x = x ^ (x << 25)
+    mut x = x ^ (x >> 27)
+    mut r = x * 0x2545f4914f6cdd1d
+}
+
+fn main() (r: i64) {
+    let t0: [u64] = make([u64], 4099)
+    let t1: [u32] = make([u32], 1021)
+    let t2: [u16] = make([u16], 257)
+    let x: [u32] = make([u32], 3000)
+    let out: [u64] = make([u64], 3000)
+    let s: u64 = %d
+    for i in 0..4099 {
+        mut s = mix(s + 1)
+        mut t0[i] = s
+    }
+    for i in 0..1021 {
+        mut s = mix(s + 1)
+        mut t1[i] = u32(s >> 32)
+    }
+    for i in 0..257 {
+        mut s = mix(s + 1)
+        mut t2[i] = u16(s >> 48)
+    }
+    for i in 0..3000 {
+        mut s = mix(s + 1)
+        mut x[i] = u32(s >> 32)
+    }
+    let h: u64 = 0
+    let e: i64 = 0""" % (seed * 7919 + 13))
+    counts = [0, 1, 2, 7, 8, 9, 31, 64, 300, 2600]
+    for n, nc in enumerate(fns):
+        for c in counts:
+            args = "".join(", %d" % R.randrange(-50, 1000) for _ in range(nc))
+            L.append("    for i in 0..%d {" % c)
+            L.append("        mut out[i] = x[i] * %d" % R.randrange(1, 99))
+            L.append("    }")
+            L.append("    mut e = k%d(t0, t1, t2, x[0..%d], out[0..%d]%s)" % (n, c, c, args))
+            L.append("    mut h = u64(e)")
+            L.append("    for i in 0..%d {" % c)
+            L.append("        mut h = h * 1000003 + out[i]")
+            L.append("    }")
+            L.append("    println(h)")
+    L.append("    mut r = 0")
+    L.append("}")
+    with open(d + "/turns.al", "w") as f:
+        f.write("\n".join(L) + "\n")
+
+
 def counted(path, level):
     """Enough loops of loops.dfasm must have become counted loops, with
     --pipeline=2 most of them of two stages or more."""
@@ -1309,6 +1521,8 @@ if __name__ == "__main__":
         loops(int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "regs":
         regs(int(sys.argv[2]), sys.argv[3])
+    elif sys.argv[1] == "turns":
+        turns(int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "counted":
         sys.exit(counted(sys.argv[2], sys.argv[3]))
     else:

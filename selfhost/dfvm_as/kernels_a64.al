@@ -399,8 +399,9 @@ fn a64_k_push_local(slot: i64) (r: i64)
     } else if g_kreg == 1 {
         mut r = a64_r_mem(1, d, kreg_loff(slot))
     } else {
-        // ldr x<d>, [sp, #off]
-        mut r = a64(0xF94003E0 | ((kslot_off(slot) / 8) << 10) | d)
+        // ldr x<d>, [sp, #off] (in a copy of a loop: where il_mbase and
+        // il_moff say)
+        mut r = a64(0xF9400000 | ((il_moff(slot) / 8) << 10) | (il_mbase(slot) << 5) | d)
     }
     mut r = 0
 }
@@ -447,7 +448,7 @@ fn a64_k_pop_local(slot: i64) (r: i64)
             if g_kreg == 1 {
                 mut r = a64_r_mem(0, v, kreg_loff(slot))
             } else {
-                mut r = a64(0xF90003E0 | ((kslot_off(slot) / 8) << 10) | v)
+                mut r = a64(0xF9000000 | ((il_moff(slot) / 8) << 10) | (il_mbase(slot) << 5) | v)
             }
         }
         mut r = k_pop()
@@ -585,6 +586,9 @@ fn a64_k_memory(op: i64) (r: i64)
     let b: i64 = 0
     mut ty = mem_type(op)
     if (op & 1) == 1 {
+        // in the interleaved copy of a loop: a load that waits
+        mut d = il_wait_here()
+        if d > 0 { mut r = il_wait(d) }
         mut d = k_top()
         mut b = a64_k_base(ks_reg(d))
         mut t = kern_treg(d)
@@ -764,6 +768,36 @@ fn a64_k_builtin() (r: i64)
         mut r = ks_set(d)
         mut done = 1
     }
+    if g_a == BI_POPCOUNT {
+        if g_b != 1 { mut r = fail_count(1) }
+        // fmov d30, x<t> ; cnt v30.8b, v30.8b ; addv b30, v30.8b ;
+        // fmov w<u>, s30
+        mut r = a64(0x9E67001E | (t << 5))
+        mut r = a64(0x0E205BDE)
+        mut r = a64(0x0E31BBDE)
+        mut r = a64(0x1E2603C0 | u)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == BI_CLZ || g_a == BI_CTZ {
+        if g_b != 1 { mut r = fail_count(1) }
+        // rbit x<u>, x<t> (ctz only) ; clz x<u>, x<t>
+        if g_a == BI_CTZ {
+            mut r = a64(0xDAC00000 | (t << 5) | u)
+            mut t = u
+        }
+        mut r = a64(0xDAC01000 | (t << 5) | u)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == BI_PREFETCH {
+        if g_b != 1 { mut r = fail_count(1) }
+        // prfm pldl1keep, [x<t>] ; the result is 0
+        mut r = a64(0xF9800000 | (t << 5))
+        mut r = a64_imm(u, 0)
+        mut r = ks_set(d)
+        mut done = 1
+    }
     if g_a == BI_BOUNDS_FAIL {
         // bounds_fail(file, line, i, n): the four arguments on the machine
         // stack, as for a function of the runtime, and its call, which
@@ -788,7 +822,7 @@ fn a64_k_builtin() (r: i64)
         mut done = 1
     }
     if done == 0 {
-        mut r = fail("a .kernel calls no builtin but fadd, fsub, fmul, fdiv, flt, fle, fgt, fge, feq, f2i, i2f, f32_round, fsqrt and bounds_fail")
+        mut r = fail("a .kernel calls no builtin but fadd, fsub, fmul, fdiv, flt, fle, fgt, fge, feq, f2i, i2f, f32_round, fsqrt, popcount, clz, ctz, prefetch and bounds_fail")
     }
     mut r = 0
 }
@@ -1111,6 +1145,44 @@ fn a64_k_brcond(op: i64) (r: i64)
     mut r = 0
 }
 
+// frame_new of the local of bytes in slot: its address into the
+// register of a new entry of the stack, and its bytes 0.  In the
+// interleaved copy of a loop the bytes are in the context of the turn.
+fn a64_k_frame_new(slot: i64) (r: i64)
+{
+    let d: i64 = 0
+    let t: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    mut d = k_push()
+    mut t = kern_treg(d)
+    mut n = kslot_bytes(slot)
+    if g_il_mode == 2 && il_s(slot, IS_OFF) != 0 {
+        mut r = il_lea(t, il_creg(), il_s(slot, IS_OFF) - 1)
+    } else {
+        mut r = il_lea(t, 31, kslot_off(slot))
+    }
+    // movi v30.16b, #0
+    mut r = a64(0x4F00E41E)
+    if n <= 256 {
+        // stp q30, q30, [x<t>, #(32 * i)]
+        mut i = 0
+        while i < n / 32 {
+            mut r = a64(0xAD007800 | ((i * 2) << 15) | (t << 5) | 30)
+            mut i = i + 1
+        }
+    } else {
+        // mov x16, x<t> ; add x17, x<t>, #n ;
+        // loop: stp q30, q30, [x16], #32 ; cmp x16, x17 ; b.lo loop
+        mut r = a64_mov(16, t)
+        mut r = il_lea(17, t, n)
+        mut r = a64(0xAC817A1E)
+        mut r = a64(0xEB11021F)
+        mut r = a64(0x54FFFFC3)
+    }
+    mut r = ks_set(d)
+}
+
 // Write one instruction of a kernel as aarch64 code.
 fn a64_k_ins(op: i64) (r: i64)
 {
@@ -1246,6 +1318,10 @@ fn a64_k_ins(op: i64) (r: i64)
         mut r = kern_label_note(g_kd)
         mut r = a64_branch(0x14000000, g_a)
         mut prev = 1
+        mut done = 1
+    }
+    if op == INS_FRAME_NEW {
+        mut r = a64_k_frame_new(g_a)
         mut done = 1
     }
     if op == INS_RET {

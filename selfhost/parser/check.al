@@ -20,6 +20,11 @@ let g_sy_name: i64 = 0      // the name in the source (interned)
 let g_sy_type: i64 = 0      // its type
 let g_sy_slot: i64 = 0      // its name in the DFVM program
 let g_sy_rgn: i64 = 0       // how many region blocks lie around its let
+let g_sy_fmem: i64 = 0      // 1 for a slice of frame(), which is used as
+                            //   s[i] and s.len only
+let g_ck_fm_let: i64 = 0    // the frame() node that is the value of the let
+                            //   being read (0: none)
+let g_ck_fm_base: i64 = 0   // 1 while the name in front of [ or .len is read
 let g_sy_own: i64 = 0       // the depth of the region whose memory it
                             // surely points into, 0 for none (ck_rown)
 let g_sy_n: i64 = 0
@@ -503,6 +508,7 @@ fn ck_declare(name: i64, t: i64, line: i64) (r: i64)
         mut g_sy_slot = grow_table(g_sy_slot, g_sy_cap * 8)
         mut g_sy_rgn = grow_table(g_sy_rgn, g_sy_cap * 8)
         mut g_sy_own = grow_table(g_sy_own, g_sy_cap * 8)
+        mut g_sy_fmem = grow_table(g_sy_fmem, g_sy_cap * 8)
         mut g_sy_cap = g_sy_cap * 2
     }
     mut s = g_sy_n
@@ -511,6 +517,7 @@ fn ck_declare(name: i64, t: i64, line: i64) (r: i64)
     __mem_store(g_sy_slot + s * 8, ck_slot(name, t))
     __mem_store(g_sy_rgn + s * 8, g_ck_rgn)
     __mem_store(g_sy_own + s * 8, 0)
+    __mem_store(g_sy_fmem + s * 8, 0)
     mut g_sy_n = g_sy_n + 1
     mut r = s
 }
@@ -725,6 +732,7 @@ fn ck_expr_of(nd: i64) (r: i64)
         if k == ND_MAKE_SLICE {
             put_a(nd, ck_to(a, TY_I64, 0))
             mut t = v
+            if ast_b(nd) == 1 { mut r = ck_frame(nd) }
         }
         if k == ND_SLICE_LIT { mut t = ck_slice_lit(nd) }
         if k == ND_VIEW {
@@ -818,6 +826,27 @@ fn ck_unknown(name: i64, line: i64, msg: string) (r: i64)
 }
 
 // A name.  Returns its type.
+// frame([T], N), the node nd: the value of a let in a kernel fn, with a
+// number N for which the slice has at most 4096 bytes.
+fn ck_frame(nd: i64) (r: i64)
+{
+    let n: i64 = 0
+    let line: i64 = 0
+    mut line = ast_line(nd)
+    mut n = ast_a(nd)
+    if g_ck_kern == 0 {
+        mut r = error_at(line, "frame([T], N) is memory in the frame of a kernel fn; make([T], n) takes memory anywhere", 0)
+    } else if g_ck_fm_let != nd {
+        mut r = error_at(line, "frame([T], N) is the value of a let: let s: [T] = frame([T], N)", 0)
+    } else if ast_kind(n) != ND_INT {
+        mut r = error_at(line, "frame([T], N) takes a number N that is written there (or a constant)", 0)
+    } else if ast_val(n) < 1 || ast_val(n) * slice_elem_size(type_code(ast_val(nd))) > 4096 {
+        mut r = error_at(line, "a slice of frame() has 1 element to 4096 bytes", 0)
+    }
+    mut g_ck_fm_let = 0
+    mut r = 0
+}
+
 fn ck_ident(nd: i64) (r: i64)
 {
     let name: i64 = 0
@@ -834,6 +863,11 @@ fn ck_ident(nd: i64) (r: i64)
     if s >= 0 {
         put_name(nd, __mem_load(g_sy_slot + s * 8))
         mut r = __mem_load(g_sy_type + s * 8)
+        // a slice of frame() lives in the frame of its kernel fn: it is
+        // read and written by its elements and must not go anywhere
+        if __mem_load(g_sy_fmem + s * 8) == 1 && g_ck_fm_base == 0 {
+            mut g = error_at(ast_line(nd), "a slice of frame() is used as NAME[i] and NAME.len only", name)
+        }
     } else {
         mut g = eg_mget(g_ck_vars, h)
         if g >= 0 {
@@ -1335,7 +1369,9 @@ fn ck_field(nd: i64) (r: i64)
     let st: i64 = 0
     let s: string = 0
     mut name = ast_val(nd)
+    if ast_kind(ast_a(nd)) == ND_IDENT && my_str_eq(name, "len") == 1 { mut g_ck_fm_base = 1 }
     mut a = ck_value(ast_a(nd))
+    mut g_ck_fm_base = 0
     put_a(nd, a)
     mut t = ty_at(a)
     mut r = TY_ANY
@@ -1388,7 +1424,9 @@ fn ck_index(nd: i64) (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     let t: i64 = 0
+    if ast_kind(ast_a(nd)) == ND_IDENT { mut g_ck_fm_base = 1 }
     mut a = ck_value(ast_a(nd))
+    mut g_ck_fm_base = 0
     mut b = ck_to(ast_b(nd), TY_I64, 0)
     put_a(nd, a)
     put_b(nd, b)
@@ -1798,6 +1836,10 @@ fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
     if my_str_eq(name, "str_of_f64") == 1 { mut r = "__str_fmt_f64" + 0 }
     if my_str_eq(name, "str_of_f32") == 1 { mut r = "__str_fmt_f32" + 0 }
     if my_str_eq(name, "hash") == 1 { mut r = "__hash" + 0 }
+    if my_str_eq(name, "popcount") == 1 { mut r = "__popcount" + 0 }
+    if my_str_eq(name, "clz") == 1 { mut r = "__clz" + 0 }
+    if my_str_eq(name, "ctz") == 1 { mut r = "__ctz" + 0 }
+    if my_str_eq(name, "prefetch") == 1 { mut r = "__prefetch" + 0 }
     if my_str_eq(name, "region_arena") == 1 { mut r = "__region_arena" + 0 }
     if my_str_eq(name, "io_wait_read") == 1 { mut ev = 1 }
     if my_str_eq(name, "io_wait_write") == 1 { mut ev = 4 }
@@ -2994,6 +3036,8 @@ fn ck_let(nd: i64) (r: i64)
     } else {
         mut saved = g_ck_new
         mut g_ck_new = name
+        mut g_ck_fm_let = 0
+        if c == 0 && ast_kind(b) == ND_MAKE_SLICE && ast_b(b) == 1 { mut g_ck_fm_let = b }
         if t == 0 {
             if c == 2 && g_ck_hoist >= 0 {
                 mut t = g_ck_hoist
@@ -3014,6 +3058,7 @@ fn ck_let(nd: i64) (r: i64)
             mut s = ck_declare(name, t, line)
             put_name(nd, __mem_load(g_sy_slot + s * 8))
             if g_ck_rgn > 0 { __mem_store(g_sy_own + s * 8, ck_rown_init(b, name)) }
+            if ast_kind(b) == ND_MAKE_SLICE && ast_b(b) == 1 { __mem_store(g_sy_fmem + s * 8, 1) }
         }
         put_a(nd, t)
     }
@@ -3434,6 +3479,7 @@ fn ck_program() (r: i64)
     mut g_sy_slot = malloc(4096)
     mut g_sy_rgn = malloc(4096)
     mut g_sy_own = malloc(4096)
+    mut g_sy_fmem = malloc(4096)
     mut g_sy_old = malloc(524288)
     mut g_ck_slots = malloc(1048576)
     mut g_ck_fns = eg_mnew()

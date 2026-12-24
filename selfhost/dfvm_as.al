@@ -66,6 +66,7 @@
 //   dfvm_as/kernels_x64.al   Kernel functions: x86-64
 //   dfvm_as/registers.al     Register functions
 //   dfvm_as/loops.al         Loops of a kernel
+//   dfvm_as/turns.al         Turns that wait for memory
 //   dfvm_as/wasm.al          WebAssembly
 //   dfvm_as/runtime_text.al  The runtime written in alang
 //   dfvm_as/files.al         Files; Bytecode file; Object files; Running
@@ -86,6 +87,7 @@ import "dfvm_as/kernels_a64.al"
 import "dfvm_as/kernels_x64.al"
 import "dfvm_as/registers.al"
 import "dfvm_as/loops.al"
+import "dfvm_as/turns.al"
 import "dfvm_as/wasm.al"
 import "dfvm_as/runtime_text.al"
 import "dfvm_as/files.al"
@@ -159,6 +161,12 @@ fn usage() (r: i64)
     mut r = put(2, "              (software pipelining), for processors that run code in order")
     mut r = put_nl(2)
     mut r = put(2, "  --loops     print what became of every loop of a kernel function")
+    mut r = put_nl(2)
+    mut r = put(2, "  --turns=4|8|16|32|64   how many turns of a loop of independent turns that")
+    mut r = put_nl(2)
+    mut r = put(2, "              wait for memory are on their way at once (16); --pipeline=1")
+    mut r = put_nl(2)
+    mut r = put(2, "              interleaves them when that is measured to be faster, 2 always")
     mut r = put_nl(2)
     mut r = put(2, "  --registers=0|1    the values of a .func: all on the machine stack, or in")
     mut r = put_nl(2)
@@ -375,6 +383,19 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_plm = alloc(32768)
         mut g_plo = alloc(131072)
         mut g_plc = alloc(16384)
+        mut g_ilv = alloc(1835008)
+        mut g_ils = alloc(229376)
+        mut g_il_st = alloc(512)
+        mut g_il_rec = alloc(128)
+        mut g_il_sw = alloc(8192)
+        mut g_il_lab = alloc(32768)
+        mut g_ili = alloc(256000)
+        mut g_ilw = alloc(128008)
+        mut g_il_rl = alloc(512)
+        mut g_il_lv = alloc(8200)
+        mut g_il_out = alloc(1536)
+        mut g_il_gl = alloc(65536)
+        mut g_kw_blk = alloc(32768)
         mut g_kwl_ptr = alloc(32768)
         mut g_kwl_len = alloc(32768)
         mut g_kwl_line = alloc(32768)
@@ -620,6 +641,26 @@ fn option(arg: i64) (r: i64)
     }
     if str_same(arg, "--loops") == 1 {
         mut g_pl_rep = 1
+        mut r = 1
+    }
+    if str_same(arg, "--turns=4") == 1 {
+        mut g_il_w = 4
+        mut r = 1
+    }
+    if str_same(arg, "--turns=8") == 1 {
+        mut g_il_w = 8
+        mut r = 1
+    }
+    if str_same(arg, "--turns=16") == 1 {
+        mut g_il_w = 16
+        mut r = 1
+    }
+    if str_same(arg, "--turns=32") == 1 {
+        mut g_il_w = 32
+        mut r = 1
+    }
+    if str_same(arg, "--turns=64") == 1 {
+        mut g_il_w = 64
         mut r = 1
     }
     if str_same(arg, "--functions") == 1 {

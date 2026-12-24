@@ -99,6 +99,9 @@ const INS_F32_LOAD = 317
 const INS_F32_STORE = 318
 const INS_BF16_LOAD = 319
 const INS_BF16_STORE = 320
+// frame_new NAME, of a .kernel: the bytes of the local NAME ("local
+// NAME: bytes N") set to 0, and their address.
+const INS_FRAME_NEW = 330
 // The vector instructions of a .kernel (vec_mnemonic).  i32x8.load and
 // i32x8.store are INS_F32X8_LOAD and INS_F32X8_STORE: the same bytes.
 const INS_F32X8_SPLAT = 400
@@ -174,6 +177,8 @@ const WOP_CORO_CREATE = 523 // a b: coro_create, with b arguments, by function
 const WOP_CORO_END = 524    // the coroutine ends with the value on top
 const WOP_UNREACHABLE = 525 // the program never gets here
 const WOP_THREAD_WAIT = 526
+const WOP_BITS = 527        // a: i64.popcnt, i64.clz or i64.ctz (the instruction a) of the value on top
+const WOP_FRAME_NEW = 528   // a b: frame_new of the local a, which has b bytes
 // A vector instruction of a .kernel there is the instruction plus 200,
 // and a push_local and a pop_local of a vector local have numbers of
 // their own (w_vec).
@@ -425,3 +430,6 @@ const BI_CATCH_SET = 185     // catch_set(buf): 0, or the code of a catch_jump t
 const BI_CATCH_JUMP = 186    // catch_jump(buf, code): back to the catch_set of buf
 const BI_SELECT = 187        // select(s): the arm of the select of the record s that went (dfvm_rt.al, "select")
 const BI_SELECT_TRY = 188    // select_try(s): the same without waiting: -1 when no arm can go
+const BI_POPCOUNT = 189      // popcount(x): the number of bits of x that are 1
+const BI_CLZ = 190           // clz(x): the number of 0 bits above the highest 1 bit of x; 64 for 0
+const BI_CTZ = 191           // ctz(x): the number of 0 bits below the lowest 1 bit of x; 64 for 0

@@ -65,6 +65,7 @@
 //   parser/emit_stmt.al      Statements in the output; Kernel functions;
 //                            Routes in DFVM output; The program in the
 //                            output; The output file
+//   parser/turns.al          Turns of a loop
 //   parser/interp.al         The interpreter (--run-dfvm); Floats of the
 //                            interpreter
 //   parser/graph_export.al   The graph of the program (--emit-graph)
@@ -95,6 +96,7 @@ import "parser/emit.al"
 import "parser/check.al"
 import "parser/emit_expr.al"
 import "parser/emit_stmt.al"
+import "parser/turns.al"
 import "parser/interp.al"
 import "parser/graph_export.al"
 import "parser/deadlock.al"

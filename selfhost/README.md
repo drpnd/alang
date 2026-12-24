@@ -56,6 +56,7 @@ The files in the order the compiler works:
 | `check.al` | the pass "Names and types" (`ck_program`): what every name means and the type of every expression, before anything is written |
 | `emit_expr.al` | DFVM for expressions, calls, branches, slices, structs, enums and `match` |
 | `emit_stmt.al` | DFVM for statements, kernel functions, routes and the whole program; the output file |
+| `turns.al` | the loops of a kernel function whose turns do not depend on each other: the check, and the line `.turns` for the assembler |
 | `interp.al` | the interpreter of DFVM bytecode (`--run-dfvm`) and its floats |
 | `graph_export.al` | the graph of the program as JSON (`--emit-graph`) |
 | `deadlock.al` | the check for graphs that wait for ever |
@@ -90,6 +91,7 @@ of a node. The fields of a node `nd` are read with `ast_kind(nd)`,
 | `kernels_x64.al` | `.kernel` functions for x86-64 |
 | `registers.al` | functions whose values are in registers |
 | `loops.al` | the loops of kernel functions: counted and pipelined |
+| `turns.al` | loops with `.turns`, whose turns wait for memory: the interleaved copy, its contexts and queues, and the driver that measures which copy is faster |
 | `wasm.al` | WebAssembly modules |
 | `runtime_text.al` | the DFVM assembly of `dfvm_rt.al` as text (`rt_text`), written by `dfvm_rt_embed.sh` |
 | `files.al` | the output files: bytecode, ELF and Mach-O objects and executables, the code signature, `--run` |
