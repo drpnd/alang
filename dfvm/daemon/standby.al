@@ -339,7 +339,7 @@ fn client_free(a: *Part) (r: i64) {
     }
     mut g.nclients = g.nclients - 1
     mut r = writer_free(a.writer)
-    mut r = __release(a.retry_at, 88)
+    mut r = __chan_free(a.retry_at)
     mut r = __release(a, __size_of(Part))
     mut r = hub_look(g)
     mut r = hub_wake(g)
@@ -1225,7 +1225,7 @@ fn stand_end(f: *Follow) (r: i64) {
     }
     mut r = buf_free(&f.got)
     mut r = buf_free(&f.state)
-    mut r = __release(f.wake, 88)
+    mut r = __chan_free(f.wake)
     mut r = __release(f, __size_of(Follow))
 }
 

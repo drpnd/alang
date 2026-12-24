@@ -202,8 +202,8 @@ coro writer_run(w: *Writer) {
 fn writer_free(w: *Writer) (r: i64) {
     if w != 0 {
         mut r = buf_free(&w.buf)
-        mut r = __release(w.wake, 88)
-        mut r = __release(w.ended, 88)
+        mut r = __chan_free(w.wake)
+        mut r = __chan_free(w.ended)
         mut r = __release(w, __size_of(Writer))
     }
     mut r = 0
@@ -2744,14 +2744,14 @@ fn hub_free(g: *Graph) (r: i64) {
         mut r = __release(g.deps, g_dep_room * __size_of(Dep))
     }
     if g.groups_wake != 0 {
-        mut r = __release(g.groups_wake, 88)
+        mut r = __chan_free(g.groups_wake)
     }
     mut r = part_close(i64(&g.timer_fd), 0)
     mut r = part_close(i64(&g.timer_fd), 1)
     mut r = __release(g.parts, 32 * __size_of(Part))
     mut r = __release(g.args, __mem_load(g.args))
-    mut r = __release(g.wake, 88)
-    mut r = __release(g.behind_wake, 88)
+    mut r = __chan_free(g.wake)
+    mut r = __chan_free(g.behind_wake)
     if g.why != 0 {
         mut r = cat_free(g.why)
     }

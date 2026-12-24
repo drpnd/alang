@@ -564,7 +564,7 @@ fn srv_job_release(j: *SrvJob) (r: i64) {
             __release(j.stop_mem.ptr, j.stop_mem.len)
         }
         buf_free(&j.text)
-        __release(i64(j.news), 88)
+        __chan_free(i64(j.news))
         free(j)
     }
     mut r = 0
