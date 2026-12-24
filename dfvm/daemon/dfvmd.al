@@ -46,6 +46,7 @@ import "dfvm/daemon/link.al"
 import "dfvm/daemon/graph.al"
 import "dfvm/daemon/again.al"
 import "dfvm/daemon/standby.al"
+import "dfvm/daemon/direct.al"
 
 let g_hosts: [Host]         // the listening addresses (64 places)
 let g_nhosts: i64 = 0       // how many there are
@@ -332,8 +333,9 @@ fn refuse(c: *Http, status: i64, msg: string) (r: i64) {
 fn allowed(c: *Http) (r: i64) {
     let v: i64 = http_header(c, "authorization")
     mut r = 0
-    if conn_secure(c) != 0 {
-        // the handshake has shown that the client has it
+    if conn_secure(c) != 0 && direct_conn(http_fd(c)) == 0 {
+        // the handshake has shown that the client has it; one with the
+        // secret of a link has not (direct.al)
         mut r = 1
     }
     if v >= 0 && g_http_vlen == g_token.len + 7 {
@@ -1026,9 +1028,20 @@ fn request(c: *Http, id: i64) (r: i64) {
     if p.len > 9 {
         if same(p[..9], "/v1/runs/") == 1 && number(p[9..]) > 0 { mut what = 6 }
     }
+    // the link of an edge between two daemons (direct.al)
+    let dl: *DLink = direct_conn(http_fd(c))
+    if dl != 0 && p.len == 42 && post == 1 && http_header_has(c, "upgrade", "dfvm-edge") == 1 {
+        if same(p[..10], "/v1/links/") == 1 && same(p[10..], i64(&dl.id)) == 1 { mut what = 12 }
+    }
     if http_method_is(c, "OPTIONS") == 1 {
         // a page asks before it sends a request with a token
         mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
+    } else {
+    if what == 12 {
+        mut r = 8
+    } else {
+    if dl != 0 {
+        mut e = refuse(c, 403, "a connection for a link of two daemons takes that link only")
     } else {
     if what == 11 && get == 1 {
         mut r = 7
@@ -1119,6 +1132,8 @@ fn request(c: *Http, id: i64) (r: i64) {
         }
     } else {
         mut e = refuse(c, 405, "this address does not take this method")
+    }
+    }
     }
     }
     }
@@ -1421,6 +1436,17 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = stand_end(f)
                 }
             }
+            if todo == 8 {
+                // the link of an edge between two daemons (direct.al): it
+                // takes the connection until the link ends
+                let dl: *DLink = direct_conn(fd)
+                let done: i64 = __chan_create(1)
+                mut e = hub_spawn(dl.gr, __coro_create(direct_accept, c, dl, done))
+                mut e = __chan_recv_b(done)
+                mut e = __chan_free(done)
+                mut e = direct_conn_drop(fd)
+                mut go = 0
+            }
             if todo == 4 {
                 // a part of a graph for another daemon
                 let g: *Graph = part_request(c, id)
@@ -1429,6 +1455,8 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = http_next(c)
                     mut e = spawn(g_q, __coro_create(part_up, g))
                     while g.state < 2 || g.coros > 1 {
+                        // the links of direct edges end with the graph
+                        if g.state == 2 && g.ndlinks > 0 { mut e = direct_end(g) }
                         mut e = __chan_recv_b(g.wake)
                     }
                     mut e = part_last(g, p)

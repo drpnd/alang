@@ -231,7 +231,9 @@ hosts that are the same place are one part. The daemon that got the
 request, the **hub**, starts the parts, sends the program to a daemon that
 does not have it, and passes on what goes over the edges between them. So
 only the hub must reach the other daemons, and the pages the hub; the
-daemons and the pages need no way to each other.
+daemons and the pages need no way to each other. With `"direct": true` in
+the request, an edge between two other daemons goes from the one to the
+other instead ("Edges between daemons").
 
 The answer has a JSON object on each line, as for a run:
 
@@ -246,7 +248,7 @@ The answer has a JSON object on each line, as for a run:
 
 The first line has the number of the run, the keys of the pages, and the
 nodes and edges of the graph. `edges` at the end has the edges that went
-over the hub. When the graph fails, the last line says why and on which
+over the hub (not those that went directly between two daemons). When the graph fails, the last line says why and on which
 host: `{"error":"ended by signal 11","host":"right","ms":40,"edges":[...]}`,
 with the `reason` `"time"` or `"stopped"` as for a run.
 
@@ -563,6 +565,57 @@ Pages are not encrypted by themselves: a browser gives a page `wss://` when
 a web server with TLS stands in front of the daemon. Any one that passes on
 WebSockets will do.
 
+### Edges between daemons
+
+With `"direct": true` in the request, an edge between two daemons that are
+not the hub goes from the one straight to the other:
+
+```sh
+curl -N -H "$T" http://127.0.0.1:3386/v1/programs/ID/graph -d '{
+    "hosts": {"src": "left", "dst": "right"},
+    "args": ["480"], "seconds": 60, "direct": true }'
+```
+
+An edge goes directly when one part writes it and one part reads it, both
+on daemons other than the hub, neither of them a page or a host of a
+group, in a graph without a standby; the other edges go through the hub
+as before. The hub still starts the parts, ends the graph and hears when
+each part ends, but the values of such an edge, and what its reader says
+about how many it has taken, go between the two daemons only. The last
+line of the answer has no entry in `edges` for it.
+
+That saves a hop and a copy. On one Mac (M5 Max) with three daemons, 2000
+messages of 1 MiB from one daemon to another took 3.2 s directly and
+5.5 s through the hub, which receives, decrypts, encrypts and sends every
+byte once more; a value that goes there and back (two edges, one each way)
+took 0.12 ms instead of 0.17 ms. Many small values are about as fast
+either way: then the parts take the time, and the size of the edge sets
+how many values travel at once ("Edges" above).
+
+How a link comes about: the hub makes, for each pair of such daemons, a
+link with an id and a secret of 32 random bytes, and gives both to the
+two parts in their requests, over its encrypted connections. When every
+part is ready, the daemon of the part with the lower number dials the
+other daemon at the address that the hub has for it, sends `dfvm-l1`, a
+line end and the id, makes the encrypted connection of "Between daemons"
+with the secret of the link in the place of the token, and asks `POST
+/v1/links/ID` with `Upgrade: dfvm-edge`. After the answer 101 the frames
+of `lib/graph.al` for these edges go both ways. A connection that came
+with the id of a link may make this one request only, and only while that
+graph waits for it; the secret opens nothing else, and only for this
+graph.
+
+So the daemon that dials must reach the other one at the address in the
+request (with the hosts of `DIR/hosts`, at that address on the hub). When
+it cannot, the graph ends with `a direct edge: cannot reach the other
+daemon`; a link that breaks ends it with `a direct edge: the link to the
+other daemon broke`. Both sides of a link give signs of life
+as on the connections to the hub, so a link over which nothing comes for
+`--silence` seconds ends the graph too (`a direct edge: no sign of life
+from the other daemon`), also when both daemons still answer the hub. When
+the graph is over, each side sends what is left and ends its half; a
+daemon that does not answer then is given up after `--silence` seconds.
+
 ### How it works
 
 `dfvmd.al` is an alang program on the libraries of `lib/`. One thread
@@ -577,6 +630,7 @@ take, and which values the hosts of a group have not done yet. A part on
 the same machine is connected by a socket pair, another daemon by an
 encrypted connection (`lib/secure.al`) with an HTTP request that both use as
 a plain one after its first answer, a page by a WebSocket (`lib/ws.al`).
+`direct.al` has the links of edges between two daemons (`DLink`).
 `link.al` says and hears the signs of life. With a standby, `standby.al`
 makes every frame from a part, every loss and the end an event with a
 number, which the standby gets and does the same steps with; `again.al`

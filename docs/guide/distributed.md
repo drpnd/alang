@@ -295,7 +295,13 @@ answer, what is still lost and what it costs; setting it up is in
 ## Speed
 
 Values travel through the hub (a star): only the hub must reach the other
-daemons. An edge of size `N` lets its writers be `N` values ahead of its
+daemons. With `"direct": true` in the request, an edge with one writing
+and one reading host, both daemons other than the hub (no page, no group,
+no standby), goes from the one daemon to the other instead, over an
+encrypted link of their own: 2000 messages of 1 MiB took 3.2 s instead of
+5.5 s on one M5 Max, and a value there and back 0.12 ms instead of 0.17
+ms. The daemons must then reach each other at the addresses that the hub
+has for them (`DAEMON.md`, "Edges between daemons"). An edge of size `N` lets its writers be `N` values ahead of its
 readers, also between hosts, and moves at most about `N` values per round
 trip. Between two daemons on one Mac a round trip is 0.11 ms; across 240
 ms of network, 100 values take 24 s with size 1 and a million take 10 s

@@ -313,7 +313,13 @@ struct Graph {
     pages_heard: i64,   // when the pages heard of this daemon
     me_no: i64,         // 1 + the number of this daemon in the list,
                         // or 0 when it does not know it
-    spare2: i64
+    spare2: i64,
+    direct: i64,        // direct.al: 1 when the request asked for edges
+                        // directly between daemons
+    dlinks: i64,        // the links of the edges that go so (DLink, 64
+    ndlinks: i64,       //   at most), and how many
+    droles: i64         // on a part for another daemon: for each edge
+                        // what it is (direct_role), 8 bytes each
 }
 
 // A part.  The fields from again on are for a graph with a standby.
@@ -416,7 +422,9 @@ struct Edge {
     group: i64,         // 1 when nodes on a group write it, 2 when
                         // their work waits until there is room in the
                         // queue
-    again: i64          // 1 when hub_edge has to look at it again
+    again: i64,         // 1 when hub_edge has to look at it again
+    direct: i64         // 1 + the number of its link when it goes
+                        // directly between two daemons (direct.al)
 }
 
 // A cell: what a part does on an edge.  The fields from send_all on are
@@ -1794,9 +1802,11 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
         mut r = stand_frame(p, kind, __mem_load(f + 8))
     } else {
     if g.only_part == 1 {
-        // for the other daemon
+        // for the other daemon, or over a link to a third (direct.al)
         if g.state < 2 {
-            mut r = writer_add(g.writer, f, n)
+            if g.ndlinks == 0 || direct_from_part(g, f, n) == 0 {
+                mut r = writer_add(g.writer, f, n)
+            }
         }
         if kind == 81 {
             mut r = hub_over(g, 0, 0)
@@ -2233,6 +2243,8 @@ fn far_request(p: *Part, step: i64) (r: i64) {
             mut r = far_word(b, __mem_load(args))
             mut args = args + 8
         }
+        // the edges that go directly to another daemon (direct.al)
+        if g.ndlinks > 0 { mut r = direct_query(g, p, b) }
     }
     // the token is not sent: the handshake has shown that this side has it
     mut r = buf_str(b, " HTTP/1.1\r\nHost: dfvmd")
@@ -2761,6 +2773,9 @@ fn hub_free(g: *Graph) (r: i64) {
     if g.standby == 1 {
         mut r = stand_free(g)
         mut r = http_close(g.client)
+    }
+    if g.dlinks != 0 {
+        mut r = direct_free(g)
     }
     mut r = writer_free(g.writer)
     mut r = buf_free(&g.desc)
@@ -3467,6 +3482,14 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
             mut e = hub_key(i64(&g.key))
             mut g.client = http_open(0 - 1, 65536)
         }
+        // edges directly between daemons (direct.al)
+        let direct: i64 = json_member(s, tape, 0, "direct")
+        if ok == 1 && direct >= 0 {
+            if json_bool(tape, direct) == 1 {
+                mut g.direct = 1
+                mut ok = direct_plan(g)
+            }
+        }
     }
     mut e = buf_free(b)
     mut e = __release(t, __size_of(Load))
@@ -3734,6 +3757,7 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     let seconds: i64 = run_seconds(q)
     let args: i64 = run_args(q)
     let hosts: i64 = query_find(q, "hosts")
+    let direct: i64 = query_find(q, "direct")
     if file_there(path) == 0 {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
     } else {
@@ -3754,6 +3778,10 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     } else {
         mut r = hub_new(c, id, args, seconds)
         mut r.only_part = 1
+        // edges directly to other daemons (direct.al)
+        if direct != 0 {
+            if direct_take(r, direct) == 0 { mut r.ndlinks = 0 }
+        }
         let j: *Run = run_new(c, id)
         mut r.run = j
         mut j.gr = r
@@ -3766,6 +3794,8 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
             // as an end of the part
             mut e = hub_head(&r.writer.buf, 81, 0, 127, 0)
             mut e = hub_over(r, 0, 0)
+        } else {
+            if r.ndlinks > 0 { mut e = direct_start(r) }
         }
     }
     }
@@ -3775,6 +3805,9 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     }
     if hosts != 0 {
         mut e = cat_free(hosts)
+    }
+    if direct != 0 {
+        mut e = cat_free(direct)
     }
     if r == 0 && args != 0 {
         mut e = __release(args, __mem_load(args))
@@ -3810,7 +3843,7 @@ coro part_up(g: *Graph) {
     let e: i64 = 0
     while go == 1 {
         if buf_len(&c.got) > 0 && w != 0 {
-            mut e = writer_add(w, buf_ptr(&c.got), buf_len(&c.got))
+            mut e = direct_from_hub(g, w, buf_ptr(&c.got), buf_len(&c.got))
             mut e = buf_clear(&c.got)
         }
         mut e = link_reads(conn_link(c), 1)

@@ -299,10 +299,34 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
     let s: i64 = conn_secure(c)
     let e: i64 = 0
     mut r = 0
+    let wait: i64 = 0
     if s == 0 && buf_len(b) >= 8 {
         let is: i64 = secure_greeting(buf_ptr(b), 8)
         if is == 1 && may == 0 {
             mut r = 0 - 403
+        }
+        // a link of an edge between two daemons: "dfvm-l1\n" and the id
+        // of the link, then the handshake with its secret (direct.al)
+        if is == 0 && secure_same(buf_ptr(b), "dfvm-l1\n", 8) == 1 {
+            mut wait = 1
+            if buf_len(b) >= 40 {
+                mut wait = 0
+                let l: *DLink = direct_waiting(buf_ptr(b))
+                if l == 0 || may == 0 {
+                    mut r = 0 - 403
+                } else {
+                    mut s = i64(secure_new(0, view([u8], l.key, 32)))
+                    if s != 0 {
+                        mut c.mine = s
+                        mut c.mine2 = i64(link_new(1, http_fd(c), s))
+                        mut e = buf_add(s + 296, buf_view(b)[40..])
+                        mut e = buf_clear(b)
+                        mut c.looked = 0
+                        mut e = secure_read(s, http_fd(c), b)
+                        mut e = direct_conn_add(http_fd(c), l)
+                    }
+                }
+            }
         }
         if is == 1 && may == 1 {
             mut s = i64(secure_new(0, g_token))
@@ -324,7 +348,7 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
             mut r = 0 - 401
         }
     }
-    if r == 0 {
+    if r == 0 && wait == 0 {
         mut r = http_ready(c)
     }
 }
@@ -341,6 +365,7 @@ fn conn_link(c: *Http) (r: *Link) {
 }
 
 fn conn_plain(c: *Http) (r: i64) {
+    mut r = direct_conn_drop(http_fd(c))
     mut r = link_drop(conn_link(c))
     mut r = secure_free(conn_secure(c))
     mut c.mine = 0
