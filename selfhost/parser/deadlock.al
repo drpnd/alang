@@ -342,9 +342,9 @@ fn gw_chan(nd: i64) (r: i64)
     let i: i64 = 0
     mut r = 0 - 1
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_IDENT {
+        if ast_kind(nd) == ND_IDENT {
             while i < g_gw_cn {
-                if my_str_eq(__mem_load(g_gw_cparam + i * 8), ast_field(nd, g_ast_val)) == 1 { mut r = __mem_load(g_gw_cedge + i * 8) }
+                if my_str_eq(__mem_load(g_gw_cparam + i * 8), ast_val(nd)) == 1 { mut r = __mem_load(g_gw_cedge + i * 8) }
                 mut i = i + 1
             }
         }
@@ -360,11 +360,11 @@ fn gw_touches(nd: i64) (r: i64)
     let name: string = 0
     mut r = 0
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_IDENT {
             if gw_chan(nd) >= 0 { mut r = 1 }
         } else if k == ND_CALL {
-            mut name = ast_field(nd, g_ast_val)
+            mut name = ast_val(nd)
             if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
                 if vc_line_starts(name + 0, name + 8, "__chan_") + vc_line_starts(name + 0, name + 8, "__coro_") > 0 { mut r = 1 }
                 if vc_line_starts(name + 0, name + 9, "__yield_") + vc_line_starts(name + 0, name + 9, "__sched_") > 0 { mut r = 1 }
@@ -372,25 +372,25 @@ fn gw_touches(nd: i64) (r: i64)
                 if my_str_eq(name, "__io_wait") + my_str_eq(name, "__io_wait_until") > 0 { mut r = 1 }
             }
             if my_str_eq(name, "graph_keep") == 1 { mut r = 1 }
-            mut w = ast_field(nd, g_ast_a)
+            mut w = ast_a(nd)
             while w > 0 {
-                if gw_touches(ast_field(w, g_ast_a)) == 1 { mut r = 1 }
-                mut w = ast_field(w, g_ast_b)
+                if gw_touches(ast_a(w)) == 1 { mut r = 1 }
+                mut w = ast_b(w)
             }
         } else if k == ND_BINOP || k == ND_INDEX || k == ND_VIEW {
-            mut r = gw_touches(ast_field(nd, g_ast_a)) | gw_touches(ast_field(nd, g_ast_b))
+            mut r = gw_touches(ast_a(nd)) | gw_touches(ast_b(nd))
         } else if k == ND_UNOP || k == ND_FIELD || k == ND_MAKE_SLICE || k == ND_CONV || k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE || k == ND_TRY {
-            mut r = gw_touches(ast_field(nd, g_ast_a))
+            mut r = gw_touches(ast_a(nd))
         } else if k == ND_SUBSLICE {
-            mut r = gw_touches(ast_field(nd, g_ast_a)) | gw_touches(ast_field(nd, g_ast_b)) | gw_touches(ast_field(nd, g_ast_c))
+            mut r = gw_touches(ast_a(nd)) | gw_touches(ast_b(nd)) | gw_touches(ast_c(nd))
         } else if k == ND_STRUCT_LIT || k == ND_SLICE_LIT {
             // a struct value (its fields, mut FIELD = VALUE) and [a, b, c]
-            mut w = ast_field(nd, g_ast_a)
+            mut w = ast_a(nd)
             while w > 0 {
                 if k == ND_STRUCT_LIT {
-                    if gw_touches(ast_field(ast_field(w, g_ast_a), g_ast_b)) == 1 { mut r = 1 }
-                } else if gw_touches(ast_field(w, g_ast_a)) == 1 { mut r = 1 }
-                mut w = ast_field(w, g_ast_b)
+                    if gw_touches(ast_b(ast_a(w))) == 1 { mut r = 1 }
+                } else if gw_touches(ast_a(w)) == 1 { mut r = 1 }
+                mut w = ast_b(w)
             }
         } else if k != ND_INT && k != ND_STR && k != ND_FLOAT && k != ND_CLOSURE && k != ND_MAKE && k != ND_SIZE_OF && k != ND_HEAP_COPY { mut r = 1 }
     }
@@ -401,7 +401,7 @@ fn gw_unbox(nd: i64) (r: i64)
 {
     mut r = nd
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_HEAP_VALUE || ast_field(nd, g_ast_kind) == ND_SEND_COPY { mut r = ast_field(nd, g_ast_a) }
+        if ast_kind(nd) == ND_HEAP_VALUE || ast_kind(nd) == ND_SEND_COPY { mut r = ast_a(nd) }
     }
 }
 
@@ -415,19 +415,19 @@ fn gw_call(nd: i64, gone: i64) (r: i64)
     let e: i64 = 0
     let w: i64 = 0
     mut r = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut args = ast_field(nd, g_ast_a)
-    if args > 0 { mut e = gw_chan(ast_field(args, g_ast_a)) }
+    mut name = ast_val(nd)
+    mut args = ast_a(nd)
+    if args > 0 { mut e = gw_chan(ast_a(args)) }
     if g_gw_yform > 0 && my_str_eq(name, "__yield_to") == 1 {
         // yield PORT <- VALUE
         mut r = 1
-        mut w = gw_const(ast_field(args, g_ast_a), 0 - 1)
-        if w < 0 || w >= g_gw_ynout || gw_touches(ast_field(ast_field(args, g_ast_b), g_ast_a)) == 1 { mut g_gw_on = 0 }
+        mut w = gw_const(ast_a(args), 0 - 1)
+        if w < 0 || w >= g_gw_ynout || gw_touches(ast_a(ast_b(args))) == 1 { mut g_gw_on = 0 }
         if w < 0 || w >= g_gw_ynout { mut w = 0 }
         mut w = gw_yield(__mem_load(g_gw_yout + w * 8))
     } else if my_str_eq(name, "__chan_send_b") == 1 {
         mut r = 1
-        if e < 0 || gw_touches(ast_field(ast_field(args, g_ast_b), g_ast_a)) == 1 { mut g_gw_on = 0 }
+        if e < 0 || gw_touches(ast_a(ast_b(args))) == 1 { mut g_gw_on = 0 }
         mut w = gw_add(GW_SEND, e, gone, 0)
         if gone == 0 { mut w = gw_set_t1(w, g_gw_nop) }
     } else if my_str_eq(name, "__chan_recv_b") == 1 {
@@ -499,13 +499,13 @@ fn gw_stmt(nd: i64) (r: i64)
     let e: i64 = 0
     mut r = 0
     if nd > 0 && g_gw_on == 1 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_LIST {
             mut cur = nd
             while cur > 0 {
-                if ast_field(cur, g_ast_kind) == ND_LIST {
-                    mut one = ast_field(cur, g_ast_a)
-                    mut cur = ast_field(cur, g_ast_b)
+                if ast_kind(cur) == ND_LIST {
+                    mut one = ast_a(cur)
+                    mut cur = ast_b(cur)
                 } else {
                     mut one = cur
                     mut cur = 0
@@ -515,21 +515,21 @@ fn gw_stmt(nd: i64) (r: i64)
         } else if k == ND_CALL || k == ND_HEAP_VALUE || k == ND_SEND_COPY {
             mut r = gw_call(gw_unbox(nd), 0)
         } else if k == ND_LET || k == ND_ASSIGN {
-            mut c = gw_unbox(ast_field(nd, g_ast_b))
-            if c > 0 && ast_field(c, g_ast_kind) == ND_CALL {
+            mut c = gw_unbox(ast_b(nd))
+            if c > 0 && ast_kind(c) == ND_CALL {
                 mut r = gw_call(c, 0)
             } else if gw_touches(c) == 1 { mut g_gw_on = 0 }
-            if k == ND_ASSIGN && gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
+            if k == ND_ASSIGN && gw_touches(ast_a(nd)) == 1 { mut g_gw_on = 0 }
         } else if k == ND_IF {
             mut r = gw_if(nd)
         } else if k == ND_WHILE {
             mut r = gw_while(nd)
         } else if k == ND_FOR {
             // for over a range or a slice: as many turns as the data say
-            if gw_touches(ast_field(nd, g_ast_a)) + gw_touches(ast_field(nd, g_ast_b)) > 0 { mut g_gw_on = 0 }
-            mut r = gw_loop(0 - 1, ast_field(nd, g_ast_c))
+            if gw_touches(ast_a(nd)) + gw_touches(ast_b(nd)) > 0 { mut g_gw_on = 0 }
+            mut r = gw_loop(0 - 1, ast_c(nd))
         } else if k == ND_RETURN {
-            if gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
+            if gw_touches(ast_a(nd)) == 1 { mut g_gw_on = 0 }
             mut r = gw_add(GW_JMP, 0, 0 - 2, 0)
         } else if k == ND_BREAK {
             mut op = gw_add(GW_JMP, 0, 0, 0)
@@ -542,10 +542,10 @@ fn gw_stmt(nd: i64) (r: i64)
         } else if k == ND_MATCH {
             mut r = gw_match(nd)
         } else if k == ND_REGION {
-            mut r = gw_stmt(ast_field(nd, g_ast_a))
+            mut r = gw_stmt(ast_a(nd))
         } else if k == ND_YIELD && g_gw_yform > 0 {
             // a plain yield: to the one edge it writes
-            if g_gw_ynout != 1 || gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
+            if g_gw_ynout != 1 || gw_touches(ast_a(nd)) == 1 { mut g_gw_on = 0 }
             mut r = gw_yield(__mem_load(g_gw_yout))
         } else if k == ND_YIELD || k == ND_CONTRACT || k == ND_FUNC || k == ND_CLOSURE {
             mut r = 0
@@ -564,51 +564,51 @@ fn gw_if(nd: i64) (r: i64)
     let lit: i64 = 0
     let name: string = 0
     let neg: i64 = 0
-    mut c = ast_field(nd, g_ast_a)
+    mut c = ast_a(nd)
     mut r = 0
-    if ast_field(c, g_ast_kind) == ND_BINOP {
-        if ast_field(c, g_ast_val) == OP_NE || ast_field(c, g_ast_val) == OP_EQ {
-            mut call = gw_unbox(ast_field(c, g_ast_a))
-            mut lit = ast_field(c, g_ast_b)
-            if ast_field(call, g_ast_kind) != ND_CALL || ast_field(lit, g_ast_kind) != ND_INT || ast_field(lit, g_ast_val) != 1 { mut call = 0 }
-            if ast_field(c, g_ast_val) == OP_NE { mut neg = 1 }
+    if ast_kind(c) == ND_BINOP {
+        if ast_val(c) == OP_NE || ast_val(c) == OP_EQ {
+            mut call = gw_unbox(ast_a(c))
+            mut lit = ast_b(c)
+            if ast_kind(call) != ND_CALL || ast_kind(lit) != ND_INT || ast_val(lit) != 1 { mut call = 0 }
+            if ast_val(c) == OP_NE { mut neg = 1 }
         }
     }
     if call > 0 {
-        mut name = ast_field(call, g_ast_val)
+        mut name = ast_val(call)
         if my_str_eq(name, "__chan_send_b") + my_str_eq(name, "__chan_wait_recv") == 0 { mut call = 0 }
     }
     if call > 0 {
         // the answer 1 goes on with the then (== 1) or the else (!= 1)
         if my_str_eq(name, "__chan_send_b") == 1 {
             mut op = gw_add(GW_SEND, 0, 0, 0)
-            if gw_touches(ast_field(ast_field(ast_field(call, g_ast_a), g_ast_b), g_ast_a)) == 1 { mut g_gw_on = 0 }
+            if gw_touches(ast_a(ast_b(ast_a(call)))) == 1 { mut g_gw_on = 0 }
         } else {
             mut op = gw_add(GW_WAIT, 0, 0, 0)
         }
-        if op < 16384 { __mem_store(g_gw_op + op * 32 + 8, gw_chan(ast_field(ast_field(call, g_ast_a), g_ast_a))) }
-        if gw_chan(ast_field(ast_field(call, g_ast_a), g_ast_a)) < 0 { mut g_gw_on = 0 }
+        if op < 16384 { __mem_store(g_gw_op + op * 32 + 8, gw_chan(ast_a(ast_a(call)))) }
+        if gw_chan(ast_a(ast_a(call))) < 0 { mut g_gw_on = 0 }
         if neg == 1 {
             // the else: when it goes on; the then: when it did not
-            mut j = gw_stmt(ast_field(nd, g_ast_c))
+            mut j = gw_stmt(ast_c(nd))
             mut j = gw_add(GW_JMP, 0, 0, 0)
             mut r = gw_set_t1(op, g_gw_nop)
-            mut r = gw_stmt(ast_field(nd, g_ast_b))
+            mut r = gw_stmt(ast_b(nd))
             mut r = gw_set_t1(j, g_gw_nop)
         } else {
-            mut j = gw_stmt(ast_field(nd, g_ast_b))
+            mut j = gw_stmt(ast_b(nd))
             mut j = gw_add(GW_JMP, 0, 0, 0)
             mut r = gw_set_t1(op, g_gw_nop)
-            mut r = gw_stmt(ast_field(nd, g_ast_c))
+            mut r = gw_stmt(ast_c(nd))
             mut r = gw_set_t1(j, g_gw_nop)
         }
     } else {
         if gw_touches(c) == 1 { mut g_gw_on = 0 }
         mut op = gw_add(GW_CHOICE, 0, 0, 0)
-        mut r = gw_stmt(ast_field(nd, g_ast_b))
+        mut r = gw_stmt(ast_b(nd))
         mut j = gw_add(GW_JMP, 0, 0, 0)
         mut r = gw_set_t1(op, g_gw_nop)
-        mut r = gw_stmt(ast_field(nd, g_ast_c))
+        mut r = gw_stmt(ast_c(nd))
         mut r = gw_set_t1(j, g_gw_nop)
     }
 }
@@ -655,34 +655,34 @@ fn gw_while(nd: i64) (r: i64)
     mut r = 0
     mut one = eg_for_chan(nd)
     if one > 0 {
-        mut take = eg_call_in(ast_field(one, g_ast_a), "__chan_take")
-        mut e = gw_chan(ast_field(ast_field(take, g_ast_a), g_ast_a))
+        mut take = eg_call_in(ast_a(one), "__chan_take")
+        mut e = gw_chan(ast_a(ast_a(take)))
         if e < 0 { mut g_gw_on = 0 }
         // the body: behind the let of the value in the then of the if
-        mut body = ast_field(one, g_ast_b)
-        if ast_field(body, g_ast_kind) == ND_LIST { mut body = ast_field(body, g_ast_b) }
+        mut body = ast_b(one)
+        if ast_kind(body) == ND_LIST { mut body = ast_b(body) }
         mut r = gw_loop(e, body)
     } else {
-        mut c = ast_field(nd, g_ast_a)
-        if ast_field(c, g_ast_kind) == ND_BINOP && ast_field(c, g_ast_val) == OP_EQ && ast_field(ast_field(c, g_ast_a), g_ast_kind) == ND_INT && ast_field(ast_field(c, g_ast_b), g_ast_kind) == ND_INT {
+        mut c = ast_a(nd)
+        if ast_kind(c) == ND_BINOP && ast_val(c) == OP_EQ && ast_kind(ast_a(c)) == ND_INT && ast_kind(ast_b(c)) == ND_INT {
             // loop { }, while 1 == 1
-            mut r = gw_loop(0 - 2, ast_field(nd, g_ast_b))
-        } else if ast_field(c, g_ast_kind) == ND_INT && ast_field(c, g_ast_val) != 0 {
-            mut r = gw_loop(0 - 2, ast_field(nd, g_ast_b))
+            mut r = gw_loop(0 - 2, ast_b(nd))
+        } else if ast_kind(c) == ND_INT && ast_val(c) != 0 {
+            mut r = gw_loop(0 - 2, ast_b(nd))
         } else {
             mut take = 0
-            if ast_field(c, g_ast_kind) == ND_BINOP && ast_field(c, g_ast_val) == OP_EQ {
-                if ast_field(ast_field(c, g_ast_a), g_ast_kind) == ND_CALL && my_str_eq(ast_field(ast_field(c, g_ast_a), g_ast_val), "__chan_wait_recv") == 1 {
-                    if ast_field(ast_field(c, g_ast_b), g_ast_kind) == ND_INT && ast_field(ast_field(c, g_ast_b), g_ast_val) == 1 { mut take = ast_field(c, g_ast_a) }
+            if ast_kind(c) == ND_BINOP && ast_val(c) == OP_EQ {
+                if ast_kind(ast_a(c)) == ND_CALL && my_str_eq(ast_val(ast_a(c)), "__chan_wait_recv") == 1 {
+                    if ast_kind(ast_b(c)) == ND_INT && ast_val(ast_b(c)) == 1 { mut take = ast_a(c) }
                 }
             }
             if take > 0 {
-                mut e = gw_chan(ast_field(ast_field(take, g_ast_a), g_ast_a))
+                mut e = gw_chan(ast_a(ast_a(take)))
                 if e < 0 { mut g_gw_on = 0 }
-                mut r = gw_wait_loop(e, ast_field(nd, g_ast_b))
+                mut r = gw_wait_loop(e, ast_b(nd))
             } else {
                 if gw_touches(c) == 1 { mut g_gw_on = 0 }
-                mut r = gw_loop(0 - 1, ast_field(nd, g_ast_b))
+                mut r = gw_loop(0 - 1, ast_b(nd))
             }
         }
     }
@@ -722,18 +722,18 @@ fn gw_match(nd: i64) (r: i64)
     let ends: i64 = 0
     let j: i64 = 0
     let l: i64 = 0
-    if gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
-    mut w = ast_field(nd, g_ast_b)
+    if gw_touches(ast_a(nd)) == 1 { mut g_gw_on = 0 }
+    mut w = ast_b(nd)
     while w > 0 {
         mut op = gw_add(GW_CHOICE, 0, 0, 0)
-        mut r = gw_stmt(ast_field(ast_field(w, g_ast_a), g_ast_b))
+        mut r = gw_stmt(ast_b(ast_a(w)))
         mut j = gw_add(GW_JMP, 0, 0, 0)
         mut l = vc_alloc(16)
         __mem_store(l, j)
         __mem_store(l + 8, ends)
         mut ends = l
         mut r = gw_set_t1(op, g_gw_nop)
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     while ends > 0 {
         mut r = gw_set_t1(__mem_load(ends), g_gw_nop)
@@ -776,7 +776,7 @@ fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64, form:
         mut r = gw_uses(p, g_gw_yin, 0)
         mut nin = 0
     }
-    mut q = ast_field(f, g_ast_a)
+    mut q = ast_a(f)
     while q > 0 {
         if ty_kind(extract_type(q)) == tk {
             if n < nin {
@@ -800,7 +800,7 @@ fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64, form:
     mut g_gw_brk = 0
     mut g_gw_cont = 0
     if g_gw_yform == 2 { mut r = gw_ytake() }
-    mut r = gw_stmt(ast_field(f, g_ast_c))
+    mut r = gw_stmt(ast_c(f))
     mut ret = gw_add(GW_END, 0, 0, 0)
     // a return goes to the end
     mut k = first
@@ -835,19 +835,19 @@ fn gw_size(nd: i64, rec: i64) (r: i64)
     let w: i64 = 0
     let s: i64 = 0
     mut r = gw_const(nd, 0 - 1)
-    if r < 0 && ast_field(nd, g_ast_kind) == ND_IDENT {
+    if r < 0 && ast_kind(nd) == ND_IDENT {
         mut w = __mem_load(rec + 128)
         while w > 0 {
             mut s = w
-            if ast_field(w, g_ast_kind) == ND_LIST {
-                mut s = ast_field(w, g_ast_a)
-                mut w = ast_field(w, g_ast_b)
+            if ast_kind(w) == ND_LIST {
+                mut s = ast_a(w)
+                mut w = ast_b(w)
             } else {
                 mut w = 0
             }
             if s > 0 {
-                if ast_field(s, g_ast_kind) == ND_LET && my_str_eq(ast_field(s, g_ast_val), ast_field(nd, g_ast_val)) == 1 {
-                    mut r = gw_const(ast_field(s, g_ast_b), 0 - 1)
+                if ast_kind(s) == ND_LET && my_str_eq(ast_val(s), ast_val(nd)) == 1 {
+                    mut r = gw_const(ast_b(s), 0 - 1)
                 }
             }
         }
@@ -961,7 +961,7 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
                 mut f = eg_mget(g_ck_fns, str_hash(name))
                 if f <= 0 {
                     mut g_gw_on = 0
-                } else if ast_field(f, g_ast_kind) == ND_CORO {
+                } else if ast_kind(f) == ND_CORO {
                     mut r = gw_coro(f, name, ins, nin, outs, nout, __mem_load(nd + 88))
                 } else {
                     // a function of a value: map, or sink without a result;
@@ -1454,15 +1454,15 @@ fn gw_check(g: i64) (r: i64)
     mut w = __mem_load(rec + 128)
     while w > 0 {
         mut s = w
-        if ast_field(w, g_ast_kind) == ND_LIST {
-            mut s = ast_field(w, g_ast_a)
-            mut w = ast_field(w, g_ast_b)
+        if ast_kind(w) == ND_LIST {
+            mut s = ast_a(w)
+            mut w = ast_b(w)
         } else {
             mut w = 0
         }
         if s > 0 {
-            if ast_field(s, g_ast_kind) == ND_LET && ast_field(s, g_ast_b) > 0 {
-                if ast_field(ast_field(s, g_ast_b), g_ast_kind) == ND_CALL && my_str_eq(ast_field(ast_field(s, g_ast_b), g_ast_val), "graph_keep") == 1 { mut g_gw_on = 0 }
+            if ast_kind(s) == ND_LET && ast_b(s) > 0 {
+                if ast_kind(ast_b(s)) == ND_CALL && my_str_eq(ast_val(ast_b(s)), "graph_keep") == 1 { mut g_gw_on = 0 }
             }
         }
     }

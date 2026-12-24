@@ -31,6 +31,71 @@ fn emit_node(kind: i64, val: i64, a: i64, b: i64, c: i64) (r: i64)
     mut r = g_ast_count - 1
 }
 
+// The fields of the node nd: its kind (ND_...), and what val, a, b and c
+// hold for a node of that kind (parser/names.al says it for each).
+fn ast_kind(nd: i64) (r: i64)
+{
+    mut r = __mem_load(g_ast_kind + nd * 8)
+}
+
+fn ast_val(nd: i64) (r: i64)
+{
+    mut r = __mem_load(g_ast_val + nd * 8)
+}
+
+fn ast_a(nd: i64) (r: i64)
+{
+    mut r = __mem_load(g_ast_a + nd * 8)
+}
+
+fn ast_b(nd: i64) (r: i64)
+{
+    mut r = __mem_load(g_ast_b + nd * 8)
+}
+
+fn ast_c(nd: i64) (r: i64)
+{
+    mut r = __mem_load(g_ast_c + nd * 8)
+}
+
+// Stores v in a field of the node nd.  The value comes first: making it
+// can add nodes, which moves the tables (ast_grow).
+fn put_kind(nd: i64, v: i64) (r: i64)
+{
+    __mem_store(g_ast_kind + nd * 8, v)
+    mut r = 0
+}
+
+fn put_val(nd: i64, v: i64) (r: i64)
+{
+    __mem_store(g_ast_val + nd * 8, v)
+    mut r = 0
+}
+
+fn put_name(nd: i64, name: string) (r: i64)
+{
+    __mem_store(g_ast_val + nd * 8, name)
+    mut r = 0
+}
+
+fn put_a(nd: i64, v: i64) (r: i64)
+{
+    __mem_store(g_ast_a + nd * 8, v)
+    mut r = 0
+}
+
+fn put_b(nd: i64, v: i64) (r: i64)
+{
+    __mem_store(g_ast_b + nd * 8, v)
+    mut r = 0
+}
+
+fn put_c(nd: i64, v: i64) (r: i64)
+{
+    __mem_store(g_ast_c + nd * 8, v)
+    mut r = 0
+}
+
 // The place of the source the node nd comes from (0 when unknown).
 fn ast_line(nd: i64) (r: i64)
 {
@@ -517,7 +582,7 @@ fn parse_fn_type() (r: i64)
         } else {
             mut t = need_type()
             mut w = emit_stmtlist(emit_param("_", t), 0)
-            if params == 0 { mut params = w } else { __mem_store(g_ast_b + last * 8, w) }
+            if params == 0 { mut params = w } else { put_b(last, w) }
             mut last = w
             if n > 0 { mut text = str_join(text, ", ") }
             mut text = str_join(text, ty_name(t))
@@ -558,8 +623,8 @@ fn fn_sig_fits(f: i64, g: i64) (r: i64)
     let ta: i64 = 0
     let tb: i64 = 0
     mut r = 1
-    mut a = ast_field(f, g_ast_a)
-    mut b = ast_field(g, g_ast_a)
+    mut a = ast_a(f)
+    mut b = ast_a(g)
     while a > 0 && b > 0 {
         mut ta = extract_type(a)
         mut tb = extract_type(b)
@@ -595,7 +660,7 @@ fn fn_sig_text(f: i64) (r: string)
     let t: i64 = 0
     let n: i64 = 0
     mut r = "fn("
-    mut a = ast_field(f, g_ast_a)
+    mut a = ast_a(f)
     while a > 0 {
         if n > 0 { mut r = str_join(r, ", ") }
         mut t = extract_type(a)
@@ -611,11 +676,11 @@ fn fn_sig_text(f: i64) (r: string)
 // The type of the result of the function, closure or function type f.
 fn fn_sig_result(f: i64) (r: i64)
 {
-    if ast_field(f, g_ast_kind) == ND_CLOSURE {
-        mut r = ty_at(ast_field(f, g_ast_c))
+    if ast_kind(f) == ND_CLOSURE {
+        mut r = ty_at(ast_c(f))
         if r < 0 { mut r = TY_ANY }
     } else {
-        mut r = ck_ret_type(ast_field(f, g_ast_b))
+        mut r = ck_ret_type(ast_b(f))
     }
 }
 

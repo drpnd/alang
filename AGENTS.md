@@ -174,8 +174,11 @@ every push.
 - Types are found in one pass over the nodes, `=== Names and types ===`
   (`ck_program`), before anything is written; the part that writes DFVM
   asks `ty_at(node)`. A new kind of node gets its case in both.
-- `__mem_store(g_ast_X + node * 8, f())` is wrong when `f` can add nodes,
-  since the table may move: use `put_val`, `put_a`, `put_b`, ...
+- The fields of a syntax node are read with `ast_kind(nd)`, `ast_val(nd)`,
+  `ast_a(nd)`, `ast_b(nd)`, `ast_c(nd)` and written with `put_kind`,
+  `put_val`, `put_a`, `put_b`, `put_c` (`selfhost/parser/tree.al`), never
+  through the tables themselves: `__mem_store(g_ast_X + node * 8, f())` is
+  wrong when `f` can add nodes, since the table may move.
 - The text of numbers is in `dfvm_rt.al` between two marks;
   `dfvm_rt_embed.sh` copies it into `selfhost/parser/interp.al` for the
   interpreter.

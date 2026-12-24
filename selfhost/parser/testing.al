@@ -97,13 +97,13 @@ fn test_read_runner() (r: i64)
     // the main of the program is left out
     mut list = g_func_list
     while list > 0 {
-        mut nd = ast_field(list, g_ast_a)
-        if nd > 0 && my_str_eq(ast_field(nd, g_ast_val), "main") == 1 {
-            if prev == 0 { mut g_func_list = ast_field(list, g_ast_b) } else { put_b(prev, ast_field(list, g_ast_b)) }
+        mut nd = ast_a(list)
+        if nd > 0 && my_str_eq(ast_val(nd), "main") == 1 {
+            if prev == 0 { mut g_func_list = ast_b(list) } else { put_b(prev, ast_b(list)) }
         } else {
             mut prev = list
         }
-        mut list = ast_field(list, g_ast_b)
+        mut list = ast_b(list)
     }
     mut text = test_runner_text()
     while __byte_load(text, n) != 0 {
@@ -338,20 +338,20 @@ fn ge_node(name: string) (r: i64)
             mut nin = __mem_load(g_gp_graph + g * 256 + 176)
             mut nout = __mem_load(g_gp_graph + g * 256 + 184)
             if nin == 1 && nout == 1 {
-                mut g_ge_t = ge_elem(__mem_load(g_ast_a + __mem_load(g_ast_a + p * 8) * 8))
-                mut p = __mem_load(g_ast_b + p * 8)
-                mut g_ge_u = ge_elem(__mem_load(g_ast_a + __mem_load(g_ast_a + p * 8) * 8))
-                mut g_ge_vals = __mem_load(g_ast_b + p * 8)
+                mut g_ge_t = ge_elem(ast_a(ast_a(p)))
+                mut p = ast_b(p)
+                mut g_ge_u = ge_elem(ast_a(ast_a(p)))
+                mut g_ge_vals = ast_b(p)
                 mut r = 1
             }
         } else {
             while p > 0 && nin < 2 {
-                mut par = __mem_load(g_ast_a + p * 8)
-                mut t = __mem_load(g_ast_a + par * 8)
+                mut par = ast_a(p)
+                mut t = ast_a(par)
                 if ty_kind(t) == TYK_CHAN {
                     if nin == 0 { mut g_ge_t = ty_of(t) } else { mut g_ge_u = ty_of(t) }
                     mut nin = nin + 1
-                    mut p = __mem_load(g_ast_b + p * 8)
+                    mut p = ast_b(p)
                 } else {
                     mut nin = 3
                 }
@@ -362,9 +362,9 @@ fn ge_node(name: string) (r: i64)
             }
         }
     } else if f != 0 {
-        mut p = __mem_load(g_ast_a + f * 8)
-        mut rets = __mem_load(g_ast_b + f * 8)
-        if __mem_load(g_ast_kind + f * 8) == ND_CORO {
+        mut p = ast_a(f)
+        mut rets = ast_b(f)
+        if ast_kind(f) == ND_CORO {
             // ports: one stream<T> among the parameters, one result
             // stream<U>; or channels: chan<T> to read, then chan<U> or a
             // result stream<U> to write
@@ -373,12 +373,12 @@ fn ge_node(name: string) (r: i64)
             mut nout = 0
             mut par = p
             while par > 0 {
-                mut t = __mem_load(g_ast_a + __mem_load(g_ast_a + par * 8) * 8)
+                mut t = ast_a(ast_a(par))
                 if ty_kind(t) == TYK_STREAM {
                     mut streams = streams + 1
                     mut g_ge_t = ty_of(t)
                 }
-                mut par = __mem_load(g_ast_b + par * 8)
+                mut par = ast_b(par)
             }
             if gp_count(rets) == 1 && ty_kind(gp_type_1(rets)) == TYK_STREAM { mut g_ge_u = ty_of(gp_type_1(rets)) }
             if streams == 1 && g_ge_u != 0 {
@@ -387,12 +387,12 @@ fn ge_node(name: string) (r: i64)
                 mut t = gp_type_1(p)
                 if ty_kind(t) == TYK_CHAN {
                     mut g_ge_t = ty_of(t)
-                    mut p = __mem_load(g_ast_b + p * 8)
+                    mut p = ast_b(p)
                     if g_ge_u != 0 {
                         mut r = 1
                     } else if p > 0 && ty_kind(gp_type_1(p)) == TYK_CHAN {
                         mut g_ge_u = ty_of(gp_type_1(p))
-                        mut p = __mem_load(g_ast_b + p * 8)
+                        mut p = ast_b(p)
                         mut r = 1
                     }
                 }
@@ -404,13 +404,13 @@ fn ge_node(name: string) (r: i64)
                 mut par = p
                 let last: i64 = 0
                 while par > 0 {
-                    mut t = __mem_load(g_ast_a + __mem_load(g_ast_a + par * 8) * 8)
+                    mut t = ast_a(ast_a(par))
                     if ty_kind(t) != TYK_STREAM {
-                        mut nout = emit_stmtlist(__mem_load(g_ast_a + par * 8), 0)
-                        if g_ge_vals == 0 { mut g_ge_vals = nout } else { __mem_store(g_ast_b + last * 8, nout) }
+                        mut nout = emit_stmtlist(ast_a(par), 0)
+                        if g_ge_vals == 0 { mut g_ge_vals = nout } else { put_b(last, nout) }
                         mut last = nout
                     }
-                    mut par = __mem_load(g_ast_b + par * 8)
+                    mut par = ast_b(par)
                 }
                 mut r = 1
             }
@@ -443,12 +443,12 @@ fn ge_text(t: string, k: i64, name: string) (r: string)
     mut as = ""
     mut p = g_ge_vals
     while p > 0 {
-        mut par = __mem_load(g_ast_a + p * 8)
-        mut ps = str_join(str_join(str_join(str_join(ps, ", graph__a"), int_text(j)), ": "), ty_name(__mem_load(g_ast_a + par * 8)))
+        mut par = ast_a(p)
+        mut ps = str_join(str_join(str_join(str_join(ps, ", graph__a"), int_text(j)), ": "), ty_name(ast_a(par)))
         if j > 0 { mut as = str_join(as, ", ") }
         mut as = str_join(str_join(as, "graph__a"), int_text(j))
         mut j = j + 1
-        mut p = __mem_load(g_ast_b + p * 8)
+        mut p = ast_b(p)
     }
     mut r = t
     mut r = str_join(str_join(str_join(str_join(str_join(r, "coro graph__ev_feed"), ks), "(xs: ["), tn), "]) (r: stream<")
@@ -494,19 +494,19 @@ fn ge_read() (r: i64)
     if g_gp_graphs > 0 { mut r = gp_keep() }
     while i < g_ge_n {
         mut nd = __mem_load(g_ge_calls + i * 8)
-        mut args = __mem_load(g_ast_a + nd * 8)
+        mut args = ast_a(nd)
         mut ok = 0
         if gp_count(args) == 2 {
-            mut a0 = __mem_load(g_ast_a + args * 8)
-            mut a1 = __mem_load(g_ast_a + __mem_load(g_ast_b + args * 8) * 8)
+            mut a0 = ast_a(args)
+            mut a1 = ast_a(ast_b(args))
             mut gargs = 0
-            if __mem_load(g_ast_kind + a0 * 8) == ND_CALL {
-                mut name = __mem_load(g_ast_val + a0 * 8)
-                mut gargs = __mem_load(g_ast_a + a0 * 8)
+            if ast_kind(a0) == ND_CALL {
+                mut name = ast_val(a0)
+                mut gargs = ast_a(a0)
                 mut ok = 1
             }
-            if __mem_load(g_ast_kind + a0 * 8) == ND_IDENT {
-                mut name = __mem_load(g_ast_val + a0 * 8)
+            if ast_kind(a0) == ND_IDENT {
+                mut name = ast_val(a0)
                 mut ok = 1
             }
         }

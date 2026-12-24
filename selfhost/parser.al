@@ -188,10 +188,10 @@ fn public_names_all() (r: i64)
     let name: i64 = 0
     mut r = 0
     while nd < g_ast_count {
-        if __mem_load(g_ast_kind + nd * 8) == ND_CALL {
-            mut name = __mem_load(g_ast_val + nd * 8)
+        if ast_kind(nd) == ND_CALL {
+            mut name = ast_val(nd)
             if name != 0 {
-                if gp_function(name) == 0 { mut r = ck_public_name(nd, name, __mem_load(g_ast_a + nd * 8)) }
+                if gp_function(name) == 0 { mut r = ck_public_name(nd, name, ast_a(nd)) }
             }
         }
         mut nd = nd + 1

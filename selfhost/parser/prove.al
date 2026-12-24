@@ -748,57 +748,57 @@ fn vc_eff(nd: i64) (r: i64)
     let id: i64 = 0
     mut r = 0
     while nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_LIST {
-            mut r = vc_eff(ast_field(nd, g_ast_a))
-            mut nd = ast_field(nd, g_ast_b)
+            mut r = vc_eff(ast_a(nd))
+            mut nd = ast_b(nd)
         } else {
             if k == ND_INT || k == ND_STR || k == ND_IDENT || k == ND_FLOAT || k == ND_MAKE || k == ND_BREAK || k == ND_CONTINUE || k == ND_CLOSURE || k == ND_FUNC || k == ND_CORO {
                 mut k = 0
             } else if k == ND_CALL {
-                if vc_pure(ast_field(nd, g_ast_val)) == 0 { mut g_vc_effh = 1 }
-                mut r = vc_eff(ast_field(nd, g_ast_a))
+                if vc_pure(ast_val(nd)) == 0 { mut g_vc_effh = 1 }
+                mut r = vc_eff(ast_a(nd))
             } else if k == ND_LET {
-                if ast_field(nd, g_ast_c) == 1 { mut r = vc_eff_name(ast_field(nd, g_ast_val)) }
-                mut r = vc_eff(ast_field(nd, g_ast_b))
+                if ast_c(nd) == 1 { mut r = vc_eff_name(ast_val(nd)) }
+                mut r = vc_eff(ast_b(nd))
             } else if k == ND_FOR {
-                mut r = vc_eff_name(ast_field(nd, g_ast_val))
-                mut r = vc_eff(ast_field(nd, g_ast_a))
-                mut r = vc_eff(ast_field(nd, g_ast_b))
-                mut r = vc_eff(ast_field(nd, g_ast_c))
+                mut r = vc_eff_name(ast_val(nd))
+                mut r = vc_eff(ast_a(nd))
+                mut r = vc_eff(ast_b(nd))
+                mut r = vc_eff(ast_c(nd))
             } else if k == ND_WHILE {
-                mut r = vc_eff(ast_field(nd, g_ast_a))
-                mut r = vc_eff(ast_field(nd, g_ast_b))
+                mut r = vc_eff(ast_a(nd))
+                mut r = vc_eff(ast_b(nd))
             } else if k == ND_MATCH {
-                mut r = vc_eff(ast_field(nd, g_ast_a))
-                mut w = ast_field(nd, g_ast_b)
+                mut r = vc_eff(ast_a(nd))
+                mut w = ast_b(nd)
                 while w > 0 {
-                    mut r = vc_eff(ast_field(ast_field(w, g_ast_a), g_ast_b))
-                    mut w = ast_field(w, g_ast_b)
+                    mut r = vc_eff(ast_b(ast_a(w)))
+                    mut w = ast_b(w)
                 }
             } else if k == ND_LET_MULTI {
                 mut g_vc_effh = 1
-                if ast_field(nd, g_ast_val) != 1 {
-                    mut w = ast_field(nd, g_ast_a)
+                if ast_val(nd) != 1 {
+                    mut w = ast_a(nd)
                     while w > 0 {
-                        mut id = ast_field(w, g_ast_a)
-                        mut r = vc_eff_name(ast_field(id, g_ast_val))
-                        mut w = ast_field(w, g_ast_b)
+                        mut id = ast_a(w)
+                        mut r = vc_eff_name(ast_val(id))
+                        mut w = ast_b(w)
                     }
                 }
-                mut r = vc_eff(ast_field(nd, g_ast_b))
+                mut r = vc_eff(ast_b(nd))
             } else if k == ND_BINOP || k == ND_INDEX || k == ND_VIEW || k == ND_IF || k == ND_SUBSLICE {
-                mut r = vc_eff(ast_field(nd, g_ast_a))
-                mut r = vc_eff(ast_field(nd, g_ast_b))
-                if k == ND_IF || k == ND_SUBSLICE { mut r = vc_eff(ast_field(nd, g_ast_c)) }
+                mut r = vc_eff(ast_a(nd))
+                mut r = vc_eff(ast_b(nd))
+                if k == ND_IF || k == ND_SUBSLICE { mut r = vc_eff(ast_c(nd)) }
             } else if k == ND_UNOP || k == ND_FIELD || k == ND_RETURN || k == ND_MAKE_SLICE || k == ND_CONV || k == ND_ADDR || k == ND_REGION || k == ND_TRY || k == ND_CONTRACT {
-                mut r = vc_eff(ast_field(nd, g_ast_a))
+                mut r = vc_eff(ast_a(nd))
             } else {
                 // a store, a yield, a channel, a struct value, ...
                 mut g_vc_effh = 1
                 if k == ND_ASSIGN || k == ND_DEREF {
-                    mut r = vc_eff(ast_field(nd, g_ast_a))
-                    mut r = vc_eff(ast_field(nd, g_ast_b))
+                    mut r = vc_eff(ast_a(nd))
+                    mut r = vc_eff(ast_b(nd))
                 }
             }
             mut nd = 0
@@ -844,19 +844,19 @@ fn vc_expr(nd: i64) (r: string)
     if nd <= 0 {
         mut r = "#x0000000000000000"
     } else {
-    mut k = ast_field(nd, g_ast_kind)
+    mut k = ast_kind(nd)
     mut t = ty_at(nd)
-    mut a = ast_field(nd, g_ast_a)
+    mut a = ast_a(nd)
     if k == ND_INT {
         if a == 1 || t == TY_BOOL {
             mut r = "false"
-            if ast_field(nd, g_ast_val) != 0 { mut r = "true" }
+            if ast_val(nd) != 0 { mut r = "true" }
         } else {
-            mut r = vc_lit(ast_field(nd, g_ast_val))
+            mut r = vc_lit(ast_val(nd))
         }
     }
     if k == ND_IDENT {
-        mut i = vc_var(ast_field(nd, g_ast_val))
+        mut i = vc_var(ast_val(nd))
         if i >= 0 {
             mut r = __mem_load(g_vc_vt + i * 8)
             mut g_vc_len = __mem_load(g_vc_vl + i * 8)
@@ -879,7 +879,7 @@ fn vc_expr(nd: i64) (r: string)
     }
     if k == ND_VIEW {
         mut r = vc_expr(a)
-        mut g_vc_len = vc_expr(ast_field(nd, g_ast_b))
+        mut g_vc_len = vc_expr(ast_b(nd))
     }
     if k == ND_SLICE_LIT { mut r = vc_slice_lit(nd) }
     if r == 0 {
@@ -903,15 +903,15 @@ fn vc_slice_lit(nd: i64) (r: string)
     mut c = ty_at(nd)
     mut k = vc_class(c)
     mut r = vc_decl(1)
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     while w > 0 {
-        mut v = vc_expr(ast_field(w, g_ast_a))
+        mut v = vc_expr(ast_a(w))
         if k > 0 {
             mut h = vc_def(4, "store", vc_heap_now(k), vc_addr(c, r, vc_lit(n)), vc_cut(v, ty_of(c)))
             __mem_store(g_vc_heap + k * 8, h)
         }
         mut n = n + 1
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut g_vc_len = vc_lit(n)
 }
@@ -923,7 +923,7 @@ fn vc_logic(nd: i64, op: i64) (r: string)
     let x: string = 0
     let y: string = 0
     let pc: string = 0
-    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut x = vc_expr(ast_a(nd))
     mut pc = g_vc_pc
     if g_vc_kern == 0 {
         if op == OP_AND_AND {
@@ -932,7 +932,7 @@ fn vc_logic(nd: i64, op: i64) (r: string)
             mut r = vc_assume(vc_not(x))
         }
     }
-    mut y = vc_expr(ast_field(nd, g_ast_b))
+    mut y = vc_expr(ast_b(nd))
     mut g_vc_pc = pc
     if op == OP_AND_AND {
         mut r = vc_and(x, y)
@@ -951,15 +951,15 @@ fn vc_binop(nd: i64) (r: string)
     let u: i64 = 0
     let e: i64 = 0
     let line: i64 = 0
-    mut op = ast_field(nd, g_ast_val)
+    mut op = ast_val(nd)
     mut line = ast_line(nd)
     if op == OP_AND_AND || op == OP_OR_OR {
         mut r = vc_logic(nd, op)
     } else {
-        mut ta = ty_at(ast_field(nd, g_ast_a))
-        mut tb = ty_at(ast_field(nd, g_ast_b))
-        mut x = vc_expr(ast_field(nd, g_ast_a))
-        mut y = vc_expr(ast_field(nd, g_ast_b))
+        mut ta = ty_at(ast_a(nd))
+        mut tb = ty_at(ast_b(nd))
+        mut x = vc_expr(ast_a(nd))
+        mut y = vc_expr(ast_b(nd))
         mut r = 0
         if ty_is_float(ta) + ty_is_float(tb) > 0 || (ta == TY_STR && tb == TY_STR) || code_is_wide(ta) + code_is_wide(tb) > 0 {
             mut r = vc_unknown(ty_at(nd))
@@ -976,7 +976,7 @@ fn vc_binop(nd: i64) (r: string)
             if op == '-' { mut r = vc_def(1, "bvsub", x, y, 0) }
             if op == '*' { mut r = vc_def(1, "bvmul", x, y, 0) }
             if op == '/' || op == '%' {
-                if ast_field(ast_field(nd, g_ast_b), g_ast_kind) != ND_INT {
+                if ast_kind(ast_b(nd)) != ND_INT {
                     mut e = vc_claim(vc_def(2, "distinct", y, "#x0000000000000000", 0), line, "divisor not 0", 0, 0, nd)
                 }
                 if op == '/' && u == 1 { mut r = vc_def(1, "bvudiv", x, y, 0) }
@@ -1012,8 +1012,8 @@ fn vc_unop(nd: i64) (r: string)
 {
     let op: i64 = 0
     let x: string = 0
-    mut op = ast_field(nd, g_ast_val)
-    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut op = ast_val(nd)
+    mut x = vc_expr(ast_a(nd))
     mut r = 0
     if ty_is_float(ty_at(nd)) == 1 { mut g_vc_vague = g_vc_vague + 1 }
     if ty_is_float(ty_at(nd)) == 0 {
@@ -1034,11 +1034,11 @@ fn vc_field(nd: i64) (r: string)
 {
     let p: string = 0
     let name: string = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut p = vc_expr(ast_field(nd, g_ast_a))
-    if code_is_slice(ty_at(ast_field(nd, g_ast_a))) == 1 && my_str_eq(name, "len") == 1 {
+    mut name = ast_val(nd)
+    mut p = vc_expr(ast_a(nd))
+    if code_is_slice(ty_at(ast_a(nd))) == 1 && my_str_eq(name, "len") == 1 {
         mut r = g_vc_len
-    } else if code_is_slice(ty_at(ast_field(nd, g_ast_a))) == 1 && my_str_eq(name, "ptr") == 1 {
+    } else if code_is_slice(ty_at(ast_a(nd))) == 1 && my_str_eq(name, "ptr") == 1 {
         mut r = p
     } else {
         mut r = vc_unknown(ty_at(nd))
@@ -1053,11 +1053,11 @@ fn vc_index(nd: i64) (r: string)
     let n: string = 0
     let i: string = 0
     let e: i64 = 0
-    mut c = ty_at(ast_field(nd, g_ast_a))
-    mut p = vc_expr(ast_field(nd, g_ast_a))
+    mut c = ty_at(ast_a(nd))
+    mut p = vc_expr(ast_a(nd))
     mut n = g_vc_len
     if n == 0 { mut n = vc_decl(1) }
-    mut i = vc_expr(ast_field(nd, g_ast_b))
+    mut i = vc_expr(ast_b(nd))
     if code_is_slice(c) == 1 {
         mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0, nd)
         mut r = vc_elem(c, p, i, ty_at(nd))
@@ -1075,14 +1075,14 @@ fn vc_part(nd: i64) (r: string)
     let lo: string = 0
     let hi: string = 0
     let e: i64 = 0
-    mut c = ty_at(ast_field(nd, g_ast_a))
-    mut p = vc_expr(ast_field(nd, g_ast_a))
+    mut c = ty_at(ast_a(nd))
+    mut p = vc_expr(ast_a(nd))
     mut n = g_vc_len
     if n == 0 { mut n = vc_decl(1) }
     mut lo = "#x0000000000000000"
     mut hi = n
-    if ast_field(nd, g_ast_b) > 0 { mut lo = vc_expr(ast_field(nd, g_ast_b)) }
-    if ast_field(nd, g_ast_c) > 0 { mut hi = vc_expr(ast_field(nd, g_ast_c)) }
+    if ast_b(nd) > 0 { mut lo = vc_expr(ast_b(nd)) }
+    if ast_c(nd) > 0 { mut hi = vc_expr(ast_c(nd)) }
     mut e = vc_claim(vc_def(2, "bvule", hi, n, 0), ast_line(nd), "end of the part inside the slice", 0, 0, nd)
     mut e = vc_claim(vc_def(2, "bvule", lo, hi, 0), ast_line(nd), "part that starts before its end", 0, 0, nd)
     if code_is_slice(c) == 1 {
@@ -1099,9 +1099,9 @@ fn vc_conv(nd: i64) (r: string)
     let x: string = 0
     let from: i64 = 0
     let to: i64 = 0
-    mut from = ty_at(ast_field(nd, g_ast_a))
+    mut from = ty_at(ast_a(nd))
     mut to = ty_at(nd)
-    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut x = vc_expr(ast_a(nd))
     mut r = 0
     if ty_is_int(to) == 1 {
         if ty_is_int(from) == 1 { mut r = vc_cut(x, to) }
@@ -1121,7 +1121,7 @@ fn vc_try(nd: i64) (r: string)
     let err: string = 0
     let s: i64 = 0
     let e: i64 = 0
-    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut x = vc_expr(ast_a(nd))
     mut err = vc_decl(2)
     mut s = vc_save()
     mut e = vc_assume(err)
@@ -1143,17 +1143,17 @@ fn vc_call(nd: i64) (r: string)
     let f: i64 = 0
     let args: i64 = 0
     let e: string = 0
-    mut name = ast_field(nd, g_ast_val)
+    mut name = ast_val(nd)
     mut f = eg_mget(g_ck_fns, str_hash(name))
     mut r = 0
     if f > 0 {
-        if ast_field(f, g_ast_kind) == ND_FUNC { mut r = vc_call_fn(nd, f) }
+        if ast_kind(f) == ND_FUNC { mut r = vc_call_fn(nd, f) }
     }
     if r == 0 {
-        mut args = ast_field(nd, g_ast_a)
+        mut args = ast_a(nd)
         while args > 0 {
-            mut e = vc_expr(ast_field(args, g_ast_a))
-            mut args = ast_field(args, g_ast_b)
+            mut e = vc_expr(ast_a(args))
+            mut args = ast_b(args)
         }
         if vc_pure(name) == 0 { mut f = vc_havoc() }
         if ty_at(nd) == TY_NONE {
@@ -1186,20 +1186,20 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
     let ty: i64 = 0
     mut line = ast_line(nd)
     mut vals = vc_alloc(16 * 64)
-    mut args = ast_field(nd, g_ast_a)
+    mut args = ast_a(nd)
     while args > 0 {
         if n < 64 {
-            __mem_store(vals + n * 16, vc_expr(ast_field(args, g_ast_a)))
+            __mem_store(vals + n * 16, vc_expr(ast_a(args)))
             __mem_store(vals + n * 16 + 8, g_vc_len)
             mut n = n + 1
         }
-        mut args = ast_field(args, g_ast_b)
+        mut args = ast_b(args)
     }
     mut cs = 0
     if f < g_ast_cap { mut cs = __mem_load(g_fn_contract + f * 8) }
     mut caller = vc_save()
     mut g_vc_n = 0
-    mut p = ast_field(f, g_ast_a)
+    mut p = ast_a(f)
     mut i = 0
     while p > 0 {
         mut ty = extract_type(p)
@@ -1216,31 +1216,31 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
     mut g_vc_quiet = g_vc_quiet + 1
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_REQUIRES {
+        if ast_val(c) == CONTRACT_REQUIRES {
             mut vg = g_vc_vague
-            mut t = vc_expr(ast_field(c, g_ast_a))
+            mut t = vc_expr(ast_a(c))
             mut g_vc_quiet = g_vc_quiet - 1
             if g_vc_vague > vg { mut g_vc_cv = 1 }
-            mut e = vc_claim(t, line, vc_cat("requires of ", ast_field(f, g_ast_val)), vc_cat3(" (line ", vc_dec(line_of(ast_line(c))), ")"), 1, c)
+            mut e = vc_claim(t, line, vc_cat("requires of ", ast_val(f)), vc_cat3(" (line ", vc_dec(line_of(ast_line(c))), ")"), 1, c)
             mut g_vc_quiet = g_vc_quiet + 1
             mut e = vc_assume(t)
         }
-        if ast_field(c, g_ast_val) == CONTRACT_OLD { mut e = vc_stmt(ast_field(c, g_ast_a)) }
-        mut c = ast_field(c, g_ast_b)
+        if ast_val(c) == CONTRACT_OLD { mut e = vc_stmt(ast_a(c)) }
+        mut c = ast_b(c)
     }
     // a call of itself: its decreases is at least 0 here, and smaller
     // with the arguments
     if f == g_vc_fnode && g_vc_dec != 0 {
-        mut t = vc_and(vc_def(2, "bvsge", g_vc_dec, "#x0000000000000000", 0), vc_def(2, "bvslt", vc_expr(ast_field(g_vc_decn, g_ast_a)), g_vc_dec, 0))
+        mut t = vc_and(vc_def(2, "bvsge", g_vc_dec, "#x0000000000000000", 0), vc_def(2, "bvslt", vc_expr(ast_a(g_vc_decn)), g_vc_dec, 0))
         mut g_vc_quiet = g_vc_quiet - 1
-        mut e = vc_claim(t, line, vc_cat("decreases of ", ast_field(f, g_ast_val)), vc_cat3(" (line ", vc_dec(line_of(ast_line(g_vc_decn))), ")"), 1, g_vc_decn)
+        mut e = vc_claim(t, line, vc_cat("decreases of ", ast_val(f)), vc_cat3(" (line ", vc_dec(line_of(ast_line(g_vc_decn))), ")"), 1, g_vc_decn)
         mut g_vc_quiet = g_vc_quiet + 1
     }
     // the call
     if vc_fn_pure(f) == 0 { mut e = vc_havoc() }
     mut g_vc_effn = 0
     mut g_vc_effh = 0
-    mut e = vc_eff(ast_field(f, g_ast_c))
+    mut e = vc_eff(ast_c(f))
     mut i = 0
     while i < g_vc_effn {
         mut e = vc_var(__mem_load(g_vc_eff + i * 8))
@@ -1251,7 +1251,7 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
         }
         mut i = i + 1
     }
-    mut p = ast_field(f, g_ast_b)
+    mut p = ast_b(f)
     mut i = 0
     while p > 0 {
         mut ty = extract_type(p)
@@ -1267,8 +1267,8 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
     // the ensures
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_ENSURES { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
-        mut c = ast_field(c, g_ast_b)
+        if ast_val(c) == CONTRACT_ENSURES { mut e = vc_assume(vc_expr(ast_a(c))) }
+        mut c = ast_b(c)
     }
     mut g_vc_quiet = g_vc_quiet - 1
     // back to the variables of the caller, on the path as it is now
@@ -1287,7 +1287,7 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
         mut e = e + 1
     }
     mut r = "#x0000000000000000"
-    if ast_field(f, g_ast_b) > 0 {
+    if ast_b(f) > 0 {
         mut r = __mem_load(g_vc_rs)
         mut g_vc_len = __mem_load(g_vc_rs + 8)
     }
@@ -1300,7 +1300,7 @@ fn vc_fn_pure(f: i64) (r: i64)
     let e: i64 = 0
     mut g_vc_effn = 0
     mut g_vc_effh = 0
-    mut e = vc_eff(ast_field(f, g_ast_c))
+    mut e = vc_eff(ast_c(f))
     mut r = 1 - g_vc_effh
 }
 
@@ -1315,13 +1315,13 @@ fn vc_stmt(nd: i64) (r: i64)
     let t: string = 0
     mut r = 0
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_LIST {
             mut cur = nd
             while cur > 0 {
-                if ast_field(cur, g_ast_kind) == ND_LIST {
-                    mut one = ast_field(cur, g_ast_a)
-                    mut cur = ast_field(cur, g_ast_b)
+                if ast_kind(cur) == ND_LIST {
+                    mut one = ast_a(cur)
+                    mut cur = ast_b(cur)
                 } else {
                     mut one = cur
                     mut cur = 0
@@ -1339,8 +1339,8 @@ fn vc_stmt(nd: i64) (r: i64)
         } else if k == ND_FOR {
             mut r = vc_for(nd)
         } else if k == ND_RETURN {
-            if ast_field(nd, g_ast_a) > 0 && g_vc_rets > 0 {
-                mut t = vc_expr(ast_field(nd, g_ast_a))
+            if ast_a(nd) > 0 && g_vc_rets > 0 {
+                mut t = vc_expr(ast_a(nd))
                 mut r = vc_set(extract_name(g_vc_rets), extract_type(g_vc_rets), vc_cut(t, extract_type(g_vc_rets)), g_vc_len)
             }
             mut r = vc_exit(ast_line(nd), " (at the return of line ")
@@ -1354,11 +1354,11 @@ fn vc_stmt(nd: i64) (r: i64)
         } else if k == ND_MATCH {
             mut r = vc_match(nd)
         } else if k == ND_REGION {
-            mut r = vc_stmt(ast_field(nd, g_ast_a))
+            mut r = vc_stmt(ast_a(nd))
         } else if k == ND_CONTRACT {
-            if ast_field(nd, g_ast_val) == CONTRACT_ASSERT {
+            if ast_val(nd) == CONTRACT_ASSERT {
                 mut vg = g_vc_vague
-                mut t = vc_expr(ast_field(nd, g_ast_a))
+                mut t = vc_expr(ast_a(nd))
                 if g_vc_vague > vg { mut g_vc_cv = 1 }
                 mut r = vc_claim(t, ast_line(nd), "assert", 0, 0, nd)
                 mut r = vc_assume(t)
@@ -1380,20 +1380,20 @@ fn vc_let(nd: i64) (r: i64)
     let t: i64 = 0
     let v: string = 0
     let i: i64 = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut t = ast_field(nd, g_ast_a)
-    if ast_field(nd, g_ast_c) == 1 {
+    mut name = ast_val(nd)
+    mut t = ast_a(nd)
+    if ast_c(nd) == 1 {
         mut i = vc_var(name)
         mut t = TY_ANY
         if i >= 0 { mut t = __mem_load(g_vc_vy + i * 8) }
-        if t == TY_ANY { mut t = ty_at(ast_field(nd, g_ast_b)) }
+        if t == TY_ANY { mut t = ty_at(ast_b(nd)) }
     }
-    if ast_field(nd, g_ast_b) > 0 {
-        mut v = vc_expr(ast_field(nd, g_ast_b))
+    if ast_b(nd) > 0 {
+        mut v = vc_expr(ast_b(nd))
     } else {
         mut v = vc_zero(t)
     }
-    if ast_field(nd, g_ast_c) == 1 && vc_var(name) < 0 && glob_lookup(name) >= 0 {
+    if ast_c(nd) == 1 && vc_var(name) < 0 && glob_lookup(name) >= 0 {
         // a global
         mut r = 0
     } else {
@@ -1414,25 +1414,25 @@ fn vc_store(nd: i64) (r: i64)
     let v: string = 0
     let h: string = 0
     let e: i64 = 0
-    mut p = ast_field(nd, g_ast_a)
+    mut p = ast_a(nd)
     mut r = 0
-    if ast_field(p, g_ast_kind) == ND_INDEX && code_is_slice(ty_at(ast_field(p, g_ast_a))) == 1 {
-        mut c = ty_at(ast_field(p, g_ast_a))
-        mut base = vc_expr(ast_field(p, g_ast_a))
+    if ast_kind(p) == ND_INDEX && code_is_slice(ty_at(ast_a(p))) == 1 {
+        mut c = ty_at(ast_a(p))
+        mut base = vc_expr(ast_a(p))
         mut n = g_vc_len
         if n == 0 { mut n = vc_decl(1) }
-        mut i = vc_expr(ast_field(p, g_ast_b))
+        mut i = vc_expr(ast_b(p))
         mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0, p)
-        mut v = vc_expr(ast_field(nd, g_ast_b))
+        mut v = vc_expr(ast_b(nd))
         mut k = vc_class(c)
         if k > 0 {
             mut h = vc_def(4, "store", vc_heap_now(k), vc_addr(c, base, i), vc_cut(v, ty_of(c)))
             __mem_store(g_vc_heap + k * 8, h)
         }
     } else {
-        mut v = vc_expr(ast_field(nd, g_ast_b))
-        mut k = ast_field(p, g_ast_kind)
-        if k != 7 || ty_kind(ty_at(ast_field(p, g_ast_a))) == TYK_PTR || ty_at(ast_field(p, g_ast_a)) == TY_I64 {
+        mut v = vc_expr(ast_b(nd))
+        mut k = ast_kind(p)
+        if k != 7 || ty_kind(ty_at(ast_a(p))) == TYK_PTR || ty_at(ast_a(p)) == TY_I64 {
             // memory that the prover does not follow
             mut e = vc_havoc()
         }
@@ -1451,32 +1451,32 @@ fn vc_multi(nd: i64) (r: i64)
     let ty: i64 = 0
     let p: i64 = 0
     let known: i64 = 0
-    mut b = ast_field(nd, g_ast_b)
+    mut b = ast_b(nd)
     mut r = 0
-    if ast_field(b, g_ast_kind) == ND_CALL {
-        mut f = eg_mget(g_ck_fns, str_hash(ast_field(b, g_ast_val)))
+    if ast_kind(b) == ND_CALL {
+        mut f = eg_mget(g_ck_fns, str_hash(ast_val(b)))
         if f > 0 {
-            if ast_field(f, g_ast_kind) == ND_FUNC { mut known = 1 }
+            if ast_kind(f) == ND_FUNC { mut known = 1 }
         }
     }
     mut t = vc_expr(b)
-    mut w = ast_field(nd, g_ast_a)
-    if known == 1 { mut p = ast_field(f, g_ast_b) }
+    mut w = ast_a(nd)
+    if known == 1 { mut p = ast_b(f) }
     while w > 0 {
-        mut id = ast_field(w, g_ast_a)
+        mut id = ast_a(w)
         mut ty = TY_ANY
         if p > 0 { mut ty = extract_type(p) }
-        if my_str_eq(ast_field(id, g_ast_val), "_") == 0 {
+        if my_str_eq(ast_val(id), "_") == 0 {
             if known == 1 && i < 8 {
-                mut r = vc_set(ast_field(id, g_ast_val), ty, __mem_load(g_vc_rs + i * 16), __mem_load(g_vc_rs + i * 16 + 8))
+                mut r = vc_set(ast_val(id), ty, __mem_load(g_vc_rs + i * 16), __mem_load(g_vc_rs + i * 16 + 8))
             } else {
                 mut t = vc_unknown(ty)
-                mut r = vc_set(ast_field(id, g_ast_val), ty, t, g_vc_len)
+                mut r = vc_set(ast_val(id), ty, t, g_vc_len)
             }
         }
         if p > 0 { mut p = extract_next(p) }
         mut i = i + 1
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
 }
 
@@ -1486,15 +1486,15 @@ fn vc_if(nd: i64) (r: i64)
     let s0: i64 = 0
     let st: i64 = 0
     let pc: string = 0
-    mut c = vc_expr(ast_field(nd, g_ast_a))
+    mut c = vc_expr(ast_a(nd))
     mut pc = g_vc_pc
     mut s0 = vc_save()
     mut r = vc_assume(c)
-    mut r = vc_stmt(ast_field(nd, g_ast_b))
+    mut r = vc_stmt(ast_b(nd))
     mut st = vc_save()
     mut r = vc_load(s0)
     mut r = vc_assume(vc_not(c))
-    mut r = vc_stmt(ast_field(nd, g_ast_c))
+    mut r = vc_stmt(ast_c(nd))
     mut r = vc_join(st, vc_save())
 }
 
@@ -1506,23 +1506,23 @@ fn vc_pat_names(p: i64) (r: i64)
     let s2: string = 0
     mut r = 0
     if p > 0 {
-        mut k = ast_field(p, g_ast_val)
+        mut k = ast_val(p)
         if k == PT_BIND {
             mut s2 = vc_unknown(ty_at(p))
-            mut r = vc_set(ast_field(p, g_ast_b), ty_at(p), s2, g_vc_len)
+            mut r = vc_set(ast_b(p), ty_at(p), s2, g_vc_len)
         }
         if k == PT_VARIANT || k == PT_OR {
-            mut w = ast_field(p, g_ast_b)
+            mut w = ast_b(p)
             while w > 0 {
-                mut r = vc_pat_names(ast_field(w, g_ast_a))
-                mut w = ast_field(w, g_ast_b)
+                mut r = vc_pat_names(ast_a(w))
+                mut w = ast_b(w)
             }
         }
         if k == PT_STRUCT {
-            mut w = ast_field(p, g_ast_b)
+            mut w = ast_b(p)
             while w > 0 {
-                mut r = vc_pat_names(ast_field(ast_field(w, g_ast_a), g_ast_b))
-                mut w = ast_field(w, g_ast_b)
+                mut r = vc_pat_names(ast_b(ast_a(w)))
+                mut w = ast_b(w)
             }
         }
     }
@@ -1544,39 +1544,39 @@ fn vc_match(nd: i64) (r: i64)
     let ends: i64 = 0
     let tv: i64 = 0
     let s2: string = 0
-    mut s = vc_expr(ast_field(nd, g_ast_a))
-    mut tv = ty_at(ast_field(nd, g_ast_a))
+    mut s = vc_expr(ast_a(nd))
+    mut tv = ty_at(ast_a(nd))
     mut s0 = vc_save()
     mut rest = g_vc_pc
-    mut w = ast_field(nd, g_ast_b)
+    mut w = ast_b(nd)
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
-        mut what = ast_field(c, g_ast_c)
+        mut c = ast_a(w)
+        mut what = ast_c(c)
         mut r = vc_load(s0)
         mut g_vc_pc = rest
         mut cond = 0
         if what > 0 && pt_rich(c) == 0 && (ty_is_int(tv) == 1 || tv == TY_BOOL) && ty_at(what) != TY_STR {
             mut cond = vc_def(2, "=", s, vc_expr(what), 0)
         }
-        if what == 0 && my_str_eq(ast_field(c, g_ast_val), "_") == 1 { mut cond = "true" }
+        if what == 0 && my_str_eq(ast_val(c), "_") == 1 { mut cond = "true" }
         // a pattern of nodes (=== Patterns ===): a condition not known,
         // and its names values not known
         if pt_rich(c) == 1 {
             mut cond = vc_decl(2)
-            if ast_field(ast_field(c, g_ast_c), g_ast_val) == PT_ANY && ast_field(c, g_ast_a) == 0 { mut cond = "true" }
+            if ast_val(ast_c(c)) == PT_ANY && ast_a(c) == 0 { mut cond = "true" }
         }
         if cond == 0 { mut cond = vc_decl(2) }
         mut r = vc_assume(cond)
         if pt_rich(c) == 1 {
-            mut r = vc_pat_names(ast_field(c, g_ast_c))
-        } else if ast_field(c, g_ast_a) != 0 {
+            mut r = vc_pat_names(ast_c(c))
+        } else if ast_a(c) != 0 {
             mut s2 = vc_unknown(ty_at(c))
-            mut r = vc_set(ast_field(c, g_ast_a), ty_at(c), s2, g_vc_len)
+            mut r = vc_set(ast_a(c), ty_at(c), s2, g_vc_len)
         }
-        mut r = vc_stmt(ast_field(c, g_ast_b))
+        mut r = vc_stmt(ast_b(c))
         mut ends = vc_push_state(ends)
         mut rest = vc_and(rest, vc_not(cond))
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     // no arm
     mut r = vc_load(s0)
@@ -1593,11 +1593,11 @@ fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
     let q: i64 = 0
     mut r = 0
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_INVARIANT {
+        if ast_val(c) == CONTRACT_INVARIANT {
             mut q = g_vc_quiet
             if what == 1 { mut g_vc_quiet = 1 }
             mut vg = g_vc_vague
-            mut t = vc_expr(ast_field(c, g_ast_a))
+            mut t = vc_expr(ast_a(c))
             mut g_vc_quiet = q
             if what == 1 {
                 if g_vc_vague > vg { mut g_vc_cv = 1 }
@@ -1606,7 +1606,7 @@ fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
                 mut r = vc_assume(t)
             }
         }
-        mut c = ast_field(c, g_ast_b)
+        mut c = ast_b(c)
     }
 }
 
@@ -1624,32 +1624,32 @@ fn vc_while(nd: i64) (r: i64)
     let brk: i64 = 0
     let cont: i64 = 0
     let l: i64 = 0
-    mut inv = ast_field(nd, g_ast_c)
+    mut inv = ast_c(nd)
     mut r = vc_invariants(inv, 1, " before the first turn")
-    mut r = vc_loop_havoc(ast_field(nd, g_ast_a), ast_field(nd, g_ast_b))
+    mut r = vc_loop_havoc(ast_a(nd), ast_b(nd))
     mut r = vc_invariants(inv, 0, 0)
-    mut c = vc_expr(ast_field(nd, g_ast_a))
+    mut c = vc_expr(ast_a(nd))
     mut out = vc_save()
     __mem_store(out + 8, vc_and(g_vc_pc, vc_not(c)))
     mut r = vc_assume(c)
     // decreases: at least 0 in a turn, and smaller after it
     mut d = dec_of(inv)
     if d > 0 {
-        mut e0 = vc_expr(ast_field(d, g_ast_a))
+        mut e0 = vc_expr(ast_a(d))
         mut r = vc_claim(vc_def(2, "bvsge", e0, "#x0000000000000000", 0), ast_line(d), "decreases", " (at least 0 in a turn)", 1, d)
     }
     mut brk = g_vc_brk
     mut cont = g_vc_cont
     mut g_vc_brk = 0
     mut g_vc_cont = 0
-    mut r = vc_stmt(ast_field(nd, g_ast_b))
+    mut r = vc_stmt(ast_b(nd))
     mut r = vc_invariants(inv, 1, " after a turn")
-    if d > 0 { mut r = vc_claim(vc_def(2, "bvslt", vc_expr(ast_field(d, g_ast_a)), e0, 0), ast_line(d), "decreases", " (smaller after a turn)", 1, d) }
+    if d > 0 { mut r = vc_claim(vc_def(2, "bvslt", vc_expr(ast_a(d)), e0, 0), ast_line(d), "decreases", " (smaller after a turn)", 1, d) }
     mut l = g_vc_cont
     while l > 0 {
         mut r = vc_load(__mem_load(l))
         mut r = vc_invariants(inv, 1, " after a turn")
-        if d > 0 { mut r = vc_claim(vc_def(2, "bvslt", vc_expr(ast_field(d, g_ast_a)), e0, 0), ast_line(d), "decreases", " (smaller after a turn)", 1, d) }
+        if d > 0 { mut r = vc_claim(vc_def(2, "bvslt", vc_expr(ast_a(d)), e0, 0), ast_line(d), "decreases", " (smaller after a turn)", 1, d) }
         mut l = __mem_load(l + 8)
     }
     mut l = g_vc_brk
@@ -1677,12 +1677,12 @@ fn vc_for(nd: i64) (r: i64)
     let code: i64 = 0
     let sets: i64 = 0
     let j: i64 = 0
-    mut name = ast_field(nd, g_ast_val)
-    if ast_field(nd, g_ast_b) == 0 {
-        mut code = ty_at(ast_field(nd, g_ast_a))
-        mut p = vc_expr(ast_field(nd, g_ast_a))
+    mut name = ast_val(nd)
+    if ast_b(nd) == 0 {
+        mut code = ty_at(ast_a(nd))
+        mut p = vc_expr(ast_a(nd))
         mut n = g_vc_len
-        mut r = vc_loop_havoc(0, ast_field(nd, g_ast_c))
+        mut r = vc_loop_havoc(0, ast_c(nd))
         mut out = vc_save()
         mut i = vc_decl(1)
         mut r = vc_assume(vc_def(2, "bvult", i, n, 0))
@@ -1690,20 +1690,20 @@ fn vc_for(nd: i64) (r: i64)
             mut r = vc_set(name, ty_of_value(ty_of(code)), vc_elem(code, p, i, ty_of_value(ty_of(code))), 0)
         }
     } else {
-        mut a = vc_expr(ast_field(nd, g_ast_a))
+        mut a = vc_expr(ast_a(nd))
         mut r = vc_set(name, TY_I64, a, 0)
         mut g_vc_effn = 0
         mut g_vc_effh = 0
-        mut r = vc_eff(ast_field(nd, g_ast_c))
+        mut r = vc_eff(ast_c(nd))
         while j < g_vc_effn {
             if my_str_eq(__mem_load(g_vc_eff + j * 8), name) == 1 { mut sets = 1 }
             mut j = j + 1
         }
-        mut r = vc_loop_havoc(ast_field(nd, g_ast_b), ast_field(nd, g_ast_c))
+        mut r = vc_loop_havoc(ast_b(nd), ast_c(nd))
         mut r = vc_set(name, TY_I64, vc_decl(1), 0)
         mut i = __mem_load(g_vc_vt + vc_var(name) * 8)
         if sets == 0 { mut r = vc_assume(vc_def(2, "bvsle", a, i, 0)) }
-        mut c = vc_def(2, "bvslt", i, vc_expr(ast_field(nd, g_ast_b)), 0)
+        mut c = vc_def(2, "bvslt", i, vc_expr(ast_b(nd)), 0)
         mut out = vc_save()
         __mem_store(out + 8, vc_and(g_vc_pc, vc_not(c)))
         mut r = vc_assume(c)
@@ -1712,7 +1712,7 @@ fn vc_for(nd: i64) (r: i64)
     mut cont = g_vc_cont
     mut g_vc_brk = 0
     mut g_vc_cont = 0
-    mut r = vc_stmt(ast_field(nd, g_ast_c))
+    mut r = vc_stmt(ast_c(nd))
     mut l = g_vc_brk
     mut g_vc_brk = brk
     mut g_vc_cont = cont
@@ -1734,16 +1734,16 @@ fn vc_exit(line: i64, more: string) (r: i64)
     mut w = more
     if line > 0 { mut w = vc_cat3(more, vc_dec(line_of(line)), ")") }
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_ENSURES {
+        if ast_val(c) == CONTRACT_ENSURES {
             mut q = g_vc_quiet
             mut g_vc_quiet = 1
             mut vg = g_vc_vague
-            mut t = vc_expr(ast_field(c, g_ast_a))
+            mut t = vc_expr(ast_a(c))
             mut g_vc_quiet = q
             if g_vc_vague > vg { mut g_vc_cv = 1 }
             mut r = vc_claim(t, ast_line(c), "ensures", w, 0, c)
         }
-        mut c = ast_field(c, g_ast_b)
+        mut c = ast_b(c)
     }
 }
 
@@ -1756,29 +1756,29 @@ fn vc_has_claims(nd: i64) (r: i64)
     let w: i64 = 0
     mut r = 0
     while nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_LIST {
-            if vc_has_claims(ast_field(nd, g_ast_a)) == 1 { mut r = 1 }
-            mut nd = ast_field(nd, g_ast_b)
+            if vc_has_claims(ast_a(nd)) == 1 { mut r = 1 }
+            mut nd = ast_b(nd)
         } else {
             if k == ND_CONTRACT { mut r = 1 }
-            if k == ND_CALL && my_str_eq(ast_field(nd, g_ast_val), "assert") == 1 { mut r = 1 }
+            if k == ND_CALL && my_str_eq(ast_val(nd), "assert") == 1 { mut r = 1 }
             if k == ND_WHILE {
-                if ast_field(nd, g_ast_c) > 0 { mut r = 1 }
-                if vc_has_claims(ast_field(nd, g_ast_b)) == 1 { mut r = 1 }
+                if ast_c(nd) > 0 { mut r = 1 }
+                if vc_has_claims(ast_b(nd)) == 1 { mut r = 1 }
             }
             if k == ND_IF {
-                if vc_has_claims(ast_field(nd, g_ast_b)) + vc_has_claims(ast_field(nd, g_ast_c)) > 0 { mut r = 1 }
+                if vc_has_claims(ast_b(nd)) + vc_has_claims(ast_c(nd)) > 0 { mut r = 1 }
             }
             if k == ND_FOR || k == ND_REGION {
-                if k == ND_FOR { mut w = ast_field(nd, g_ast_c) } else { mut w = ast_field(nd, g_ast_a) }
+                if k == ND_FOR { mut w = ast_c(nd) } else { mut w = ast_a(nd) }
                 if vc_has_claims(w) == 1 { mut r = 1 }
             }
             if k == ND_MATCH {
-                mut w = ast_field(nd, g_ast_b)
+                mut w = ast_b(nd)
                 while w > 0 {
-                    if vc_has_claims(ast_field(ast_field(w, g_ast_a), g_ast_b)) == 1 { mut r = 1 }
-                    mut w = ast_field(w, g_ast_b)
+                    if vc_has_claims(ast_b(ast_a(w))) == 1 { mut r = 1 }
+                    mut w = ast_b(w)
                 }
             }
             mut nd = 0
@@ -1808,20 +1808,20 @@ fn vc_func(nd: i64) (r: i64)
     let e: i64 = 0
     let s: i64 = 0
     mut r = 0
-    mut g_vc_fname = ast_field(nd, g_ast_val)
+    mut g_vc_fname = ast_val(nd)
     mut g_vc_fnode = nd
-    mut g_vc_rets = ast_field(nd, g_ast_b)
+    mut g_vc_rets = ast_b(nd)
     mut g_vc_kern = is_kern_node(nd)
     mut cs = 0
     if nd < g_ast_cap { mut cs = __mem_load(g_fn_contract + nd * 8) }
     mut g_vc_ens = cs
     mut g_vc_full = 0
-    if vc_has_claims(ast_field(nd, g_ast_c)) == 1 { mut g_vc_full = 1 }
+    if vc_has_claims(ast_c(nd)) == 1 { mut g_vc_full = 1 }
     // (secret is no claim: === Secrets and time ===)
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) != CONTRACT_SECRET { mut g_vc_full = 1 }
-        mut c = ast_field(c, g_ast_b)
+        if ast_val(c) != CONTRACT_SECRET { mut g_vc_full = 1 }
+        mut c = ast_b(c)
     }
     mut start = g_vc_pos
     mut obs = g_vc_obs
@@ -1841,7 +1841,7 @@ fn vc_func(nd: i64) (r: i64)
     mut e = vc_s(g_vc_fname)
     mut e = vc_ch('\n')
     // the parameters: values of their own
-    mut p = ast_field(nd, g_ast_a)
+    mut p = ast_a(nd)
     while p > 0 {
         mut name = extract_name(p)
         mut ty = extract_type(p)
@@ -1874,18 +1874,18 @@ fn vc_func(nd: i64) (r: i64)
     // the requires hold, and the old values are kept
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_REQUIRES { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
-        mut c = ast_field(c, g_ast_b)
+        if ast_val(c) == CONTRACT_REQUIRES { mut e = vc_assume(vc_expr(ast_a(c))) }
+        mut c = ast_b(c)
     }
     mut c = cs
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_OLD { mut e = vc_stmt(ast_field(c, g_ast_a)) }
-        mut c = ast_field(c, g_ast_b)
+        if ast_val(c) == CONTRACT_OLD { mut e = vc_stmt(ast_a(c)) }
+        mut c = ast_b(c)
     }
     // the decreases at the start, for the calls of itself
     mut g_vc_dec = 0
     mut g_vc_decn = dec_of(cs)
-    if g_vc_decn > 0 { mut g_vc_dec = vc_expr(ast_field(g_vc_decn, g_ast_a)) }
+    if g_vc_decn > 0 { mut g_vc_dec = vc_expr(ast_a(g_vc_decn)) }
     // the results start at 0
     mut p = g_vc_rets
     while p > 0 {
@@ -1896,7 +1896,7 @@ fn vc_func(nd: i64) (r: i64)
         }
         mut p = extract_next(p)
     }
-    mut e = vc_stmt(ast_field(nd, g_ast_c))
+    mut e = vc_stmt(ast_c(nd))
     mut e = vc_exit(0, " (at the end)")
     if g_vc_obs == obs { mut g_vc_pos = start }
 }
@@ -1936,20 +1936,20 @@ fn vc_program() (r: i64)
     mut list = g_func_list
     while list > 0 {
         mut n = n + 1
-        mut list = ast_field(list, g_ast_b)
+        mut list = ast_b(list)
     }
     mut fns = malloc(n * 8 + 8)
     mut i = n
     mut list = g_func_list
     while list > 0 {
         mut i = i - 1
-        __mem_store(fns + i * 8, ast_field(list, g_ast_a))
-        mut list = ast_field(list, g_ast_b)
+        __mem_store(fns + i * 8, ast_a(list))
+        mut list = ast_b(list)
     }
     while i < n {
         mut nd = __mem_load(fns + i * 8)
         if nd > 0 {
-            if ast_field(nd, g_ast_kind) == ND_FUNC { mut e = vc_func(nd) }
+            if ast_kind(nd) == ND_FUNC { mut e = vc_func(nd) }
         }
         mut i = i + 1
     }
@@ -2376,24 +2376,24 @@ fn vc_requires_rule() (r: i64)
     let ok: i64 = 0
     mut list = g_func_list
     while list > 0 {
-        mut f = ast_field(list, g_ast_a)
+        mut f = ast_a(list)
         if f > 0 && f < g_ast_cap {
             mut ok = 1
-            if ast_field(f, g_ast_kind) != ND_FUNC { mut ok = 0 }
+            if ast_kind(f) != ND_FUNC { mut ok = 0 }
             if eg_mget(g_ck_taken, f) == 1 { mut ok = 0 }
             if __byte_load(g_exp_node, f) == 1 { mut ok = 0 }
-            if my_str_eq(ast_field(f, g_ast_val), "main") == 1 { mut ok = 0 }
+            if my_str_eq(ast_val(f), "main") == 1 { mut ok = 0 }
             mut c = __mem_load(g_fn_contract + f * 8)
             while c > 0 {
-                if ast_field(c, g_ast_val) == CONTRACT_REQUIRES && c < g_ast_cap {
+                if ast_val(c) == CONTRACT_REQUIRES && c < g_ast_cap {
                     if ok == 0 || __mem_load(g_vc_cnt + c * 8) != __mem_load(g_ck_ncall + f * 8) {
                         __byte_store(g_vc_res, c, __byte_load(g_vc_res, c) | 2)
                     }
                 }
-                mut c = ast_field(c, g_ast_b)
+                mut c = ast_b(c)
             }
         }
-        mut list = ast_field(list, g_ast_b)
+        mut list = ast_b(list)
     }
     mut r = 0
 }
@@ -2406,7 +2406,7 @@ fn vc_drop(nd: i64) (r: i64)
     mut r = 0
     if g_vc_on == 1 && nd > 0 && nd < g_ast_cap {
         if __byte_load(g_vc_res, nd) == 1 { mut r = 1 }
-        if __byte_load(g_vc_res, nd) == 0 && ast_field(nd, g_ast_kind) == ND_CONTRACT && ast_field(nd, g_ast_val) == CONTRACT_REQUIRES { mut r = 1 }
+        if __byte_load(g_vc_res, nd) == 0 && ast_kind(nd) == ND_CONTRACT && ast_val(nd) == CONTRACT_REQUIRES { mut r = 1 }
     }
 }
 
@@ -2415,8 +2415,8 @@ fn vc_live(c: i64, what: i64) (r: i64)
 {
     mut r = 0
     while c > 0 {
-        if ast_field(c, g_ast_val) == what && vc_drop(c) == 0 { mut r = 1 }
-        mut c = ast_field(c, g_ast_b)
+        if ast_val(c) == what && vc_drop(c) == 0 { mut r = 1 }
+        mut c = ast_b(c)
     }
 }
 

@@ -77,8 +77,9 @@ const OP_SHL_ASSIGN = 3947581        // <<=
 const OP_SHR_ASSIGN = 4058685        // >>=
 const OP_COLON_COLON = 14906         // ::, in T::f (a function of an impl block)
 
-// The kinds of the nodes of the syntax tree (g_ast_kind).  A node has the
-// fields val, a, b and c (emit_node); what they hold is said here.
+// The kinds of the nodes of the syntax tree (ast_kind).  A node has the
+// fields val, a, b and c (emit_node; read with ast_val, ast_a, ast_b and
+// ast_c); what they hold is said here.
 const ND_INT = 1            // a whole number val; a is 1 for true and false
 const ND_STR = 2            // a string literal: val its text
 const ND_IDENT = 3          // a name: val

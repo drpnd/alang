@@ -172,8 +172,8 @@ fn rp_node_code(nd: i64) (r: i64)
         }
     } else if kind > 0 {
         if __mem_load(nd + 32) != 0 && kind != PART_DELAY && kind > PART_SINK {
-            mut a = __mem_load(g_ast_a + __mem_load(nd + 32) * 8)
-            if __mem_load(g_ast_kind + a * 8) == ND_CLOSURE {
+            mut a = ast_a(__mem_load(nd + 32))
+            if ast_kind(a) == ND_CLOSURE {
                 mut r = rp_walk(a)
             } else {
                 mut r = rp_walk(gp_named_fn(a))
@@ -184,7 +184,7 @@ fn rp_node_code(nd: i64) (r: i64)
                 while j < 4 {
                     mut a = gp_arg(__mem_load(nd + 32), j)
                     if a > 0 {
-                        if __mem_load(g_ast_kind + a * 8) == ND_CLOSURE {
+                        if ast_kind(a) == ND_CLOSURE {
                             mut r = rp_walk(a)
                         } else {
                             mut r = rp_walk(gp_named_fn(a))
@@ -207,8 +207,8 @@ fn rp_many(c: i64) (r: i64)
     mut r = 0
     if c != 0 {
         mut r = 1
-        if __mem_load(g_ast_kind + c * 8) == ND_INT {
-            if __mem_load(g_ast_val + c * 8) == 1 { mut r = 0 }
+        if ast_kind(c) == ND_INT {
+            if ast_val(c) == 1 { mut r = 0 }
         }
     }
 }
@@ -296,21 +296,21 @@ fn rp_one_thread(g: i64) (r: i64)
     mut l = __mem_load(g_gp_graph + g * 256 + 128)
     while l > 0 {
         mut s = l
-        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-            mut s = __mem_load(g_ast_a + l * 8)
-            mut l = __mem_load(g_ast_b + l * 8)
+        if ast_kind(l) == ND_LIST {
+            mut s = ast_a(l)
+            mut l = ast_b(l)
         } else {
             mut l = 0
         }
         if s > 0 {
-            if __mem_load(g_ast_kind + s * 8) == ND_LET {
-                mut c = __mem_load(g_ast_b + s * 8)
+            if ast_kind(s) == ND_LET {
+                mut c = ast_b(s)
                 if c > 0 {
-                    if __mem_load(g_ast_kind + c * 8) == ND_CALL && my_str_eq(__mem_load(g_ast_val + c * 8), "graph_threads") == 1 {
-                        mut a = __mem_load(g_ast_a + c * 8)
-                        if a > 0 { mut a = __mem_load(g_ast_a + a * 8) }
+                    if ast_kind(c) == ND_CALL && my_str_eq(ast_val(c), "graph_threads") == 1 {
+                        mut a = ast_a(c)
+                        if a > 0 { mut a = ast_a(a) }
                         if a > 0 {
-                            if __mem_load(g_ast_kind + a * 8) == ND_INT && __mem_load(g_ast_val + a * 8) == 1 { mut r = 1 }
+                            if ast_kind(a) == ND_INT && ast_val(a) == 1 { mut r = 1 }
                         }
                     }
                 }

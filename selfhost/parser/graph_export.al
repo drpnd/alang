@@ -280,7 +280,7 @@ fn eg_top(op: i64) (r: i64)
 // An operand of a binary operation, in parentheses when it is one itself.
 fn eg_tsub(nd: i64) (r: i64)
 {
-    if __mem_load(g_ast_kind + nd * 8) == ND_BINOP {
+    if ast_kind(nd) == ND_BINOP {
         mut r = eg_tch('(')
         mut r = eg_tx(nd)
         mut r = eg_tch(')')
@@ -297,9 +297,9 @@ fn eg_targs(l: i64) (r: i64)
     while l > 0 {
         if first == 0 { mut r = eg_ts(", ") }
         mut first = 0
-        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-            mut r = eg_tx(__mem_load(g_ast_a + l * 8))
-            mut l = __mem_load(g_ast_b + l * 8)
+        if ast_kind(l) == ND_LIST {
+            mut r = eg_tx(ast_a(l))
+            mut l = ast_b(l)
         } else {
             mut r = eg_tx(l)
             mut l = 0
@@ -317,10 +317,10 @@ fn eg_tx(nd: i64) (r: i64)
     let i: i64 = 0
     mut r = 0
     if nd > 0 && g_eg_tlen <= 60 {
-        mut k = __mem_load(g_ast_kind + nd * 8)
-        mut v = __mem_load(g_ast_val + nd * 8)
-        mut a = __mem_load(g_ast_a + nd * 8)
-        mut b = __mem_load(g_ast_b + nd * 8)
+        mut k = ast_kind(nd)
+        mut v = ast_val(nd)
+        mut a = ast_a(nd)
+        mut b = ast_b(nd)
         if k == ND_INT {
             if a == 1 {
                 if v == 1 { mut r = eg_ts("true") } else { mut r = eg_ts("false") }
@@ -388,11 +388,11 @@ fn eg_tx(nd: i64) (r: i64)
             mut r = eg_ts(v)
             mut r = eg_ts(" { ")
             while a > 0 {
-                mut b = ast_field(a, g_ast_a)
-                mut r = eg_tx(ast_field(b, g_ast_a))
+                mut b = ast_a(a)
+                mut r = eg_tx(ast_a(b))
                 mut r = eg_ts(": ")
-                mut r = eg_tx(ast_field(b, g_ast_b))
-                mut a = ast_field(a, g_ast_b)
+                mut r = eg_tx(ast_b(b))
+                mut a = ast_b(a)
                 if a > 0 { mut r = eg_ts(", ") }
             }
             mut r = eg_ts(" }")
@@ -407,7 +407,7 @@ fn eg_tx(nd: i64) (r: i64)
             mut r = eg_tch('[')
             mut r = eg_tx(b)
             mut r = eg_ts("..")
-            mut r = eg_tx(__mem_load(g_ast_c + nd * 8))
+            mut r = eg_tx(ast_c(nd))
             mut r = eg_tch(']')
         }
     }
@@ -470,9 +470,9 @@ fn eg_nth(l: i64, i: i64) (r: i64)
 {
     mut r = 0
     while l > 0 && i >= 0 {
-        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-            if i == 0 { mut r = __mem_load(g_ast_a + l * 8) }
-            mut l = __mem_load(g_ast_b + l * 8)
+        if ast_kind(l) == ND_LIST {
+            if i == 0 { mut r = ast_a(l) }
+            mut l = ast_b(l)
         } else {
             if i == 0 { mut r = l }
             mut l = 0
@@ -486,7 +486,7 @@ fn eg_fn_add(nd: i64, kind: i64) (r: i64)
     let p: i64 = 0
     mut p = g_eg_fns + g_eg_nfn * 48
     __mem_store(p, nd)
-    __mem_store(p + 8, str_hash(__mem_load(g_ast_val + nd * 8)))
+    __mem_store(p + 8, str_hash(ast_val(nd)))
     __mem_store(p + 16, kind)
     if nd < g_ast_cap { __mem_store(p + 24, __byte_load(g_exp_node, nd)) }
     mut r = eg_mput(g_eg_fmap, __mem_load(p + 8), g_eg_nfn)
@@ -507,12 +507,12 @@ fn eg_fns_collect() (r: i64)
     mut l = g_func_list
     while l > 0 {
         mut n = n + 1
-        mut l = __mem_load(g_ast_b + l * 8)
+        mut l = ast_b(l)
     }
     mut l = g_ext_list
     while l > 0 {
         mut ne = ne + 1
-        mut l = __mem_load(g_ast_b + l * 8)
+        mut l = ast_b(l)
     }
     mut g_eg_fns = malloc((n + ne + 1) * 48)
     mut g_eg_shead = malloc((n + ne + 1) * 8)
@@ -521,22 +521,22 @@ fn eg_fns_collect() (r: i64)
     mut i = n
     while l > 0 {
         mut i = i - 1
-        __mem_store(all + i * 8, __mem_load(g_ast_a + l * 8))
-        mut l = __mem_load(g_ast_b + l * 8)
+        __mem_store(all + i * 8, ast_a(l))
+        mut l = ast_b(l)
     }
     mut i = 0
     while i < n {
         mut nd = __mem_load(all + i * 8)
         mut kind = 0
-        if __mem_load(g_ast_kind + nd * 8) == ND_CORO { mut kind = 1 }
+        if ast_kind(nd) == ND_CORO { mut kind = 1 }
         if is_kern_node(nd) == 1 { mut kind = 2 }
         mut r = eg_fn_add(nd, kind)
         mut i = i + 1
     }
     mut l = g_ext_list
     while l > 0 {
-        mut r = eg_fn_add(__mem_load(g_ast_a + l * 8), 3)
-        mut l = __mem_load(g_ast_b + l * 8)
+        mut r = eg_fn_add(ast_a(l), 3)
+        mut l = ast_b(l)
     }
     mut r = 0
 }
@@ -561,7 +561,7 @@ fn eg_fn_name(fi: i64) (r: i64)
 fn eg_fn_body(fi: i64) (r: i64)
 {
     mut r = 0
-    if __mem_load(g_eg_fns + fi * 48 + 16) != 3 { mut r = __mem_load(g_ast_c + eg_fn_node(fi) * 8) }
+    if __mem_load(g_eg_fns + fi * 48 + 16) != 3 { mut r = ast_c(eg_fn_node(fi)) }
 }
 
 // The place (from 0) of the parameter name of the function fi, or -1.
@@ -570,7 +570,7 @@ fn eg_param_index(fi: i64, name: i64) (r: i64)
     let l: i64 = 0
     let i: i64 = 0
     mut r = -1
-    mut l = __mem_load(g_ast_a + eg_fn_node(fi) * 8)
+    mut l = ast_a(eg_fn_node(fi))
     while l > 0 {
         if r < 0 {
             if extract_name(l) != 0 {
@@ -585,7 +585,7 @@ fn eg_param_index(fi: i64, name: i64) (r: i64)
 // The name of the (first) result of the function fi, or 0.
 fn eg_result_name(fi: i64) (r: i64)
 {
-    mut r = extract_name(__mem_load(g_ast_b + eg_fn_node(fi) * 8))
+    mut r = extract_name(ast_b(eg_fn_node(fi)))
 }
 
 // 1 when the name is a global of the program.
@@ -780,16 +780,16 @@ fn eg_mem_key(a: i64) (r: i64)
     let y: i64 = 0
     mut r = -1
     if a > 0 {
-        mut k = __mem_load(g_ast_kind + a * 8)
+        mut k = ast_kind(a)
         if k == ND_IDENT { mut r = eg_key_of(2, 0, 0) }
         if k == ND_BINOP {
-            if __mem_load(g_ast_val + a * 8) == '+' {
-                mut x = __mem_load(g_ast_a + a * 8)
-                mut y = __mem_load(g_ast_b + a * 8)
-                if __mem_load(g_ast_kind + y * 8) == ND_INT {
-                    mut r = eg_key_of(2, __mem_load(g_ast_val + y * 8), 0)
-                } else if __mem_load(g_ast_kind + x * 8) == ND_INT {
-                    mut r = eg_key_of(2, __mem_load(g_ast_val + x * 8), 0)
+            if ast_val(a) == '+' {
+                mut x = ast_a(a)
+                mut y = ast_b(a)
+                if ast_kind(y) == ND_INT {
+                    mut r = eg_key_of(2, ast_val(y), 0)
+                } else if ast_kind(x) == ND_INT {
+                    mut r = eg_key_of(2, ast_val(x), 0)
                 }
             }
         }
@@ -809,59 +809,59 @@ fn eg_defs(nd: i64, v: i64, ret: i64) (r: i64)
     mut r = 0
     mut s = nd
     while s > 0 {
-        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
-            mut one = __mem_load(g_ast_a + s * 8)
-            mut s = __mem_load(g_ast_b + s * 8)
+        if ast_kind(s) == ND_LIST {
+            mut one = ast_a(s)
+            mut s = ast_b(s)
         } else {
             mut one = s
             mut s = 0
         }
         if one > 0 && g_eg_dtop < 65536 {
-            mut k = __mem_load(g_ast_kind + one * 8)
+            mut k = ast_kind(one)
             if k == ND_LET {
-                if __mem_load(g_ast_b + one * 8) != 0 {
-                    if my_str_eq(__mem_load(g_ast_val + one * 8), v) == 1 {
-                        __mem_store(g_eg_dbuf + g_eg_dtop * 8, __mem_load(g_ast_b + one * 8))
+                if ast_b(one) != 0 {
+                    if my_str_eq(ast_val(one), v) == 1 {
+                        __mem_store(g_eg_dbuf + g_eg_dtop * 8, ast_b(one))
                         mut g_eg_dtop = g_eg_dtop + 1
                         mut r = r + 1
                     }
                 }
             }
             if k == ND_ASSIGN {
-                mut t = __mem_load(g_ast_a + one * 8)
-                if __mem_load(g_ast_kind + t * 8) == ND_IDENT {
-                    if my_str_eq(__mem_load(g_ast_val + t * 8), v) == 1 {
-                        __mem_store(g_eg_dbuf + g_eg_dtop * 8, __mem_load(g_ast_b + one * 8))
+                mut t = ast_a(one)
+                if ast_kind(t) == ND_IDENT {
+                    if my_str_eq(ast_val(t), v) == 1 {
+                        __mem_store(g_eg_dbuf + g_eg_dtop * 8, ast_b(one))
                         mut g_eg_dtop = g_eg_dtop + 1
                         mut r = r + 1
                     }
                 }
             }
             if k == ND_RETURN && ret == 1 {
-                if __mem_load(g_ast_a + one * 8) != 0 {
-                    __mem_store(g_eg_dbuf + g_eg_dtop * 8, __mem_load(g_ast_a + one * 8))
+                if ast_a(one) != 0 {
+                    __mem_store(g_eg_dbuf + g_eg_dtop * 8, ast_a(one))
                     mut g_eg_dtop = g_eg_dtop + 1
                     mut r = r + 1
                 }
             }
             if k == ND_IF {
-                mut r = r + eg_defs(__mem_load(g_ast_b + one * 8), v, ret)
-                mut r = r + eg_defs(__mem_load(g_ast_c + one * 8), v, ret)
+                mut r = r + eg_defs(ast_b(one), v, ret)
+                mut r = r + eg_defs(ast_c(one), v, ret)
             }
-            if k == ND_WHILE { mut r = r + eg_defs(__mem_load(g_ast_b + one * 8), v, ret) }
-            if k == ND_FOR { mut r = r + eg_defs(__mem_load(g_ast_c + one * 8), v, ret) }
-            if k == ND_REGION { mut r = r + eg_defs(__mem_load(g_ast_a + one * 8), v, ret) }
+            if k == ND_WHILE { mut r = r + eg_defs(ast_b(one), v, ret) }
+            if k == ND_FOR { mut r = r + eg_defs(ast_c(one), v, ret) }
+            if k == ND_REGION { mut r = r + eg_defs(ast_a(one), v, ret) }
             if k == ND_MATCH {
-                mut c = __mem_load(g_ast_b + one * 8)
+                mut c = ast_b(one)
                 while c > 0 {
-                    if __mem_load(g_ast_kind + c * 8) == ND_LIST {
-                        mut t = __mem_load(g_ast_a + c * 8)
-                        mut c = __mem_load(g_ast_b + c * 8)
+                    if ast_kind(c) == ND_LIST {
+                        mut t = ast_a(c)
+                        mut c = ast_b(c)
                     } else {
                         mut t = c
                         mut c = 0
                     }
-                    if t > 0 { mut r = r + eg_defs(__mem_load(g_ast_b + t * 8), v, ret) }
+                    if t > 0 { mut r = r + eg_defs(ast_b(t), v, ret) }
                 }
             }
         }
@@ -900,8 +900,8 @@ fn eg_key(e: i64, fi: i64) (r: i64)
     let g: i64 = 0
     mut r = -1
     if e > 0 && g_eg_depth < 8 {
-        mut k = __mem_load(g_ast_kind + e * 8)
-        mut v = __mem_load(g_ast_val + e * 8)
+        mut k = ast_kind(e)
+        mut v = ast_val(e)
         if k == ND_IDENT {
             mut p = eg_param_index(fi, v)
             if p >= 0 {
@@ -932,18 +932,18 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                 mut r = eg_mget(g_eg_nmap, e + 262145)
                 if r < 0 { mut r = eg_key_of(4, e, 0) }
             } else if my_str_eq(v, "__mem_load") == 1 {
-                mut r = eg_mem_key(eg_nth(__mem_load(g_ast_a + e * 8), 0))
+                mut r = eg_mem_key(eg_nth(ast_a(e), 0))
             } else if my_str_eq(v, "graph_reads") == 1 || my_str_eq(v, "graph_writes") == 1 {
                 // the edge whose number the variable has, in the
                 // graph whose function this is: graph.eN, or a
                 // parameter of the graph by its name
-                mut p = eg_nth(__mem_load(g_ast_a + e * 8), 0)
+                mut p = eg_nth(ast_a(e), 0)
                 mut gi = eg_graph_of_fn(fi)
-                if __mem_load(g_ast_kind + p * 8) == ND_IDENT && gi >= 0 {
+                if ast_kind(p) == ND_IDENT && gi >= 0 {
                     mut en = gp_load(gi)
-                    mut en = gp_edge_of_var(__mem_load(g_ast_val + p * 8))
+                    mut en = gp_edge_of_var(ast_val(p))
                     if en < 0 {
-                        mut en = gp_edge_find(__mem_load(g_ast_val + p * 8))
+                        mut en = gp_edge_find(ast_val(p))
                         if en >= 0 {
                             if __mem_load(g_gp_edge + en * 48 + 40) != 0 { mut en = 0 - 1 }
                         }
@@ -983,7 +983,7 @@ fn eg_store_add(key: i64, val: i64, fi: i64) (r: i64)
 {
     let k: i64 = 0
     let p: i64 = 0
-    mut k = __mem_load(g_ast_kind + val * 8)
+    mut k = ast_kind(val)
     if key >= 0 && g_eg_nst < 65536 {
         if k == ND_IDENT || k == ND_CALL || k == ND_FIELD {
             mut p = g_eg_st + g_eg_nst * 32
@@ -1020,8 +1020,8 @@ fn eg_place_key(t: i64, fi: i64) (r: i64)
     let k: i64 = 0
     let v: i64 = 0
     mut r = -1
-    mut k = __mem_load(g_ast_kind + t * 8)
-    mut v = __mem_load(g_ast_val + t * 8)
+    mut k = ast_kind(t)
+    mut v = ast_val(t)
     if k == ND_IDENT { mut r = eg_name_key(v, fi) }
     if k == ND_FIELD { mut r = eg_key_of(3, str_hash(v), 0) }
 }
@@ -1032,9 +1032,9 @@ fn eg_a_block(nd: i64, fi: i64) (r: i64)
     let one: i64 = 0
     mut s = nd
     while s > 0 {
-        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
-            mut one = __mem_load(g_ast_a + s * 8)
-            mut s = __mem_load(g_ast_b + s * 8)
+        if ast_kind(s) == ND_LIST {
+            mut one = ast_a(s)
+            mut s = ast_b(s)
         } else {
             mut one = s
             mut s = 0
@@ -1052,14 +1052,14 @@ fn eg_a_stmt(s: i64, fi: i64) (r: i64)
     let c: i64 = 0
     let t: i64 = 0
     let home: i64 = 0
-    mut k = __mem_load(g_ast_kind + s * 8)
-    mut a = __mem_load(g_ast_a + s * 8)
-    mut b = __mem_load(g_ast_b + s * 8)
-    mut c = __mem_load(g_ast_c + s * 8)
+    mut k = ast_kind(s)
+    mut a = ast_a(s)
+    mut b = ast_b(s)
+    mut c = ast_c(s)
     let done: i64 = 0
     mut r = 0
     if k == ND_LET {
-        mut home = eg_name_key(__mem_load(g_ast_val + s * 8), fi)
+        mut home = eg_name_key(ast_val(s), fi)
         if home >= 0 {
             if eg_key_kind(home) == 1 { mut r = eg_store_add(home, b, fi) }
         }
@@ -1099,14 +1099,14 @@ fn eg_a_stmt(s: i64, fi: i64) (r: i64)
     if k == ND_MATCH {
         mut r = eg_a_expr(a, fi, -1)
         while b > 0 {
-            if __mem_load(g_ast_kind + b * 8) == ND_LIST {
-                mut t = __mem_load(g_ast_a + b * 8)
-                mut b = __mem_load(g_ast_b + b * 8)
+            if ast_kind(b) == ND_LIST {
+                mut t = ast_a(b)
+                mut b = ast_b(b)
             } else {
                 mut t = b
                 mut b = 0
             }
-            if t > 0 { mut r = eg_a_block(__mem_load(g_ast_b + t * 8), fi) }
+            if t > 0 { mut r = eg_a_block(ast_b(t), fi) }
         }
         mut done = 1
     }
@@ -1138,10 +1138,10 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
     let l: i64 = 0
     mut r = 0
     if e > 0 {
-        mut k = __mem_load(g_ast_kind + e * 8)
-        mut v = __mem_load(g_ast_val + e * 8)
-        mut a = __mem_load(g_ast_a + e * 8)
-        mut b = __mem_load(g_ast_b + e * 8)
+        mut k = ast_kind(e)
+        mut v = ast_val(e)
+        mut a = ast_a(e)
+        mut b = ast_b(e)
         if k == ND_CALL {
             mut op = eg_op(v)
             mut g = eg_fn_find(v)
@@ -1173,8 +1173,8 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
             if g >= 0 { mut r = eg_site_add(fi, g, a, 0) }
             if op == 5 || op == 10 {
                 mut x = eg_nth(a, 0)
-                if __mem_load(g_ast_kind + x * 8) == ND_IDENT {
-                    mut g = eg_fn_find(__mem_load(g_ast_val + x * 8))
+                if ast_kind(x) == ND_IDENT {
+                    mut g = eg_fn_find(ast_val(x))
                     if g >= 0 { mut r = eg_site_add(fi, g, a, 1) }
                 }
             }
@@ -1187,9 +1187,9 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
             } else {
                 mut l = a
                 while l > 0 {
-                    if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-                        mut r = eg_a_expr(__mem_load(g_ast_a + l * 8), fi, -1)
-                        mut l = __mem_load(g_ast_b + l * 8)
+                    if ast_kind(l) == ND_LIST {
+                        mut r = eg_a_expr(ast_a(l), fi, -1)
+                        mut l = ast_b(l)
                     } else {
                         mut r = eg_a_expr(l, fi, -1)
                         mut l = 0
@@ -1206,21 +1206,21 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
         if k == ND_STRUCT_LIT {
             mut l = a
             while l > 0 {
-                mut r = eg_a_expr(ast_field(ast_field(l, g_ast_a), g_ast_b), fi, -1)
-                mut l = ast_field(l, g_ast_b)
+                mut r = eg_a_expr(ast_b(ast_a(l)), fi, -1)
+                mut l = ast_b(l)
             }
         }
         if k == ND_SLICE_LIT {
             mut l = a
             while l > 0 {
-                mut r = eg_a_expr(ast_field(l, g_ast_a), fi, -1)
-                mut l = ast_field(l, g_ast_b)
+                mut r = eg_a_expr(ast_a(l), fi, -1)
+                mut l = ast_b(l)
             }
         }
         if k == ND_SUBSLICE {
             mut r = eg_a_expr(a, fi, -1)
             mut r = eg_a_expr(b, fi, -1)
-            mut r = eg_a_expr(__mem_load(g_ast_c + e * 8), fi, -1)
+            mut r = eg_a_expr(ast_c(e), fi, -1)
         }
         if k == ND_ASSIGN { mut r = eg_a_stmt(e, fi) }
         if k == ND_CLOSURE { mut r = eg_a_block(b, fi) }
@@ -1349,7 +1349,7 @@ fn eg_resolve() (r: i64)
     while i < g_eg_nop {
         mut e = __mem_load(g_eg_ops + i * 16)
         mut fi = __mem_load(g_eg_ops + i * 16 + 8)
-        mut r = eg_expand(eg_key(eg_nth(__mem_load(g_ast_a + e * 8), 0), fi))
+        mut r = eg_expand(eg_key(eg_nth(ast_a(e), 0), fi))
         mut j = 0
         while j < g_eg_nres {
             mut r = eg_cl_add(e, eg_chan_of_key(__mem_load(g_eg_res + j * 8)))
@@ -1371,17 +1371,17 @@ fn eg_coro_of(e: i64, fi: i64) (r: i64)
     let i: i64 = 0
     mut r = -1
     if e > 0 && g_eg_depth < 8 {
-        mut k = __mem_load(g_ast_kind + e * 8)
+        mut k = ast_kind(e)
         if k == ND_CALL {
-            if eg_op(__mem_load(g_ast_val + e * 8)) == 5 {
-                mut x = eg_nth(__mem_load(g_ast_a + e * 8), 0)
-                if __mem_load(g_ast_kind + x * 8) == ND_IDENT { mut r = eg_fn_find(__mem_load(g_ast_val + x * 8)) }
+            if eg_op(ast_val(e)) == 5 {
+                mut x = eg_nth(ast_a(e), 0)
+                if ast_kind(x) == ND_IDENT { mut r = eg_fn_find(ast_val(x)) }
             }
         }
         if k == ND_IDENT {
             mut g_eg_depth = g_eg_depth + 1
             mut start = g_eg_dtop
-            mut n = eg_defs(eg_fn_body(fi), __mem_load(g_ast_val + e * 8), 0)
+            mut n = eg_defs(eg_fn_body(fi), ast_val(e), 0)
             while i < n && r < 0 {
                 mut r = eg_coro_of(__mem_load(g_eg_dbuf + (start + i) * 8), fi)
                 mut i = i + 1
@@ -1449,12 +1449,12 @@ fn eg_root(t: i64) (r: i64)
     let k: i64 = 0
     mut r = 0
     while t > 0 {
-        mut k = __mem_load(g_ast_kind + t * 8)
+        mut k = ast_kind(t)
         if k == ND_IDENT {
-            mut r = __mem_load(g_ast_val + t * 8)
+            mut r = ast_val(t)
             mut t = 0
         } else if k == ND_FIELD || k == ND_INDEX {
-            mut t = __mem_load(g_ast_a + t * 8)
+            mut t = ast_a(t)
         } else {
             mut t = 0
         }
@@ -1471,8 +1471,8 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
     let l: i64 = 0
     mut r = 0
     if e > 0 {
-        mut k = __mem_load(g_ast_kind + e * 8)
-        mut v = __mem_load(g_ast_val + e * 8)
+        mut k = ast_kind(e)
+        mut v = ast_val(e)
         if k == ND_IDENT {
             if eg_param_index(fi, v) >= 0 {
                 mut g_eg_nuse = eg_once(g_eg_use, g_eg_nuse, str_hash(v), 16)
@@ -1482,11 +1482,11 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
         }
         if k == ND_CALL {
             if eg_fn_find(v) < 0 && eg_op(v) == 0 {
-                mut l = __mem_load(g_ast_a + e * 8)
+                mut l = ast_a(e)
                 while l > 0 {
-                    if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-                        mut r = eg_b_uses(__mem_load(g_ast_a + l * 8), fi)
-                        mut l = __mem_load(g_ast_b + l * 8)
+                    if ast_kind(l) == ND_LIST {
+                        mut r = eg_b_uses(ast_a(l), fi)
+                        mut l = ast_b(l)
                     } else {
                         mut r = eg_b_uses(l, fi)
                         mut l = 0
@@ -1495,29 +1495,29 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
             }
         }
         if k == ND_BINOP || k == ND_INDEX || k == ND_VIEW {
-            mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi)
-            mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
+            mut r = eg_b_uses(ast_a(e), fi)
+            mut r = eg_b_uses(ast_b(e), fi)
         }
-        if k == ND_UNOP || k == ND_FIELD || k == ND_MAKE_SLICE || k == ND_TRY { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
-        if k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
+        if k == ND_UNOP || k == ND_FIELD || k == ND_MAKE_SLICE || k == ND_TRY { mut r = eg_b_uses(ast_a(e), fi) }
+        if k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE { mut r = eg_b_uses(ast_a(e), fi) }
         if k == ND_STRUCT_LIT {
-            mut l = __mem_load(g_ast_a + e * 8)
+            mut l = ast_a(e)
             while l > 0 {
-                mut r = eg_b_uses(ast_field(ast_field(l, g_ast_a), g_ast_b), fi)
-                mut l = ast_field(l, g_ast_b)
+                mut r = eg_b_uses(ast_b(ast_a(l)), fi)
+                mut l = ast_b(l)
             }
         }
         if k == ND_SLICE_LIT {
-            mut l = __mem_load(g_ast_a + e * 8)
+            mut l = ast_a(e)
             while l > 0 {
-                mut r = eg_b_uses(ast_field(l, g_ast_a), fi)
-                mut l = ast_field(l, g_ast_b)
+                mut r = eg_b_uses(ast_a(l), fi)
+                mut l = ast_b(l)
             }
         }
         if k == ND_SUBSLICE {
-            mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi)
-            mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
-            mut r = eg_b_uses(__mem_load(g_ast_c + e * 8), fi)
+            mut r = eg_b_uses(ast_a(e), fi)
+            mut r = eg_b_uses(ast_b(e), fi)
+            mut r = eg_b_uses(ast_c(e), fi)
         }
     }
     mut r = 0
@@ -1554,8 +1554,8 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     let n: i64 = 0
     let first: i64 = 1
     let key: i64 = 0
-    mut v = __mem_load(g_ast_val + e * 8)
-    mut a = __mem_load(g_ast_a + e * 8)
+    mut v = ast_val(e)
+    mut a = ast_a(e)
     mut r = eg_item()
     if op == 0 {
         mut r = eg_raw("{")
@@ -1575,9 +1575,9 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     if op == 5 || op == 10 || op == 11 {
         mut skip = 1
         mut x = eg_nth(a, 0)
-        if __mem_load(g_ast_kind + x * 8) == ND_IDENT {
-            if eg_fn_find(__mem_load(g_ast_val + x * 8)) >= 0 {
-                mut r = eg_field_str("fn", __mem_load(g_ast_val + x * 8))
+        if ast_kind(x) == ND_IDENT {
+            if eg_fn_find(ast_val(x)) >= 0 {
+                mut r = eg_field_str("fn", ast_val(x))
             }
         }
         if sched == 1 { mut r = eg_field_num("sched", 1) }
@@ -1628,9 +1628,9 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     mut l = a
     mut n = 0
     while l > 0 {
-        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-            mut x = __mem_load(g_ast_a + l * 8)
-            mut l = __mem_load(g_ast_b + l * 8)
+        if ast_kind(l) == ND_LIST {
+            mut x = ast_a(l)
+            mut l = ast_b(l)
         } else {
             mut x = l
             mut l = 0
@@ -1645,15 +1645,15 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
     mut l = a
     mut n = 0
     while l > 0 {
-        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-            mut x = __mem_load(g_ast_a + l * 8)
-            mut l = __mem_load(g_ast_b + l * 8)
+        if ast_kind(l) == ND_LIST {
+            mut x = ast_a(l)
+            mut l = ast_b(l)
         } else {
             mut x = l
             mut l = 0
         }
-        if n >= skip && __mem_load(g_ast_kind + x * 8) == ND_IDENT {
-            if eg_fn_find(__mem_load(g_ast_val + x * 8)) >= 0 {
+        if n >= skip && ast_kind(x) == ND_IDENT {
+            if eg_fn_find(ast_val(x)) >= 0 {
                 if first == 1 {
                     mut r = eg_field("refs")
                     mut r = eg_ch('[')
@@ -1661,7 +1661,7 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
                     mut r = eg_ch(',')
                 }
                 mut first = 0
-                mut r = eg_str(__mem_load(g_ast_val + x * 8))
+                mut r = eg_str(ast_val(x))
             }
         }
         mut n = n + 1
@@ -1676,9 +1676,9 @@ fn eg_b_args(l: i64, fi: i64, skip: i64) (r: i64)
     let n: i64 = 0
     let x: i64 = 0
     while l > 0 {
-        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-            mut x = __mem_load(g_ast_a + l * 8)
-            mut l = __mem_load(g_ast_b + l * 8)
+        if ast_kind(l) == ND_LIST {
+            mut x = ast_a(l)
+            mut l = ast_b(l)
         } else {
             mut x = l
             mut l = 0
@@ -1696,17 +1696,17 @@ fn eg_b_call(e: i64, fi: i64, set: i64) (r: i64)
     let op: i64 = 0
     let x: i64 = 0
     let done: i64 = 0
-    mut v = __mem_load(g_ast_val + e * 8)
-    mut a = __mem_load(g_ast_a + e * 8)
+    mut v = ast_val(e)
+    mut a = ast_a(e)
     mut op = eg_op(v)
     mut r = 0
     if op == 6 {
         // __sched_spawn(q, __coro_create(f, ...)): one step
         mut x = eg_nth(a, 1)
-        if __mem_load(g_ast_kind + x * 8) == ND_CALL {
-            if eg_op(__mem_load(g_ast_val + x * 8)) == 5 {
+        if ast_kind(x) == ND_CALL {
+            if eg_op(ast_val(x)) == 5 {
                 mut r = eg_b_expr(eg_nth(a, 0), fi, 0)
-                mut r = eg_b_args(__mem_load(g_ast_a + x * 8), fi, 1)
+                mut r = eg_b_args(ast_a(x), fi, 1)
                 mut r = eg_b_step(x, fi, set, 5, 1)
                 mut done = 1
             }
@@ -1739,10 +1739,10 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
     let l: i64 = 0
     mut r = 0
     if e > 0 {
-        mut k = __mem_load(g_ast_kind + e * 8)
-        mut a = __mem_load(g_ast_a + e * 8)
-        mut b = __mem_load(g_ast_b + e * 8)
-        if k == ND_IDENT { mut r = eg_b_read(__mem_load(g_ast_val + e * 8), fi) }
+        mut k = ast_kind(e)
+        mut a = ast_a(e)
+        mut b = ast_b(e)
+        if k == ND_IDENT { mut r = eg_b_read(ast_val(e), fi) }
         if k == ND_CALL { mut r = eg_b_call(e, fi, set) }
         if k == ND_BINOP {
             mut r = eg_b_expr(a, fi, set)
@@ -1753,15 +1753,15 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
         if k == ND_STRUCT_LIT {
             mut l = a
             while l > 0 {
-                mut r = eg_b_expr(ast_field(ast_field(l, g_ast_a), g_ast_b), fi, set)
-                mut l = ast_field(l, g_ast_b)
+                mut r = eg_b_expr(ast_b(ast_a(l)), fi, set)
+                mut l = ast_b(l)
             }
         }
         if k == ND_SLICE_LIT {
             mut l = a
             while l > 0 {
-                mut r = eg_b_expr(ast_field(l, g_ast_a), fi, set)
-                mut l = ast_field(l, g_ast_b)
+                mut r = eg_b_expr(ast_a(l), fi, set)
+                mut l = ast_b(l)
             }
         }
         if k == ND_INDEX || k == ND_VIEW {
@@ -1771,7 +1771,7 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
         if k == ND_SUBSLICE {
             mut r = eg_b_expr(a, fi, set)
             mut r = eg_b_expr(b, fi, 0)
-            mut r = eg_b_expr(__mem_load(g_ast_c + e * 8), fi, 0)
+            mut r = eg_b_expr(ast_c(e), fi, 0)
         }
         if k == ND_ASSIGN { mut r = eg_b_stmt(e, fi) }
         if k == ND_LET_MULTI { mut r = eg_b_expr(b, fi, set) }
@@ -1830,7 +1830,7 @@ fn eg_b_group(key: string, tx: i64, word: string, line: i64, pre: i64, nd: i64, 
 
 fn eg_b_closure(e: i64, fi: i64) (r: i64)
 {
-    mut r = eg_b_group("closure", 0, "closure", ast_num(e), 0, __mem_load(g_ast_b + e * 8), fi)
+    mut r = eg_b_group("closure", 0, "closure", ast_num(e), 0, ast_b(e), fi)
 }
 
 // The call NAME(...) on the left of the comparison nd, or 0.
@@ -1839,10 +1839,10 @@ fn eg_call_in(nd: i64, name: string) (r: i64)
     let c: i64 = 0
     mut r = 0
     if nd > 0 {
-        if __mem_load(g_ast_kind + nd * 8) == ND_BINOP {
-            mut c = __mem_load(g_ast_a + nd * 8)
-            if __mem_load(g_ast_kind + c * 8) == ND_CALL {
-                if my_str_eq(__mem_load(g_ast_val + c * 8), name) == 1 { mut r = c }
+        if ast_kind(nd) == ND_BINOP {
+            mut c = ast_a(nd)
+            if ast_kind(c) == ND_CALL {
+                if my_str_eq(ast_val(c), name) == 1 { mut r = c }
             }
         }
     }
@@ -1855,13 +1855,13 @@ fn eg_for_chan(s: i64) (r: i64)
     let c: i64 = 0
     let b: i64 = 0
     mut r = 0
-    mut c = __mem_load(g_ast_a + s * 8)
-    mut b = __mem_load(g_ast_b + s * 8)
-    if __mem_load(g_ast_kind + c * 8) == ND_BINOP && b > 0 {
-        if __mem_load(g_ast_kind + __mem_load(g_ast_a + c * 8) * 8) == ND_INT {
-            mut b = __mem_load(g_ast_a + b * 8)
-            if __mem_load(g_ast_kind + b * 8) == ND_IF {
-                if eg_call_in(__mem_load(g_ast_a + b * 8), "__chan_take") != 0 { mut r = b }
+    mut c = ast_a(s)
+    mut b = ast_b(s)
+    if ast_kind(c) == ND_BINOP && b > 0 {
+        if ast_kind(ast_a(c)) == ND_INT {
+            mut b = ast_a(b)
+            if ast_kind(b) == ND_IF {
+                if eg_call_in(ast_a(b), "__chan_take") != 0 { mut r = b }
             }
         }
     }
@@ -1878,7 +1878,7 @@ fn eg_b_loop(s: i64, fi: i64) (r: i64)
     let c: i64 = 0
     let b: i64 = 0
     let one: i64 = 0
-    mut k = __mem_load(g_ast_kind + s * 8)
+    mut k = ast_kind(s)
     mut pos = g_eg_pos
     mut first = g_eg_first
     mut r = eg_item()
@@ -1887,36 +1887,36 @@ fn eg_b_loop(s: i64, fi: i64) (r: i64)
     mut r = eg_ch(':')
     if k == ND_WHILE { mut one = eg_for_chan(s) }
     if one > 0 {
-        mut b = eg_call_in(__mem_load(g_ast_a + one * 8), "__chan_take")
+        mut b = eg_call_in(ast_a(one), "__chan_take")
         mut g_eg_tlen = 0
         mut r = eg_ch('"')
         mut r = eg_ts("in ")
-        mut r = eg_tx(eg_nth(__mem_load(g_ast_a + b * 8), 0))
+        mut r = eg_tx(eg_nth(ast_a(b), 0))
         mut r = eg_ch('"')
         // the wait: the condition of the if in the other arm
-        mut c = __mem_load(g_ast_a + __mem_load(g_ast_c + one * 8) * 8)
-        mut c = __mem_load(g_ast_a + c * 8)
-        mut b = __mem_load(g_ast_b + one * 8)
+        mut c = ast_a(ast_c(one))
+        mut c = ast_a(c)
+        mut b = ast_b(one)
         mut k = ND_FOR
     }
     if k == ND_WHILE {
-        mut c = __mem_load(g_ast_a + s * 8)
+        mut c = ast_a(s)
         mut r = eg_text(c)
-        mut b = __mem_load(g_ast_b + s * 8)
+        mut b = ast_b(s)
     }
     if k != ND_WHILE && one == 0 {
         mut g_eg_tlen = 0
         mut r = eg_ch('"')
-        mut r = eg_ts(__mem_load(g_ast_val + s * 8))
+        mut r = eg_ts(ast_val(s))
         mut r = eg_ts(" in ")
-        mut r = eg_tx(__mem_load(g_ast_a + s * 8))
-        if __mem_load(g_ast_b + s * 8) != 0 {
+        mut r = eg_tx(ast_a(s))
+        if ast_b(s) != 0 {
             mut r = eg_ts("..")
-            mut r = eg_tx(__mem_load(g_ast_b + s * 8))
+            mut r = eg_tx(ast_b(s))
         }
         mut r = eg_ch('"')
         mut c = 0
-        mut b = __mem_load(g_ast_c + s * 8)
+        mut b = ast_c(s)
     }
     if k == ND_WHILE {
         mut r = eg_field_num("line", ast_num(c))
@@ -1964,7 +1964,7 @@ fn eg_b_branch(s: i64, fi: i64) (r: i64)
     let c: i64 = 0
     let t: i64 = 0
     let one: i64 = 0
-    mut k = __mem_load(g_ast_kind + s * 8)
+    mut k = ast_kind(s)
     mut pos = g_eg_pos
     mut first = g_eg_first
     mut r = eg_item()
@@ -1973,36 +1973,36 @@ fn eg_b_branch(s: i64, fi: i64) (r: i64)
     mut r = eg_ch(':')
     if k == ND_IF { mut r = eg_str("if") } else { mut r = eg_str("match") }
     mut r = eg_field("text")
-    mut r = eg_text(__mem_load(g_ast_a + s * 8))
-    mut r = eg_field_num("line", ast_num(__mem_load(g_ast_a + s * 8)))
+    mut r = eg_text(ast_a(s))
+    mut r = eg_field_num("line", ast_num(ast_a(s)))
     mut r = eg_field("arms")
     mut r = eg_ch('[')
     mut g_eg_first = 1
     if k == ND_IF {
-        mut any = eg_b_arm(__mem_load(g_ast_b + s * 8), fi)
-        mut any = any + eg_b_arm(__mem_load(g_ast_c + s * 8), fi)
+        mut any = eg_b_arm(ast_b(s), fi)
+        mut any = any + eg_b_arm(ast_c(s), fi)
         mut r = eg_ch(']')
     } else {
-        mut c = __mem_load(g_ast_b + s * 8)
+        mut c = ast_b(s)
         while c > 0 {
-            if __mem_load(g_ast_kind + c * 8) == ND_LIST {
-                mut t = __mem_load(g_ast_a + c * 8)
-                mut c = __mem_load(g_ast_b + c * 8)
+            if ast_kind(c) == ND_LIST {
+                mut t = ast_a(c)
+                mut c = ast_b(c)
             } else {
                 mut t = c
                 mut c = 0
             }
-            if t > 0 { mut any = any + eg_b_arm(__mem_load(g_ast_b + t * 8), fi) }
+            if t > 0 { mut any = any + eg_b_arm(ast_b(t), fi) }
         }
         mut r = eg_ch(']')
         mut r = eg_field("labels")
         mut r = eg_ch('[')
-        mut c = __mem_load(g_ast_b + s * 8)
+        mut c = ast_b(s)
         mut one = 1
         while c > 0 {
-            if __mem_load(g_ast_kind + c * 8) == ND_LIST {
-                mut t = __mem_load(g_ast_a + c * 8)
-                mut c = __mem_load(g_ast_b + c * 8)
+            if ast_kind(c) == ND_LIST {
+                mut t = ast_a(c)
+                mut c = ast_b(c)
             } else {
                 mut t = c
                 mut c = 0
@@ -2010,7 +2010,7 @@ fn eg_b_branch(s: i64, fi: i64) (r: i64)
             if t > 0 {
                 if one == 0 { mut r = eg_ch(',') }
                 mut one = 0
-                mut r = eg_str(__mem_load(g_ast_val + t * 8))
+                mut r = eg_str(ast_val(t))
             }
         }
         mut r = eg_ch(']')
@@ -2031,9 +2031,9 @@ fn eg_b_block(nd: i64, fi: i64) (r: i64)
     let one: i64 = 0
     mut s = nd
     while s > 0 {
-        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
-            mut one = __mem_load(g_ast_a + s * 8)
-            mut s = __mem_load(g_ast_b + s * 8)
+        if ast_kind(s) == ND_LIST {
+            mut one = ast_a(s)
+            mut s = ast_b(s)
         } else {
             mut one = s
             mut s = 0
@@ -2050,12 +2050,12 @@ fn eg_b_target(t: i64, fi: i64) (r: i64)
     let k: i64 = 0
     mut r = eg_b_write(eg_root(t), fi)
     while t > 0 {
-        mut k = __mem_load(g_ast_kind + t * 8)
+        mut k = ast_kind(t)
         if k == ND_INDEX {
-            mut r = eg_b_expr(__mem_load(g_ast_b + t * 8), fi, 0)
-            mut t = __mem_load(g_ast_a + t * 8)
+            mut r = eg_b_expr(ast_b(t), fi, 0)
+            mut t = ast_a(t)
         } else if k == ND_FIELD {
-            mut t = __mem_load(g_ast_a + t * 8)
+            mut t = ast_a(t)
         } else {
             mut t = 0
         }
@@ -2069,13 +2069,13 @@ fn eg_b_stmt(s: i64, fi: i64) (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     let done: i64 = 0
-    mut k = __mem_load(g_ast_kind + s * 8)
-    mut a = __mem_load(g_ast_a + s * 8)
-    mut b = __mem_load(g_ast_b + s * 8)
+    mut k = ast_kind(s)
+    mut a = ast_a(s)
+    mut b = ast_b(s)
     mut r = 0
     if k == ND_LET {
-        mut r = eg_b_write(__mem_load(g_ast_val + s * 8), fi)
-        mut r = eg_b_expr(b, fi, __mem_load(g_ast_val + s * 8))
+        mut r = eg_b_write(ast_val(s), fi)
+        mut r = eg_b_expr(b, fi, ast_val(s))
         mut done = 1
     }
     if k == ND_ASSIGN {
@@ -2142,8 +2142,8 @@ fn eg_b_param(p: i64) (r: i64)
     mut r = eg_raw("{")
     mut r = eg_str("name")
     mut r = eg_ch(':')
-    mut r = eg_str(__mem_load(g_ast_val + p * 8))
-    mut t = __mem_load(g_ast_a + p * 8)
+    mut r = eg_str(ast_val(p))
+    mut t = ast_a(p)
     if t != 0 { mut r = eg_field_str("type", ty_name(t)) }
     mut r = eg_ch('}')
 }
@@ -2155,14 +2155,14 @@ fn eg_b_params(l: i64) (r: i64)
     mut r = eg_ch('[')
     while l > 0 {
         mut p = l
-        if __mem_load(g_ast_kind + l * 8) == ND_LIST {
-            mut p = __mem_load(g_ast_a + l * 8)
-            mut l = __mem_load(g_ast_b + l * 8)
+        if ast_kind(l) == ND_LIST {
+            mut p = ast_a(l)
+            mut l = ast_b(l)
         } else {
             mut l = 0
         }
         if p > 0 {
-            if __mem_load(g_ast_kind + p * 8) == ND_PARAM {
+            if ast_kind(p) == ND_PARAM {
                 if first == 0 { mut r = eg_ch(',') }
                 mut first = 0
                 mut r = eg_b_param(p)
@@ -2189,7 +2189,7 @@ fn eg_b_fn(fi: i64) (r: i64)
     mut r = eg_raw("{")
     mut r = eg_str("name")
     mut r = eg_ch(':')
-    mut r = eg_str(__mem_load(g_ast_val + nd * 8))
+    mut r = eg_str(ast_val(nd))
     if kind == 0 { mut r = eg_field_str("kind", "fn") }
     if kind == 1 { mut r = eg_field_str("kind", "coro") }
     if kind == 2 { mut r = eg_field_str("kind", "kernel") }
@@ -2198,9 +2198,9 @@ fn eg_b_fn(fi: i64) (r: i64)
     if nd < g_ast_cap { mut r = eg_where(__mem_load(g_fn_where + nd * 8)) }
     if kind != 3 { mut r = eg_field_num("end", ast_num(nd)) }
     mut r = eg_field("params")
-    mut r = eg_b_params(__mem_load(g_ast_a + nd * 8))
+    mut r = eg_b_params(ast_a(nd))
     mut r = eg_field("results")
-    mut r = eg_b_params(__mem_load(g_ast_b + nd * 8))
+    mut r = eg_b_params(ast_b(nd))
     mut g_eg_nrd = 0
     mut g_eg_nwr = 0
     if kind != 3 {
@@ -2264,7 +2264,7 @@ fn eg_b_chan_name(c: i64) (r: i64)
         if __mem_load(p) != 0 { mut r = eg_raw(__mem_load(p)) }
     }
     if kind == 6 {
-        mut p = __mem_load(g_ast_a + eg_fn_node(a) * 8)
+        mut p = ast_a(eg_fn_node(a))
         mut r = eg_raw(extract_name(eg_nth_param(p, b)))
     }
     if kind == 7 {
@@ -2297,31 +2297,31 @@ fn eg_name_of_made(nd: i64, made: i64) (r: i64)
     mut r = 0
     mut s = nd
     while s > 0 && r == 0 {
-        if __mem_load(g_ast_kind + s * 8) == ND_LIST {
-            mut one = __mem_load(g_ast_a + s * 8)
-            mut s = __mem_load(g_ast_b + s * 8)
+        if ast_kind(s) == ND_LIST {
+            mut one = ast_a(s)
+            mut s = ast_b(s)
         } else {
             mut one = s
             mut s = 0
         }
         if one > 0 {
-            mut k = __mem_load(g_ast_kind + one * 8)
+            mut k = ast_kind(one)
             if k == ND_LET {
-                if __mem_load(g_ast_b + one * 8) == made { mut r = __mem_load(g_ast_val + one * 8) }
+                if ast_b(one) == made { mut r = ast_val(one) }
             }
             if k == ND_ASSIGN {
-                mut t = __mem_load(g_ast_a + one * 8)
-                if __mem_load(g_ast_b + one * 8) == made && __mem_load(g_ast_kind + t * 8) == ND_IDENT {
-                    mut r = __mem_load(g_ast_val + t * 8)
+                mut t = ast_a(one)
+                if ast_b(one) == made && ast_kind(t) == ND_IDENT {
+                    mut r = ast_val(t)
                 }
             }
             if k == ND_IF {
-                mut r = eg_name_of_made(__mem_load(g_ast_b + one * 8), made)
-                if r == 0 { mut r = eg_name_of_made(__mem_load(g_ast_c + one * 8), made) }
+                mut r = eg_name_of_made(ast_b(one), made)
+                if r == 0 { mut r = eg_name_of_made(ast_c(one), made) }
             }
-            if k == ND_WHILE { mut r = eg_name_of_made(__mem_load(g_ast_b + one * 8), made) }
-            if k == ND_FOR { mut r = eg_name_of_made(__mem_load(g_ast_c + one * 8), made) }
-            if k == ND_REGION { mut r = eg_name_of_made(__mem_load(g_ast_a + one * 8), made) }
+            if k == ND_WHILE { mut r = eg_name_of_made(ast_b(one), made) }
+            if k == ND_FOR { mut r = eg_name_of_made(ast_c(one), made) }
+            if k == ND_REGION { mut r = eg_name_of_made(ast_a(one), made) }
         }
     }
 }
@@ -2358,9 +2358,9 @@ fn eg_b_first(e: i64) (r: i64)
                 } else {
                     mut r = eg_ch(',')
                 }
-                mut r = eg_text(__mem_load(g_ast_a + l * 8))
+                mut r = eg_text(ast_a(l))
                 mut n = n + 1
-                mut l = __mem_load(g_ast_b + l * 8)
+                mut l = ast_b(l)
                 if way == 1 { mut l = 0 }
             }
         }
@@ -2554,11 +2554,11 @@ fn gp_param_index(name: string) (r: i64)
     mut r = 0 - 1
     mut p = g_gp_params
     while p > 0 {
-        if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + p * 8) * 8), name) == 1 {
+        if my_str_eq(ast_val(ast_a(p)), name) == 1 {
             if r < 0 { mut r = k }
         }
         mut k = k + 1
-        mut p = __mem_load(g_ast_b + p * 8)
+        mut p = ast_b(p)
     }
 }
 
@@ -2576,17 +2576,17 @@ fn eg_b_gparams() (r: i64)
     mut r = eg_ch('[')
     mut p = g_gp_params
     while p > 0 {
-        mut par = __mem_load(g_ast_a + p * 8)
-        mut ty = __mem_load(g_ast_a + par * 8)
+        mut par = ast_a(p)
+        mut ty = ast_a(par)
         if k > 0 { mut r = eg_ch(',') }
         mut r = eg_raw("{")
         mut r = eg_str("name")
         mut r = eg_ch(':')
-        mut r = eg_str(__mem_load(g_ast_val + par * 8))
+        mut r = eg_str(ast_val(par))
         if ty != 0 {
             mut r = eg_field_str("type", ty_name(ty))
             if gp_is_edge(ty) == 1 {
-                mut e = gp_edge_find(__mem_load(g_ast_val + par * 8))
+                mut e = gp_edge_find(ast_val(par))
                 if e >= 0 {
                     mut r = eg_field_num("edge", eg_chan_of_key(eg_key_of(5, e, g_gp_cur)))
                     if __mem_load(g_gp_edge + e * 48 + 32) > 0 {
@@ -2600,7 +2600,7 @@ fn eg_b_gparams() (r: i64)
         if k < g_gp_npat { mut r = eg_b_place("at", g_gp_pat + k * 16) }
         mut r = eg_ch('}')
         mut k = k + 1
-        mut p = __mem_load(g_ast_b + p * 8)
+        mut p = ast_b(p)
     }
     mut r = eg_ch(']')
 }
@@ -2654,7 +2654,7 @@ fn eg_b_graphs() (r: i64)
                 mut r = eg_field_str("kind", "graph")
             } else {
                 mut f = gp_function(__mem_load(nd))
-                if __mem_load(g_ast_kind + f * 8) == ND_CORO {
+                if ast_kind(f) == ND_CORO {
                     mut r = eg_field_str("kind", "coro")
                 } else {
                     mut r = eg_field_str("kind", "fn")
@@ -2671,7 +2671,7 @@ fn eg_b_graphs() (r: i64)
             if __mem_load(g_gp_nopt + i * 64) == ORDER_KEEP { mut r = eg_field_num("ordered", 1) }
             if __mem_load(g_gp_nopt + i * 64) == ORDER_BY {
                 mut r = eg_field("by")
-                mut r = eg_text(__mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 64 + 8) * 8))
+                mut r = eg_text(ast_a(__mem_load(g_gp_nopt + i * 64 + 8)))
             }
             // a run of functions that runs as one node: the number of its
             // first node
@@ -2941,19 +2941,19 @@ fn eg_build(path: i64) (r: i64)
 fn eg_contract(f: i64, c: i64, what: string) (r: i64)
 {
     let v: i64 = 0
-    mut v = __mem_load(g_ast_val + c * 8)
+    mut v = ast_val(c)
     mut r = eg_item()
     mut r = eg_raw("{")
     mut r = eg_str("function")
     mut r = eg_ch(':')
-    mut r = eg_str(__mem_load(g_ast_val + f * 8))
+    mut r = eg_str(ast_val(f))
     mut r = eg_field_str("kind", what)
     mut r = eg_where(ast_line(c))
     mut r = eg_field("text")
     if v == 7 {
-        mut r = eg_str(__mem_load(g_ast_val + __mem_load(g_ast_a + c * 8) * 8))
+        mut r = eg_str(ast_val(ast_a(c)))
     } else {
-        mut r = eg_text(__mem_load(g_ast_a + c * 8))
+        mut r = eg_text(ast_a(c))
     }
     mut r = eg_ch('}')
 }
@@ -2962,7 +2962,7 @@ fn eg_contract(f: i64, c: i64, what: string) (r: i64)
 fn eg_contract_word(c: i64) (r: string)
 {
     let v: i64 = 0
-    mut v = __mem_load(g_ast_val + c * 8)
+    mut v = ast_val(c)
     mut r = 0
     if v == 1 { mut r = "requires" }
     if v == 2 { mut r = "ensures" }
@@ -2978,7 +2978,7 @@ fn eg_contract_list(f: i64, c: i64) (r: i64)
     mut r = 0
     while c > 0 {
         if eg_contract_word(c) != 0 { mut r = eg_contract(f, c, eg_contract_word(c)) }
-        mut c = __mem_load(g_ast_b + c * 8)
+        mut c = ast_b(c)
     }
 }
 
@@ -2989,13 +2989,13 @@ fn eg_contract_walk(f: i64, nd: i64) (r: i64)
     let w: i64 = 0
     mut r = 0
     if nd > 0 {
-        mut k = __mem_load(g_ast_kind + nd * 8)
+        mut k = ast_kind(nd)
         if k == ND_LIST {
             mut w = nd
             while w > 0 {
-                if __mem_load(g_ast_kind + w * 8) == ND_LIST {
-                    mut r = eg_contract_walk(f, __mem_load(g_ast_a + w * 8))
-                    mut w = __mem_load(g_ast_b + w * 8)
+                if ast_kind(w) == ND_LIST {
+                    mut r = eg_contract_walk(f, ast_a(w))
+                    mut w = ast_b(w)
                 } else {
                     mut r = eg_contract_walk(f, w)
                     mut w = 0
@@ -3003,23 +3003,23 @@ fn eg_contract_walk(f: i64, nd: i64) (r: i64)
             }
         }
         if k == ND_IF {
-            mut r = eg_contract_walk(f, __mem_load(g_ast_b + nd * 8))
-            mut r = eg_contract_walk(f, __mem_load(g_ast_c + nd * 8))
+            mut r = eg_contract_walk(f, ast_b(nd))
+            mut r = eg_contract_walk(f, ast_c(nd))
         }
         if k == ND_WHILE {
-            mut r = eg_contract_list(f, __mem_load(g_ast_c + nd * 8))
-            mut r = eg_contract_walk(f, __mem_load(g_ast_b + nd * 8))
+            mut r = eg_contract_list(f, ast_c(nd))
+            mut r = eg_contract_walk(f, ast_b(nd))
         }
-        if k == ND_FOR { mut r = eg_contract_walk(f, __mem_load(g_ast_c + nd * 8)) }
-        if k == ND_REGION { mut r = eg_contract_walk(f, __mem_load(g_ast_a + nd * 8)) }
+        if k == ND_FOR { mut r = eg_contract_walk(f, ast_c(nd)) }
+        if k == ND_REGION { mut r = eg_contract_walk(f, ast_a(nd)) }
         if k == ND_MATCH {
-            mut w = __mem_load(g_ast_b + nd * 8)
+            mut w = ast_b(nd)
             while w > 0 {
-                mut r = eg_contract_walk(f, __mem_load(g_ast_b + __mem_load(g_ast_a + w * 8) * 8))
-                mut w = __mem_load(g_ast_b + w * 8)
+                mut r = eg_contract_walk(f, ast_b(ast_a(w)))
+                mut w = ast_b(w)
             }
         }
-        if k == ND_CONTRACT && __mem_load(g_ast_val + nd * 8) == 4 { mut r = eg_contract(f, nd, "assert") }
+        if k == ND_CONTRACT && ast_val(nd) == 4 { mut r = eg_contract(f, nd, "assert") }
     }
 }
 
@@ -3030,7 +3030,7 @@ fn eg_param_names(f: i64, b: i64) (r: i64)
     let j: i64 = 0
     let n: i64 = 0
     mut r = eg_ch('[')
-    mut p = __mem_load(g_ast_a + f * 8)
+    mut p = ast_a(f)
     while p > 0 && j < 31 {
         if ((b >> (j * 2)) & 3) != 0 && extract_name(p) != 0 {
             if n > 0 { mut r = eg_ch(',') }
@@ -3063,9 +3063,9 @@ fn eg_checks() (r: i64)
     mut g_eg_first = 1
     while i < g_eg_nfn {
         mut f = eg_fn_node(i)
-        if __mem_load(g_ast_kind + f * 8) == ND_FUNC || __mem_load(g_ast_kind + f * 8) == ND_CORO {
+        if ast_kind(f) == ND_FUNC || ast_kind(f) == ND_CORO {
             if f < g_ast_cap { mut r = eg_contract_list(f, __mem_load(g_fn_contract + f * 8)) }
-            mut r = eg_contract_walk(f, __mem_load(g_ast_c + f * 8))
+            mut r = eg_contract_walk(f, ast_c(f))
         }
         mut i = i + 1
     }
@@ -3084,7 +3084,7 @@ fn eg_checks() (r: i64)
             mut r = eg_ch(':')
             mut f = __mem_load(g_vc_cf + i * 8)
             if f > 0 {
-                mut r = eg_str(__mem_load(g_ast_val + f * 8))
+                mut r = eg_str(ast_val(f))
             } else {
                 mut r = eg_str("")
             }
@@ -3124,7 +3124,7 @@ fn eg_checks() (r: i64)
                 mut r = eg_raw("{")
                 mut r = eg_str("function")
                 mut r = eg_ch(':')
-                mut r = eg_str(__mem_load(g_ast_val + f * 8))
+                mut r = eg_str(ast_val(f))
                 mut r = eg_field("params")
                 mut r = eg_param_names(f, b)
                 if ct_declared(f) != 0 {

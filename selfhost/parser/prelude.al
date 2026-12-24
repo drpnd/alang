@@ -315,10 +315,10 @@ fn prelude_has_fn(name: string) (r: i64)
     if g_prelude_on == 2 { mut r = 1 }
     mut list = g_func_list
     while list > 0 && r == 0 {
-        mut nd = ast_field(list, g_ast_a)
+        mut nd = ast_a(list)
         if nd > 0 {
-            if my_str_eq(ast_field(nd, g_ast_val), name) == 1 { mut r = 1 }
+            if my_str_eq(ast_val(nd), name) == 1 { mut r = 1 }
         }
-        mut list = ast_field(list, g_ast_b)
+        mut list = ast_b(list)
     }
 }

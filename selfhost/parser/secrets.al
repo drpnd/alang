@@ -429,12 +429,12 @@ fn ct_const(nd: i64) (r: i64)
     let op: i64 = 0
     mut r = g_ct_unk
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_INT && ast_field(nd, g_ast_a) != 1 { mut r = ast_field(nd, g_ast_val) }
-        if ast_field(nd, g_ast_kind) == ND_CONV { mut r = ct_const(ast_field(nd, g_ast_a)) }
-        if ast_field(nd, g_ast_kind) == ND_BINOP {
-            mut op = ast_field(nd, g_ast_val)
-            mut a = ct_const(ast_field(nd, g_ast_a))
-            mut b = ct_const(ast_field(nd, g_ast_b))
+        if ast_kind(nd) == ND_INT && ast_a(nd) != 1 { mut r = ast_val(nd) }
+        if ast_kind(nd) == ND_CONV { mut r = ct_const(ast_a(nd)) }
+        if ast_kind(nd) == ND_BINOP {
+            mut op = ast_val(nd)
+            mut a = ct_const(ast_a(nd))
+            mut b = ct_const(ast_b(nd))
             if a != g_ct_unk && b != g_ct_unk && a >= 0 && b >= 0 && a < 1073741824 && b < 1073741824 {
                 if op == '+' { mut r = a + b }
                 if op == '-' { mut r = a - b }
@@ -456,39 +456,39 @@ fn ct_extent(nd: i64) (r: i64)
     let i: i64 = 0
     mut r = 0 - 2
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_VIEW {
-            mut n = ct_const(ast_field(nd, g_ast_b))
-            if n != g_ct_unk { mut r = n * ct_esize(ast_field(nd, g_ast_val)) }
+            mut n = ct_const(ast_b(nd))
+            if n != g_ct_unk { mut r = n * ct_esize(ast_val(nd)) }
         }
         if k == ND_MAKE_SLICE {
-            mut n = ct_const(ast_field(nd, g_ast_a))
-            if n != g_ct_unk { mut r = n * ct_esize(ast_field(nd, g_ast_val)) }
+            mut n = ct_const(ast_a(nd))
+            if n != g_ct_unk { mut r = n * ct_esize(ast_val(nd)) }
         }
         if k == ND_SUBSLICE {
             // s[a..b], s[..b], s[a..]
-            mut n = ct_const(ast_field(nd, g_ast_b))
-            if ast_field(nd, g_ast_b) == 0 { mut n = 0 }
-            mut m = ct_const(ast_field(nd, g_ast_c))
-            if ast_field(nd, g_ast_c) == 0 {
+            mut n = ct_const(ast_b(nd))
+            if ast_b(nd) == 0 { mut n = 0 }
+            mut m = ct_const(ast_c(nd))
+            if ast_c(nd) == 0 {
                 mut m = g_ct_unk
-                mut i = ct_extent(ast_field(nd, g_ast_a))
-                if i >= 0 && n != g_ct_unk { mut m = i / ct_esize(ty_at(ast_field(nd, g_ast_a))) }
+                mut i = ct_extent(ast_a(nd))
+                if i >= 0 && n != g_ct_unk { mut m = i / ct_esize(ty_at(ast_a(nd))) }
             }
-            if n != g_ct_unk && m != g_ct_unk && m >= n { mut r = (m - n) * ct_esize(ty_at(ast_field(nd, g_ast_a))) }
+            if n != g_ct_unk && m != g_ct_unk && m >= n { mut r = (m - n) * ct_esize(ty_at(ast_a(nd))) }
         }
-        if k == ND_CONV || k == ND_HEAP_COPY || k == ND_HEAP_VALUE { mut r = ct_extent(ast_field(nd, g_ast_a)) }
+        if k == ND_CONV || k == ND_HEAP_COPY || k == ND_HEAP_VALUE { mut r = ct_extent(ast_a(nd)) }
         if k == ND_IDENT {
-            mut i = ct_name(ast_field(nd, g_ast_val))
+            mut i = ct_name(ast_val(nd))
             if i >= 0 {
                 if __mem_load(g_ct_vl + i * 8) >= 0 { mut r = __mem_load(g_ct_vl + i * 8) }
             }
         }
         if k == ND_CALL {
-            mut name = ast_field(nd, g_ast_val)
+            mut name = ast_val(nd)
             if my_str_eq(name, "__alloca") + my_str_eq(name, "__malloc") + my_str_eq(name, "__os_alloc") + my_str_eq(name, "__heap_alloc") > 0 {
-                if ast_field(nd, g_ast_a) > 0 {
-                    mut n = ct_const(ast_field(ast_field(nd, g_ast_a), g_ast_a))
+                if ast_a(nd) > 0 {
+                    mut n = ct_const(ast_a(ast_a(nd)))
                     if n != g_ct_unk { mut r = n }
                 }
             }
@@ -531,13 +531,13 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
     let al: i64 = 0
     mut r = 0
     if nd > 0 && ct_public(nd) == 0 {
-        mut k = ast_field(nd, g_ast_kind)
-        mut a = ast_field(nd, g_ast_a)
-        mut b = ast_field(nd, g_ast_b)
-        if k == ND_IDENT { mut r = ct_root_add(ct_name(ast_field(nd, g_ast_val)), d) }
+        mut k = ast_kind(nd)
+        mut a = ast_a(nd)
+        mut b = ast_b(nd)
+        if k == ND_IDENT { mut r = ct_root_add(ct_name(ast_val(nd)), d) }
         if k == ND_BINOP {
             // an address plus an offset: the address is the left side
-            if ast_field(nd, g_ast_val) == '+' {
+            if ast_val(nd) == '+' {
                 if ct_const(b) != g_ct_unk {
                     mut r = ct_roots(a, ct_plus(d, ct_const(b)))
                 } else if ct_const(a) != g_ct_unk {
@@ -546,7 +546,7 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
                     mut r = ct_roots(a, g_ct_unk)
                 }
             }
-            if ast_field(nd, g_ast_val) == '-' {
+            if ast_val(nd) == '-' {
                 if ct_const(b) != g_ct_unk {
                     mut r = ct_roots(a, ct_plus(d, 0 - ct_const(b)))
                 } else {
@@ -563,9 +563,9 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
         }
         if k == ND_FIELD {
             if code_is_slice(ty_at(a)) == 1 || ty_at(a) == TY_STR {
-                if my_str_eq(ast_field(nd, g_ast_val), "ptr") == 1 { mut r = ct_roots(a, d) }
+                if my_str_eq(ast_val(nd), "ptr") == 1 { mut r = ct_roots(a, d) }
             } else if ty_kind(ty_at(a)) == TYK_PTR {
-                mut key = ct_fkey(ty_at(a), ast_field(nd, g_ast_val))
+                mut key = ct_fkey(ty_at(a), ast_val(nd))
                 if key != 0 { mut r = ct_root_add(ct_ref(key, 3), d) }
             } else {
                 // a field of a struct value: what the value points to
@@ -596,18 +596,18 @@ fn ct_roots_of(nd: i64, d: i64) (r: i64)
     let c: i64 = 0
     mut r = 0
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
-        mut a = ast_field(nd, g_ast_a)
+        mut k = ast_kind(nd)
+        mut a = ast_a(nd)
         if k == ND_IDENT { mut r = ct_roots(nd, d) }
         if k == ND_DEREF { mut r = ct_roots(a, d) }
         if k == ND_INDEX {
-            mut c = ct_const(ast_field(nd, g_ast_b))
+            mut c = ct_const(ast_b(nd))
             if c != g_ct_unk { mut c = c * ct_esize(ty_at(a)) }
             mut r = ct_roots(a, ct_plus(d, c))
         }
         if k == ND_FIELD {
             if ty_kind(ty_at(a)) == TYK_PTR {
-                mut key = ct_fkey(ty_at(a), ast_field(nd, g_ast_val))
+                mut key = ct_fkey(ty_at(a), ast_val(nd))
                 if key != 0 { mut r = ct_root_add(ct_ref(key, 1), g_ct_unk) }
             } else {
                 mut r = ct_roots_of(a, g_ct_unk)
@@ -955,14 +955,14 @@ fn ct_arm(c: i64, x: i64) (r: i64)
     let q: i64 = 0
     let y: i64 = 0
     mut r = 0
-    mut q = pt_binds(ast_field(c, g_ast_c), 0)
+    mut q = pt_binds(ast_c(c), 0)
     while q > 0 {
-        mut r = ct_put(ct_name(ast_field(ast_field(q, g_ast_a), g_ast_val)), x)
-        mut q = ast_field(q, g_ast_b)
+        mut r = ct_put(ct_name(ast_val(ast_a(q))), x)
+        mut q = ast_b(q)
     }
-    if ast_field(c, g_ast_a) > 0 {
-        mut y = ct_expr(ast_field(c, g_ast_a))
-        if (y & 1) == 1 { mut r = ct_leak(ast_field(c, g_ast_a), "a guard of a match on a secret") }
+    if ast_a(c) > 0 {
+        mut y = ct_expr(ast_a(c))
+        if (y & 1) == 1 { mut r = ct_leak(ast_a(c), "a guard of a match on a secret") }
     }
     mut r = 0
 }
@@ -972,10 +972,10 @@ fn ct_arm_decl(c: i64) (r: i64)
 {
     let q: i64 = 0
     mut r = 0
-    mut q = pt_binds(ast_field(c, g_ast_c), 0)
+    mut q = pt_binds(ast_c(c), 0)
     while q > 0 {
-        mut r = ct_ref(str_hash(ast_field(ast_field(q, g_ast_a), g_ast_val)), 0)
-        mut q = ast_field(q, g_ast_b)
+        mut r = ct_ref(str_hash(ast_val(ast_a(q))), 0)
+        mut q = ast_b(q)
     }
     mut r = 0
 }
@@ -1026,7 +1026,7 @@ fn ct_say() (r: i64)
     while i < g_ct_nl {
         mut nd = __mem_load(g_ct_lw + i * 24)
         mut c = __mem_load(g_ct_lw + i * 24 + 16)
-        mut r = error_at(ast_line(nd), vc_cat3(__mem_load(g_ct_lw + i * 24 + 8), ", in ", ast_field(__mem_load(g_ct_cf + c * 8), g_ast_val)), 0)
+        mut r = error_at(ast_line(nd), vc_cat3(__mem_load(g_ct_lw + i * 24 + 8), ", in ", ast_val(__mem_load(g_ct_cf + c * 8))), 0)
         if __mem_load(g_ct_cfrom + c * 8) < 0 && ct_declared(__mem_load(g_ct_cf + c * 8)) == 0 {
             mut r = err_puts("  the secret comes from a field of a struct, a global, or what a call gave back\n")
         }
@@ -1036,17 +1036,17 @@ fn ct_say() (r: i64)
             mut p = __mem_load(g_ct_cfrom + c * 8)
             if p >= 0 {
                 mut r = err_puts("  ")
-                mut r = err_puts(ast_field(f, g_ast_val))
+                mut r = err_puts(ast_val(f))
                 mut r = err_puts(" has a secret in ")
                 mut r = err_puts(__mem_load(g_ct_cpar + c * 8))
                 mut r = err_puts(" from ")
-                mut r = err_puts(ast_field(__mem_load(g_ct_cf + p * 8), g_ast_val))
+                mut r = err_puts(ast_val(__mem_load(g_ct_cf + p * 8)))
                 mut r = err_puts(" (")
                 mut r = ct_place(__mem_load(g_ct_cline + c * 8))
                 mut r = err_puts(")\n")
             } else if ct_declared(f) != 0 {
                 mut r = err_puts("  ")
-                mut r = err_puts(ast_field(f, g_ast_val))
+                mut r = err_puts(ast_val(f))
                 mut r = err_puts(" says secret ")
                 mut r = ct_say_names(f)
                 mut r = err_puts("\n")
@@ -1066,12 +1066,12 @@ fn ct_say_names(f: i64) (r: i64)
     mut r = 0
     if f < g_ast_cap { mut c = __mem_load(g_fn_contract + f * 8) }
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_SECRET {
+        if ast_val(c) == CONTRACT_SECRET {
             if n > 0 { mut r = err_puts(", ") }
-            mut r = err_puts(ast_field(ast_field(c, g_ast_a), g_ast_val))
+            mut r = err_puts(ast_val(ast_a(c)))
             mut n = n + 1
         }
-        mut c = ast_field(c, g_ast_b)
+        mut c = ast_b(c)
     }
 }
 
@@ -1088,9 +1088,9 @@ fn ct_declared(f: i64) (r: i64)
     mut r = 0
     if f < g_ast_cap { mut c = __mem_load(g_fn_contract + f * 8) }
     while c > 0 {
-        if ast_field(c, g_ast_val) == CONTRACT_SECRET {
-            mut name = ast_field(ast_field(c, g_ast_a), g_ast_val)
-            mut p = ast_field(f, g_ast_a)
+        if ast_val(c) == CONTRACT_SECRET {
+            mut name = ast_val(ast_a(c))
+            mut p = ast_a(f)
             mut j = 0
             while p > 0 {
                 if extract_name(p) != 0 && j < 31 {
@@ -1106,7 +1106,7 @@ fn ct_declared(f: i64) (r: i64)
                 mut p = extract_next(p)
             }
         }
-        mut c = ast_field(c, g_ast_b)
+        mut c = ast_b(c)
     }
 }
 
@@ -1115,7 +1115,7 @@ fn ct_nparams(f: i64) (r: i64)
 {
     let p: i64 = 0
     mut r = 0
-    mut p = ast_field(f, g_ast_a)
+    mut p = ast_a(f)
     while p > 0 && r < 31 {
         mut r = r + 1
         mut p = extract_next(p)
@@ -1227,12 +1227,12 @@ fn ct_expr(nd: i64) (r: i64)
     let w: i64 = 0
     mut r = 0
     if nd > 0 {
-    mut k = ast_field(nd, g_ast_kind)
-    mut a = ast_field(nd, g_ast_a)
-    mut b = ast_field(nd, g_ast_b)
-    if k == ND_IDENT { mut r = ct_bits(ct_name(ast_field(nd, g_ast_val))) }
+    mut k = ast_kind(nd)
+    mut a = ast_a(nd)
+    mut b = ast_b(nd)
+    if k == ND_IDENT { mut r = ct_bits(ct_name(ast_val(nd))) }
     if k == ND_BINOP {
-        mut op = ast_field(nd, g_ast_val)
+        mut op = ast_val(nd)
         mut x = ct_expr(a)
         if (op == OP_AND_AND || op == OP_OR_OR) && (x & 1) == 1 && g_ct_kern == 0 {
             if op == OP_AND_AND { mut r = ct_leak(nd, "&& on a secret (the right side runs for some values only)") }
@@ -1259,7 +1259,7 @@ fn ct_expr(nd: i64) (r: i64)
     if k == ND_INDEX { mut r = ct_index(nd) }
     if k == ND_SUBSLICE {
         mut x = ct_expr(a)
-        mut y = ct_expr(b) | ct_expr(ast_field(nd, g_ast_c))
+        mut y = ct_expr(b) | ct_expr(ast_c(nd))
         if (y & 1) == 1 { mut r = ct_leak(nd, "a part of a slice with a secret bound") }
         mut r = x
     }
@@ -1273,8 +1273,8 @@ fn ct_expr(nd: i64) (r: i64)
     if k == ND_STRUCT_LIT {
         mut w = a
         while w > 0 {
-            mut r = r | ct_expr(ast_field(ast_field(w, g_ast_a), g_ast_b))
-            mut w = ast_field(w, g_ast_b)
+            mut r = r | ct_expr(ast_b(ast_a(w)))
+            mut w = ast_b(w)
         }
     }
     if k == ND_MAKE_SLICE {
@@ -1289,8 +1289,8 @@ fn ct_expr(nd: i64) (r: i64)
     if k == ND_SLICE_LIT {
         mut w = a
         while w > 0 {
-            if ct_expr(ast_field(w, g_ast_a)) != 0 { mut r = 2 }
-            mut w = ast_field(w, g_ast_b)
+            if ct_expr(ast_a(w)) != 0 { mut r = 2 }
+            mut w = ast_b(w)
         }
     }
     if k == ND_TRY {
@@ -1318,8 +1318,8 @@ fn ct_field(nd: i64) (r: i64)
     let x: i64 = 0
     let key: i64 = 0
     let name: i64 = 0
-    mut a = ast_field(nd, g_ast_a)
-    mut name = ast_field(nd, g_ast_val)
+    mut a = ast_a(nd)
+    mut name = ast_val(nd)
     mut t = ty_at(a)
     mut x = ct_expr(a)
     mut r = x
@@ -1345,15 +1345,15 @@ fn ct_index(nd: i64) (r: i64)
     let y: i64 = 0
     let c: i64 = 0
     let es: i64 = 0
-    mut a = ast_field(nd, g_ast_a)
+    mut a = ast_a(nd)
     mut t = ty_at(a)
     mut x = ct_expr(a)
-    mut y = ct_expr(ast_field(nd, g_ast_b))
+    mut y = ct_expr(ast_b(nd))
     if (y & 1) == 1 { mut r = ct_leak(nd, "an index that is a secret (the cache tells which element is read)") }
     if ct_is_addr(t) == 1 {
         if (x & 1) == 1 { mut r = ct_leak(nd, "an address from a secret") }
         mut es = ct_esize(t)
-        mut c = ct_const(ast_field(nd, g_ast_b))
+        mut c = ct_const(ast_b(nd))
         if c != g_ct_unk {
             mut r = ct_load(a, c * es, es)
         } else {
@@ -1369,7 +1369,7 @@ fn ct_addr(nd: i64) (r: i64)
 {
     let a: i64 = 0
     let x: i64 = 0
-    mut a = ast_field(nd, g_ast_a)
+    mut a = ast_a(nd)
     mut r = 0
     mut x = ct_expr(a)
     if x != 0 { mut r = 2 }
@@ -1383,12 +1383,12 @@ fn ct_arg(nd: i64, j: i64) (r: i64)
     let args: i64 = 0
     let i: i64 = 0
     mut r = 0
-    mut args = ast_field(nd, g_ast_a)
+    mut args = ast_a(nd)
     while args > 0 && i < j {
-        mut args = ast_field(args, g_ast_b)
+        mut args = ast_b(args)
         mut i = i + 1
     }
-    if args > 0 { mut r = ast_field(args, g_ast_a) }
+    if args > 0 { mut r = ast_a(args) }
 }
 
 fn ct_call(nd: i64) (r: i64)
@@ -1399,27 +1399,27 @@ fn ct_call(nd: i64) (r: i64)
     let x: i64 = 0
     let all: i64 = 0
     let v: i64 = 0
-    mut name = ast_field(nd, g_ast_val)
+    mut name = ast_val(nd)
     mut r = 0
     mut f = eg_mget(g_ck_fns, str_hash(name))
     if f > 0 && ct_find(str_hash(name), 0) < 0 {
-        if ast_field(f, g_ast_kind) == ND_FUNC { mut r = ct_call_fn(nd, f) }
-        if ast_field(f, g_ast_kind) != ND_FUNC {
-            mut args = ast_field(nd, g_ast_a)
+        if ast_kind(f) == ND_FUNC { mut r = ct_call_fn(nd, f) }
+        if ast_kind(f) != ND_FUNC {
+            mut args = ast_a(nd)
             while args > 0 {
-                if ct_expr(ast_field(args, g_ast_a)) != 0 { mut v = 1 }
-                mut args = ast_field(args, g_ast_b)
+                if ct_expr(ast_a(args)) != 0 { mut v = 1 }
+                mut args = ast_b(args)
             }
             if v == 1 { mut r = ct_leak(nd, "a secret goes to a coroutine, which the checker does not follow") }
             mut r = 0
         }
     } else {
         // the bits of every argument
-        mut args = ast_field(nd, g_ast_a)
+        mut args = ast_a(nd)
         while args > 0 {
-            mut x = ct_expr(ast_field(args, g_ast_a))
+            mut x = ct_expr(ast_a(args))
             mut all = all | x
-            mut args = ast_field(args, g_ast_b)
+            mut args = ast_b(args)
         }
         if ct_find(str_hash(name), 0) >= 0 || my_str_eq(name, "__call_fn") == 1 {
             if all != 0 { mut r = ct_leak(nd, "a secret goes to a call through a function value, which the checker does not follow") }
@@ -1558,15 +1558,15 @@ fn ct_call_fn(nd: i64, f: i64) (r: i64)
     mut n = ct_nparams(f)
     mut d = __alloca(4480)
     mut r = ct_desc_clear(d, n)
-    mut args = ast_field(nd, g_ast_a)
-    mut p = ast_field(f, g_ast_a)
+    mut args = ast_a(nd)
+    mut p = ast_a(f)
     while args > 0 {
-        mut e = ast_field(args, g_ast_a)
+        mut e = ast_a(args)
         mut x = ct_expr(e)
         if j < n {
             // a parameter that f says is secret: the argument is one here
-            if ((dec >> (j * 2)) & 1) == 1 && ast_field(e, g_ast_kind) == ND_IDENT && ct_public(e) == 0 {
-                mut r = ct_put(ct_name(ast_field(e, g_ast_val)), 1)
+            if ((dec >> (j * 2)) & 1) == 1 && ast_kind(e) == ND_IDENT && ct_public(e) == 0 {
+                mut r = ct_put(ct_name(ast_val(e)), 1)
             }
             if ((dec >> (j * 2 + 1)) & 1) == 1 && ct_public(e) == 0 {
                 mut r = ct_mark(e, g_ct_unk, g_ct_unk)
@@ -1577,7 +1577,7 @@ fn ct_call_fn(nd: i64, f: i64) (r: i64)
         }
         mut j = j + 1
         if p > 0 { mut p = extract_next(p) }
-        mut args = ast_field(args, g_ast_b)
+        mut args = ast_b(args)
     }
     mut c = ct_ctx(f, d, g_ct_cur, ast_line(nd), par)
     if g_ct_callc != 0 { mut e = eg_mput(g_ct_callc, nd, c + 1) }
@@ -1585,9 +1585,9 @@ fn ct_call_fn(nd: i64, f: i64) (r: i64)
     mut out = __mem_load(g_ct_co + c * 8)
     // the memory of the arguments after the call
     mut j = 0
-    mut args = ast_field(nd, g_ast_a)
+    mut args = ast_a(nd)
     while args > 0 && j < n {
-        mut e = ast_field(args, g_ast_a)
+        mut e = ast_a(args)
         mut q = out + 8 + j * 144
         if (__mem_load(q) & 2) == 2 {
             mut x = ct_mark(e, g_ct_unk, g_ct_unk)
@@ -1599,7 +1599,7 @@ fn ct_call_fn(nd: i64, f: i64) (r: i64)
             }
         }
         mut j = j + 1
-        mut args = ast_field(args, g_ast_b)
+        mut args = ast_b(args)
     }
 }
 
@@ -1616,13 +1616,13 @@ fn ct_stmt(nd: i64) (r: i64)
     let id: i64 = 0
     mut r = 0
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_LIST {
             mut cur = nd
             while cur > 0 {
-                if ast_field(cur, g_ast_kind) == ND_LIST {
-                    mut one = ast_field(cur, g_ast_a)
-                    mut cur = ast_field(cur, g_ast_b)
+                if ast_kind(cur) == ND_LIST {
+                    mut one = ast_a(cur)
+                    mut cur = ast_b(cur)
                 } else {
                     mut one = cur
                     mut cur = 0
@@ -1630,61 +1630,61 @@ fn ct_stmt(nd: i64) (r: i64)
                 if one > 0 { mut r = ct_stmt(one) }
             }
         } else if k == ND_LET {
-            if ast_field(nd, g_ast_b) > 0 {
-                mut x = ct_expr(ast_field(nd, g_ast_b))
-                mut r = ct_set(ct_name(ast_field(nd, g_ast_val)), ast_field(nd, g_ast_b), x)
+            if ast_b(nd) > 0 {
+                mut x = ct_expr(ast_b(nd))
+                mut r = ct_set(ct_name(ast_val(nd)), ast_b(nd), x)
             }
         } else if k == ND_ASSIGN {
             mut r = ct_store(nd)
         } else if k == ND_IF {
             // (at the condition: its line is that of the if)
-            if (ct_expr(ast_field(nd, g_ast_a)) & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "an if on a secret") }
-            mut r = ct_stmt(ast_field(nd, g_ast_b))
-            mut r = ct_stmt(ast_field(nd, g_ast_c))
+            if (ct_expr(ast_a(nd)) & 1) == 1 { mut r = ct_leak(ast_a(nd), "an if on a secret") }
+            mut r = ct_stmt(ast_b(nd))
+            mut r = ct_stmt(ast_c(nd))
         } else if k == ND_WHILE {
-            if (ct_expr(ast_field(nd, g_ast_a)) & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "a while on a secret") }
-            mut r = ct_stmt(ast_field(nd, g_ast_b))
+            if (ct_expr(ast_a(nd)) & 1) == 1 { mut r = ct_leak(ast_a(nd), "a while on a secret") }
+            mut r = ct_stmt(ast_b(nd))
         } else if k == ND_FOR {
-            if ast_field(nd, g_ast_b) == 0 {
-                mut x = ct_expr(ast_field(nd, g_ast_a))
-                if (x & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "a for over a slice of a secret length") }
-                mut r = ct_put(ct_name(ast_field(nd, g_ast_val)), ct_load(ast_field(nd, g_ast_a), g_ct_unk, g_ct_unk))
+            if ast_b(nd) == 0 {
+                mut x = ct_expr(ast_a(nd))
+                if (x & 1) == 1 { mut r = ct_leak(ast_a(nd), "a for over a slice of a secret length") }
+                mut r = ct_put(ct_name(ast_val(nd)), ct_load(ast_a(nd), g_ct_unk, g_ct_unk))
             } else {
-                mut x = ct_expr(ast_field(nd, g_ast_a)) | ct_expr(ast_field(nd, g_ast_b))
-                if (x & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_b), "a for up to a secret") }
+                mut x = ct_expr(ast_a(nd)) | ct_expr(ast_b(nd))
+                if (x & 1) == 1 { mut r = ct_leak(ast_b(nd), "a for up to a secret") }
             }
-            mut r = ct_stmt(ast_field(nd, g_ast_c))
+            mut r = ct_stmt(ast_c(nd))
         } else if k == ND_RETURN {
-            if ast_field(nd, g_ast_a) > 0 && g_ct_rets > 0 && extract_name(g_ct_rets) != 0 {
-                mut x = ct_expr(ast_field(nd, g_ast_a))
-                mut r = ct_set(ct_name(extract_name(g_ct_rets)), ast_field(nd, g_ast_a), x)
+            if ast_a(nd) > 0 && g_ct_rets > 0 && extract_name(g_ct_rets) != 0 {
+                mut x = ct_expr(ast_a(nd))
+                mut r = ct_set(ct_name(extract_name(g_ct_rets)), ast_a(nd), x)
             }
         } else if k == ND_MATCH {
-            mut x = ct_expr(ast_field(nd, g_ast_a))
-            if (x & 1) == 1 { mut r = ct_leak(ast_field(nd, g_ast_a), "a match on a secret") }
-            mut w = ast_field(nd, g_ast_b)
+            mut x = ct_expr(ast_a(nd))
+            if (x & 1) == 1 { mut r = ct_leak(ast_a(nd), "a match on a secret") }
+            mut w = ast_b(nd)
             while w > 0 {
-                mut c = ast_field(w, g_ast_a)
+                mut c = ast_a(w)
                 if pt_rich(c) == 1 {
                     mut r = ct_arm(c, x)
-                } else if ast_field(c, g_ast_a) != 0 {
-                    mut r = ct_put(ct_name(ast_field(c, g_ast_a)), x)
+                } else if ast_a(c) != 0 {
+                    mut r = ct_put(ct_name(ast_a(c)), x)
                 }
-                mut r = ct_stmt(ast_field(c, g_ast_b))
-                mut w = ast_field(w, g_ast_b)
+                mut r = ct_stmt(ast_b(c))
+                mut w = ast_b(w)
             }
         } else if k == ND_REGION {
-            mut r = ct_stmt(ast_field(nd, g_ast_a))
+            mut r = ct_stmt(ast_a(nd))
         } else if k == ND_CONTRACT {
             // a check that holds (or stops the program) tells nothing
-            if ast_field(nd, g_ast_val) == CONTRACT_ASSERT { mut x = ct_expr(ast_field(nd, g_ast_a)) }
+            if ast_val(nd) == CONTRACT_ASSERT { mut x = ct_expr(ast_a(nd)) }
         } else if k == ND_LET_MULTI {
-            mut x = ct_expr(ast_field(nd, g_ast_b))
-            mut w = ast_field(nd, g_ast_a)
+            mut x = ct_expr(ast_b(nd))
+            mut w = ast_a(nd)
             while w > 0 {
-                mut id = ast_field(w, g_ast_a)
-                if my_str_eq(ast_field(id, g_ast_val), "_") == 0 { mut r = ct_put(ct_name(ast_field(id, g_ast_val)), x) }
-                mut w = ast_field(w, g_ast_b)
+                mut id = ast_a(w)
+                if my_str_eq(ast_val(id), "_") == 0 { mut r = ct_put(ct_name(ast_val(id)), x) }
+                mut w = ast_b(w)
             }
         } else if k == ND_BREAK || k == ND_CONTINUE || k == ND_FUNC || k == ND_CORO {
             mut r = 0
@@ -1706,23 +1706,23 @@ fn ct_store(nd: i64) (r: i64)
     let key: i64 = 0
     let c: i64 = 0
     let es: i64 = 0
-    mut p = ast_field(nd, g_ast_a)
-    mut k = ast_field(p, g_ast_kind)
-    mut v = ct_expr(ast_field(nd, g_ast_b))
+    mut p = ast_a(nd)
+    mut k = ast_kind(p)
+    mut v = ct_expr(ast_b(nd))
     mut r = 0
     if k == ND_IDENT {
-        mut r = ct_set(ct_name(ast_field(p, g_ast_val)), ast_field(nd, g_ast_b), v)
+        mut r = ct_set(ct_name(ast_val(p)), ast_b(nd), v)
     }
     if k == ND_INDEX {
-        mut base = ast_field(p, g_ast_a)
+        mut base = ast_a(p)
         mut x = ct_expr(base)
-        mut y = ct_expr(ast_field(p, g_ast_b))
+        mut y = ct_expr(ast_b(p))
         if (y & 1) == 1 { mut r = ct_leak(p, "an index that is a secret (the cache tells which element is written)") }
         if ct_is_addr(ty_at(base)) == 1 {
             if (x & 1) == 1 { mut r = ct_leak(p, "an address from a secret") }
             if v != 0 {
                 mut es = ct_esize(ty_at(base))
-                mut c = ct_const(ast_field(p, g_ast_b))
+                mut c = ct_const(ast_b(p))
                 if c != g_ct_unk {
                     mut r = ct_mark(base, c * es, es)
                 } else {
@@ -1731,22 +1731,22 @@ fn ct_store(nd: i64) (r: i64)
             }
         } else {
             // a lane of a vector, a word of a struct value
-            if ast_field(base, g_ast_kind) == ND_IDENT { mut r = ct_put(ct_name(ast_field(base, g_ast_val)), v | (y & 1)) }
+            if ast_kind(base) == ND_IDENT { mut r = ct_put(ct_name(ast_val(base)), v | (y & 1)) }
         }
     }
     if k == ND_FIELD {
-        mut base = ast_field(p, g_ast_a)
+        mut base = ast_a(p)
         mut x = ct_expr(base)
-        mut key = ct_fkey(ty_at(base), ast_field(p, g_ast_val))
+        mut key = ct_fkey(ty_at(base), ast_val(p))
         if ty_kind(ty_at(base)) == TYK_PTR {
             if (x & 1) == 1 { mut r = ct_leak(p, "an address from a secret") }
             if key != 0 {
                 // the field holds the value, and points where it points
                 if (v & 1) == 1 { mut r = ct_put(ct_ref(key, 1), 2) }
-                mut r = ct_set(ct_ref(key, 3), ast_field(nd, g_ast_b), v & 2)
+                mut r = ct_set(ct_ref(key, 3), ast_b(nd), v & 2)
             } else if v != 0 { mut r = ct_mark(base, g_ct_unk, g_ct_unk) }
-        } else if ast_field(base, g_ast_kind) == ND_IDENT {
-            mut r = ct_put(ct_name(ast_field(base, g_ast_val)), v)
+        } else if ast_kind(base) == ND_IDENT {
+            mut r = ct_put(ct_name(ast_val(base)), v)
         } else {
             // a field of a struct in an element, in a field, at an
             // address: the memory of that place
@@ -1754,9 +1754,9 @@ fn ct_store(nd: i64) (r: i64)
         }
     }
     if k == ND_DEREF {
-        mut x = ct_expr(ast_field(p, g_ast_a))
+        mut x = ct_expr(ast_a(p))
         if (x & 1) == 1 { mut r = ct_leak(p, "an address from a secret") }
-        if v != 0 { mut r = ct_mark(ast_field(p, g_ast_a), 0, ct_extent_of_value(ast_field(nd, g_ast_b))) }
+        if v != 0 { mut r = ct_mark(ast_a(p), 0, ct_extent_of_value(ast_b(nd))) }
     }
 }
 
@@ -1781,13 +1781,13 @@ fn ct_decl(nd: i64) (r: i64)
     let p: i64 = 0
     mut r = 0
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_LIST {
             mut w = nd
             while w > 0 {
-                if ast_field(w, g_ast_kind) == ND_LIST {
-                    mut r = ct_decl(ast_field(w, g_ast_a))
-                    mut w = ast_field(w, g_ast_b)
+                if ast_kind(w) == ND_LIST {
+                    mut r = ct_decl(ast_a(w))
+                    mut w = ast_b(w)
                 } else {
                     mut r = ct_decl(w)
                     mut w = 0
@@ -1795,49 +1795,49 @@ fn ct_decl(nd: i64) (r: i64)
             }
         }
         if k == ND_LET {
-            if ast_field(nd, g_ast_c) != 1 || glob_lookup(ast_field(nd, g_ast_val)) < 0 {
-                mut r = ct_ref(str_hash(ast_field(nd, g_ast_val)), 0)
+            if ast_c(nd) != 1 || glob_lookup(ast_val(nd)) < 0 {
+                mut r = ct_ref(str_hash(ast_val(nd)), 0)
             }
-            mut r = ct_decl(ast_field(nd, g_ast_b))
+            mut r = ct_decl(ast_b(nd))
         }
         if k == ND_IF {
-            mut r = ct_decl(ast_field(nd, g_ast_b))
-            mut r = ct_decl(ast_field(nd, g_ast_c))
+            mut r = ct_decl(ast_b(nd))
+            mut r = ct_decl(ast_c(nd))
         }
-        if k == ND_WHILE { mut r = ct_decl(ast_field(nd, g_ast_b)) }
-        if k == ND_REGION { mut r = ct_decl(ast_field(nd, g_ast_a)) }
+        if k == ND_WHILE { mut r = ct_decl(ast_b(nd)) }
+        if k == ND_REGION { mut r = ct_decl(ast_a(nd)) }
         if k == ND_FOR {
-            mut r = ct_ref(str_hash(ast_field(nd, g_ast_val)), 0)
-            mut r = ct_decl(ast_field(nd, g_ast_c))
+            mut r = ct_ref(str_hash(ast_val(nd)), 0)
+            mut r = ct_decl(ast_c(nd))
         }
         if k == ND_MATCH {
-            mut w = ast_field(nd, g_ast_b)
+            mut w = ast_b(nd)
             while w > 0 {
-                mut c = ast_field(w, g_ast_a)
+                mut c = ast_a(w)
                 if pt_rich(c) == 1 {
                     mut r = ct_arm_decl(c)
-                } else if ast_field(c, g_ast_a) != 0 {
-                    mut r = ct_ref(str_hash(ast_field(c, g_ast_a)), 0)
+                } else if ast_a(c) != 0 {
+                    mut r = ct_ref(str_hash(ast_a(c)), 0)
                 }
-                mut r = ct_decl(ast_field(c, g_ast_b))
-                mut w = ast_field(w, g_ast_b)
+                mut r = ct_decl(ast_b(c))
+                mut w = ast_b(w)
             }
         }
         if k == ND_LET_MULTI {
-            mut w = ast_field(nd, g_ast_a)
+            mut w = ast_a(nd)
             while w > 0 {
-                mut c = ast_field(w, g_ast_a)
-                if glob_lookup(ast_field(c, g_ast_val)) < 0 { mut r = ct_ref(str_hash(ast_field(c, g_ast_val)), 0) }
-                mut w = ast_field(w, g_ast_b)
+                mut c = ast_a(w)
+                if glob_lookup(ast_val(c)) < 0 { mut r = ct_ref(str_hash(ast_val(c)), 0) }
+                mut w = ast_b(w)
             }
         }
         if k == ND_CLOSURE {
-            mut p = ast_field(nd, g_ast_a)
+            mut p = ast_a(nd)
             while p > 0 {
                 if extract_name(p) != 0 { mut r = ct_ref(str_hash(extract_name(p)), 0) }
                 mut p = extract_next(p)
             }
-            mut r = ct_decl(ast_field(nd, g_ast_b))
+            mut r = ct_decl(ast_b(nd))
         }
         if k == ND_BINOP || k == ND_CALL || k == ND_ASSIGN || k == ND_RETURN {
             // closures in expressions
@@ -1853,18 +1853,18 @@ fn ct_decl_in(nd: i64) (r: i64)
     let w: i64 = 0
     mut r = 0
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_CLOSURE { mut r = ct_decl(nd) }
         if k == ND_BINOP || k == ND_ASSIGN {
-            mut r = ct_decl_in(ast_field(nd, g_ast_a))
-            mut r = ct_decl_in(ast_field(nd, g_ast_b))
+            mut r = ct_decl_in(ast_a(nd))
+            mut r = ct_decl_in(ast_b(nd))
         }
-        if k == ND_RETURN { mut r = ct_decl_in(ast_field(nd, g_ast_a)) }
+        if k == ND_RETURN { mut r = ct_decl_in(ast_a(nd)) }
         if k == ND_CALL {
-            mut w = ast_field(nd, g_ast_a)
+            mut w = ast_a(nd)
             while w > 0 {
-                mut r = ct_decl_in(ast_field(w, g_ast_a))
-                mut w = ast_field(w, g_ast_b)
+                mut r = ct_decl_in(ast_a(w))
+                mut w = ast_b(w)
             }
         }
     }
@@ -1896,11 +1896,11 @@ fn ct_run(c: i64) (r: i64)
     mut g_ct_cur = c
     mut g_ct_fn = f
     mut g_ct_kern = is_kern_node(f)
-    mut g_ct_rets = ast_field(f, g_ast_b)
+    mut g_ct_rets = ast_b(f)
     mut g_ct_vn = 0
     // the parameters: each a class of its own, with what its argument
     // holds
-    mut p = ast_field(f, g_ast_a)
+    mut p = ast_a(f)
     while p > 0 {
         if extract_name(p) != 0 {
             mut i = ct_ref(str_hash(extract_name(p)), 0)
@@ -1927,15 +1927,15 @@ fn ct_run(c: i64) (r: i64)
         if extract_name(p) != 0 { mut i = ct_ref(str_hash(extract_name(p)), 0) }
         mut p = extract_next(p)
     }
-    mut r = ct_decl(ast_field(f, g_ast_c))
+    mut r = ct_decl(ast_c(f))
     mut g_ct_grew = 1
     while g_ct_grew == 1 && turns < 100 {
         mut g_ct_grew = 0
-        mut r = ct_stmt(ast_field(f, g_ast_c))
+        mut r = ct_stmt(ast_c(f))
         mut turns = turns + 1
     }
     if g_ct_say == 1 {
-        mut r = ct_stmt(ast_field(f, g_ast_c))
+        mut r = ct_stmt(ast_c(f))
     }
     // what the callers see: the results, and the memory of the arguments
     mut p = g_ct_rets
@@ -1952,7 +1952,7 @@ fn ct_run(c: i64) (r: i64)
         if extract_name(g_ct_rets) != 0 && ct_is_addr(extract_type(g_ct_rets)) == 1 { mut rr = ct_root(ct_find(str_hash(extract_name(g_ct_rets)), 0)) }
     }
     mut j = 0
-    mut p = ast_field(f, g_ast_a)
+    mut p = ast_a(f)
     while p > 0 && j < __mem_load(d) {
         if extract_name(p) != 0 {
             mut i = ct_find(str_hash(extract_name(p)), 0)
@@ -2100,14 +2100,14 @@ fn ct_program() (r: i64)
     mut g_ct_nc = 0
     mut list = g_func_list
     while list > 0 {
-        mut nd = ast_field(list, g_ast_a)
+        mut nd = ast_a(list)
         if nd > 0 {
-            if ast_field(nd, g_ast_kind) == ND_FUNC || ast_field(nd, g_ast_kind) == ND_CORO {
+            if ast_kind(nd) == ND_FUNC || ast_kind(nd) == ND_CORO {
                 mut r = ct_desc_clear(g_ct_kb, ct_nparams(nd))
                 mut c = ct_ctx(nd, g_ct_kb, 0 - 1, 0, 0)
             }
         }
-        mut list = ast_field(list, g_ast_b)
+        mut list = ast_b(list)
     }
     mut g_ct_changed = 1
     while g_ct_changed == 1 && turns < 50 {

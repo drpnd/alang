@@ -169,9 +169,9 @@ fn is_bool_node(nd: i64) (r: i64)
     let k: i64 = 0
     let v: i64 = 0
     mut r = 0
-    mut k = __mem_load(g_ast_kind + nd * 8)
-    mut v = __mem_load(g_ast_val + nd * 8)
-    if k == ND_INT { mut r = __mem_load(g_ast_a + nd * 8) }
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
+    if k == ND_INT { mut r = ast_a(nd) }
     if k == ND_IDENT { mut r = bool_name(v) }
     if k == ND_CALL {
         if v != 0 { mut r = bool_list_has(g_bool_fn, g_bool_fn_count, str_hash(v)) }
@@ -345,10 +345,10 @@ fn clo_free_names(t0: i64, t1: i64, params: i64, rets: i64) (r: i64)
             if skip == 0 {
                 mut q = list
                 while q > 0 {
-                    if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8), nm) == 1 {
+                    if my_str_eq(ast_val(ast_a(q)), nm) == 1 {
                         mut skip = 1
                     }
-                    mut q = __mem_load(g_ast_b + q * 8)
+                    mut q = ast_b(q)
                 }
             }
             if skip == 0 {
@@ -417,7 +417,7 @@ fn parse_closure() (r: i64)
             if first_p == 0 {
                 mut first_p = pwrap
             } else {
-                __mem_store(g_ast_b + last_p * 8, pwrap)
+                put_b(last_p, pwrap)
             }
             mut last_p = pwrap
             mut pcount = pcount + 1
@@ -515,7 +515,7 @@ fn parse_struct_value(name: i64) (r: i64)
         if first == 0 {
             mut first = w
         } else {
-            __mem_store(g_ast_b + last * 8, w)
+            put_b(last, w)
         }
         mut last = w
         if is_op(',') == 1 {
@@ -591,7 +591,7 @@ fn parse_slice_lit() (r: i64)
             if is_op(']') == 0 {
                 mut e = parse_expr()
                 mut w = emit_stmtlist(e, 0)
-                __mem_store(g_ast_b + last * 8, w)
+                put_b(last, w)
                 mut last = w
             }
         }
@@ -676,7 +676,7 @@ fn parse_primary() (r: i64)
                         mut next_arg = parse_expr()
                         let arg_wrapper: i64 = 0
                         mut arg_wrapper = emit_stmtlist(next_arg, 0)
-                        __mem_store(g_ast_b + arg_last * 8, arg_wrapper)
+                        put_b(arg_last, arg_wrapper)
                         mut arg_last = arg_wrapper
                     }
                 }
@@ -834,10 +834,10 @@ fn parse_unary() (r: i64)
     if is_op('-') == 1 {
         mut r = advance()
         mut operand = parse_unary()
-        if __mem_load(g_ast_kind + operand * 8) == ND_FLOAT {
+        if ast_kind(operand) == ND_FLOAT {
             // the negative of a float literal is a float literal: the
             // sign bit of both of its floats is set
-            mut nd = emit_float(__mem_load(g_ast_val + operand * 8) ^ (1 << 63), neg_bits32(__mem_load(g_ast_a + operand * 8)))
+            mut nd = emit_float(ast_val(operand) ^ (1 << 63), neg_bits32(ast_a(operand)))
         } else {
             mut nd = emit_unop('-', operand)
         }
@@ -1187,14 +1187,14 @@ fn parse_params() (r: i64)
                     if my_str_eq(extract_name(wrapper), pname) == 1 && pty != 0 {
                         mut r = error_at(cur_line(), "there is a parameter or a result of this name already", pname)
                     }
-                    mut wrapper = __mem_load(g_ast_b + wrapper * 8)
+                    mut wrapper = ast_b(wrapper)
                 }
                 mut p = emit_param(pname, pty)
                 mut wrapper = emit_stmtlist(p, 0)
                 if first == 0 {
                     mut first = wrapper
                 } else {
-                    __mem_store(g_ast_b + last * 8, wrapper)
+                    put_b(last, wrapper)
                 }
                 mut last = wrapper
                 if is_op(',') == 0 && is_op(')') == 0 {
@@ -1248,8 +1248,8 @@ fn check_used(s: i64, line: i64) (r: i64)
 {
     let k: i64 = 0
     let v: i64 = 0
-    mut k = __mem_load(g_ast_kind + s * 8)
-    mut v = __mem_load(g_ast_val + s * 8)
+    mut k = ast_kind(s)
+    mut v = ast_val(s)
     mut r = 0
     if k == ND_INT || k == ND_STR || k == ND_IDENT || k == ND_UNOP || k == ND_FIELD || k == ND_INDEX || k == ND_FLOAT || k == ND_CLOSURE { mut r = 1 }
     if k >= ND_DEREF && k <= ND_SIZE_OF { mut r = 1 }
@@ -1283,8 +1283,8 @@ fn parse_body() (r: i64)
     mut r = parse_block()
     mut w = r
     while w > 0 {
-        mut s = __mem_load(g_ast_a + w * 8)
-        mut w = __mem_load(g_ast_b + w * 8)
+        mut s = ast_a(w)
+        mut w = ast_b(w)
     }
     if s > 0 { mut e = check_used(s, __mem_load(g_ast_line + s * 8)) }
 }
@@ -1327,7 +1327,7 @@ fn parse_block() (r: i64)
             mut lead = 0
             if is_op('-') + is_op('(') + is_op('[') > 0 { mut lead = cur_val() }
             mut s = parse_stmt()
-            mut k = __mem_load(g_ast_kind + s * 8)
+            mut k = ast_kind(s)
             if ended == 1 {
                 mut r = warn_at(line2, "unreachable code after return, break or continue", 0)
             }
@@ -1342,7 +1342,7 @@ fn parse_block() (r: i64)
             if first == 0 {
                 mut first = wrapper
             } else {
-                __mem_store(g_ast_b + last * 8, wrapper)
+                put_b(last, wrapper)
             }
             mut last = wrapper
         }
@@ -1452,7 +1452,7 @@ fn parse_let_results() (r: i64)
     while done == 0 {
         if cur_type() == TK_IDENT {
             mut w = emit_stmtlist(emit_ident(cur_val()), 0)
-            if first == 0 { mut first = w } else { __mem_store(g_ast_b + last * 8, w) }
+            if first == 0 { mut first = w } else { put_b(last, w) }
             mut last = w
             mut n = n + 1
             mut r = advance()
@@ -1484,19 +1484,19 @@ fn parse_let_results() (r: i64)
     }
     // the names are numbers, or bools where the function's results are
     if init > 0 {
-        if __mem_load(g_ast_kind + init * 8) == ND_CALL { mut fname = __mem_load(g_ast_val + init * 8) }
+        if ast_kind(init) == ND_CALL { mut fname = ast_val(init) }
     }
     mut p = first
     mut n = 0
     while p > 0 {
-        mut w = __mem_load(g_ast_val + __mem_load(g_ast_a + p * 8) * 8)
+        mut w = ast_val(ast_a(p))
         if fname != 0 {
             mut r = bool_var_set(w, result_is_bool(fname, n))
         } else {
             mut r = bool_var_set(w, 0)
         }
         mut n = n + 1
-        mut p = __mem_load(g_ast_b + p * 8)
+        mut p = ast_b(p)
     }
     mut r = emit_node(ND_LET_MULTI, is_decl, first, init, 0)
     __mem_store(g_ast_line + r * 8, line)
@@ -1622,7 +1622,7 @@ fn set_place(is_decl: i64, name: string, ty: i64, target: i64, is_index: i64, in
     } else {
         mut r = emit_let(name, ty, init)
         // field c: 1 for mut, which needs a variable (dfvm_stmt_plain)
-        if is_decl == 0 { __mem_store(g_ast_c + r * 8, 1) }
+        if is_decl == 0 { put_c(r, 1) }
     }
 }
 
@@ -1637,11 +1637,11 @@ fn parse_value_branches(is_decl: i64, name: string, ty: i64, target: i64, is_ind
     } else {
         mut r = parse_match()
         // dfvm_match checks that some arm always runs
-        __mem_store(g_ast_c + r * 8, 1)
+        put_c(r, 1)
     }
     let r2: i64 = 0
     mut r2 = value_to_place(r, is_decl, name, ty, target, is_index)
-    if is_decl == 1 && is_index == 0 { __mem_store(g_ast_val + r * 8, name) }
+    if is_decl == 1 && is_index == 0 { put_name(r, name) }
 }
 
 // 1 for the kinds of node that are expressions with a value.
@@ -1660,30 +1660,30 @@ fn value_to_place(s: i64, is_decl: i64, name: string, ty: i64, target: i64, is_i
     let t: i64 = 0
     let r2: i64 = 0
     mut r = s
-    if s > 0 { mut k = __mem_load(g_ast_kind + s * 8) }
+    if s > 0 { mut k = ast_kind(s) }
     if k == ND_LIST {
         // a block: its last statement
         mut c = s
-        while __mem_load(g_ast_b + c * 8) > 0 { mut c = __mem_load(g_ast_b + c * 8) }
-        mut t = value_to_place(__mem_load(g_ast_a + c * 8), is_decl, name, ty, target, is_index)
-        __mem_store(g_ast_a + c * 8, t)
+        while ast_b(c) > 0 { mut c = ast_b(c) }
+        mut t = value_to_place(ast_a(c), is_decl, name, ty, target, is_index)
+        put_a(c, t)
     } else if k == ND_IF {
-        mut t = value_to_place(__mem_load(g_ast_b + s * 8), is_decl, name, ty, target, is_index)
-        __mem_store(g_ast_b + s * 8, t)
-        if __mem_load(g_ast_c + s * 8) == 0 {
-            mut r2 = error_at(ast_line(__mem_load(g_ast_a + s * 8)), "an if that gives a value needs an else", 0)
+        mut t = value_to_place(ast_b(s), is_decl, name, ty, target, is_index)
+        put_b(s, t)
+        if ast_c(s) == 0 {
+            mut r2 = error_at(ast_line(ast_a(s)), "an if that gives a value needs an else", 0)
         } else {
-            mut t = value_to_place(__mem_load(g_ast_c + s * 8), is_decl, name, ty, target, is_index)
-            __mem_store(g_ast_c + s * 8, t)
+            mut t = value_to_place(ast_c(s), is_decl, name, ty, target, is_index)
+            put_c(s, t)
         }
     } else if k == ND_MATCH {
-        __mem_store(g_ast_c + s * 8, 1)
-        mut c = __mem_load(g_ast_b + s * 8)
+        put_c(s, 1)
+        mut c = ast_b(s)
         while c > 0 {
-            mut k = __mem_load(g_ast_a + c * 8)
-            mut t = value_to_place(__mem_load(g_ast_b + k * 8), is_decl, name, ty, target, is_index)
-            __mem_store(g_ast_b + k * 8, t)
-            mut c = __mem_load(g_ast_b + c * 8)
+            mut k = ast_a(c)
+            mut t = value_to_place(ast_b(k), is_decl, name, ty, target, is_index)
+            put_b(k, t)
+            mut c = ast_b(c)
         }
     } else if k == ND_RETURN || k == ND_BREAK || k == ND_CONTINUE {
         // return, break and continue leave without a value
@@ -1693,7 +1693,7 @@ fn value_to_place(s: i64, is_decl: i64, name: string, ty: i64, target: i64, is_i
         __mem_store(g_ast_line + r * 8, ast_line(s))
         // field c: 2 for the let of a branch, whose variable is declared
         // in the block around the if or match (ck_hoist_begin)
-        if is_decl == 1 && is_index == 0 { __mem_store(g_ast_c + r * 8, 2) }
+        if is_decl == 1 && is_index == 0 { put_c(r, 2) }
     } else {
         if s > 0 { mut t = ast_line(s) } else { mut t = cur_line() }
         mut r2 = error_at(t, "every branch of an if or match that gives a value ends with an expression", 0)
@@ -1751,7 +1751,7 @@ fn parse_while() (r: i64)
         mut g_bool_var_count = saved_bool
         mut body = dec_turn(inv, body)
         mut r = emit_while(cond, body)
-        __mem_store(g_ast_c + r * 8, inv)
+        put_c(r, inv)
         mut r = dec_while(inv, r)
     }
 }
@@ -1763,14 +1763,14 @@ fn dec_of(c: i64) (r: i64)
     let e: i64 = 0
     mut r = 0
     while c > 0 {
-        if __mem_load(g_ast_val + c * 8) == CONTRACT_DECREASES {
+        if ast_val(c) == CONTRACT_DECREASES {
             if r > 0 {
                 mut e = error_at(__mem_load(g_ast_line + c * 8), "one decreases is enough: its number gets smaller", 0)
             } else {
                 mut r = c
             }
         }
-        mut c = __mem_load(g_ast_b + c * 8)
+        mut c = ast_b(c)
     }
 }
 
@@ -1811,7 +1811,7 @@ fn dec_turn(inv: i64, body: i64) (r: i64)
         mut t = emit_binop(OP_GE, emit_ident(dec_name("t", g_dec_n)), emit_int(0))
         mut r = emit_stmtlist(dec_node(ND_CONTRACT, 9, t, 0, d, line), r)
         // let dec.tN: i64 = E
-        mut x = dec_node(ND_LET, dec_name("t", g_dec_n) + 0, TY_I64, __mem_load(g_ast_a + d * 8), 0, line)
+        mut x = dec_node(ND_LET, dec_name("t", g_dec_n) + 0, TY_I64, ast_a(d), 0, line)
         mut r = emit_stmtlist(x, r)
     }
 }
@@ -1904,7 +1904,7 @@ fn unnamed_result(rets: i64, line: i64) (r: i64)
         if extract_type(p) == 0 {
             mut nm = extract_name(p)
             if nm != 0 {
-                __mem_store(g_ast_a + __mem_load(g_ast_a + p * 8) * 8, ty_named(nm, line))
+                put_a(ast_a(p), ty_named(nm, line))
             }
         }
         mut p = extract_next(p)
@@ -2023,8 +2023,8 @@ fn chan_var_elem(nd: i64) (r: i64)
     let i: i64 = 0
     let h: i64 = 0
     mut r = 0
-    if __mem_load(g_ast_kind + nd * 8) == ND_IDENT {
-        mut h = str_hash(__mem_load(g_ast_val + nd * 8))
+    if ast_kind(nd) == ND_IDENT {
+        mut h = str_hash(ast_val(nd))
         while i < g_chan_var_n {
             if __mem_load(g_chan_var + i * 16) == h { mut r = __mem_load(g_chan_var + i * 16 + 8) }
             mut i = i + 1
@@ -2108,7 +2108,7 @@ fn parse_for() (r: i64)
     mut g_bool_var_count = saved_bool
     if el != 0 {
         if g_is_coro == 0 {
-            mut r = error_at(line, "a for over a channel waits for its values, so it must stand in a coroutine (coro)", __mem_load(g_ast_val + start * 8))
+            mut r = error_at(line, "a for over a channel waits for its values, so it must stand in a coroutine (coro)", ast_val(start))
         }
         if var_name == 0 { mut var_name = "_" }
         mut r = emit_for_chan(var_name, start, el, body)
@@ -2194,19 +2194,19 @@ fn parse_match() (r: i64)
             mut all = 2
         }
         mut c = parse_pattern()
-        if __mem_load(g_ast_c + c * 8) == 0 - 1 && all == 0 { mut all = 1 }
+        if ast_c(c) == 0 - 1 && all == 0 { mut all = 1 }
         mut r = expect_op(OP_FAT_ARROW, "expected => after the pattern")
         if is_op('{') == 1 {
             mut body = parse_block()
         } else {
             mut body = parse_stmt()
         }
-        __mem_store(g_ast_b + c * 8, body)
+        put_b(c, body)
         mut w = emit_stmtlist(c, 0)
         if first == 0 {
             mut first = w
         } else {
-            __mem_store(g_ast_b + last * 8, w)
+            put_b(last, w)
         }
         mut last = w
         if is_op(',') == 1 {
@@ -2400,7 +2400,7 @@ fn parse_contracts(place: i64) (r: i64)
                     if first == 0 {
                         mut first = c
                     } else {
-                        __mem_store(g_ast_b + last * 8, c)
+                        put_b(last, c)
                     }
                     mut last = c
                     if is_op(',') == 1 {
@@ -2425,7 +2425,7 @@ fn parse_contracts(place: i64) (r: i64)
             if first == 0 {
                 mut first = c
             } else {
-                __mem_store(g_ast_b + last * 8, c)
+                put_b(last, c)
             }
             mut last = c
         }
@@ -2433,8 +2433,8 @@ fn parse_contracts(place: i64) (r: i64)
     // the old values, in front of the others
     if g_par_olds > 0 {
         mut c = g_par_olds
-        while __mem_load(g_ast_b + c * 8) > 0 { mut c = __mem_load(g_ast_b + c * 8) }
-        __mem_store(g_ast_b + c * 8, first)
+        while ast_b(c) > 0 { mut c = ast_b(c) }
+        put_b(c, first)
         mut first = g_par_olds
         mut g_par_olds = 0
     }
@@ -2480,7 +2480,7 @@ fn parse_kernel_fn() (r: i64)
                     mut nd = advance()
                     mut nd = parse_fn()
                     if gn_of_fn(nd) >= 0 {
-                        mut r = error_at(ast_line(nd), "a kernel fn has no type parameters", ast_field(nd, g_ast_val))
+                        mut r = error_at(ast_line(nd), "a kernel fn has no type parameters", ast_val(nd))
                     }
                     if nd > 0 {
                         if nd < g_ast_cap { __byte_store(g_kern_node, nd, 1) }
@@ -2577,24 +2577,24 @@ fn gives_value(s: i64) (r: i64)
     let b: i64 = 0
     let c: i64 = 0
     mut r = 0
-    if s > 0 { mut k = __mem_load(g_ast_kind + s * 8) }
+    if s > 0 { mut k = ast_kind(s) }
     if k == ND_LIST { mut r = gives_value(find_last_stmt(s)) }
     if is_value_kind(k) == 1 { mut r = 1 }
     if k == ND_RETURN || k == ND_BREAK || k == ND_CONTINUE { mut r = 2 }
     if k == ND_IF {
-        mut a = gives_value(__mem_load(g_ast_b + s * 8))
-        mut b = gives_value(__mem_load(g_ast_c + s * 8))
+        mut a = gives_value(ast_b(s))
+        mut b = gives_value(ast_c(s))
         mut r = a & b
         if a * b == 2 { mut r = 1 }
     }
     if k == ND_MATCH {
         mut r = 2
-        mut c = __mem_load(g_ast_b + s * 8)
+        mut c = ast_b(s)
         while c > 0 {
-            mut a = gives_value(__mem_load(g_ast_b + __mem_load(g_ast_a + c * 8) * 8))
+            mut a = gives_value(ast_b(ast_a(c)))
             if a == 0 { mut r = 0 }
             if a == 1 && r == 2 { mut r = 1 }
-            mut c = __mem_load(g_ast_b + c * 8)
+            mut c = ast_b(c)
         }
     }
 }
@@ -2611,7 +2611,7 @@ fn last_value(rets: i64, body: i64) (r: i64)
     if rets > 0 && body > 0 {
         mut name = extract_name(rets)
         mut last = find_last_stmt(body)
-        if last > 0 { mut k = __mem_load(g_ast_kind + last * 8) }
+        if last > 0 { mut k = ast_kind(last) }
         if name > 0 && extract_next(rets) == 0 && (k == ND_IF || k == ND_MATCH) {
             if gives_value(last) == 1 && assigns_name(body, name) == 0 {
                 mut r = value_to_place(last, 0, name, 0, emit_ident(name), 0)
@@ -2766,8 +2766,8 @@ fn const_eval(nd: i64) (r: i64)
     let g: i64 = 0
     let res: i64 = 0
     let known: i64 = 0
-    mut k = __mem_load(g_ast_kind + nd * 8)
-    mut v = __mem_load(g_ast_val + nd * 8)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
     if nd <= 0 { mut k = 0 }
     if k == ND_INT { mut res = v  mut known = 1 }
     if k == ND_FLOAT {
@@ -2784,21 +2784,21 @@ fn const_eval(nd: i64) (r: i64)
         }
     }
     if k == ND_UNOP {
-        mut a = const_eval(__mem_load(g_ast_a + nd * 8))
+        mut a = const_eval(ast_a(nd))
         if v == '-' { mut res = 0 - a  mut known = 1 }
         if v == '~' { mut res = a ^ (0 - 1)  mut known = 1 }
         if v == '!' { mut known = 1  if a == 0 { mut res = 1 } }
     }
     if k == ND_BINOP {
-        mut a = const_eval(__mem_load(g_ast_a + nd * 8))
-        mut b = const_eval(__mem_load(g_ast_b + nd * 8))
+        mut a = const_eval(ast_a(nd))
+        mut b = const_eval(ast_b(nd))
         mut res = const_binop(v, a, b)
         mut known = 1
     }
     if k == ND_CONV {
         // a constant with a whole-number type (const_node): its value
         if ty_is_int(v) == 1 {
-            mut res = const_eval(__mem_load(g_ast_a + nd * 8))
+            mut res = const_eval(ast_a(nd))
             mut known = 1
         }
     }
@@ -2932,15 +2932,15 @@ fn const_into(nd: i64, c: i64) (r: i64)
     mut w = n
     while w > 0 {
         __mem_store(g_ast_line + w * 8, line)
-        if __mem_load(g_ast_kind + w * 8) == ND_CONV || __mem_load(g_ast_kind + w * 8) == ND_UNOP {
-            mut w = __mem_load(g_ast_a + w * 8)
+        if ast_kind(w) == ND_CONV || ast_kind(w) == ND_UNOP {
+            mut w = ast_a(w)
         } else {
             mut w = 0
         }
     }
-    __mem_store(g_ast_kind + nd * 8, __mem_load(g_ast_kind + n * 8))
-    __mem_store(g_ast_val + nd * 8, __mem_load(g_ast_val + n * 8))
-    __mem_store(g_ast_a + nd * 8, __mem_load(g_ast_a + n * 8))
+    put_kind(nd, ast_kind(n))
+    put_val(nd, ast_val(n))
+    put_a(nd, ast_a(n))
     mut r = nd
 }
 
@@ -3017,13 +3017,13 @@ fn const_decl() (r: i64)
         mut r = advance()
         mut nd = parse_expr()
         // a constant with a number type, alone: its literal and its type
-        if __mem_load(g_ast_kind + nd * 8) == ND_CONV {
-            if ty == 0 { mut ty = __mem_load(g_ast_val + nd * 8) }
-            mut nd = __mem_load(g_ast_a + nd * 8)
+        if ast_kind(nd) == ND_CONV {
+            if ty == 0 { mut ty = ast_val(nd) }
+            mut nd = ast_a(nd)
         }
-        mut kind = __mem_load(g_ast_kind + nd * 8)
-        mut val = __mem_load(g_ast_val + nd * 8)
-        mut a = __mem_load(g_ast_a + nd * 8)
+        mut kind = ast_kind(nd)
+        mut val = ast_val(nd)
+        mut a = ast_a(nd)
         if kind == ND_STR { mut a = 0 }
         if kind != ND_FLOAT && kind != ND_STR && (kind != ND_INT || a != 1) {
             // not a float, a string or a bool: a whole number
@@ -3188,15 +3188,15 @@ fn glob_float_init(gidx: i64, gname: i64, p: i64) (r: i64)
     let bits: i64 = 0
     mut nd = parse_expr()
     // a constant with a float type: its literal
-    if __mem_load(g_ast_kind + nd * 8) == ND_CONV {
-        if ty_is_float(__mem_load(g_ast_val + nd * 8)) == 1 { mut nd = __mem_load(g_ast_a + nd * 8) }
+    if ast_kind(nd) == ND_CONV {
+        if ty_is_float(ast_val(nd)) == 1 { mut nd = ast_a(nd) }
     }
     if gname != 0 {
-        if __mem_load(g_ast_kind + nd * 8) == ND_FLOAT {
+        if ast_kind(nd) == ND_FLOAT {
             if p == 24 {
-                mut bits = __mem_load(g_ast_a + nd * 8)
+                mut bits = ast_a(nd)
             } else {
-                mut bits = __mem_load(g_ast_val + nd * 8)
+                mut bits = ast_val(nd)
             }
             if bits == 0 - 1 {
                 mut r = compile_error("the initial value is too large for an f32", gname)
@@ -3264,15 +3264,15 @@ fn glob_struct_init(name: i64, off: i64, nd: i64) (r: i64)
     let x: i64 = 0
     mut st = ty_of(ty_at(nd))
     mut f = st_size(st)
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     while w > 0 {
-        mut v = ast_field(ast_field(w, g_ast_a), g_ast_b)
-        mut f = ck_sf(st, ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val))
-        mut w = ast_field(w, g_ast_b)
+        mut v = ast_b(ast_a(w))
+        mut f = ck_sf(st, ast_val(ast_a(ast_a(w))))
+        mut w = ast_b(w)
         if f >= 0 {
             mut t = __mem_load(g_sf_ty + f * 8)
             mut x = __mem_load(g_sf_off + f * 8) + off
-            if ast_field(v, g_ast_kind) == ND_STRUCT_LIT {
+            if ast_kind(v) == ND_STRUCT_LIT {
                 mut r = glob_struct_init(name, x, v)
             } else {
                 mut r = glob_lookup(dfvm_field_slot_name(name, x))
@@ -3288,13 +3288,13 @@ fn glob_word(v: i64, t: i64, name: i64) (r: i64)
 {
     let r2: i64 = 0
     let p: i64 = 0
-    if ast_field(v, g_ast_kind) == ND_CONV { mut v = ast_field(v, g_ast_a) }
+    if ast_kind(v) == ND_CONV { mut v = ast_a(v) }
     if ty_is_float(t) == 1 {
         mut p = 53
         if t == TY_F32 { mut p = 24 }
-        if ast_field(v, g_ast_kind) == ND_FLOAT {
-            mut r = ast_field(v, g_ast_val)
-            if p == 24 { mut r = ast_field(v, g_ast_a) }
+        if ast_kind(v) == ND_FLOAT {
+            mut r = ast_val(v)
+            if p == 24 { mut r = ast_a(v) }
         } else {
             mut g_const_bad = 0
             mut r = fl_int_bits(const_eval(v), p)

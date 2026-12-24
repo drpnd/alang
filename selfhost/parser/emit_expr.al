@@ -107,47 +107,47 @@ fn assigns_name(nd: i64, name: i64) (r: i64)
     mut found = 0
     mut s = nd
     while s > 0 {
-        mut k = __mem_load(g_ast_kind + s * 8)
+        mut k = ast_kind(s)
         if k == ND_LIST {
-            if assigns_name(__mem_load(g_ast_a + s * 8), name) == 1 { mut found = 1 }
-            mut s = __mem_load(g_ast_b + s * 8)
+            if assigns_name(ast_a(s), name) == 1 { mut found = 1 }
+            mut s = ast_b(s)
         } else {
             if k == ND_LET {
-                if my_str_eq(__mem_load(g_ast_val + s * 8), name) == 1 { mut found = 1 }
+                if my_str_eq(ast_val(s), name) == 1 { mut found = 1 }
             }
             if k == ND_LET_MULTI {
-                mut t = __mem_load(g_ast_a + s * 8)
+                mut t = ast_a(s)
                 while t > 0 {
-                    if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + t * 8) * 8), name) == 1 { mut found = 1 }
-                    mut t = __mem_load(g_ast_b + t * 8)
+                    if my_str_eq(ast_val(ast_a(t)), name) == 1 { mut found = 1 }
+                    mut t = ast_b(t)
                 }
             }
             if k == ND_ASSIGN {
-                mut t = __mem_load(g_ast_a + s * 8)
+                mut t = ast_a(s)
                 if t > 0 {
-                    if __mem_load(g_ast_kind + t * 8) == ND_IDENT {
-                        if my_str_eq(__mem_load(g_ast_val + t * 8), name) == 1 { mut found = 1 }
+                    if ast_kind(t) == ND_IDENT {
+                        if my_str_eq(ast_val(t), name) == 1 { mut found = 1 }
                     }
                 }
             }
             if k == ND_IF {
-                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
-                if assigns_name(__mem_load(g_ast_c + s * 8), name) == 1 { mut found = 1 }
+                if assigns_name(ast_b(s), name) == 1 { mut found = 1 }
+                if assigns_name(ast_c(s), name) == 1 { mut found = 1 }
             }
             if k == ND_WHILE {
-                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+                if assigns_name(ast_b(s), name) == 1 { mut found = 1 }
             }
             if k == ND_FOR {
-                if assigns_name(__mem_load(g_ast_c + s * 8), name) == 1 { mut found = 1 }
+                if assigns_name(ast_c(s), name) == 1 { mut found = 1 }
             }
             if k == ND_MATCH {
-                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+                if assigns_name(ast_b(s), name) == 1 { mut found = 1 }
             }
             if k == ND_CASE {
-                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+                if assigns_name(ast_b(s), name) == 1 { mut found = 1 }
             }
             if k == ND_REGION {
-                if assigns_name(__mem_load(g_ast_a + s * 8), name) == 1 { mut found = 1 }
+                if assigns_name(ast_a(s), name) == 1 { mut found = 1 }
             }
             mut s = 0
         }
@@ -172,7 +172,7 @@ fn dfvm_closure_block(extra: i64, rets: i64, body: i64) (r: i64)
                 mut last_nd = find_last_stmt(body)
                 if res_off >= 0 {
                     if last_nd > 0 {
-                        if last_nd == ast_field(extra, g_ast_c) {
+                        if last_nd == ast_c(extra) {
                             mut g_dfvm_last = last_nd
                             mut g_dfvm_last_off = res_off
                             mut g_dfvm_last_name = res_name
@@ -234,13 +234,13 @@ fn dfvm_closure(nd: i64) (r: i64)
     let env_off: i64 = 0
     let saved_dfile: i64 = 0
     let saved_dline: i64 = 0
-    mut params = ast_field(nd, g_ast_a)
-    mut body = ast_field(nd, g_ast_b)
-    mut extra = ast_field(nd, g_ast_c)
+    mut params = ast_a(nd)
+    mut body = ast_b(nd)
+    mut extra = ast_c(nd)
     if extra > 0 {
-        mut is_block = ast_field(extra, g_ast_val)
-        mut rets = ast_field(extra, g_ast_a)
-        mut free = ast_field(extra, g_ast_b)
+        mut is_block = ast_val(extra)
+        mut rets = ast_a(extra)
+        mut free = ast_b(extra)
     }
     mut saved_vc = g_var_count
     // The variables the closure takes over
@@ -249,7 +249,7 @@ fn dfvm_closure(nd: i64) (r: i64)
         mut q = free
         while q > 0 {
             mut ncap = ncap + 1
-            mut q = __mem_load(g_ast_b + q * 8)
+            mut q = ast_b(q)
         }
     }
     let w: i64 = 0
@@ -259,9 +259,9 @@ fn dfvm_closure(nd: i64) (r: i64)
         mut q = free
         mut ncap = 0
         while q > 0 {
-            mut fnm = __mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8)
+            mut fnm = ast_val(ast_a(q))
             if var_lookup(fnm) >= 0 { mut ncap = ncap + code_words(var_type_lookup(fnm)) }
-            mut q = __mem_load(g_ast_b + q * 8)
+            mut q = ast_b(q)
         }
         mut cap_name = malloc(ncap * 8 + 8)
         mut cap_off = malloc(ncap * 8 + 8)
@@ -270,7 +270,7 @@ fn dfvm_closure(nd: i64) (r: i64)
         mut ncap = 0
         mut q = free
         while q > 0 {
-            mut fnm = __mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8)
+            mut fnm = ast_val(ast_a(q))
             mut ok = 1
             if __byte_load(fnm, 0) == '_' {
                 if __byte_load(fnm, 1) == '_' { mut ok = 0 }
@@ -299,7 +299,7 @@ fn dfvm_closure(nd: i64) (r: i64)
                     mut w = w + 1
                 }
             }
-            mut q = __mem_load(g_ast_b + q * 8)
+            mut q = ast_b(q)
         }
     }
     if ncap > 250 {
@@ -519,7 +519,7 @@ fn dfvm_closure(nd: i64) (r: i64)
 fn dfvm_slice_base(nd: i64) (r: i64)
 {
     mut r = code_is_slice(dfvm_type(nd))
-    if ast_field(nd, g_ast_kind) == ND_SUBSLICE { mut r = 1 }
+    if ast_kind(nd) == ND_SUBSLICE { mut r = 1 }
 }
 
 fn dfvm_expr(nd: i64) (r: i64)
@@ -601,10 +601,10 @@ fn dfvm_expr_s(nd: i64) (r: i64)
     let v: i64 = 0
     let a: i64 = 0
     let b: i64 = 0
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
-    mut a = ast_field(nd, g_ast_a)
-    mut b = ast_field(nd, g_ast_b)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
+    mut a = ast_a(nd)
+    mut b = ast_b(nd)
     // a slice or a struct where one word is wanted (dfvm_wide_push writes
     // all words where one is wanted)
     if ty_at(nd) >= 17 {
@@ -798,7 +798,7 @@ fn dfvm_divide(nd: i64, a: i64, b: i64) (r: i64)
     let br: i64 = 0
     let line: i64 = 0
     mut op = INS_I64_DIV
-    if ast_field(nd, g_ast_val) == '%' { mut op = INS_I64_REM }
+    if ast_val(nd) == '%' { mut op = INS_I64_REM }
     if ty_at(nd) == TY_U64 { mut op = op + 7 }
     mut line = ast_line(nd) + (3 << 40)
     mut r = dfvm_expr(a)
@@ -806,9 +806,9 @@ fn dfvm_divide(nd: i64, a: i64, b: i64) (r: i64)
         mut r = dfvm_expr(b)
     } else {
         // a local is loaded twice, any other divisor waits in a hidden one
-        if ast_field(b, g_ast_kind) == ND_IDENT {
-            if var_lookup(ast_field(b, g_ast_val)) >= 0 && var_cap_lookup(ast_field(b, g_ast_val)) == 0 {
-                mut name = ast_field(b, g_ast_val)
+        if ast_kind(b) == ND_IDENT {
+            if var_lookup(ast_val(b)) >= 0 && var_cap_lookup(ast_val(b)) == 0 {
+                mut name = ast_val(b)
             }
         }
         if name == 0 {
@@ -949,12 +949,12 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
         let k: i64 = 0
         let actual: i64 = 0
         let nxt: i64 = 0
-        mut k = __mem_load(g_ast_kind + cur * 8)
+        mut k = ast_kind(cur)
         mut actual = cur
         mut nxt = 0
         if k == ND_LIST {
-            mut actual = __mem_load(g_ast_a + cur * 8)
-            mut nxt = __mem_load(g_ast_b + cur * 8)
+            mut actual = ast_a(cur)
+            mut nxt = ast_b(cur)
         }
         // An argument for a float parameter of a function of the program
         // is converted to its type; others are passed as they are.  A
@@ -988,7 +988,7 @@ fn dfvm_param_type(fnd: i64, index: i64) (r: i64)
     let i: i64 = 0
     mut r = 0
     mut i = 0
-    mut p = __mem_load(g_ast_a + fnd * 8)
+    mut p = ast_a(fnd)
     while p > 0 {
         if extract_name(p) > 0 {
             if i == index {
@@ -1015,9 +1015,9 @@ fn dfvm_arg_node(first_arg: i64, index: i64) (r: i64)
     while cur > 0 {
         mut actual = cur
         mut nxt = 0
-        if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
-            mut actual = __mem_load(g_ast_a + cur * 8)
-            mut nxt = __mem_load(g_ast_b + cur * 8)
+        if ast_kind(cur) == ND_LIST {
+            mut actual = ast_a(cur)
+            mut nxt = ast_b(cur)
         }
         if i == 0 {
             mut found = actual
@@ -1071,9 +1071,9 @@ fn dfvm_arg(first_arg: i64, n: i64) (r: i64)
     mut i = 0
     while cur > 0 {
         mut actual = cur
-        if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
-            mut actual = __mem_load(g_ast_a + cur * 8)
-            mut cur = __mem_load(g_ast_b + cur * 8)
+        if ast_kind(cur) == ND_LIST {
+            mut actual = ast_a(cur)
+            mut cur = ast_b(cur)
         } else {
             mut cur = 0
         }
@@ -1093,8 +1093,8 @@ fn dfvm_arg_count(first_arg: i64) (r: i64)
     mut cur = first_arg
     mut n = 0
     while cur > 0 {
-        if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
-            mut cur = __mem_load(g_ast_b + cur * 8)
+        if ast_kind(cur) == ND_LIST {
+            mut cur = ast_b(cur)
         } else {
             mut cur = 0
         }
@@ -1160,7 +1160,7 @@ fn dfvm_make_slice(nd: i64, t: i64) (r: i64)
     mut g_dfvm_sl_depth = d + 1
     mut tn = dfvm_sl_temp("__sl_m", d)
     mut tp = dfvm_sl_temp("__sl_mp", d)
-    mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 0)
+    mut r = dfvm_expr_to(ast_a(nd), 0)
     mut r = dfvm_assign(tn)
     mut g_dfvm_sl_depth = d
     mut sz = slice_elem_size(t)
@@ -1218,10 +1218,10 @@ fn dfvm_slice_lit(nd: i64, t: i64) (r: i64)
     let tp: string = 0
     let tn: string = 0
     mut line = ast_line(nd)
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     while w > 0 {
         mut n = n + 1
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut c = slice_elem_code(t)
     mut words = code_words(c)
@@ -1249,20 +1249,20 @@ fn dfvm_slice_lit(nd: i64, t: i64) (r: i64)
         mut r = dfvm_make_fail(line, tn, sz)
         mut r = dfvm_br_here(br)
     }
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     mut i = 0
     while w > 0 {
         if words == 1 {
             mut r = dfvm_push_name(tp)
             mut r = dfvm_add_off(i * sz)
-            mut r = dfvm_expr_to(ast_field(w, g_ast_a), c)
+            mut r = dfvm_expr_to(ast_a(w), c)
             mut r = dfvm_ins_mem(1, slice_elem_mem(t, 1))
         } else {
-            mut r = dfvm_value(ast_field(w, g_ast_a), c)
+            mut r = dfvm_value(ast_a(w), c)
             mut r = dfvm_mem_pop(tp, i * sz, words)
         }
         mut i = i + 1
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut r = dfvm_push_name(tp)
     mut r = dfvm_push_name(tn)
@@ -1509,9 +1509,9 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
     }
     if kind > 0 {
         if kind == 1 {
-            if __mem_load(g_ast_kind + first_arg * 8) == ND_LIST {
-                mut r = dfvm_expr(__mem_load(g_ast_a + first_arg * 8))
-                mut args = __mem_load(g_ast_b + first_arg * 8)
+            if ast_kind(first_arg) == ND_LIST {
+                mut r = dfvm_expr(ast_a(first_arg))
+                mut args = ast_b(first_arg)
             } else {
                 mut r = dfvm_expr(first_arg)
                 mut args = 0
@@ -1613,11 +1613,11 @@ fn dfvm_ext_node(name: i64) (r: i64)
     mut r = 0
     mut list = g_ext_list
     while list > 0 {
-        mut nd = __mem_load(g_ast_a + list * 8)
-        if my_str_eq(__mem_load(g_ast_val + nd * 8), name) == 1 {
+        mut nd = ast_a(list)
+        if my_str_eq(ast_val(nd), name) == 1 {
             mut r = nd
         }
-        mut list = __mem_load(g_ast_b + list * 8)
+        mut list = ast_b(list)
     }
 }
 
@@ -1664,7 +1664,7 @@ fn dfvm_fn_param_count(name: i64) (r: i64)
     mut nd = dfvm_fn_node(name)
     if nd > 0 {
         mut n = 0
-        mut p = __mem_load(g_ast_a + nd * 8)
+        mut p = ast_a(nd)
         while p > 0 {
             if extract_name(p) > 0 {
                 mut n = n + type_words(extract_type(p))
@@ -1747,7 +1747,7 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
                 // sign (0), an f64 (1), an f32 (2), or any other number
                 let arg_ty: i64 = 0
                 mut arg_ty = dfvm_arg_node(first_arg, 0)
-                if ast_field(arg_ty, g_ast_kind) == ND_INT && ast_field(arg_ty, g_ast_val) < 0 {
+                if ast_kind(arg_ty) == ND_INT && ast_val(arg_ty) < 0 {
                     // a number from 2^63 on
                     mut arg_ty = TY_U64
                 } else {
@@ -1856,21 +1856,21 @@ fn dfvm_while(nd: i64) (r: i64)
     // the invariants are checked at the head, before the condition: also
     // after each turn, and at a continue
     let inv: i64 = 0
-    if g_no_contracts == 0 { mut inv = __mem_load(g_ast_c + nd * 8) }
+    if g_no_contracts == 0 { mut inv = ast_c(nd) }
     if vc_live(inv, 3) == 0 { mut inv = 0 }
     if g_dfvm_kern == 1 && inv == 0 {
-        mut r = dfvm_loop_hint(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
+        mut r = dfvm_loop_hint(ast_a(nd), ast_b(nd))
     }
     mut ls = dfvm_loop_head()
     mut g_dfvm_loop = 1
     mut g_dfvm_loop_head = ls
     if g_dfvm_kern == 1 {
-        mut r = dfvm_kbce(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
+        mut r = dfvm_kbce(ast_a(nd), ast_b(nd))
     }
     mut r = dfvm_contracts(inv, CONTRACT_INVARIANT)
-    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+    mut r = dfvm_expr(ast_a(nd))
     mut brp = dfvm_br_fwd(INS_BR_IFZ)
-    mut r = dfvm_stmt(__mem_load(g_ast_b + nd * 8))
+    mut r = dfvm_stmt(ast_b(nd))
     mut r = dfvm_br_back(INS_BR, ls)
     mut r = dfvm_br_here(brp)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
@@ -1907,8 +1907,8 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     let brk_base: i64 = 0
     let cont_base: i64 = 0
     let saved_lrgn: i64 = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut src = ast_field(nd, g_ast_a)
+    mut name = ast_val(nd)
+    mut src = ast_a(nd)
     mut c = dfvm_type(src)
     mut d = g_dfvm_for_depth
     mut g_dfvm_for_depth = d + 1
@@ -1948,7 +1948,7 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     mut g_pl_off = 0
     mut r = dfvm_mem_push(code_words(slice_elem_code(c)), slice_elem_mem(c, 0))
     mut r = dfvm_words_pop(name, 0, code_words(slice_elem_code(c)))
-    mut r = dfvm_stmt(ast_field(nd, g_ast_c))
+    mut r = dfvm_stmt(ast_c(nd))
     mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
     mut r = dfvm_push_name(iname)
     mut r = dfvm_ins_i64(1)
@@ -1966,15 +1966,15 @@ fn dfvm_for_slice(nd: i64) (r: i64)
 fn dfvm_for(nd: i64) (r: i64)
 {
     mut r = 0
-    if __mem_load(g_ast_b + nd * 8) == 0 {
-        if code_is_slice(dfvm_type(__mem_load(g_ast_a + nd * 8))) == 1 {
+    if ast_b(nd) == 0 {
+        if code_is_slice(dfvm_type(ast_a(nd))) == 1 {
             mut r = dfvm_for_slice(nd)
             mut r = 1
         }
     }
     if r == 0 {
-        if __mem_load(g_ast_b + nd * 8) == 0 {
-            mut r = error_at(ast_line(nd), "for x in E: E is a range a..b or a slice", __mem_load(g_ast_val + nd * 8))
+        if ast_b(nd) == 0 {
+            mut r = error_at(ast_line(nd), "for x in E: E is a range a..b or a slice", ast_val(nd))
         }
         mut r = dfvm_for_range(nd)
     }
@@ -1993,15 +1993,15 @@ fn dfvm_for_range(nd: i64) (r: i64)
     let brk_base: i64 = 0
     let cont_base: i64 = 0
     let saved_lrgn: i64 = 0
-    mut name = __mem_load(g_ast_val + nd * 8)
-    mut endv = __mem_load(g_ast_b + nd * 8)
+    mut name = ast_val(nd)
+    mut endv = ast_b(nd)
     mut off = var_lookup(name)
     if off < 0 {
         mut off = g_var_count
         mut r = dfvm_var_add(name, off)
         mut r = dfvm_slot_decl("local", name)
     }
-    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+    mut r = dfvm_expr(ast_a(nd))
     mut r = dfvm_ins_slot(INS_POP_LOCAL, off, name)
     mut saved_loop = g_dfvm_loop
     mut saved_lrgn = g_dfvm_loop_rgn
@@ -2018,7 +2018,7 @@ fn dfvm_for_range(nd: i64) (r: i64)
     }
     mut r = dfvm_ins(INS_I64_LT)
     mut brp = dfvm_br_fwd(INS_BR_IFZ)
-    mut r = dfvm_stmt(__mem_load(g_ast_c + nd * 8))
+    mut r = dfvm_stmt(ast_c(nd))
     mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
     mut r = dfvm_ins_slot(INS_PUSH_LOCAL, off, name)
     mut r = dfvm_ins_i64(1)
@@ -2287,9 +2287,9 @@ fn dfvm_place(nd: i64) (r: i64)
     let a: i64 = 0
     let t: i64 = 0
     let off: i64 = 0
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
-    mut a = ast_field(nd, g_ast_a)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
+    mut a = ast_a(nd)
     mut r = 0
     if k == ND_IDENT {
         if enum_lookup(v) < 0 {
@@ -2380,9 +2380,9 @@ fn dfvm_place_mem(nd: i64, store: i64) (r: i64)
     let k: i64 = 0
     let t: i64 = 0
     mut r = 0
-    mut k = ast_field(nd, g_ast_kind)
+    mut k = ast_kind(nd)
     if k == ND_INDEX || k == ND_DEREF {
-        mut t = ty_at(ast_field(nd, g_ast_a))
+        mut t = ty_at(ast_a(nd))
         if code_is_slice(t) == 1 || ty_kind(t) == TYK_PTR {
             mut t = ty_of(t)
             if t >= TY_I8 && t <= TY_BF16 { mut r = slice_elem_mem(16 + t, store) }
@@ -2443,7 +2443,7 @@ fn dfvm_region(nd: i64) (r: i64)
     mut r = dfvm_ins_builtin(BI_ARENA_NEW, 0)
     mut r = dfvm_assign(name)
     mut g_dfvm_rgn = d
-    mut r = dfvm_stmt(ast_field(nd, g_ast_a))
+    mut r = dfvm_stmt(ast_a(nd))
     mut r = dfvm_rgn_free(d - 1)
     mut g_dfvm_rgn = d - 1
 }
@@ -2517,17 +2517,17 @@ fn dfvm_send(nd: i64) (r: i64)
     let box: string = 0
     let res: string = 0
     let br: i64 = 0
-    mut args = ast_field(nd, g_ast_a)
-    mut v = ast_field(ast_field(args, g_ast_b), g_ast_a)
+    mut args = ast_a(nd)
+    mut v = ast_a(ast_b(args))
     mut d = g_pl_depth
     mut g_pl_depth = d + 1
     mut box = dfvm_sl_temp("__bs", d)
     mut res = dfvm_sl_temp("__br", d)
-    mut r = dfvm_expr(ast_field(args, g_ast_a))
+    mut r = dfvm_expr(ast_a(args))
     mut r = dfvm_expr(v)
     mut r = dfvm_assign(box)
     mut r = dfvm_push_name(box)
-    if my_str_eq(ast_field(nd, g_ast_val), "__chan_send") == 1 {
+    if my_str_eq(ast_val(nd), "__chan_send") == 1 {
         mut r = dfvm_ins_builtin(BI_CHAN_SEND, 2)
     } else {
         mut r = dfvm_ins_builtin(BI_CHAN_SEND_B, 2)
@@ -2538,7 +2538,7 @@ fn dfvm_send(nd: i64) (r: i64)
     mut r = dfvm_ins(INS_I64_GT)
     mut br = dfvm_br_fwd(INS_BR_IF)
     mut r = dfvm_push_name(box)
-    mut r = dfvm_box_free(code_words(ty_at(ast_field(v, g_ast_a))))
+    mut r = dfvm_box_free(code_words(ty_at(ast_a(v))))
     mut r = dfvm_br_here(br)
     mut r = dfvm_push_name(res)
     mut g_pl_depth = d
@@ -2550,11 +2550,11 @@ fn dfvm_index_addr(nd: i64) (r: i64)
 {
     let t: i64 = 0
     let n: i64 = 0
-    mut t = ty_at(ast_field(nd, g_ast_a))
+    mut t = ty_at(ast_a(nd))
     mut n = 8
     if ty_kind(t) == TYK_PTR { mut n = ty_size(ty_of(t)) }
-    mut r = dfvm_expr(ast_field(nd, g_ast_a))
-    mut r = dfvm_expr(ast_field(nd, g_ast_b))
+    mut r = dfvm_expr(ast_a(nd))
+    mut r = dfvm_expr(ast_b(nd))
     if n > 1 {
         mut r = dfvm_ins_i64(n)
         mut r = dfvm_ins(INS_I64_MUL)
@@ -2566,8 +2566,8 @@ fn dfvm_index_addr(nd: i64) (r: i64)
 // target = value, for a variable and for any other place.
 fn dfvm_set(target: i64, value: i64) (r: i64)
 {
-    if ast_field(target, g_ast_kind) == ND_IDENT {
-        mut r = dfvm_name_set(ast_field(target, g_ast_val), value)
+    if ast_kind(target) == ND_IDENT {
+        mut r = dfvm_name_set(ast_val(target), value)
     } else {
         mut r = dfvm_place_set(target, value)
     }
@@ -2584,8 +2584,8 @@ fn dfvm_place_set(target: i64, value: i64) (r: i64)
     let one: i64 = 0
     mut c = dfvm_type(target)
     mut n = code_words(c)
-    if ast_field(target, g_ast_kind) == ND_INDEX && code_is_wide(c) == 0 {
-        mut one = dfvm_slice_base(ast_field(target, g_ast_a))
+    if ast_kind(target) == ND_INDEX && code_is_wide(c) == 0 {
+        mut one = dfvm_slice_base(ast_a(target))
     }
     if one == 1 {
         mut r = dfvm_slice_index(target, 1, value)
@@ -2630,12 +2630,12 @@ fn dfvm_lit_whole(nd: i64, st: i64) (r: i64)
     let w: i64 = 0
     mut i = __mem_load(g_st_first + st * 8)
     mut n = i + __mem_load(g_st_n + st * 8)
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     mut r = 1
     while w > 0 {
-        if ck_sf(st, ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val)) != i { mut r = 0 }
+        if ck_sf(st, ast_val(ast_a(ast_a(w)))) != i { mut r = 0 }
         mut i = i + 1
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     if i != n { mut r = 0 }
 }
@@ -2649,11 +2649,11 @@ fn dfvm_lit_push(nd: i64, t: i64) (r: i64)
     let name: string = 0
     if dfvm_lit_whole(nd, ty_of(t)) == 1 {
         mut i = __mem_load(g_st_first + ty_of(t) * 8)
-        mut w = ast_field(nd, g_ast_a)
+        mut w = ast_a(nd)
         while w > 0 {
-            mut r = dfvm_value(ast_field(ast_field(w, g_ast_a), g_ast_b), type_code(__mem_load(g_sf_ty + i * 8)))
+            mut r = dfvm_value(ast_b(ast_a(w)), type_code(__mem_load(g_sf_ty + i * 8)))
             mut i = i + 1
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
         }
     } else {
         mut d = g_pl_depth
@@ -2684,22 +2684,22 @@ fn dfvm_lit_fill(nd: i64, t: i64, name: string, off: i64) (r: i64)
     mut n = i + __mem_load(g_st_n + st * 8)
     while i < n {
         mut v = 0
-        mut w = ast_field(nd, g_ast_a)
+        mut w = ast_a(nd)
         while w > 0 {
-            if str_hash(ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val)) == __mem_load(g_sf_field + i * 8) { mut v = 1 }
-            mut w = ast_field(w, g_ast_b)
+            if str_hash(ast_val(ast_a(ast_a(w)))) == __mem_load(g_sf_field + i * 8) { mut v = 1 }
+            mut w = ast_b(w)
         }
         if v == 0 { mut r = dfvm_words_zero(name, off + __mem_load(g_sf_off + i * 8), type_words(__mem_load(g_sf_ty + i * 8))) }
         mut i = i + 1
     }
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     while w > 0 {
-        mut v = ast_field(ast_field(w, g_ast_a), g_ast_b)
-        mut i = ck_sf(st, ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val))
-        mut w = ast_field(w, g_ast_b)
+        mut v = ast_b(ast_a(w))
+        mut i = ck_sf(st, ast_val(ast_a(ast_a(w))))
+        mut w = ast_b(w)
         if i >= 0 {
             mut ft = __mem_load(g_sf_ty + i * 8)
-            if ast_field(v, g_ast_kind) == ND_STRUCT_LIT {
+            if ast_kind(v) == ND_STRUCT_LIT {
                 mut r = dfvm_lit_fill(v, ft, name, off + __mem_load(g_sf_off + i * 8))
             } else {
                 mut r = dfvm_value(v, type_code(ft))
@@ -2845,8 +2845,8 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
     let tn: string = 0
     let sz: i64 = 0
     mut t = dfvm_type(nd)
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
     mut n = code_words(t)
     if code_is_wide(t) == 0 || want == 0 && code_is_slice(t) == 0 {
         if want > 0 {
@@ -2866,7 +2866,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
     if (k == ND_IDENT || k == ND_CALL) && code_is_enum(t) == 1 && enum_lookup(v) >= 0 {
         // a variant, with its value or without
         mut r = 0
-        if k == ND_CALL { mut r = ast_field(nd, g_ast_a) }
+        if k == ND_CALL { mut r = ast_a(nd) }
         mut r = dfvm_enum_push(v, r, 0)
     } else if k == ND_IDENT || k == ND_FIELD || k == ND_INDEX || k == ND_DEREF || k == ND_TRY {
         mut p = dfvm_place(nd)
@@ -2877,7 +2877,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         if k == ND_STRUCT_LIT {
             mut r = dfvm_lit_push(nd, t)
         } else {
-            mut r = dfvm_expr(ast_field(nd, g_ast_a))
+            mut r = dfvm_expr(ast_a(nd))
             mut r = dfvm_unbox(n)
         }
     } else if k == ND_CALL && my_str_eq(v, "__os_args") == 1 {
@@ -2889,17 +2889,17 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         // struct
         if dfvm_fn_lookup(g_dfvm, v) >= 0 || my_str_eq(v, "__call_fn") == 1 {
             mut g_dfvm_discard = 0
-            mut r = dfvm_call(v, ast_field(nd, g_ast_a))
+            mut r = dfvm_call(v, ast_a(nd))
             mut r = dfvm_results(n)
         } else {
             // a call of a closure that gives one (its type says so)
             mut g_dfvm_discard = 0
             mut g_dfvm_value_words = n
-            if dfvm_value_call(v, ast_field(nd, g_ast_a)) == 0 {
+            if dfvm_value_call(v, ast_a(nd)) == 0 {
                 mut g_dfvm_value_words = 1
                 if dfvm_ext_node(v) > 0 {
                     // an extern fn that gives a slice
-                    mut r = dfvm_call(v, ast_field(nd, g_ast_a))
+                    mut r = dfvm_call(v, ast_a(nd))
                     mut r = dfvm_results(n)
                 } else {
                     mut r = error_at(ast_line(nd), "a slice can come from a call of a function of this program or of a closure only", v)
@@ -2916,8 +2916,8 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         // view([T], address, n)
         mut d = g_dfvm_sl_depth
         mut g_dfvm_sl_depth = d + 1
-        mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 0)
-        mut r = dfvm_expr_to(ast_field(nd, g_ast_b), 0)
+        mut r = dfvm_expr_to(ast_a(nd), 0)
+        mut r = dfvm_expr_to(ast_b(nd), 0)
         mut g_dfvm_sl_depth = d
     } else if k == ND_SUBSLICE {
         mut r = dfvm_slice_range(nd)
@@ -2948,12 +2948,12 @@ fn dfvm_slice_range(nd: i64) (r: i64)
     let sz: i64 = 0
     let line: i64 = 0
     mut line = ast_line(nd)
-    mut c = dfvm_type(ast_field(nd, g_ast_a))
-    mut lo = ast_field(nd, g_ast_b)
-    mut hi = ast_field(nd, g_ast_c)
+    mut c = dfvm_type(ast_a(nd))
+    mut lo = ast_b(nd)
+    mut hi = ast_c(nd)
     mut d = g_dfvm_sl_depth
     mut g_dfvm_sl_depth = d + 1
-    mut r = dfvm_sl_base(ast_field(nd, g_ast_a), d)
+    mut r = dfvm_sl_base(ast_a(nd), d)
     mut pn = g_sl_p
     mut nn = g_sl_n
     if lo > 0 {
@@ -3012,8 +3012,8 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     let st: i64 = 0
     let e: i64 = 0
     mut line = ast_line(nd)
-    mut c = dfvm_type(ast_field(nd, g_ast_a))
-    mut idx = ast_field(nd, g_ast_b)
+    mut c = dfvm_type(ast_a(nd))
+    mut idx = ast_b(nd)
     mut d = g_dfvm_sl_depth
     mut g_dfvm_sl_depth = d + 1
     // in a kernel: the checks of the value stored before anything else,
@@ -3029,15 +3029,15 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
         mut pn = __mem_load(g_kvl + e * 24 + 8)
         mut iname = __mem_load(g_kvl + e * 24 + 16)
     } else {
-        mut r = dfvm_sl_base(ast_field(nd, g_ast_a), d)
+        mut r = dfvm_sl_base(ast_a(nd), d)
         mut pn = g_sl_p
         mut nn = g_sl_n
         // the index: a variable of a whole number as it is, else in a hidden
         // local (it is used twice)
         mut iname = 0
-        if ast_field(idx, g_ast_kind) == ND_IDENT {
-            if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
-                mut iname = ast_field(idx, g_ast_val)
+        if ast_kind(idx) == ND_IDENT {
+            if dfvm_name_type(ast_val(idx)) == 0 {
+                mut iname = ast_val(idx)
                 if var_lookup(iname) < 0 {
                     if glob_lookup(iname) < 0 { mut iname = 0 }
                 }
@@ -3139,30 +3139,30 @@ fn dfvm_try(nd: i64) (r: i64)
     let ew: i64 = 0
     let v: i64 = 0
     let rt: i64 = 0
-    mut c = type_code(ty_at(ast_field(nd, g_ast_a)))
+    mut c = type_code(ty_at(ast_a(nd)))
     mut w = code_words(c)
     // the words of the result of the function: another Result whose Err
     // holds the same (ck_same_err)
     mut wr = w
     if g_dfvm_rets > 0 {
         mut rt = extract_type(g_dfvm_rets)
-        if ty_kind(rt) == TYK_ENUM && ty_kind(ty_at(ast_field(nd, g_ast_a))) == TYK_ENUM {
-            if ty_of(rt) != ty_of(ty_at(ast_field(nd, g_ast_a))) {
+        if ty_kind(rt) == TYK_ENUM && ty_kind(ty_at(ast_a(nd))) == TYK_ENUM {
+            if ty_of(rt) != ty_of(ty_at(ast_a(nd))) {
                 mut wr = code_words(type_code(rt))
-                mut v = gt_variant(ty_of(ty_at(ast_field(nd, g_ast_a))), ast_field(nd, g_ast_val))
+                mut v = gt_variant(ty_of(ty_at(ast_a(nd))), ast_val(nd))
                 if v >= 0 && __mem_load(g_enum_has_arg + v * 8) == 1 { mut ew = type_words(__mem_load(g_enum_ty + v * 8)) }
             }
         }
     }
     mut r = dfvm_words_decl("__dfvm_q", w)
     if w > 1 {
-        mut r = dfvm_wide_push(ast_field(nd, g_ast_a), c)
+        mut r = dfvm_wide_push(ast_a(nd), c)
     } else {
-        mut r = dfvm_expr(ast_field(nd, g_ast_a))
+        mut r = dfvm_expr(ast_a(nd))
     }
     mut r = dfvm_words_pop("__dfvm_q", 0, w)
     mut r = dfvm_push_name("__dfvm_q")
-    mut r = dfvm_ins_i64(ast_field(nd, g_ast_val))
+    mut r = dfvm_ins_i64(ast_val(nd))
     mut r = dfvm_ins(INS_I64_EQ)
     mut h = dfvm_br_fwd(INS_BR_IFZ)
     if g_dfvm_ens > 0 {
@@ -3218,17 +3218,17 @@ fn same_pattern(c1: i64, c2: i64) (r: i64)
     let p1: i64 = 0
     let p2: i64 = 0
     let k: i64 = 0
-    mut p1 = __mem_load(g_ast_c + c1 * 8)
-    mut p2 = __mem_load(g_ast_c + c2 * 8)
+    mut p1 = ast_c(c1)
+    mut p2 = ast_c(c2)
     mut r = 0
     if p1 == 0 && p2 == 0 {
-        mut r = my_str_eq(__mem_load(g_ast_val + c1 * 8), __mem_load(g_ast_val + c2 * 8))
+        mut r = my_str_eq(ast_val(c1), ast_val(c2))
     }
     if p1 > 0 && p2 > 0 {
-        mut k = __mem_load(g_ast_kind + p1 * 8)
-        if k == __mem_load(g_ast_kind + p2 * 8) {
-            if k == ND_INT && __mem_load(g_ast_val + p1 * 8) == __mem_load(g_ast_val + p2 * 8) { mut r = 1 }
-            if k == ND_STR { mut r = my_str_eq(__mem_load(g_ast_val + p1 * 8), __mem_load(g_ast_val + p2 * 8)) }
+        mut k = ast_kind(p1)
+        if k == ast_kind(p2) {
+            if k == ND_INT && ast_val(p1) == ast_val(p2) { mut r = 1 }
+            if k == ND_STR { mut r = my_str_eq(ast_val(p1), ast_val(p2)) }
         }
     }
 }
@@ -3255,33 +3255,33 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
     let all: i64 = 0
     let r2: i64 = 0
     let w2: i64 = 0
-    mut w = __mem_load(g_ast_b + nd * 8)
+    mut w = ast_b(nd)
     while w > 0 {
-        mut c = __mem_load(g_ast_a + w * 8)
-        mut k = __mem_load(g_ast_c + c * 8)
+        mut c = ast_a(w)
+        mut k = ast_c(c)
         if k == 0 - 1 {
             mut all = 1
         } else {
             if k == 0 {
                 mut kind = 1
-                mut e = enum_of_variant(__mem_load(g_ast_val + c * 8))
+                mut e = enum_of_variant(ast_val(c))
                 if e == 0 {
-                    mut r2 = error_at(ast_line(c), "no enum has this variant (the pattern _ takes every value)", __mem_load(g_ast_val + c * 8))
+                    mut r2 = error_at(ast_line(c), "no enum has this variant (the pattern _ takes every value)", ast_val(c))
                 } else {
                     if en == 0 { mut en = e }
                     if en != e {
-                        mut r2 = error_at(ast_line(c), "the patterns of a match are variants of one enum; this one is of another", __mem_load(g_ast_val + c * 8))
+                        mut r2 = error_at(ast_line(c), "the patterns of a match are variants of one enum; this one is of another", ast_val(c))
                     }
-                    if __mem_load(g_ast_a + c * 8) != 0 && enum_has_arg_lookup(__mem_load(g_ast_val + c * 8)) == 0 {
-                        mut r2 = error_at(ast_line(c), "this variant holds no value", __mem_load(g_ast_val + c * 8))
+                    if ast_a(c) != 0 && enum_has_arg_lookup(ast_val(c)) == 0 {
+                        mut r2 = error_at(ast_line(c), "this variant holds no value", ast_val(c))
                     }
                     mut n = n + 1
                 }
             } else {
-                mut kind = __mem_load(g_ast_kind + k * 8) + 1
+                mut kind = ast_kind(k) + 1
                 // true (2) and false (1) of a match of a bool
-                if __mem_load(g_ast_kind + k * 8) == ND_INT && __mem_load(g_ast_a + k * 8) == 1 {
-                    mut bools = bools | (1 + __mem_load(g_ast_val + k * 8))
+                if ast_kind(k) == ND_INT && ast_a(k) == 1 {
+                    mut bools = bools | (1 + ast_val(k))
                 } else {
                     mut bools = bools | 4
                 }
@@ -3291,16 +3291,16 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
                 mut r2 = error_at(ast_line(c), "the patterns of a match are all variants of one enum, all numbers or all strings", 0)
             } else {
                 // an earlier arm with the same pattern
-                mut w2 = __mem_load(g_ast_b + nd * 8)
+                mut w2 = ast_b(nd)
                 while w2 != w {
-                    if same_pattern(__mem_load(g_ast_a + w2 * 8), c) == 1 {
+                    if same_pattern(ast_a(w2), c) == 1 {
                         mut r2 = error_at(ast_line(c), "this arm never runs: an arm before it has the same pattern", 0)
                     }
-                    mut w2 = __mem_load(g_ast_b + w2 * 8)
+                    mut w2 = ast_b(w2)
                 }
             }
         }
-        mut w = __mem_load(g_ast_b + w * 8)
+        mut w = ast_b(w)
     }
     if all == 0 {
         if en > 0 {
@@ -3308,10 +3308,10 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
             while i < g_enum_count {
                 if __mem_load(g_enum_of + i * 8) == en {
                     mut seen = 0
-                    mut w = __mem_load(g_ast_b + nd * 8)
+                    mut w = ast_b(nd)
                     while w > 0 {
-                        if str_hash(__mem_load(g_ast_val + __mem_load(g_ast_a + w * 8) * 8)) == __mem_load(g_enum_name + i * 8) { mut seen = 1 }
-                        mut w = __mem_load(g_ast_b + w * 8)
+                        if str_hash(ast_val(ast_a(w))) == __mem_load(g_enum_name + i * 8) { mut seen = 1 }
+                        mut w = ast_b(w)
                     }
                     if seen == 0 && missing == 0 { mut missing = __mem_load(g_enum_str + i * 8) }
                 }
@@ -3338,9 +3338,9 @@ fn dfvm_match(nd: i64) (r: i64)
 {
     let cases: i64 = 0
     mut r = 0
-    mut cases = __mem_load(g_ast_b + nd * 8)
+    mut cases = ast_b(nd)
     if cases > 0 {
-        if pt_rich(__mem_load(g_ast_a + cases * 8)) == 1 { mut r = 1 }
+        if pt_rich(ast_a(cases)) == 1 { mut r = 1 }
     }
     if r == 1 {
         mut r = pt_emit_match(nd)
@@ -3366,35 +3366,35 @@ fn dfvm_match_arms(nd: i64) (r: i64)
     let mname: string = 0
     let mc: i64 = 0
     let mw: i64 = 0
-    mut r = dfvm_match_check(nd, __mem_load(g_ast_c + nd * 8))
-    mut cases = __mem_load(g_ast_b + nd * 8)
+    mut r = dfvm_match_check(nd, ast_c(nd))
+    mut cases = ast_b(nd)
     while cases > 0 {
         mut n = n + 1
-        mut cases = __mem_load(g_ast_b + cases * 8)
+        mut cases = ast_b(cases)
     }
     mut ends = malloc(n * 8 + 8)
     // the value in the hidden locals of this depth: __dfvm_m0, and
     // __dfvm_m0.8, ... for the words of an enum whose variants hold values
-    mut mc = dfvm_type(__mem_load(g_ast_a + nd * 8))
+    mut mc = dfvm_type(ast_a(nd))
     mut mw = 1
     if code_is_enum(mc) == 1 { mut mw = code_words(mc) }
     mut mname = str_join("__dfvm_m", int_text(g_dfvm_match_depth))
     mut r = dfvm_words_decl(mname, mw)
     if mw > 1 {
-        mut r = dfvm_wide_push(__mem_load(g_ast_a + nd * 8), mc)
+        mut r = dfvm_wide_push(ast_a(nd), mc)
     } else {
-        mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+        mut r = dfvm_expr(ast_a(nd))
     }
     mut r = dfvm_words_pop(mname, 0, mw)
     mut g_dfvm_match_depth = g_dfvm_match_depth + 1
-    mut cases = __mem_load(g_ast_b + nd * 8)
+    mut cases = ast_b(nd)
     while cases > 0 {
-        mut c = __mem_load(g_ast_a + cases * 8)
-        mut cases = __mem_load(g_ast_b + cases * 8)
-        mut pat = __mem_load(g_ast_val + c * 8)
-        mut bind = __mem_load(g_ast_a + c * 8)
-        mut body = __mem_load(g_ast_b + c * 8)
-        mut what = __mem_load(g_ast_c + c * 8)
+        mut c = ast_a(cases)
+        mut cases = ast_b(cases)
+        mut pat = ast_val(c)
+        mut bind = ast_a(c)
+        mut body = ast_b(c)
+        mut what = ast_c(c)
         mut nextp = 0 - 1
         if what == 0 {
             // the number of the variant is the first word
@@ -3411,7 +3411,7 @@ fn dfvm_match_arms(nd: i64) (r: i64)
             }
         }
         if what > 0 {
-            if __mem_load(g_ast_kind + what * 8) == ND_STR {
+            if ast_kind(what) == ND_STR {
                 mut r = dfvm_expr(emit_call("__str_eq", gp_args(emit_ident(mname), what, 0)))
             } else {
                 mut r = dfvm_push_name(mname)

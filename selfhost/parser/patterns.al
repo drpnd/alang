@@ -64,9 +64,9 @@ fn pt_rich(c: i64) (r: i64)
 {
     let p: i64 = 0
     mut r = 0
-    mut p = ast_field(c, g_ast_c)
+    mut p = ast_c(c)
     if p > 0 {
-        if ast_field(p, g_ast_kind) == ND_PAT { mut r = 1 }
+        if ast_kind(p) == ND_PAT { mut r = 1 }
     }
 }
 
@@ -100,7 +100,7 @@ fn parse_pat() (r: i64)
         while is_op('|') == 1 {
             mut e = advance()
             mut p = emit_stmtlist(parse_pat_one(), 0)
-            __mem_store(g_ast_b + last * 8, p)
+            put_b(last, p)
             mut last = p
         }
     }
@@ -201,7 +201,7 @@ fn pt_list() (r: i64)
         if r == 0 {
             mut r = w
         } else {
-            __mem_store(g_ast_b + last * 8, w)
+            put_b(last, w)
         }
         mut last = w
         if is_op(',') == 1 {
@@ -245,7 +245,7 @@ fn pt_struct(name: i64) (r: i64)
             if first == 0 {
                 mut first = w
             } else {
-                __mem_store(g_ast_b + last * 8, w)
+                put_b(last, w)
             }
             mut last = w
             if is_op(',') == 1 {
@@ -272,33 +272,33 @@ fn pt_case(p: i64, g: i64) (r: i64)
     let lit: i64 = 0
     let text: string = 0
     mut r = 0
-    mut k = ast_field(p, g_ast_val)
+    mut k = ast_val(p)
     if g == 0 {
         if k == PT_ANY {
             mut r = emit_node(ND_CASE, "_" + 0, 0, 0, 0 - 1)
         } else if k == PT_LIT {
-            mut lit = ast_field(p, g_ast_a)
-            if ast_field(lit, g_ast_kind) == ND_STR {
-                mut text = ast_field(lit, g_ast_val)
-            } else if ast_field(lit, g_ast_a) == 1 && ast_field(lit, g_ast_val) == 1 {
+            mut lit = ast_a(p)
+            if ast_kind(lit) == ND_STR {
+                mut text = ast_val(lit)
+            } else if ast_a(lit) == 1 && ast_val(lit) == 1 {
                 mut text = "true"
-            } else if ast_field(lit, g_ast_a) == 1 {
+            } else if ast_a(lit) == 1 {
                 mut text = "false"
-            } else if ast_field(lit, g_ast_val) < 0 {
-                mut text = str_join("-", int_text(0 - ast_field(lit, g_ast_val)))
+            } else if ast_val(lit) < 0 {
+                mut text = str_join("-", int_text(0 - ast_val(lit)))
             } else {
-                mut text = int_text(ast_field(lit, g_ast_val))
+                mut text = int_text(ast_val(lit))
             }
             mut r = emit_node(ND_CASE, text + 0, 0, 0, lit)
         } else if k == PT_NAME {
-            mut r = emit_node(ND_CASE, ast_field(p, g_ast_a), 0, 0, 0)
-        } else if k == PT_VARIANT && ast_field(p, g_ast_b) > 0 {
-            if ast_field(ast_field(p, g_ast_b), g_ast_b) == 0 {
-                mut s = ast_field(ast_field(p, g_ast_b), g_ast_a)
-                if ast_field(s, g_ast_val) == PT_ANY {
-                    mut r = emit_node(ND_CASE, ast_field(p, g_ast_a), 0, 0, 0)
-                } else if ast_field(s, g_ast_val) == PT_NAME {
-                    mut r = emit_node(ND_CASE, ast_field(p, g_ast_a), ast_field(s, g_ast_a), 0, 0)
+            mut r = emit_node(ND_CASE, ast_a(p), 0, 0, 0)
+        } else if k == PT_VARIANT && ast_b(p) > 0 {
+            if ast_b(ast_b(p)) == 0 {
+                mut s = ast_a(ast_b(p))
+                if ast_val(s) == PT_ANY {
+                    mut r = emit_node(ND_CASE, ast_a(p), 0, 0, 0)
+                } else if ast_val(s) == PT_NAME {
+                    mut r = emit_node(ND_CASE, ast_a(p), ast_a(s), 0, 0)
                 }
             }
         }
@@ -347,7 +347,7 @@ fn parse_if_let() (r: i64)
         }
     }
     mut c = pt_case(p, 0)
-    __mem_store(g_ast_b + c * 8, then_blk)
+    put_b(c, then_blk)
     mut r = emit_match(e, emit_stmtlist(c, emit_stmtlist(pt_rest_case(else_blk, line), 0)))
     __mem_store(g_ast_line + r * 8, line)
 }
@@ -373,7 +373,7 @@ fn parse_while_let() (r: i64)
     mut body = parse_body()
     mut g_bool_var_count = saved_bool
     mut c = pt_case(p, 0)
-    __mem_store(g_ast_b + c * 8, body)
+    put_b(c, body)
     mut m = emit_match(e, emit_stmtlist(c, emit_stmtlist(pt_rest_case(emit_stmtlist(emit_break(), 0), line), 0)))
     __mem_store(g_ast_line + m * 8, line)
     mut r = emit_while(emit_node(ND_INT, 1, 1, 0, 0), emit_stmtlist(m, 0))
@@ -419,7 +419,7 @@ fn parse_let_pattern() (r: i64)
         mut w = emit_stmtlist(c, emit_stmtlist(pt_rest_case(b, line), 0))
     }
     mut r = emit_match(e, w)
-    __mem_store(g_ast_c + r * 8, form)
+    put_c(r, form)
     __mem_store(g_ast_line + r * 8, line)
 }
 
@@ -472,15 +472,15 @@ fn pt_tuple_args(nd: i64, v: i64, args: i64, line: i64) (r: i64)
     mut w = args
     while w > 0 {
         mut n = n + 1
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut t = __mem_load(g_enum_ty + v * 8)
     if n != pt_nv(v) {
-        mut e = error_at(line, str_join(str_join("this variant holds ", int_text(pt_nv(v))), " values: NAME(A, B, ...)"), ast_field(nd, g_ast_val))
+        mut e = error_at(line, str_join(str_join("this variant holds ", int_text(pt_nv(v))), " values: NAME(A, B, ...)"), ast_val(nd))
         mut w = args
         while w > 0 {
-            mut e = ck_value(ast_field(w, g_ast_a))
-            mut w = ast_field(w, g_ast_b)
+            mut e = ck_value(ast_a(w))
+            mut w = ast_b(w)
         }
         // one value of the struct, all 0, so that no more is said
         mut lit = emit_node(ND_STRUCT_LIT, __mem_load(g_st_name + ty_of(t) * 8), 0, 0, 0)
@@ -491,15 +491,15 @@ fn pt_tuple_args(nd: i64, v: i64, args: i64, line: i64) (r: i64)
         mut w = args
         mut n = 0
         while w > 0 {
-            mut f = emit_stmtlist(emit_assign(emit_ident(int_text(n)), ast_field(w, g_ast_a)), 0)
+            mut f = emit_stmtlist(emit_assign(emit_ident(int_text(n)), ast_a(w)), 0)
             if first == 0 {
                 mut first = f
             } else {
-                __mem_store(g_ast_b + last * 8, f)
+                put_b(last, f)
             }
             mut last = f
             mut n = n + 1
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
         }
         mut lit = emit_node(ND_STRUCT_LIT, __mem_load(g_st_name + ty_of(t) * 8), first, 0, 0)
         __mem_store(g_ast_line + lit * 8, line)
@@ -549,22 +549,22 @@ fn pt_match_rich(nd: i64) (r: i64)
     let name: i64 = 0
     let b: i64 = 0
     mut r = 0
-    if ast_field(nd, g_ast_c) >= 2 { mut r = 1 }
-    mut w = ast_field(nd, g_ast_b)
+    if ast_c(nd) >= 2 { mut r = 1 }
+    mut w = ast_b(nd)
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
+        mut c = ast_a(w)
         if pt_rich(c) == 1 {
             mut r = 1
-        } else if ast_field(c, g_ast_c) == 0 {
-            mut name = ast_field(c, g_ast_val)
-            mut b = ast_field(c, g_ast_a)
+        } else if ast_c(c) == 0 {
+            mut name = ast_val(c)
+            mut b = ast_a(c)
             if b == 0 && eg_mget(g_ck_vars, str_hash(name)) < 0 && const_find(name) < 0 && pt_small(name) == 1 { mut r = 1 }
             if b != 0 {
                 if eg_mget(g_ck_vars, str_hash(b)) >= 0 || const_find(b) >= 0 { mut r = 1 }
                 if pt_nv(eg_mget(g_ck_vars, str_hash(name))) > 1 { mut r = 1 }
             }
         }
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
 }
 
@@ -583,19 +583,19 @@ fn pt_of_case(c: i64) (r: i64)
     let what: i64 = 0
     let b: i64 = 0
     let s: i64 = 0
-    mut what = ast_field(c, g_ast_c)
+    mut what = ast_c(c)
     if what == 0 - 1 {
         mut r = pt_node(PT_ANY, 0, 0, 0)
     } else if what > 0 {
         mut r = pt_node(PT_LIT, what, 0, 0)
     } else {
-        mut b = ast_field(c, g_ast_a)
+        mut b = ast_a(c)
         if b == 0 {
-            mut r = pt_node(PT_NAME, ast_field(c, g_ast_val), 0, 0)
+            mut r = pt_node(PT_NAME, ast_val(c), 0, 0)
         } else {
             mut s = pt_node(PT_NAME, b, 0, 0)
             __mem_store(g_ast_line + s * 8, ast_line(c))
-            mut r = pt_node(PT_VARIANT, ast_field(c, g_ast_val), emit_stmtlist(s, 0), 0)
+            mut r = pt_node(PT_VARIANT, ast_val(c), emit_stmtlist(s, 0), 0)
         }
     }
     __mem_store(g_ast_line + r * 8, ast_line(c))
@@ -615,43 +615,43 @@ fn pt_ck_match(nd: i64, t: i64) (r: i64)
     let last: i64 = 0
     let e: i64 = 0
     mut errs = g_compile_errors
-    mut form = ast_field(nd, g_ast_c)
-    mut w = ast_field(nd, g_ast_b)
+    mut form = ast_c(nd)
+    mut w = ast_b(nd)
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
+        mut c = ast_a(w)
         if pt_rich(c) == 0 {
             put_c(c, pt_of_case(c))
             put_a(c, 0)
             mut e = put_name(c, "(pattern)")
         }
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     // let P = E else { B }: B first, while the names of P are not there
     // yet; they stay after the match
     if form == 2 {
-        mut c = ast_field(ast_field(ast_field(nd, g_ast_b), g_ast_b), g_ast_a)
+        mut c = ast_a(ast_b(ast_b(nd)))
         mut n = g_sy_n
-        put_b(c, ck_block(ast_field(c, g_ast_b)))
+        put_b(c, ck_block(ast_b(c)))
         mut e = ck_close(n)
-        mut last = pt_last_stmt(ast_field(c, g_ast_b))
-        if last == 0 || ast_field(last, g_ast_kind) != ND_RETURN && ast_field(last, g_ast_kind) != ND_BREAK && ast_field(last, g_ast_kind) != ND_CONTINUE {
+        mut last = pt_last_stmt(ast_b(c))
+        if last == 0 || ast_kind(last) != ND_RETURN && ast_kind(last) != ND_BREAK && ast_kind(last) != ND_CONTINUE {
             mut e = error_at(ast_line(nd), "the else of let ... else runs when the value does not fit the pattern, so it leaves: it ends with return, break or continue", 0)
         }
     }
-    mut w = ast_field(nd, g_ast_b)
+    mut w = ast_b(nd)
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
-        if form < 2 || w == ast_field(nd, g_ast_b) {
+        mut c = ast_a(w)
+        if form < 2 || w == ast_b(nd) {
             mut n = g_sy_n
             mut saved = g_ck_block
             if form < 2 { mut g_ck_block = n }
-            mut e = pt_ck(ast_field(c, g_ast_c), t)
-            if ast_field(c, g_ast_a) > 0 { put_a(c, ck_cond(ast_field(c, g_ast_a))) }
-            if ast_field(c, g_ast_b) > 0 { put_b(c, ck_block(ast_field(c, g_ast_b))) }
+            mut e = pt_ck(ast_c(c), t)
+            if ast_a(c) > 0 { put_a(c, ck_cond(ast_a(c))) }
+            if ast_b(c) > 0 { put_b(c, ck_block(ast_b(c))) }
             if form < 2 { mut e = ck_close(n) }
             mut g_ck_block = saved
         }
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     if g_compile_errors == errs && ty_is_any(t) == 0 { mut e = pt_check_arms(nd, t) }
     mut r = 0
@@ -661,11 +661,11 @@ fn pt_ck_match(nd: i64, t: i64) (r: i64)
 fn pt_last_stmt(b: i64) (r: i64)
 {
     mut r = b
-    if b > 0 && ast_field(b, g_ast_kind) == ND_LIST {
+    if b > 0 && ast_kind(b) == ND_LIST {
         mut r = 0
         while b > 0 {
-            mut r = ast_field(b, g_ast_a)
-            mut b = ast_field(b, g_ast_b)
+            mut r = ast_a(b)
+            mut b = ast_b(b)
         }
     }
 }
@@ -687,10 +687,10 @@ fn pt_ck(p: i64, t: i64) (r: i64)
     let lo: i64 = 0
     let hi: i64 = 0
     mut r = 0
-    mut k = ast_field(p, g_ast_val)
+    mut k = ast_val(p)
     mut line = ast_line(p)
     if k == PT_NAME {
-        mut name = ast_field(p, g_ast_a)
+        mut name = ast_a(p)
         mut g = const_find(name)
         if eg_mget(g_ck_vars, str_hash(name)) >= 0 {
             put_val(p, PT_VARIANT)
@@ -704,14 +704,14 @@ fn pt_ck(p: i64, t: i64) (r: i64)
             mut e = error_at(line, "no enum has this variant (a name that takes the value begins with a small letter, and the pattern _ takes every value)", name)
             put_val(p, PT_ANY)
         }
-        mut k = ast_field(p, g_ast_val)
+        mut k = ast_val(p)
     }
     if k == PT_ANY {
         mut e = 0
     } else if k == PT_BIND {
         mut e = pt_bind(p, t, line)
     } else if k == PT_LIT {
-        mut lit = ck_expr(ast_field(p, g_ast_a))
+        mut lit = ck_expr(ast_a(p))
         put_a(p, lit)
         if ty_is_float(t) == 1 {
             mut e = error_at(line, "a float is no pattern: compare it in a guard, as in x if x < 0.5 =>", 0)
@@ -719,15 +719,15 @@ fn pt_ck(p: i64, t: i64) (r: i64)
             if ty_at(lit) != TY_INT || ty_is_int(t) == 0 { mut e = ck_mismatch(line, t, ty_at(lit), 0) }
         }
     } else if k == PT_RANGE {
-        mut lo = ck_expr(ast_field(p, g_ast_a))
-        mut hi = ck_expr(ast_field(p, g_ast_b))
+        mut lo = ck_expr(ast_a(p))
+        mut hi = ck_expr(ast_b(p))
         put_a(p, lo)
         put_b(p, hi)
         if ty_at(lo) != TY_INT || ty_at(hi) != TY_INT {
             mut e = error_at(line, "a range of a pattern is of whole numbers or characters, as in '0'..='9'", 0)
         } else if ty_is_any(t) == 0 && ty_is_int(t) == 0 {
             mut e = ck_mismatch(line, t, TY_INT, 0)
-        } else if pt_before(ast_field(hi, g_ast_val), ast_field(lo, g_ast_val), t) == 1 || ast_field(lo, g_ast_val) == ast_field(hi, g_ast_val) && ast_field(p, g_ast_c) == 0 {
+        } else if pt_before(ast_val(hi), ast_val(lo), t) == 1 || ast_val(lo) == ast_val(hi) && ast_c(p) == 0 {
             mut e = error_at(line, "this range has no number in it", 0)
         }
     } else if k == PT_VARIANT {
@@ -759,7 +759,7 @@ fn pt_bind(p: i64, t: i64, line: i64) (r: i64)
     let name: i64 = 0
     let s: i64 = 0
     let i: i64 = 0
-    mut name = ast_field(p, g_ast_a)
+    mut name = ast_a(p)
     mut s = -1
     if g_pt_reuse >= 0 {
         mut i = g_pt_reuse
@@ -794,24 +794,24 @@ fn pt_ck_or(p: i64, t: i64) (r: i64)
     let e: i64 = 0
     mut saved = g_pt_reuse
     mut seen = g_pt_seen
-    mut w = ast_field(p, g_ast_b)
+    mut w = ast_b(p)
     mut first = 1
     mut n0 = g_sy_n
     while w > 0 {
         if first == 1 {
-            mut e = pt_ck(ast_field(w, g_ast_a), t)
+            mut e = pt_ck(ast_a(w), t)
             mut n1 = g_sy_n
             mut first = 0
         } else {
             mut g_pt_reuse = n0
             mut g_pt_seen = 0
-            mut e = pt_ck(ast_field(w, g_ast_a), t)
+            mut e = pt_ck(ast_a(w), t)
             if g_pt_seen != n1 - n0 && g_pt_seen >= 0 {
-                mut e = error_at(ast_line(ast_field(w, g_ast_a)), "the alternatives of a pattern (|) take the same names, and this one takes fewer than the first", 0)
+                mut e = error_at(ast_line(ast_a(w)), "the alternatives of a pattern (|) take the same names, and this one takes fewer than the first", 0)
             }
             mut g_pt_reuse = saved
         }
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut g_pt_reuse = saved
     mut g_pt_seen = seen
@@ -832,7 +832,7 @@ fn pt_ck_variant(p: i64, t: i64, line: i64) (r: i64)
     let e: i64 = 0
     let et: i64 = 0
     mut r = 0
-    mut name = ast_field(p, g_ast_a)
+    mut name = ast_a(p)
     mut g = eg_mget(g_ck_vars, str_hash(name))
     if g < 0 {
         mut e = error_at(line, "no enum has this variant (the pattern _ takes every value)", name)
@@ -843,10 +843,10 @@ fn pt_ck_variant(p: i64, t: i64, line: i64) (r: i64)
             mut e = ck_mismatch(line, t, et, name)
         }
         put_c(p, g + 1)
-        mut w = ast_field(p, g_ast_b)
+        mut w = ast_b(p)
         while w > 0 {
             mut n = n + 1
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
         }
         mut nv = pt_nv(g)
         if nv == 0 && n > 0 {
@@ -858,17 +858,17 @@ fn pt_ck_variant(p: i64, t: i64, line: i64) (r: i64)
         }
         if nv == 0 && n > 0 || nv == 1 && n > 1 || nv > 1 && n > 0 && n != nv {
             // the names of the patterns are there all the same
-            mut w = ast_field(p, g_ast_b)
+            mut w = ast_b(p)
             while w > 0 {
-                mut e = pt_ck(ast_field(w, g_ast_a), TY_ANY)
-                mut w = ast_field(w, g_ast_b)
+                mut e = pt_ck(ast_a(w), TY_ANY)
+                mut w = ast_b(w)
             }
         } else {
-            mut w = ast_field(p, g_ast_b)
+            mut w = ast_b(p)
             while w > 0 {
-                mut e = pt_ck(ast_field(w, g_ast_a), pt_value_ty(g, i))
+                mut e = pt_ck(ast_a(w), pt_value_ty(g, i))
                 mut i = i + 1
-                mut w = ast_field(w, g_ast_b)
+                mut w = ast_b(w)
             }
         }
     }
@@ -906,7 +906,7 @@ fn pt_ck_struct(p: i64, t: i64, line: i64) (r: i64)
     let e: i64 = 0
     let missing: i64 = 0
     mut r = 0
-    mut name = ast_field(p, g_ast_a)
+    mut name = ast_a(p)
     if ty_kind(t) == TYK_STRUCT {
         mut st = ty_of(t)
         if __mem_load(g_st_name + st * 8) == str_hash(name) { mut ok = 1 }
@@ -920,28 +920,28 @@ fn pt_ck_struct(p: i64, t: i64, line: i64) (r: i64)
     if ok == 0 {
         if ty_is_any(t) == 0 { mut e = error_at(line, str_join(str_join("expected ", ty_name(t)), ", and this is a pattern of the struct"), name) }
     } else {
-        mut w = ast_field(p, g_ast_b)
+        mut w = ast_b(p)
         while w > 0 {
-            mut q = ast_field(w, g_ast_a)
-            mut f = ast_field(q, g_ast_a)
+            mut q = ast_a(w)
+            mut f = ast_a(q)
             mut i = ck_sf(st, f)
             if i < 0 {
                 mut e = error_at(ast_line(q), str_join(str_join("the struct ", name), " has no such field"), f)
             } else {
                 mut i = i - __mem_load(g_st_first + st * 8)
                 put_c(q, i + 1)
-                mut e = pt_ck(ast_field(q, g_ast_b), pt_field_ty(t, i))
-                mut f = ast_field(p, g_ast_b)
+                mut e = pt_ck(ast_b(q), pt_field_ty(t, i))
+                mut f = ast_b(p)
                 while f != w {
-                    if ast_field(ast_field(f, g_ast_a), g_ast_c) == i + 1 {
-                        mut e = error_at(ast_line(q), "this field has a pattern already", ast_field(q, g_ast_a))
+                    if ast_c(ast_a(f)) == i + 1 {
+                        mut e = error_at(ast_line(q), "this field has a pattern already", ast_a(q))
                     }
-                    mut f = ast_field(f, g_ast_b)
+                    mut f = ast_b(f)
                 }
             }
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
         }
-        if ast_field(p, g_ast_c) == 0 {
+        if ast_c(p) == 0 {
             // without .. every field has a pattern
             mut n = pt_nfields(t)
             mut i = 0
@@ -964,10 +964,10 @@ fn pt_struct_sub(p: i64, i: i64) (r: i64)
 {
     let w: i64 = 0
     mut r = 0
-    mut w = ast_field(p, g_ast_b)
+    mut w = ast_b(p)
     while w > 0 {
-        if ast_field(ast_field(w, g_ast_a), g_ast_c) == i + 1 { mut r = ast_field(ast_field(w, g_ast_a), g_ast_b) }
-        mut w = ast_field(w, g_ast_b)
+        if ast_c(ast_a(w)) == i + 1 { mut r = ast_b(ast_a(w)) }
+        mut w = ast_b(w)
     }
 }
 
@@ -998,11 +998,11 @@ fn pt_ctor(p: i64) (r: i64)
     mut r = PC_ANY
     mut g_pt_key = 0
     if p > 0 {
-        mut k = ast_field(p, g_ast_val)
+        mut k = ast_val(p)
         if k == PT_OR { mut r = PC_OR }
         if k == PT_VARIANT {
             mut r = PC_VARIANT
-            mut g_pt_key = ast_field(p, g_ast_c) - 1
+            mut g_pt_key = ast_c(p) - 1
         }
         if k == PT_STRUCT { mut r = PC_STRUCT }
         if k == PT_RANGE {
@@ -1010,13 +1010,13 @@ fn pt_ctor(p: i64) (r: i64)
             mut g_pt_key = p
         }
         if k == PT_LIT {
-            mut lit = ast_field(p, g_ast_a)
-            if ast_field(lit, g_ast_kind) == ND_STR {
+            mut lit = ast_a(p)
+            if ast_kind(lit) == ND_STR {
                 mut r = PC_STR
-                mut g_pt_key = str_hash(ast_field(lit, g_ast_val))
+                mut g_pt_key = str_hash(ast_val(lit))
             } else {
                 mut r = PC_INT
-                mut g_pt_key = ast_field(lit, g_ast_val)
+                mut g_pt_key = ast_val(lit)
             }
         }
     }
@@ -1028,7 +1028,7 @@ fn pt_same(ka: i64, a: i64, kb: i64, b: i64) (r: i64)
     mut r = 0
     if ka == kb {
         if ka == PC_RANGE {
-            if ast_field(ast_field(a, g_ast_a), g_ast_val) == ast_field(ast_field(b, g_ast_a), g_ast_val) && ast_field(ast_field(a, g_ast_b), g_ast_val) == ast_field(ast_field(b, g_ast_b), g_ast_val) && ast_field(a, g_ast_c) == ast_field(b, g_ast_c) { mut r = 1 }
+            if ast_val(ast_a(a)) == ast_val(ast_a(b)) && ast_val(ast_b(a)) == ast_val(ast_b(b)) && ast_c(a) == ast_c(b) { mut r = 1 }
         } else if a == b {
             mut r = 1
         }
@@ -1059,12 +1059,12 @@ fn pt_sub(p: i64, kind: i64, i: i64) (r: i64)
     let w: i64 = 0
     mut r = 0
     if kind == PC_VARIANT {
-        mut w = ast_field(p, g_ast_b)
+        mut w = ast_b(p)
         while w > 0 && i > 0 {
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
             mut i = i - 1
         }
-        if w > 0 { mut r = ast_field(w, g_ast_a) }
+        if w > 0 { mut r = ast_a(w) }
     }
     if kind == PC_STRUCT { mut r = pt_struct_sub(p, i) }
 }
@@ -1109,17 +1109,17 @@ fn pt_expand(rows: i64, n: i64, w: i64) (r: i64)
         while i < out {
             mut row = __mem_load(r + i * 8)
             if pt_ctor(__mem_load(row)) == PC_OR {
-                mut x = ast_field(__mem_load(row), g_ast_b)
+                mut x = ast_b(__mem_load(row))
                 while x > 0 {
                     if k >= cap {
                         mut q = pt_grow(q, cap)
                         mut cap = cap * 2
                     }
                     __mem_store(q + k * 8, pt_row(row, 0, w, 0))
-                    __mem_store(__mem_load(q + k * 8), ast_field(x, g_ast_a))
-                    if pt_ctor(ast_field(x, g_ast_a)) == PC_OR { mut more = 1 }
+                    __mem_store(__mem_load(q + k * 8), ast_a(x))
+                    if pt_ctor(ast_a(x)) == PC_OR { mut more = 1 }
                     mut k = k + 1
-                    mut x = ast_field(x, g_ast_b)
+                    mut x = ast_b(x)
                 }
             } else {
                 if k >= cap {
@@ -1303,12 +1303,12 @@ fn pt_useful(rows: i64, n: i64, q: i64, w: i64, types: i64) (r: i64)
         mut key = g_pt_key
         mut t = __mem_load(types)
         if kind == PC_OR {
-            mut x = ast_field(h, g_ast_b)
+            mut x = ast_b(h)
             while x > 0 && r == 0 {
                 mut qr = pt_row(q, 0, w, 0)
-                __mem_store(qr, ast_field(x, g_ast_a))
+                __mem_store(qr, ast_a(x))
                 mut r = pt_useful(p, np, qr, w, types)
-                mut x = ast_field(x, g_ast_b)
+                mut x = ast_b(x)
             }
         } else if kind != PC_ANY {
             mut a = pt_arity(kind, key, t)
@@ -1393,30 +1393,30 @@ fn pt_check_arms(nd: i64, t: i64) (r: i64)
     let form: i64 = 0
     let x: i64 = 0
     let nx: i64 = 0
-    mut form = ast_field(nd, g_ast_c)
-    mut w = ast_field(nd, g_ast_b)
+    mut form = ast_c(nd)
+    mut w = ast_b(nd)
     while w > 0 {
         mut n = n + 1
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut rows = malloc(n * 8 + 8)
     mut types = malloc(16)
     __mem_store(types, t)
-    mut w = ast_field(nd, g_ast_b)
+    mut w = ast_b(nd)
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
+        mut c = ast_a(w)
         mut q = malloc(16)
-        __mem_store(q, ast_field(c, g_ast_c))
+        __mem_store(q, ast_c(c))
         if g_pt_quiet == 0 || eg_mget(g_pt_quiet, c) < 0 {
             if pt_useful(rows, k, q, 1, types) == 0 {
                 mut e = error_at(ast_line(c), "this arm never runs: the arms before it take every value it takes", 0)
             }
         }
-        if ast_field(c, g_ast_a) == 0 {
+        if ast_a(c) == 0 {
             __mem_store(rows + k * 8, q)
             mut k = k + 1
         }
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut q = malloc(16)
     __mem_store(q, 0)
@@ -1471,22 +1471,22 @@ fn pt_emit(p: i64, mname: string, off: i64, t: i64, fails: i64) (r: i64)
     let slot: string = 0
     let u: i64 = 0
     mut r = 0
-    mut k = ast_field(p, g_ast_val)
+    mut k = ast_val(p)
     if k == PT_BIND {
-        mut slot = ast_field(p, g_ast_b)
+        mut slot = ast_b(p)
         mut n = type_words(t)
         mut r = dfvm_words_decl(slot, n)
         mut r = var_type_add(slot, type_code(t))
         mut r = dfvm_words_push(mname, off, n)
         mut r = dfvm_words_pop(slot, 0, n)
     } else if k == PT_LIT {
-        mut lit = ast_field(p, g_ast_a)
+        mut lit = ast_a(p)
         mut r = dfvm_words_push(mname, off, 1)
-        if ast_field(lit, g_ast_kind) == ND_STR {
-            mut r = dfvm_ins_str(ast_field(lit, g_ast_val))
+        if ast_kind(lit) == ND_STR {
+            mut r = dfvm_ins_str(ast_val(lit))
             mut r = dfvm_ins_builtin(BI_STR_EQ, 2)
         } else {
-            mut r = dfvm_ins_i64(ast_field(lit, g_ast_val))
+            mut r = dfvm_ins_i64(ast_val(lit))
             mut r = dfvm_ins(INS_I64_EQ)
         }
         mut r = pt_fail(fails)
@@ -1494,56 +1494,56 @@ fn pt_emit(p: i64, mname: string, off: i64, t: i64, fails: i64) (r: i64)
         mut u = 0
         if t == TY_U64 { mut u = 1 }
         // low <= v
-        mut r = dfvm_ins_i64(ast_field(ast_field(p, g_ast_a), g_ast_val))
+        mut r = dfvm_ins_i64(ast_val(ast_a(p)))
         mut r = dfvm_words_push(mname, off, 1)
         if u == 1 { mut r = dfvm_ins(INS_I64_LE_U) } else { mut r = dfvm_ins(INS_I64_LE) }
         mut r = pt_fail(fails)
         // v <= high, or v < high
         mut r = dfvm_words_push(mname, off, 1)
-        mut r = dfvm_ins_i64(ast_field(ast_field(p, g_ast_b), g_ast_val))
-        if ast_field(p, g_ast_c) == 1 {
+        mut r = dfvm_ins_i64(ast_val(ast_b(p)))
+        if ast_c(p) == 1 {
             if u == 1 { mut r = dfvm_ins(INS_I64_LE_U) } else { mut r = dfvm_ins(INS_I64_LE) }
         } else {
             if u == 1 { mut r = dfvm_ins(INS_I64_LT_U) } else { mut r = dfvm_ins(INS_I64_LT) }
         }
         mut r = pt_fail(fails)
     } else if k == PT_VARIANT {
-        mut g = ast_field(p, g_ast_c) - 1
+        mut g = ast_c(p) - 1
         mut r = dfvm_words_push(mname, off, 1)
         mut r = dfvm_ins_i64(__mem_load(g_enum_tag + g * 8))
         mut r = dfvm_ins(INS_I64_EQ)
         mut r = pt_fail(fails)
-        mut w = ast_field(p, g_ast_b)
+        mut w = ast_b(p)
         if pt_nv(g) > 1 {
             mut vt = __mem_load(g_enum_ty + g * 8)
             while w > 0 {
-                mut r = pt_emit(ast_field(w, g_ast_a), mname, off + 8 + pt_field_off(vt, i), pt_field_ty(vt, i), fails)
+                mut r = pt_emit(ast_a(w), mname, off + 8 + pt_field_off(vt, i), pt_field_ty(vt, i), fails)
                 mut i = i + 1
-                mut w = ast_field(w, g_ast_b)
+                mut w = ast_b(w)
             }
         } else if w > 0 {
-            mut r = pt_emit(ast_field(w, g_ast_a), mname, off + 8, __mem_load(g_enum_ty + g * 8), fails)
+            mut r = pt_emit(ast_a(w), mname, off + 8, __mem_load(g_enum_ty + g * 8), fails)
         }
     } else if k == PT_STRUCT {
-        mut w = ast_field(p, g_ast_b)
+        mut w = ast_b(p)
         while w > 0 {
-            mut i = ast_field(ast_field(w, g_ast_a), g_ast_c) - 1
-            mut r = pt_emit(ast_field(ast_field(w, g_ast_a), g_ast_b), mname, off + pt_field_off(t, i), pt_field_ty(t, i), fails)
-            mut w = ast_field(w, g_ast_b)
+            mut i = ast_c(ast_a(w)) - 1
+            mut r = pt_emit(ast_b(ast_a(w)), mname, off + pt_field_off(t, i), pt_field_ty(t, i), fails)
+            mut w = ast_b(w)
         }
     } else if k == PT_OR {
         mut oks = pt_list_new()
-        mut w = ast_field(p, g_ast_b)
+        mut w = ast_b(p)
         while w > 0 {
-            if ast_field(w, g_ast_b) == 0 {
-                mut r = pt_emit(ast_field(w, g_ast_a), mname, off, t, fails)
+            if ast_b(w) == 0 {
+                mut r = pt_emit(ast_a(w), mname, off, t, fails)
             } else {
                 mut alt = pt_list_new()
-                mut r = pt_emit(ast_field(w, g_ast_a), mname, off, t, alt)
+                mut r = pt_emit(ast_a(w), mname, off, t, alt)
                 mut r = pt_list_add(oks, dfvm_br_fwd(INS_BR))
                 mut r = pt_list_land(alt)
             }
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
         }
         mut r = pt_list_land(oks)
     }
@@ -1604,31 +1604,31 @@ fn pt_emit_match(nd: i64) (r: i64)
     let c: i64 = 0
     let fails: i64 = 0
     let ends: i64 = 0
-    mut t = ty_at(ast_field(nd, g_ast_a))
-    mut mc = dfvm_type(ast_field(nd, g_ast_a))
+    mut t = ty_at(ast_a(nd))
+    mut mc = dfvm_type(ast_a(nd))
     mut mw = 1
     if code_is_enum(mc) == 1 || code_is_wide(mc) == 1 { mut mw = code_words(mc) }
     mut mname = str_join("__dfvm_m", int_text(g_dfvm_match_depth))
     mut r = dfvm_words_decl(mname, mw)
     if mw > 1 {
-        mut r = dfvm_wide_push(ast_field(nd, g_ast_a), mc)
+        mut r = dfvm_wide_push(ast_a(nd), mc)
     } else {
-        mut r = dfvm_expr(ast_field(nd, g_ast_a))
+        mut r = dfvm_expr(ast_a(nd))
     }
     mut r = dfvm_words_pop(mname, 0, mw)
     mut g_dfvm_match_depth = g_dfvm_match_depth + 1
     mut ends = pt_list_new()
-    mut w = ast_field(nd, g_ast_b)
+    mut w = ast_b(nd)
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
-        mut w = ast_field(w, g_ast_b)
+        mut c = ast_a(w)
+        mut w = ast_b(w)
         mut fails = pt_list_new()
-        mut r = pt_emit(ast_field(c, g_ast_c), mname, 0, t, fails)
-        if ast_field(c, g_ast_a) > 0 {
-            mut r = dfvm_expr(ast_field(c, g_ast_a))
+        mut r = pt_emit(ast_c(c), mname, 0, t, fails)
+        if ast_a(c) > 0 {
+            mut r = dfvm_expr(ast_a(c))
             mut r = pt_fail(fails)
         }
-        if ast_field(c, g_ast_b) > 0 { mut r = dfvm_stmt(ast_field(c, g_ast_b)) }
+        if ast_b(c) > 0 { mut r = dfvm_stmt(ast_b(c)) }
         if w > 0 { mut r = pt_list_add(ends, dfvm_br_fwd(INS_BR)) }
         mut r = pt_list_land(fails)
     }
@@ -1645,20 +1645,20 @@ fn pt_binds(p: i64, list: i64) (r: i64)
     let w: i64 = 0
     mut r = list
     if p > 0 {
-        mut k = ast_field(p, g_ast_val)
-        if k == PT_BIND && ast_field(p, g_ast_b) != 0 { mut r = emit_stmtlist(emit_ident(ast_field(p, g_ast_b)), r) }
+        mut k = ast_val(p)
+        if k == PT_BIND && ast_b(p) != 0 { mut r = emit_stmtlist(emit_ident(ast_b(p)), r) }
         if k == PT_VARIANT || k == PT_OR {
-            mut w = ast_field(p, g_ast_b)
+            mut w = ast_b(p)
             while w > 0 {
-                mut r = pt_binds(ast_field(w, g_ast_a), r)
-                mut w = ast_field(w, g_ast_b)
+                mut r = pt_binds(ast_a(w), r)
+                mut w = ast_b(w)
             }
         }
         if k == PT_STRUCT {
-            mut w = ast_field(p, g_ast_b)
+            mut w = ast_b(p)
             while w > 0 {
-                mut r = pt_binds(ast_field(ast_field(w, g_ast_a), g_ast_b), r)
-                mut w = ast_field(w, g_ast_b)
+                mut r = pt_binds(ast_b(ast_a(w)), r)
+                mut w = ast_b(w)
             }
         }
     }

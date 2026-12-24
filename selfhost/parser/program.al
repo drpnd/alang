@@ -398,7 +398,7 @@ fn parse_export_fn() (r: i64)
                     mut nd = advance()
                     mut nd = parse_fn()
                     if gn_of_fn(nd) >= 0 {
-                        mut r = error_at(ast_line(nd), "an export fn has no type parameters: the host calls it with the types it declares", ast_field(nd, g_ast_val))
+                        mut r = error_at(ast_line(nd), "an export fn has no type parameters: the host calls it with the types it declares", ast_val(nd))
                     }
                     if nd > 0 {
                         if nd < g_ast_cap {
@@ -1318,12 +1318,12 @@ fn extract_type(p: i64) (r: i64)
     let pk: i64 = 0
     let inner: i64 = 0
     let result: i64 = 0
-    mut pk = __mem_load(g_ast_kind + p * 8)
+    mut pk = ast_kind(p)
     if pk == ND_LIST {
-        mut inner = __mem_load(g_ast_a + p * 8)
-        mut result = __mem_load(g_ast_a + inner * 8)
+        mut inner = ast_a(p)
+        mut result = ast_a(inner)
     } else if pk == ND_PARAM {
-        mut result = __mem_load(g_ast_a + p * 8)
+        mut result = ast_a(p)
     }
     mut r = result
 }
@@ -1681,10 +1681,10 @@ fn field_base_var(nd: i64) (r: i64)
     let k: i64 = 0
     let a: i64 = 0
     mut r = 0
-    mut k = __mem_load(g_ast_kind + nd * 8)
-    if k == ND_IDENT { mut r = __mem_load(g_ast_val + nd * 8) }
+    mut k = ast_kind(nd)
+    if k == ND_IDENT { mut r = ast_val(nd) }
     if k == ND_FIELD {
-        mut a = __mem_load(g_ast_a + nd * 8)
+        mut a = ast_a(nd)
         if ty_kind(ty_at(a)) != TYK_PTR { mut r = field_base_var(a) }
     }
 }
@@ -1695,12 +1695,12 @@ fn extract_name(p: i64) (r: i64)
     let pk: i64 = 0
     let inner: i64 = 0
     let result: i64 = 0
-    mut pk = __mem_load(g_ast_kind + p * 8)
+    mut pk = ast_kind(p)
     if pk == ND_LIST {
-        mut inner = __mem_load(g_ast_a + p * 8)
-        mut result = __mem_load(g_ast_val + inner * 8)
+        mut inner = ast_a(p)
+        mut result = ast_val(inner)
     } else if pk == ND_PARAM {
-        mut result = __mem_load(g_ast_val + p * 8)
+        mut result = ast_val(p)
     }
     mut r = result
 }
@@ -1709,16 +1709,11 @@ fn extract_next(p: i64) (r: i64)
 {
     let pk: i64 = 0
     let result: i64 = 0
-    mut pk = __mem_load(g_ast_kind + p * 8)
+    mut pk = ast_kind(p)
     if pk == ND_LIST {
-        mut result = __mem_load(g_ast_b + p * 8)
+        mut result = ast_b(p)
     }
     mut r = result
-}
-
-fn ast_field(nd: i64, field: i64) (r: i64)
-{
-    mut r = __mem_load(field + nd * 8)
 }
 
 fn find_last_stmt(nd: i64) (r: i64)
@@ -1729,14 +1724,14 @@ fn find_last_stmt(nd: i64) (r: i64)
     mut last = 0
     while s > 0 {
         let k: i64 = 0
-        mut k = __mem_load(g_ast_kind + s * 8)
+        mut k = ast_kind(s)
         if k == ND_LIST {
             let stmt: i64 = 0
-            mut stmt = __mem_load(g_ast_a + s * 8)
+            mut stmt = ast_a(s)
             if stmt > 0 {
                 mut last = stmt
             }
-            mut s = __mem_load(g_ast_b + s * 8)
+            mut s = ast_b(s)
         } else {
             mut last = s
             mut s = 0

@@ -67,8 +67,10 @@ the program formats, and with `--test` the main of the tests), into one
 syntax tree, `ck_program` finds
 names and types and reports the errors of the program, and `do_codegen`
 writes the DFVM assembly. The tree is a set of tables indexed by the number
-of a node (`g_ast_kind`, `g_ast_val`, `g_ast_a`, `g_ast_b`, `g_ast_c`);
-`names.al` says for every `ND_` what the fields hold.
+of a node. The fields of a node `nd` are read with `ast_kind(nd)`,
+`ast_val(nd)`, `ast_a(nd)`, `ast_b(nd)` and `ast_c(nd)` and written with
+`put_kind`, `put_val` (`put_name` for a text), `put_a`, `put_b` and `put_c`
+(`parser/tree.al`); `names.al` says for every `ND_` what the fields hold.
 
 ## The assembler (`dfvm_as.al`, `dfvm_as/`)
 
@@ -149,9 +151,11 @@ commit on. Push the tag before the commit that names it.
   the result): end with `mut r = ...`.
 - Locals are declared at the top of a function with a type and a value;
   every assignment is `mut NAME = ...`.
-- Memory is tables of 8-byte words: `__mem_load(table + i * 8)`. A table
-  may move when it grows, so `__mem_store(g_ast_X + nd * 8, f())` is wrong
-  when `f` adds nodes; use `put_val`, `put_a`, `put_b`, `put_c`.
+- Memory is tables of 8-byte words: `__mem_load(table + i * 8)`. The
+  tables of the syntax tree are read and written only through `ast_kind`,
+  `ast_val`, `ast_a`, `ast_b`, `ast_c` and `put_kind`, `put_val`, `put_a`,
+  `put_b`, `put_c`: a table may move when it grows, so
+  `__mem_store(g_ast_X + nd * 8, f())` is wrong when `f` adds nodes.
 - Text is compared with `my_str_eq` or by its bytes, never with `==`.
 - The compiler never skips what it does not know: unknown syntax is an
   error with a message and a test.

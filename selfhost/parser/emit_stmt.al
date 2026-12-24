@@ -63,14 +63,14 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
 fn dfvm_contracts(c: i64, what: i64) (r: i64)
 {
     while c > 0 {
-        if ast_field(c, g_ast_val) == what && vc_drop(c) == 0 {
+        if ast_val(c) == what && vc_drop(c) == 0 {
             if what == CONTRACT_OLD {
-                mut r = dfvm_stmt(ast_field(c, g_ast_a))
+                mut r = dfvm_stmt(ast_a(c))
             } else {
-                mut r = dfvm_contract_check(ast_field(c, g_ast_a), ast_line(c), what)
+                mut r = dfvm_contract_check(ast_a(c), ast_line(c), what)
             }
         }
-        mut c = ast_field(c, g_ast_b)
+        mut c = ast_b(c)
     }
     mut r = 0
 }
@@ -137,7 +137,7 @@ fn dfvm_stmt(nd: i64) (r: i64)
 {
     let k: i64 = 0
     let is_last: i64 = 0
-    mut k = __mem_load(g_ast_kind + nd * 8)
+    mut k = ast_kind(nd)
     // the line of the statement, for the messages about it and for the
     // place of its code
     if k != ND_LIST {
@@ -167,9 +167,9 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
         // list by recursion overflowed the stack at about 1,900 statements.)
         mut cur = nd
         while cur > 0 {
-            if __mem_load(g_ast_kind + cur * 8) == ND_LIST {
-                mut one = __mem_load(g_ast_a + cur * 8)
-                mut cur = __mem_load(g_ast_b + cur * 8)
+            if ast_kind(cur) == ND_LIST {
+                mut one = ast_a(cur)
+                mut cur = ast_b(cur)
             } else {
                 mut one = cur
                 mut cur = 0
@@ -180,30 +180,30 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
         }
     } else if k == ND_LET {
         mut g_dfvm_stmt_line = ast_line(nd)
-        if __mem_load(g_ast_c + nd * 8) == 1 {
-            if var_lookup(__mem_load(g_ast_val + nd * 8)) < 0 && glob_lookup(__mem_load(g_ast_val + nd * 8)) < 0 {
-                mut r = error_at(ast_line(nd), "mut changes a variable, and there is none of this name here (let makes a new one)", __mem_load(g_ast_val + nd * 8))
+        if ast_c(nd) == 1 {
+            if var_lookup(ast_val(nd)) < 0 && glob_lookup(ast_val(nd)) < 0 {
+                mut r = error_at(ast_line(nd), "mut changes a variable, and there is none of this name here (let makes a new one)", ast_val(nd))
             }
         }
-        mut r = dfvm_let_stmt(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
+        mut r = dfvm_let_stmt(ast_val(nd), ast_a(nd), ast_b(nd))
     } else if k == ND_ASSIGN {
-        mut r = dfvm_set(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
+        mut r = dfvm_set(ast_a(nd), ast_b(nd))
     } else if k == ND_CALL {
         // a call statement: the value of the call is dropped (a
         // store whose value nobody uses leaves none)
         mut g_dfvm_discard = 1
-        mut r = dfvm_call(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8))
+        mut r = dfvm_call(ast_val(nd), ast_a(nd))
         if g_dfvm_left == 1 { mut r = dfvm_drop(code_words(ty_at(nd))) }
     } else if k == ND_IF {
         let brp: i64 = 0
         let eb: i64 = 0
         let elb: i64 = 0
         let bendp: i64 = 0
-        mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+        mut r = dfvm_expr(ast_a(nd))
         mut brp = dfvm_br_fwd(INS_BR_IFZ)
-        mut eb = __mem_load(g_ast_b + nd * 8)
+        mut eb = ast_b(nd)
         if eb > 0 { mut r = dfvm_stmt(eb) }
-        mut elb = __mem_load(g_ast_c + nd * 8)
+        mut elb = ast_c(nd)
         if elb > 0 {
             mut bendp = dfvm_br_fwd(INS_BR)
             mut r = dfvm_br_here(brp)
@@ -217,12 +217,12 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
     } else if k == ND_CONTRACT {
         // assert(E), or a check of a decreases (its
         // contract in c), unless the prover proved it
-        if __mem_load(g_ast_val + nd * 8) == CONTRACT_DEC_CHECK {
-            if g_no_contracts == 0 && vc_drop(__mem_load(g_ast_c + nd * 8)) == 0 {
-                mut r = dfvm_contract_check(__mem_load(g_ast_a + nd * 8), ast_line(nd), 5)
+        if ast_val(nd) == CONTRACT_DEC_CHECK {
+            if g_no_contracts == 0 && vc_drop(ast_c(nd)) == 0 {
+                mut r = dfvm_contract_check(ast_a(nd), ast_line(nd), 5)
             }
         } else if g_no_contracts == 0 && vc_drop(nd) == 0 {
-            mut r = dfvm_contract_check(__mem_load(g_ast_a + nd * 8), ast_line(nd), 4)
+            mut r = dfvm_contract_check(ast_a(nd), ast_line(nd), 4)
         }
     } else {
         mut r = dfvm_stmt_more(nd, k)
@@ -246,7 +246,7 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
     } else if k == ND_CONTINUE {
         mut r = dfvm_continue()
     } else if k == ND_RETURN {
-        mut va = __mem_load(g_ast_a + nd * 8)
+        mut va = ast_a(nd)
         if g_dfvm_multi > 0 {
             if va > 0 {
                 mut r = error_at(ast_line(nd), "a function with several results returns them with return alone, after it has set them", 0)
@@ -271,10 +271,10 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
             mut r = dfvm_ret(code_words(g_dfvm_ret_code))
         }
     } else if k == ND_YIELD && g_dfvm_ynode > 0 {
-        mut r = dfvm_node_yield(0, __mem_load(g_ast_a + nd * 8), 0)
+        mut r = dfvm_node_yield(0, ast_a(nd), 0)
         mut r = dfvm_ins(INS_POP)
     } else if k == ND_YIELD {
-        mut va = __mem_load(g_ast_a + nd * 8)
+        mut va = ast_a(nd)
         if va > 0 { mut r = dfvm_expr(va) } else { mut r = dfvm_ins(INS_PUSH_NULL) }
         mut r = dfvm_ins(INS_YIELD)
     } else if k == ND_FUNC {
@@ -286,7 +286,7 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
         // a && f(): its value is dropped
         if k == ND_HEAP_VALUE {
             // __chan_recv(c) of a struct
-            mut r = dfvm_expr(ast_field(nd, g_ast_a))
+            mut r = dfvm_expr(ast_a(nd))
             mut r = dfvm_box_free(code_words(ty_at(nd)))
         } else if k == ND_TRY {
             // e? whose value is dropped
@@ -415,8 +415,8 @@ fn dfvm_node_yield(port: i64, val: i64, to: i64) (r: i64)
     mut yj = dfvm_temp("__ny_j")
     mut yp = dfvm_temp("__ny_p")
     if to == 1 {
-        if ast_field(port, g_ast_kind) == ND_INT {
-            mut fixed = ast_field(port, g_ast_val)
+        if ast_kind(port) == ND_INT {
+            mut fixed = ast_val(port)
         } else {
             mut r = dfvm_expr(port)
             mut r = dfvm_ins_slot(INS_POP_LOCAL, yp, "__ny_p")
@@ -566,8 +566,8 @@ fn dfvm_multi_value_check(name: i64) (r: i64)
     if var_lookup(name) < 0 {
         mut nd = dfvm_fn_node(name)
         if nd > 0 {
-            if ast_field(nd, g_ast_kind) == ND_FUNC {
-                mut n = dfvm_res_count(ast_field(nd, g_ast_b))
+            if ast_kind(nd) == ND_FUNC {
+                mut n = dfvm_res_count(ast_b(nd))
                 if n > 1 {
                     mut r = error_at(g_dfvm_stmt_line, "the function gives several results, not one value: take them with let (a, b) = f(...)", name)
                 }
@@ -598,14 +598,14 @@ fn dfvm_multi_let(nd: i64) (r: i64)
     let vc: i64 = 0
     let nms: i64 = 0
     let rs: i64 = 0
-    mut is_decl = ast_field(nd, g_ast_val)
-    mut names = ast_field(nd, g_ast_a)
-    mut init = ast_field(nd, g_ast_b)
+    mut is_decl = ast_val(nd)
+    mut names = ast_a(nd)
+    mut init = ast_b(nd)
     mut line = ast_line(nd)
     mut ok = 1
     if init > 0 {
-        if ast_field(init, g_ast_kind) == ND_CALL {
-            mut fname = ast_field(init, g_ast_val)
+        if ast_kind(init) == ND_CALL {
+            mut fname = ast_val(init)
             if var_lookup(fname) < 0 {
                 mut fnd = dfvm_fn_node(fname)
             }
@@ -614,7 +614,7 @@ fn dfvm_multi_let(nd: i64) (r: i64)
     if fnd == 0 {
         mut ok = 0
         mut r = error_at(line, "let (a, b) = CALL takes the results of a call of a function of the program by its name", 0)
-    } else if ast_field(fnd, g_ast_kind) != ND_FUNC || ast_field(fnd, g_ast_c) == 0 {
+    } else if ast_kind(fnd) != ND_FUNC || ast_c(fnd) == 0 {
         mut ok = 0
         mut r = error_at(line, "let (a, b) = CALL takes the results of a function of the program (not of a coroutine or an extern fn)", fname)
     }
@@ -625,10 +625,10 @@ fn dfvm_multi_let(nd: i64) (r: i64)
     mut p = names
     while p > 0 {
         mut n = n + 1
-        mut p = ast_field(p, g_ast_b)
+        mut p = ast_b(p)
     }
     if ok == 1 {
-        mut rets = ast_field(fnd, g_ast_b)
+        mut rets = ast_b(fnd)
         mut k = dfvm_res_count(rets)
         if k != n {
             mut ok = 0
@@ -646,11 +646,11 @@ fn dfvm_multi_let(nd: i64) (r: i64)
     mut q = rets
     mut i = 0
     while p > 0 {
-        __mem_store(nms + i * 8, ast_field(ast_field(p, g_ast_a), g_ast_val))
+        __mem_store(nms + i * 8, ast_val(ast_a(p)))
         __mem_store(rs + i * 8, q)
         if q > 0 { mut q = extract_next(q) }
         mut i = i + 1
-        mut p = ast_field(p, g_ast_b)
+        mut p = ast_b(p)
     }
     // declare the new names: the type of each is that of its result
     mut i = 0
@@ -668,7 +668,7 @@ fn dfvm_multi_let(nd: i64) (r: i64)
     if ok == 1 {
         mut g_dfvm_discard = 0
         mut g_dfvm_multi_call = 1
-        mut r = dfvm_call(fname, ast_field(init, g_ast_a))
+        mut r = dfvm_call(fname, ast_a(init))
         mut r = dfvm_results(dfvm_res_words(rets))
         // the words from the last one: the last name first
         mut i = n - 1
@@ -762,7 +762,7 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             mut r = dfvm_words_zero(v, 0, code_words(c))
         }
     } else {
-        if new == 1 && ast_field(b, g_ast_kind) == ND_STRUCT_LIT && ty_at(b) == c {
+        if new == 1 && ast_kind(b) == ND_STRUCT_LIT && ty_at(b) == c {
             // a struct value goes straight into its slots
             mut r = dfvm_lit_fill(b, c, v, 0)
         } else {
@@ -770,7 +770,7 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
         }
         // A closure as the value: a call of the variable gives what the
         // closure gives, a float or not.
-        if ast_field(b, g_ast_kind) == ND_CLOSURE { mut fret = g_dfvm_clo_fret }
+        if ast_kind(b) == ND_CLOSURE { mut fret = g_dfvm_clo_fret }
     }
     if var_lookup(v) >= 0 { mut r = var_fret_add(v, fret) }
     mut g_dfvm_let_new = 0
@@ -961,8 +961,8 @@ fn dfvm_ktype(name: i64, fa: i64) (r: i64)
         mut a0 = dfvm_arg_node(fa, 0)
         if my_str_eq(name, "load") == 1 {
             mut r = 40
-            if ast_field(a0, g_ast_kind) == ND_IDENT {
-                mut ta = vec_code(ast_field(a0, g_ast_val))
+            if ast_kind(a0) == ND_IDENT {
+                mut ta = vec_code(ast_val(a0))
                 if ta > 0 { mut r = ta }
             }
         }
@@ -999,12 +999,12 @@ fn dfvm_kexpr(nd: i64) (r: i64)
     let k: i64 = 0
     mut r = 0
     mut t = dfvm_type(nd)
-    mut k = ast_field(nd, g_ast_kind)
+    mut k = ast_kind(nd)
     if code_is_vec(t) == 1 {
         mut r = dfvm_vtop(nd, t)
         mut r = 1
     } else if k == ND_BINOP {
-        if code_is_vec(dfvm_type(ast_field(nd, g_ast_a))) + code_is_vec(dfvm_type(ast_field(nd, g_ast_b))) > 0 {
+        if code_is_vec(dfvm_type(ast_a(nd))) + code_is_vec(dfvm_type(ast_b(nd))) > 0 {
             mut r = error_at(ast_line(nd), "vectors have + - * / and ^ only; compare them with min and max", 0)
             mut r = dfvm_ins_i64(0)
             mut r = 1
@@ -1043,10 +1043,10 @@ fn dfvm_hint_body(nd: i64) (r: i64)
     mut r = 1
     mut s = nd
     while s > 0 {
-        mut k = ast_field(s, g_ast_kind)
+        mut k = ast_kind(s)
         if k == ND_LIST {
-            if dfvm_hint_body(ast_field(s, g_ast_a)) == 0 { mut r = 0 }
-            mut s = ast_field(s, g_ast_b)
+            if dfvm_hint_body(ast_a(s)) == 0 { mut r = 0 }
+            mut s = ast_b(s)
         } else {
             if k != ND_CALL {
                 if k < ND_ASSIGN { mut r = 0 }
@@ -1071,10 +1071,10 @@ fn dfvm_hint_cond(cond: i64, put: i64) (r: i64)
     let lt: i64 = 0
     mut r = 0
     if cond > 0 {
-        if ast_field(cond, g_ast_kind) == ND_BINOP {
-            mut op = ast_field(cond, g_ast_val)
-            mut a = ast_field(cond, g_ast_a)
-            mut b = ast_field(cond, g_ast_b)
+        if ast_kind(cond) == ND_BINOP {
+            mut op = ast_val(cond)
+            mut a = ast_a(cond)
+            mut b = ast_b(cond)
             if op == OP_AND_AND {
                 mut r = dfvm_hint_cond(a, put)
                 if r == 1 { mut r = dfvm_hint_cond(b, put) }
@@ -1092,12 +1092,12 @@ fn dfvm_hint_cond(cond: i64, put: i64) (r: i64)
                 }
                 if lt >= 0 {
                     mut c = 0
-                    if ast_field(a, g_ast_kind) == ND_BINOP {
-                        if ast_field(a, g_ast_val) == '+' {
-                            mut k = ast_field(a, g_ast_b)
-                            if ast_field(k, g_ast_kind) == ND_INT {
-                                mut c = ast_field(k, g_ast_val)
-                                mut a = ast_field(a, g_ast_a)
+                    if ast_kind(a) == ND_BINOP {
+                        if ast_val(a) == '+' {
+                            mut k = ast_b(a)
+                            if ast_kind(k) == ND_INT {
+                                mut c = ast_val(k)
+                                mut a = ast_a(a)
                             }
                         }
                     }
@@ -1141,17 +1141,17 @@ fn dfvm_hint_local(nd: i64) (r: string)
     let t: i64 = 0
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_IDENT {
-            mut s = ast_field(nd, g_ast_val)
+        if ast_kind(nd) == ND_IDENT {
+            mut s = ast_val(nd)
             if var_lookup(s) >= 0 {
                 if dfvm_name_type(s) == 0 { mut r = s }
             }
         }
-        if ast_field(nd, g_ast_kind) == ND_FIELD {
-            if my_str_eq(ast_field(nd, g_ast_val), "len") == 1 {
-                mut t = ast_field(nd, g_ast_a)
-                if ast_field(t, g_ast_kind) == ND_IDENT {
-                    mut s = ast_field(t, g_ast_val)
+        if ast_kind(nd) == ND_FIELD {
+            if my_str_eq(ast_val(nd), "len") == 1 {
+                mut t = ast_a(nd)
+                if ast_kind(t) == ND_IDENT {
+                    mut s = ast_val(t)
                     if var_lookup(s) >= 0 {
                         if code_is_slice(dfvm_name_type(s)) == 1 { mut r = sl_len_name(s) }
                     }
@@ -1177,10 +1177,10 @@ fn dfvm_kbce(cond: i64, body: i64) (r: i64)
     let c: i64 = 0
     mut r = 0
     if cond > 0 {
-        mut k = ast_field(cond, g_ast_kind)
-        mut op = ast_field(cond, g_ast_val)
-        mut a = ast_field(cond, g_ast_a)
-        mut b = ast_field(cond, g_ast_b)
+        mut k = ast_kind(cond)
+        mut op = ast_val(cond)
+        mut a = ast_a(cond)
+        mut b = ast_b(cond)
         if k == ND_BINOP {
             if op == OP_AND_AND {
                 mut r = dfvm_kbce(a, body)
@@ -1223,23 +1223,23 @@ fn dfvm_kbce_fact(lhs: i64, rhs: i64, c: i64, body: i64) (r: i64)
     // lhs: V or V + K
     mut v = dfvm_kbce_var(lhs)
     if v == 0 {
-        if ast_field(lhs, g_ast_kind) == ND_BINOP {
-            if ast_field(lhs, g_ast_val) == '+' {
-                mut v = dfvm_kbce_var(ast_field(lhs, g_ast_a))
-                mut one = ast_field(lhs, g_ast_b)
-                if ast_field(one, g_ast_kind) != ND_INT { mut v = 0 }
-                if ast_field(one, g_ast_val) < 0 { mut v = 0 }
-                mut cc = cc + ast_field(one, g_ast_val)
+        if ast_kind(lhs) == ND_BINOP {
+            if ast_val(lhs) == '+' {
+                mut v = dfvm_kbce_var(ast_a(lhs))
+                mut one = ast_b(lhs)
+                if ast_kind(one) != ND_INT { mut v = 0 }
+                if ast_val(one) < 0 { mut v = 0 }
+                mut cc = cc + ast_val(one)
             }
         }
     }
     // rhs: S.len
     mut sname = 0
-    if ast_field(rhs, g_ast_kind) == ND_FIELD {
-        if my_str_eq(ast_field(rhs, g_ast_val), "len") == 1 {
-            mut one = ast_field(rhs, g_ast_a)
-            if ast_field(one, g_ast_kind) == ND_IDENT {
-                mut sname = ast_field(one, g_ast_val)
+    if ast_kind(rhs) == ND_FIELD {
+        if my_str_eq(ast_val(rhs), "len") == 1 {
+            mut one = ast_a(rhs)
+            if ast_kind(one) == ND_IDENT {
+                mut sname = ast_val(one)
                 if code_is_slice(dfvm_name_type(sname)) == 0 { mut sname = 0 }
                 if var_lookup(sname) < 0 { mut sname = 0 }
             }
@@ -1248,14 +1248,14 @@ fn dfvm_kbce_fact(lhs: i64, rhs: i64, c: i64, body: i64) (r: i64)
     if v != 0 {
         if sname != 0 {
             if cc < 1048576 {
-                if dfvm_knonneg(__mem_load(g_ast_c + g_kfn * 8), v) == 1 {
+                if dfvm_knonneg(ast_c(g_kfn), v) == 1 {
                     // the statements of the body up to the first that may
                     // change V or S
                     mut cur = body
                     while cur > 0 {
-                        if ast_field(cur, g_ast_kind) == ND_LIST {
-                            mut one = ast_field(cur, g_ast_a)
-                            mut cur = ast_field(cur, g_ast_b)
+                        if ast_kind(cur) == ND_LIST {
+                            mut one = ast_a(cur)
+                            mut cur = ast_b(cur)
                         } else {
                             mut one = cur
                             mut cur = 0
@@ -1280,8 +1280,8 @@ fn dfvm_kbce_var(nd: i64) (r: i64)
     let p: i64 = 0
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_IDENT {
-            mut r = ast_field(nd, g_ast_val)
+        if ast_kind(nd) == ND_IDENT {
+            mut r = ast_val(nd)
             if var_lookup(r) < 0 { mut r = 0 }
         }
     }
@@ -1289,7 +1289,7 @@ fn dfvm_kbce_var(nd: i64) (r: i64)
         if dfvm_name_type(r) != 0 { mut r = 0 }
     }
     if r != 0 {
-        mut p = __mem_load(g_ast_a + g_kfn * 8)
+        mut p = ast_a(g_kfn)
         while p > 0 {
             if extract_name(p) > 0 {
                 if my_str_eq(extract_name(p), r) == 1 { mut r = 0 }
@@ -1310,34 +1310,34 @@ fn dfvm_knonneg(nd: i64, v: i64) (r: i64)
     mut r = 1
     mut s = nd
     while s > 0 {
-        mut k = ast_field(s, g_ast_kind)
+        mut k = ast_kind(s)
         if k == ND_LIST {
-            if dfvm_knonneg(ast_field(s, g_ast_a), v) == 0 { mut r = 0 }
-            mut s = ast_field(s, g_ast_b)
+            if dfvm_knonneg(ast_a(s), v) == 0 { mut r = 0 }
+            mut s = ast_b(s)
         } else {
             if k == ND_LET {
-                if my_str_eq(ast_field(s, g_ast_val), v) == 1 {
-                    if dfvm_knonneg_val(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
+                if my_str_eq(ast_val(s), v) == 1 {
+                    if dfvm_knonneg_val(ast_b(s), v) == 0 { mut r = 0 }
                 }
             }
             if k == ND_ASSIGN {
-                mut t = ast_field(s, g_ast_a)
-                if ast_field(t, g_ast_kind) == ND_IDENT {
-                    if my_str_eq(ast_field(t, g_ast_val), v) == 1 {
-                        if dfvm_knonneg_val(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
+                mut t = ast_a(s)
+                if ast_kind(t) == ND_IDENT {
+                    if my_str_eq(ast_val(t), v) == 1 {
+                        if dfvm_knonneg_val(ast_b(s), v) == 0 { mut r = 0 }
                     }
                 }
             }
             if k == ND_IF {
-                if dfvm_knonneg(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
-                if dfvm_knonneg(ast_field(s, g_ast_c), v) == 0 { mut r = 0 }
+                if dfvm_knonneg(ast_b(s), v) == 0 { mut r = 0 }
+                if dfvm_knonneg(ast_c(s), v) == 0 { mut r = 0 }
             }
             if k == ND_WHILE {
-                if dfvm_knonneg(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
+                if dfvm_knonneg(ast_b(s), v) == 0 { mut r = 0 }
             }
             if k == ND_FOR {
-                if my_str_eq(ast_field(s, g_ast_val), v) == 1 { mut r = 0 }
-                if dfvm_knonneg(ast_field(s, g_ast_c), v) == 0 { mut r = 0 }
+                if my_str_eq(ast_val(s), v) == 1 { mut r = 0 }
+                if dfvm_knonneg(ast_c(s), v) == 0 { mut r = 0 }
             }
             if k >= ND_MATCH {
                 if k <= ND_CASE {
@@ -1356,7 +1356,7 @@ fn dfvm_knn_later(name: i64) (r: i64)
     mut r = 0
     if var_lookup(name) < 0 {
         if glob_lookup(name) < 0 {
-            if dfvm_klet(__mem_load(g_ast_c + g_kfn * 8), name) == 1 { mut r = name }
+            if dfvm_klet(ast_c(g_kfn), name) == 1 { mut r = name }
         }
     }
 }
@@ -1370,24 +1370,24 @@ fn dfvm_klet(nd: i64, name: i64) (r: i64)
     mut r = 0
     mut s = nd
     while s > 0 {
-        mut k = ast_field(s, g_ast_kind)
+        mut k = ast_kind(s)
         if k == ND_LIST {
-            if dfvm_klet(ast_field(s, g_ast_a), name) == 1 { mut r = 1 }
-            mut s = ast_field(s, g_ast_b)
+            if dfvm_klet(ast_a(s), name) == 1 { mut r = 1 }
+            mut s = ast_b(s)
         } else {
             if k == ND_LET {
-                if my_str_eq(ast_field(s, g_ast_val), name) == 1 {
-                    if ast_field(s, g_ast_a) > 0 {
-                        if type_code(ast_field(s, g_ast_a)) == 0 { mut r = 1 }
+                if my_str_eq(ast_val(s), name) == 1 {
+                    if ast_a(s) > 0 {
+                        if type_code(ast_a(s)) == 0 { mut r = 1 }
                     }
                 }
             }
             if k == ND_IF {
-                if dfvm_klet(ast_field(s, g_ast_b), name) == 1 { mut r = 1 }
-                if dfvm_klet(ast_field(s, g_ast_c), name) == 1 { mut r = 1 }
+                if dfvm_klet(ast_b(s), name) == 1 { mut r = 1 }
+                if dfvm_klet(ast_c(s), name) == 1 { mut r = 1 }
             }
             if k == ND_WHILE {
-                if dfvm_klet(ast_field(s, g_ast_b), name) == 1 { mut r = 1 }
+                if dfvm_klet(ast_b(s), name) == 1 { mut r = 1 }
             }
             mut s = 0
         }
@@ -1406,12 +1406,12 @@ fn dfvm_knonneg_val(nd: i64, v: i64) (r: i64)
     let i: i64 = 0
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_INT {
-            if ast_field(nd, g_ast_val) >= 0 { mut r = 1 }
+        if ast_kind(nd) == ND_INT {
+            if ast_val(nd) >= 0 { mut r = 1 }
         }
-        if ast_field(nd, g_ast_kind) == ND_IDENT {
+        if ast_kind(nd) == ND_IDENT {
             mut a = dfvm_kbce_var(nd)
-            if a == 0 { mut a = dfvm_knn_later(ast_field(nd, g_ast_val)) }
+            if a == 0 { mut a = dfvm_knn_later(ast_val(nd)) }
             if a != 0 {
                 if my_str_eq(a, v) == 1 { mut r = 1 }
                 mut i = 0
@@ -1423,24 +1423,24 @@ fn dfvm_knonneg_val(nd: i64, v: i64) (r: i64)
                     if g_knn_n < 8 {
                         __mem_store(g_knn + g_knn_n * 8, v)
                         mut g_knn_n = g_knn_n + 1
-                        mut r = dfvm_knonneg(__mem_load(g_ast_c + g_kfn * 8), a)
+                        mut r = dfvm_knonneg(ast_c(g_kfn), a)
                         mut g_knn_n = g_knn_n - 1
                     }
                 }
             }
         }
-        if ast_field(nd, g_ast_kind) == ND_BINOP {
-            if ast_field(nd, g_ast_val) == '+' {
-                mut a = ast_field(nd, g_ast_a)
-                mut b = ast_field(nd, g_ast_b)
-                if ast_field(b, g_ast_kind) == ND_IDENT {
+        if ast_kind(nd) == ND_BINOP {
+            if ast_val(nd) == '+' {
+                mut a = ast_a(nd)
+                mut b = ast_b(nd)
+                if ast_kind(b) == ND_IDENT {
                     mut a = b
-                    mut b = ast_field(nd, g_ast_a)
+                    mut b = ast_a(nd)
                 }
-                if ast_field(a, g_ast_kind) == ND_IDENT {
-                    if my_str_eq(ast_field(a, g_ast_val), v) == 1 {
-                        if ast_field(b, g_ast_kind) == ND_INT {
-                            if ast_field(b, g_ast_val) >= 0 { mut r = 1 }
+                if ast_kind(a) == ND_IDENT {
+                    if my_str_eq(ast_val(a), v) == 1 {
+                        if ast_kind(b) == ND_INT {
+                            if ast_val(b) >= 0 { mut r = 1 }
                         }
                     }
                 }
@@ -1457,23 +1457,23 @@ fn dfvm_kbce_off(nd: i64, v: i64) (r: i64)
     let b: i64 = 0
     mut r = 0 - 1
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_IDENT {
-            if my_str_eq(ast_field(nd, g_ast_val), v) == 1 { mut r = 0 }
+        if ast_kind(nd) == ND_IDENT {
+            if my_str_eq(ast_val(nd), v) == 1 { mut r = 0 }
         }
-        if ast_field(nd, g_ast_kind) == ND_BINOP {
-            if ast_field(nd, g_ast_val) == '+' {
-                mut a = ast_field(nd, g_ast_a)
-                mut b = ast_field(nd, g_ast_b)
-                if ast_field(b, g_ast_kind) == ND_IDENT {
+        if ast_kind(nd) == ND_BINOP {
+            if ast_val(nd) == '+' {
+                mut a = ast_a(nd)
+                mut b = ast_b(nd)
+                if ast_kind(b) == ND_IDENT {
                     mut a = b
-                    mut b = ast_field(nd, g_ast_a)
+                    mut b = ast_a(nd)
                 }
-                if ast_field(a, g_ast_kind) == ND_IDENT {
-                    if my_str_eq(ast_field(a, g_ast_val), v) == 1 {
-                        if ast_field(b, g_ast_kind) == ND_INT {
-                            if ast_field(b, g_ast_val) >= 0 {
-                                if ast_field(b, g_ast_val) < 1048576 {
-                                    mut r = ast_field(b, g_ast_val)
+                if ast_kind(a) == ND_IDENT {
+                    if my_str_eq(ast_val(a), v) == 1 {
+                        if ast_kind(b) == ND_INT {
+                            if ast_val(b) >= 0 {
+                                if ast_val(b) < 1048576 {
+                                    mut r = ast_val(b)
                                 }
                             }
                         }
@@ -1491,9 +1491,9 @@ fn dfvm_load_lanes(fa: i64) (r: i64)
     let a0: i64 = 0
     mut r = 8
     mut a0 = dfvm_arg_node(fa, 0)
-    if ast_field(a0, g_ast_kind) == ND_IDENT {
-        if vec_code(ast_field(a0, g_ast_val)) > 0 {
-            mut r = vec_lanes(vec_code(ast_field(a0, g_ast_val)))
+    if ast_kind(a0) == ND_IDENT {
+        if vec_code(ast_val(a0)) > 0 {
+            mut r = vec_lanes(vec_code(ast_val(a0)))
         }
     }
 }
@@ -1503,8 +1503,8 @@ fn dfvm_kbce_is(nd: i64, s: i64) (r: i64)
 {
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_IDENT {
-            mut r = my_str_eq(ast_field(nd, g_ast_val), s)
+        if ast_kind(nd) == ND_IDENT {
+            mut r = my_str_eq(ast_val(nd), s)
         }
     }
 }
@@ -1521,10 +1521,10 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
     mut r = 0
     if nd > 0 {
         if nd < g_ast_cap {
-            mut k = ast_field(nd, g_ast_kind)
+            mut k = ast_kind(nd)
             if k == ND_CALL {
-                mut fa = ast_field(nd, g_ast_a)
-                if my_str_eq(ast_field(nd, g_ast_val), "load") == 1 {
+                mut fa = ast_a(nd)
+                if my_str_eq(ast_val(nd), "load") == 1 {
                     if dfvm_kbce_is(dfvm_arg_node(fa, 1), s) == 1 {
                         mut off = dfvm_kbce_off(dfvm_arg_node(fa, 2), v)
                         if off >= 0 {
@@ -1532,7 +1532,7 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                         }
                     }
                 }
-                if my_str_eq(ast_field(nd, g_ast_val), "store") == 1 {
+                if my_str_eq(ast_val(nd), "store") == 1 {
                     if dfvm_kbce_is(dfvm_arg_node(fa, 0), s) == 1 {
                         mut off = dfvm_kbce_off(dfvm_arg_node(fa, 1), v)
                         if off >= 0 {
@@ -1546,9 +1546,9 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                 }
                 mut cur = fa
                 while cur > 0 {
-                    if ast_field(cur, g_ast_kind) == ND_LIST {
-                        mut one = ast_field(cur, g_ast_a)
-                        mut cur = ast_field(cur, g_ast_b)
+                    if ast_kind(cur) == ND_LIST {
+                        mut one = ast_a(cur)
+                        mut cur = ast_b(cur)
                     } else {
                         mut one = cur
                         mut cur = 0
@@ -1557,36 +1557,36 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                 }
             }
             if k == ND_INDEX {
-                if dfvm_kbce_is(ast_field(nd, g_ast_a), s) == 1 {
-                    mut off = dfvm_kbce_off(ast_field(nd, g_ast_b), v)
+                if dfvm_kbce_is(ast_a(nd), s) == 1 {
+                    mut off = dfvm_kbce_off(ast_b(nd), v)
                     if off >= 0 {
                         if off + 1 <= c { __byte_store(g_kv_safe, nd, 1) }
                     }
                 }
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_b(nd), v, s, c)
             }
             if k == ND_LIST {
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_a(nd), v, s, c)
+                mut r = dfvm_kbce_mark(ast_b(nd), v, s, c)
             }
             if k == ND_BINOP {
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_a(nd), v, s, c)
+                mut r = dfvm_kbce_mark(ast_b(nd), v, s, c)
             }
-            if k == ND_UNOP { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c) }
+            if k == ND_UNOP { mut r = dfvm_kbce_mark(ast_a(nd), v, s, c) }
             if k == ND_ASSIGN {
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_a(nd), v, s, c)
+                mut r = dfvm_kbce_mark(ast_b(nd), v, s, c)
             }
-            if k == ND_LET { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c) }
+            if k == ND_LET { mut r = dfvm_kbce_mark(ast_b(nd), v, s, c) }
             if k == ND_IF {
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_c), v, s, c)
+                mut r = dfvm_kbce_mark(ast_a(nd), v, s, c)
+                mut r = dfvm_kbce_mark(ast_b(nd), v, s, c)
+                mut r = dfvm_kbce_mark(ast_c(nd), v, s, c)
             }
             if k == ND_WHILE {
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_a(nd), v, s, c)
+                mut r = dfvm_kbce_mark(ast_b(nd), v, s, c)
             }
         }
     }
@@ -1635,16 +1635,16 @@ fn dfvm_vchecks(nd: i64) (r: i64)
     let cur: i64 = 0
     let one: i64 = 0
     if nd > 0 {
-        mut k = ast_field(nd, g_ast_kind)
+        mut k = ast_kind(nd)
         if k == ND_CALL {
-            if my_str_eq(ast_field(nd, g_ast_val), "load") == 1 {
+            if my_str_eq(ast_val(nd), "load") == 1 {
                 mut r = dfvm_vcheck_load(nd)
             } else {
-                mut cur = ast_field(nd, g_ast_a)
+                mut cur = ast_a(nd)
                 while cur > 0 {
-                    if ast_field(cur, g_ast_kind) == ND_LIST {
-                        mut one = ast_field(cur, g_ast_a)
-                        mut cur = ast_field(cur, g_ast_b)
+                    if ast_kind(cur) == ND_LIST {
+                        mut one = ast_a(cur)
+                        mut cur = ast_b(cur)
                     } else {
                         mut one = cur
                         mut cur = 0
@@ -1654,11 +1654,11 @@ fn dfvm_vchecks(nd: i64) (r: i64)
             }
         }
         if k == ND_BINOP {
-            mut r = dfvm_vchecks(ast_field(nd, g_ast_a))
-            mut r = dfvm_vchecks(ast_field(nd, g_ast_b))
+            mut r = dfvm_vchecks(ast_a(nd))
+            mut r = dfvm_vchecks(ast_b(nd))
         }
         if k == ND_UNOP {
-            mut r = dfvm_vchecks(ast_field(nd, g_ast_a))
+            mut r = dfvm_vchecks(ast_a(nd))
         }
         if k == ND_INDEX {
             mut r = dfvm_vcheck_index(nd)
@@ -1684,14 +1684,14 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
     let pn: string = 0
     let nn: string = 0
     let iname: string = 0
-    mut fa = ast_field(nd, g_ast_a)
+    mut fa = ast_a(nd)
     mut a0 = dfvm_arg_node(fa, 0)
     mut sn = dfvm_arg_node(fa, 1)
     mut idx = dfvm_arg_node(fa, 2)
     mut ok = 0
     if dfvm_arg_count(fa) == 3 {
-        if ast_field(a0, g_ast_kind) == ND_IDENT {
-            mut t = vec_code(ast_field(a0, g_ast_val))
+        if ast_kind(a0) == ND_IDENT {
+            mut t = vec_code(ast_val(a0))
         }
         mut c = dfvm_type(sn)
         if t == 40 {
@@ -1722,9 +1722,9 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
         }
         __mem_store(g_kvlo + k * 8, g_kv_off)
         if iname == 0 {
-        if ast_field(idx, g_ast_kind) == ND_IDENT {
-            if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
-                mut iname = ast_field(idx, g_ast_val)
+        if ast_kind(idx) == ND_IDENT {
+            if dfvm_name_type(ast_val(idx)) == 0 {
+                mut iname = ast_val(idx)
                 if var_lookup(iname) < 0 {
                     if glob_lookup(iname) < 0 { mut iname = 0 }
                 }
@@ -1757,8 +1757,8 @@ fn dfvm_vcheck_index(nd: i64) (r: i64)
     let pn: string = 0
     let nn: string = 0
     let iname: string = 0
-    mut sn = ast_field(nd, g_ast_a)
-    mut idx = ast_field(nd, g_ast_b)
+    mut sn = ast_a(nd)
+    mut idx = ast_b(nd)
     mut r = 0
     if __byte_load(g_kv_safe, nd) == 0 {
         if code_is_slice(dfvm_type(sn)) == 1 {
@@ -1770,9 +1770,9 @@ fn dfvm_vcheck_index(nd: i64) (r: i64)
                 mut pn = g_sl_p
                 mut nn = g_sl_n
                 mut iname = 0
-                if ast_field(idx, g_ast_kind) == ND_IDENT {
-                    if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
-                        mut iname = ast_field(idx, g_ast_val)
+                if ast_kind(idx) == ND_IDENT {
+                    if dfvm_name_type(ast_val(idx)) == 0 {
+                        mut iname = ast_val(idx)
                         if var_lookup(iname) < 0 {
                             if glob_lookup(iname) < 0 { mut iname = 0 }
                         }
@@ -1873,10 +1873,10 @@ fn dfvm_vexpr(nd: i64) (r: i64)
     let done: i64 = 0
     let op: string = 0
     mut t = dfvm_type(nd)
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
-    mut a = ast_field(nd, g_ast_a)
-    mut b = ast_field(nd, g_ast_b)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
+    mut a = ast_a(nd)
+    mut b = ast_b(nd)
     mut done = 0
     if k == ND_IDENT {
         mut r = dfvm_push_name(v)
@@ -1953,8 +1953,8 @@ fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
     if my_str_eq(name, "load") == 1 {
         if dfvm_kargs(nd, fa, 3, name) == 1 {
             mut ok = 0
-            if ast_field(a0, g_ast_kind) == ND_IDENT {
-                if vec_code(ast_field(a0, g_ast_val)) > 0 { mut ok = 1 }
+            if ast_kind(a0) == ND_IDENT {
+                if vec_code(ast_val(a0)) > 0 { mut ok = 1 }
             }
             if ok == 0 {
                 mut r = error_at(ast_line(nd), "load takes a vector type first: load(f32x8, s, i)", 0)
@@ -2007,9 +2007,9 @@ fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
             if dfvm_kargs(nd, fa, 2, name) == 1 {
                 let kn: i64 = 0
                 mut kn = dfvm_arg_node(fa, 1)
-                if ast_field(kn, g_ast_kind) == ND_INT {
+                if ast_kind(kn) == ND_INT {
                     let bits: i64 = 0
-                    mut bits = ast_field(kn, g_ast_val)
+                    mut bits = ast_val(kn)
                     if bits >= 1 {
                         if bits <= 31 {
                             mut ok = 1
@@ -2146,24 +2146,24 @@ fn dfvm_kidx_split(idx: i64) (r: i64)
     let b: i64 = 0
     mut r = 0
     mut g_kv_off = 0
-    if ast_field(idx, g_ast_kind) == ND_BINOP {
-        if ast_field(idx, g_ast_val) == '+' {
-            mut a = ast_field(idx, g_ast_a)
-            mut b = ast_field(idx, g_ast_b)
-            if ast_field(a, g_ast_kind) == ND_INT {
+    if ast_kind(idx) == ND_BINOP {
+        if ast_val(idx) == '+' {
+            mut a = ast_a(idx)
+            mut b = ast_b(idx)
+            if ast_kind(a) == ND_INT {
                 mut a = b
-                mut b = ast_field(idx, g_ast_a)
+                mut b = ast_a(idx)
             }
-            if ast_field(b, g_ast_kind) == ND_INT {
-                if ast_field(a, g_ast_kind) == ND_IDENT {
-                    if dfvm_name_type(ast_field(a, g_ast_val)) == 0 {
-                        if ast_field(b, g_ast_val) >= 0 {
-                            if ast_field(b, g_ast_val) < 65536 {
-                                mut r = ast_field(a, g_ast_val)
+            if ast_kind(b) == ND_INT {
+                if ast_kind(a) == ND_IDENT {
+                    if dfvm_name_type(ast_val(a)) == 0 {
+                        if ast_val(b) >= 0 {
+                            if ast_val(b) < 65536 {
+                                mut r = ast_val(a)
                                 if var_lookup(r) < 0 {
                                     if glob_lookup(r) < 0 { mut r = 0 }
                                 }
-                                if r != 0 { mut g_kv_off = ast_field(b, g_ast_val) }
+                                if r != 0 { mut g_kv_off = ast_val(b) }
                             }
                         }
                     }
@@ -2187,9 +2187,9 @@ fn dfvm_kindex(idx: i64, d: i64, nn: string, lanes: i64, line: i64, safe: i64) (
         mut iname = dfvm_kidx_split(idx)
     }
     if iname == 0 {
-    if ast_field(idx, g_ast_kind) == ND_IDENT {
-        if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
-            mut iname = ast_field(idx, g_ast_val)
+    if ast_kind(idx) == ND_IDENT {
+        if dfvm_name_type(ast_val(idx)) == 0 {
+            mut iname = ast_val(idx)
             if var_lookup(iname) < 0 {
                 if glob_lookup(iname) < 0 { mut iname = 0 }
             }
@@ -2338,15 +2338,15 @@ fn dfvm_is_coro(name: i64) (r: i64)
     mut found = 0
     mut list = g_dfvm_funcs
     while list > 0 {
-        mut nd = __mem_load(g_ast_a + list * 8)
+        mut nd = ast_a(list)
         if nd > 0 {
-            if my_str_eq(__mem_load(g_ast_val + nd * 8), name) == 1 {
-                if __mem_load(g_ast_kind + nd * 8) == ND_CORO {
+            if my_str_eq(ast_val(nd), name) == 1 {
+                if ast_kind(nd) == ND_CORO {
                     mut found = 1
                 }
             }
         }
-        mut list = __mem_load(g_ast_b + list * 8)
+        mut list = ast_b(list)
     }
     mut r = found
 }
@@ -2486,8 +2486,8 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     mut prev = 0
     mut curr = func_list
     while curr > 0 {
-        mut next = __mem_load(g_ast_b + curr * 8)
-        __mem_store(g_ast_b + curr * 8, prev)
+        mut next = ast_b(curr)
+        put_b(curr, prev)
         mut prev = curr
         mut curr = next
     }
@@ -2525,13 +2525,13 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     }
     // Pass 1: register all function names (with placeholder offset)
     while list > 0 {
-        mut nd = __mem_load(g_ast_a + list * 8)
+        mut nd = ast_a(list)
         if nd > 0 {
             let fname: i64 = 0
-            mut fname = __mem_load(g_ast_val + nd * 8)
+            mut fname = ast_val(nd)
             mut r = dfvm_fn_add(g_dfvm, fname)
         }
-        mut list = __mem_load(g_ast_b + list * 8)
+        mut list = ast_b(list)
     }
     // The routes are functions too
     let ri: i64 = 0
@@ -2544,11 +2544,11 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     mut list = prev
     // Pass 2: emit function bodies
     while list > 0 {
-        mut nd = __mem_load(g_ast_a + list * 8)
+        mut nd = ast_a(list)
         if nd > 0 {
             mut r = dfvm_func_body(nd)
         }
-        mut list = __mem_load(g_ast_b + list * 8)
+        mut list = ast_b(list)
     }
     mut ri = 0
     while ri < g_route_count {
@@ -2584,22 +2584,22 @@ fn dfvm_host_decls() (r: i64)
     let nm: i64 = 0
     mut list = g_ext_list
     while list > 0 {
-        mut nd = __mem_load(g_ast_a + list * 8)
+        mut nd = ast_a(list)
         if nd < g_ast_cap {
             if __byte_load(g_ext_used, nd) == 1 {
-                mut nm = __mem_load(g_ast_val + nd * 8)
+                mut nm = ast_val(nd)
                 // of two declarations of one name the first counts
                 if dfvm_ext_node(nm) == nd {
                     mut r = dfvm_host_decl(".extern @", nd)
                 }
             }
         }
-        mut list = __mem_load(g_ast_b + list * 8)
+        mut list = ast_b(list)
     }
     if g_exp_count > 0 {
         mut list = g_dfvm_funcs
         while list > 0 {
-            mut nd = __mem_load(g_ast_a + list * 8)
+            mut nd = ast_a(list)
             if nd > 0 {
                 if nd < g_ast_cap {
                     if __byte_load(g_exp_node, nd) == 1 {
@@ -2607,7 +2607,7 @@ fn dfvm_host_decls() (r: i64)
                     }
                 }
             }
-            mut list = __mem_load(g_ast_b + list * 8)
+            mut list = ast_b(list)
         }
     }
     mut r = 0
@@ -2618,8 +2618,8 @@ fn dfvm_host_decl(word: string, nd: i64) (r: i64)
 {
     let p: i64 = 0
     mut r = da_str(word)
-    mut r = da_str(__mem_load(g_ast_val + nd * 8))
-    mut p = __mem_load(g_ast_a + nd * 8)
+    mut r = da_str(ast_val(nd))
+    mut p = ast_a(nd)
     while p > 0 {
         if extract_name(p) > 0 {
             mut r = da_ch(' ')
@@ -2627,7 +2627,7 @@ fn dfvm_host_decl(word: string, nd: i64) (r: i64)
         }
         mut p = extract_next(p)
     }
-    mut p = __mem_load(g_ast_b + nd * 8)
+    mut p = ast_b(nd)
     if p > 0 {
         if extract_name(p) > 0 {
             mut r = da_str(" : ")
@@ -2670,10 +2670,10 @@ fn dfvm_func_body(nd: i64) (r: i64)
     let pn: i64 = 0
     let p2: i64 = 0
     let rn: i64 = 0
-    mut name = __mem_load(g_ast_val + nd * 8)
-    mut params = __mem_load(g_ast_a + nd * 8)
-    mut rets = __mem_load(g_ast_b + nd * 8)
-    mut body = __mem_load(g_ast_c + nd * 8)
+    mut name = ast_val(nd)
+    mut params = ast_a(nd)
+    mut rets = ast_b(nd)
+    mut body = ast_c(nd)
     mut lvc = 0
     mut g_var_count = 0
     mut r = dfvm_update_offset(name)
@@ -2704,14 +2704,14 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_da_depth = g_da_depth + 1
     if g_dfvm_kern == 1 {
         mut r = dfvm_kern_begin(name)
-    } else if ast_field(nd, g_ast_kind) == ND_CORO {
+    } else if ast_kind(nd) == ND_CORO {
         mut r = dfvm_coro_begin(name)
     } else {
         mut r = dfvm_func_begin(name)
     }
     mut p = params
     let is_main: i64 = 0
-    if g_dfvm_kern == 0 && ast_field(nd, g_ast_kind) == ND_FUNC { mut is_main = my_str_eq(name, "main") }
+    if g_dfvm_kern == 0 && ast_kind(nd) == ND_FUNC { mut is_main = my_str_eq(name, "main") }
     if is_main == 1 {
         mut lvc = dfvm_main_params(params)
         mut p = 0
@@ -2732,7 +2732,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     }
     mut rc = g_dfvm_ret_code
     if code_is_wide(rc) == 1 {
-        if ast_field(nd, g_ast_kind) == ND_CORO {
+        if ast_kind(nd) == ND_CORO {
             mut r = error_at(ast_line(nd), "a coroutine cannot give a slice or a struct as its result; it can yield one (stream<T>)", name)
             mut rc = 0
             mut g_dfvm_ret_code = 0
@@ -2757,7 +2757,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_rets = g_dfvm_rets
     mut g_dfvm_multi = 0
     mut g_dfvm_rets = rets
-    if ast_field(nd, g_ast_kind) == ND_FUNC {
+    if ast_kind(nd) == ND_FUNC {
         if extract_next(rets) > 0 {
             mut g_dfvm_multi = rets
         }
@@ -2793,7 +2793,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_lrgn = g_dfvm_loop_rgn
     mut g_dfvm_rgn = 0
     mut g_dfvm_loop_rgn = 0
-    if ast_field(nd, g_ast_kind) == ND_CORO {
+    if ast_kind(nd) == ND_CORO {
         mut g_dfvm_in_coro = 1
     }
     if rets > 0 && g_dfvm_multi == 0 {
@@ -2828,7 +2828,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_yn = g_dfvm_ynode
     mut saved_yp = g_dfvm_yports
     mut g_dfvm_ynode = 0
-    if ast_field(nd, g_ast_kind) == ND_CORO && g_gp_yfn != 0 {
+    if ast_kind(nd) == ND_CORO && g_gp_yfn != 0 {
         mut g_dfvm_ynode = eg_mget(g_gp_yfn, nd)
         mut g_dfvm_yports = dfvm_res_count(rets)
     }
@@ -2838,7 +2838,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     }
     mut g_dfvm_ynode = saved_yn
     mut g_dfvm_yports = saved_yp
-    if ast_field(nd, g_ast_kind) != ND_CORO { mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES) }
+    if ast_kind(nd) != ND_CORO { mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES) }
     mut g_dfvm_ens = saved_ens
     mut g_dfvm_last = saved_last
     mut g_dfvm_last_off = saved_last_off
@@ -2850,7 +2850,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_loop_rgn = saved_lrgn
     mut g_dfvm_ret_code = saved_ret
     let fkind: i64 = 0
-    mut fkind = ast_field(nd, g_ast_kind)
+    mut fkind = ast_kind(nd)
     if g_dfvm_multi > 0 {
         mut r = dfvm_multi_ret()
     } else {

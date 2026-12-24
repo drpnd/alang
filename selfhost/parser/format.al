@@ -725,8 +725,8 @@ fn fm_free_names(s: string, list: i64, params: i64, rets: i64) (r: i64)
                 mut skip = clo_name_in(params, nm + 0) + clo_name_in(rets, nm + 0)
                 mut q = r
                 while q > 0 {
-                    if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8), nm) == 1 { mut skip = 1 }
-                    mut q = __mem_load(g_ast_b + q * 8)
+                    if my_str_eq(ast_val(ast_a(q)), nm) == 1 { mut skip = 1 }
+                    mut q = ast_b(q)
                 }
                 if skip == 0 { mut r = emit_stmtlist(emit_ident(nm), r) }
             }
@@ -798,9 +798,9 @@ fn fm_call_of(name: string, a: i64, b: i64, c: i64, line: i64) (r: i64)
 {
     let w: i64 = 0
     mut r = fm_at(emit_call(name, gp_args(a, b, c)), line)
-    mut w = ast_field(r, g_ast_a)
+    mut w = ast_a(r)
     while w > 0 {
-        mut w = ast_field(fm_at(w, line), g_ast_b)
+        mut w = ast_b(fm_at(w, line))
     }
 }
 
@@ -831,11 +831,11 @@ fn fm_call(nd: i64, name: i64, args: i64) (r: i64)
     // print(format(...)): its one argument is a call of format, which
     // names nothing of the program
     if dfvm_is_print_name(name) > 0 && args > 0 {
-        mut a0 = ast_field(args, g_ast_a)
-        if ast_field(args, g_ast_b) == 0 && ast_field(a0, g_ast_kind) == ND_CALL && ty_at(a0) < 0 {
-            if my_str_eq(ast_field(a0, g_ast_val), "format") == 1 && ck_find(ast_field(a0, g_ast_val)) < 0 && eg_mget(g_ck_fns, str_hash("format")) < 0 {
+        mut a0 = ast_a(args)
+        if ast_b(args) == 0 && ast_kind(a0) == ND_CALL && ty_at(a0) < 0 {
+            if my_str_eq(ast_val(a0), "format") == 1 && ck_find(ast_val(a0)) < 0 && eg_mget(g_ck_fns, str_hash("format")) < 0 {
                 mut mode = 2 + dfvm_is_print_name(name)
-                mut args = ast_field(a0, g_ast_a)
+                mut args = ast_a(a0)
                 mut line = ast_line(a0)
             }
         }
@@ -850,22 +850,22 @@ fn fm_call(nd: i64, name: i64, args: i64) (r: i64)
         }
         // buf_format(b, TEXT): b is a *Buf of lib/buf.al
         if mode == 2 && args > 0 {
-            mut buf = ck_value(ast_field(args, g_ast_a))
+            mut buf = ck_value(ast_a(args))
             put_a(args, buf)
             mut e = fm_buf_type(ty_at(buf), line)
-            mut args = ast_field(args, g_ast_b)
+            mut args = ast_b(args)
         }
-        if args > 0 { mut lit = ast_field(args, g_ast_a) }
-        if lit == 0 || ast_field(lit, g_ast_kind) != ND_STR {
+        if args > 0 { mut lit = ast_a(args) }
+        if lit == 0 || ast_kind(lit) != ND_STR {
             if mode == 2 {
                 mut e = error_at(line, "buf_format takes a *Buf and a string literal, whose braces name the values: buf_format(b, \"n = {n}\")", 0)
             } else {
                 mut e = error_at(line, "format takes a string literal, whose braces name the values: format(\"n = {n}\")", 0)
             }
-            if args > 0 { mut args = ast_field(args, g_ast_b) }
+            if args > 0 { mut args = ast_b(args) }
             while args > 0 {
-                mut e = ck_value(ast_field(args, g_ast_a))
-                mut args = ast_field(args, g_ast_b)
+                mut e = ck_value(ast_a(args))
+                mut args = ast_b(args)
             }
         } else {
             if mode == 2 {
@@ -874,14 +874,14 @@ fn fm_call(nd: i64, name: i64, args: i64) (r: i64)
                 mut cap = fm_at(emit_int(16), line)
                 mut f = fm_call_of("__fmt_new", cap, 0, 0, line)
             }
-            mut g_fm_rest = ast_field(args, g_ast_b)
+            mut g_fm_rest = ast_b(args)
             mut g_fm_n = 0
-            mut f = fm_text_of(ast_field(lit, g_ast_val), f, line)
+            mut f = fm_text_of(ast_val(lit), f, line)
             if g_fm_rest > 0 {
                 mut e = error_at(line, "format has more values after its text than {} in it", 0)
                 while g_fm_rest > 0 {
-                    mut e = ck_value(ast_field(g_fm_rest, g_ast_a))
-                    mut g_fm_rest = ast_field(g_fm_rest, g_ast_b)
+                    mut e = ck_value(ast_a(g_fm_rest))
+                    mut g_fm_rest = ast_b(g_fm_rest)
                 }
             }
             // room for the text and 16 bytes of each value, from 16
@@ -907,7 +907,7 @@ fn fm_call(nd: i64, name: i64, args: i64) (r: i64)
                 mut e = put_name(nd, last)
                 mut e = put_a(nd, w)
                 while w > 0 {
-                    mut w = ast_field(fm_at(w, line), g_ast_b)
+                    mut w = ast_b(fm_at(w, line))
                 }
             }
         }
@@ -1030,8 +1030,8 @@ fn fm_value(f: i64, s: string, a: i64, b: i64, line: i64) (r: i64)
         if g_fm_rest == 0 {
             mut w = error_at(line, "format has fewer values after its text than {} in it", 0)
         } else {
-            mut e = ast_field(g_fm_rest, g_ast_a)
-            mut g_fm_rest = ast_field(g_fm_rest, g_ast_b)
+            mut e = ast_a(g_fm_rest)
+            mut g_fm_rest = ast_b(g_fm_rest)
         }
     } else {
         mut e = fm_path(s, a, k, line)
@@ -1045,7 +1045,7 @@ fn fm_value(f: i64, s: string, a: i64, b: i64, line: i64) (r: i64)
         mut g_fm_n = n
         mut t = ty_at(e)
         // a whole number of the source from 2^63 on is a u64
-        if ast_field(e, g_ast_kind) == ND_INT && ast_field(e, g_ast_val) < 0 && t == TY_INT { mut t = TY_U64 }
+        if ast_kind(e) == ND_INT && ast_val(e) < 0 && t == TY_INT { mut t = TY_U64 }
         if k < b { mut spec = fm_spec(s, k + 1, b, t, line) }
         if t == TY_STR {
             mut fname = "__fmt_s"

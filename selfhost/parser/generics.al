@@ -185,12 +185,12 @@ fn gn_open(t: i64) (r: i64)
     if k == TYK_PTR || k == TYK_CHAN || k == TYK_STREAM || k == TYK_SLICE { mut r = gn_open(ty_of(t)) }
     if k == TYK_FN {
         mut f = ty_of(t)
-        mut a = ast_field(f, g_ast_a)
+        mut a = ast_a(f)
         while a > 0 && r == 0 {
             mut r = gn_open(extract_type(a))
             mut a = extract_next(a)
         }
-        if r == 0 && ast_field(f, g_ast_kind) != ND_CLOSURE { mut r = gn_open(ck_ret_type(ast_field(f, g_ast_b))) }
+        if r == 0 && ast_kind(f) != ND_CLOSURE { mut r = gn_open(ck_ret_type(ast_b(f))) }
     }
 }
 
@@ -255,8 +255,8 @@ fn gn_unify(g: i64, p: i64, a: i64, binds: i64, lit: i64) (r: i64)
         if k == TYK_FN && ty_kind(a) == TYK_FN {
             mut fp = ty_of(p)
             mut fa = ty_of(a)
-            mut x = ast_field(fp, g_ast_a)
-            mut y = ast_field(fa, g_ast_a)
+            mut x = ast_a(fp)
+            mut y = ast_a(fa)
             while x > 0 && y > 0 {
                 mut r = gn_unify(g, extract_type(x), extract_type(y), binds, lit)
                 mut x = extract_next(x)
@@ -493,19 +493,19 @@ fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: 
     }
     mut w = args
     while w > 0 {
-        put_a(w, ck_value(ast_field(w, g_ast_a)))
-        mut w = ast_field(w, g_ast_b)
+        put_a(w, ck_value(ast_a(w)))
+        mut w = ast_b(w)
     }
     mut g_gn_conflict = 0
     while lit < 2 {
-        mut p = ast_field(f, g_ast_a)
+        mut p = ast_a(f)
         mut w = args
         while p > 0 && w > 0 {
-            mut r = gn_unify(g, extract_type(p), ty_at(ast_field(w, g_ast_a)), binds, lit)
+            mut r = gn_unify(g, extract_type(p), ty_at(ast_a(w)), binds, lit)
             mut p = extract_next(p)
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
         }
-        if lit == 1 && want > 0 { mut r = gn_unify(g, ck_ret_type(ast_field(f, g_ast_b)), want, binds, 0) }
+        if lit == 1 && want > 0 { mut r = gn_unify(g, ck_ret_type(ast_b(f)), want, binds, 0) }
         mut lit = lit + 1
     }
     mut unbound = -1
@@ -529,7 +529,7 @@ fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: 
         // and the place give, such as [K] for map_keys(m) of a *Map<K, V>
         if g_ck_tmpl == 1 {
             mut r = TY_ANY
-            if g_gn_conflict == 0 && __mem_load(g_gn_bad + g * 8) == 0 { mut r = gn_tmpl_type(g, ck_ret_type(ast_field(f, g_ast_b)), binds, line, 0) }
+            if g_gn_conflict == 0 && __mem_load(g_gn_bad + g * 8) == 0 { mut r = gn_tmpl_type(g, ck_ret_type(ast_b(f)), binds, line, 0) }
             mut g_gn_conflict = 0
         }
     } else if g_gn_conflict != 0 {
@@ -544,7 +544,7 @@ fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: 
         mut r = ck_gen_loose(f, args, name, line)
     } else {
         mut f = gn_fn_copy(g, binds, line)
-        put_name(nd, ast_field(f, g_ast_val))
+        put_name(nd, ast_val(f))
         if f < g_ck_ncall_cap { __mem_store(g_ck_ncall + f * 8, __mem_load(g_ck_ncall + f * 8) + 1) }
         mut r = ck_call_node(f, args, name, line)
     }
@@ -610,7 +610,7 @@ fn gn_tmpl_type(g: i64, t: i64, binds: i64, line: i64, depth: i64) (r: i64)
 fn ck_gen_loose(f: i64, args: i64, name: i64, line: i64) (r: i64)
 {
     mut r = ck_args(args, -1, name, line)
-    mut r = ck_ret_type(ast_field(f, g_ast_b))
+    mut r = ck_ret_type(ast_b(f))
 }
 
 // The generic function f named as a value (nd, a name): where a function
@@ -645,17 +645,17 @@ fn ck_gen_value(nd: i64, f: i64, want: i64) (r: i64)
             if g_gn_conflict != 0 { mut ok = 0 }
             mut g_gn_conflict = 0
             if ok == 1 {
-                if gn_cons_ok(g, binds, ast_line(nd), ast_field(nd, g_ast_val)) == 0 { mut ok = 2 }
+                if gn_cons_ok(g, binds, ast_line(nd), ast_val(nd)) == 0 { mut ok = 2 }
             }
             if ok == 1 {
                 mut f = gn_fn_copy(g, binds, ast_line(nd))
-                put_name(nd, ast_field(f, g_ast_val))
+                put_name(nd, ast_val(f))
                 mut r = eg_mput(g_ck_taken, f, 1)
                 mut r = ty_make(TYK_FN, f, fn_sig_text(f))
             }
         }
         if ok == 0 {
-            mut r = error_at(ast_line(nd), "a generic function is called, or taken as a value where a function type gives its types (let f: fn(i64) (i64) = NAME)", ast_field(nd, g_ast_val))
+            mut r = error_at(ast_line(nd), "a generic function is called, or taken as a value where a function type gives its types (let f: fn(i64) (i64) = NAME)", ast_val(nd))
         }
         if ok != 1 { mut r = TY_ANY }
     }
@@ -702,9 +702,9 @@ fn ck_gen_fn_arg(args: i64, line: i64) (r: i64)
     let lit: i64 = 0
     let ok: i64 = 0
     mut r = 0
-    if args > 0 { mut first = ast_field(args, g_ast_a) }
-    if first > 0 && ast_field(first, g_ast_kind) == ND_IDENT && g_ck_tmpl == 0 {
-        if ck_find(ast_field(first, g_ast_val)) < 0 { mut f = eg_mget(g_ck_fns, str_hash(ast_field(first, g_ast_val))) }
+    if args > 0 { mut first = ast_a(args) }
+    if first > 0 && ast_kind(first) == ND_IDENT && g_ck_tmpl == 0 {
+        if ck_find(ast_val(first)) < 0 { mut f = eg_mget(g_ck_fns, str_hash(ast_val(first))) }
     }
     if f > 0 { mut g = gn_of_fn(f) } else { mut g = -1 }
     if g >= 0 {
@@ -715,19 +715,19 @@ fn ck_gen_fn_arg(args: i64, line: i64) (r: i64)
                 __mem_store(binds + i * 8, 0)
                 mut i = i + 1
             }
-            mut w = ast_field(args, g_ast_b)
+            mut w = ast_b(args)
             while w > 0 {
-                put_a(w, ck_value(ast_field(w, g_ast_a)))
-                mut w = ast_field(w, g_ast_b)
+                put_a(w, ck_value(ast_a(w)))
+                mut w = ast_b(w)
             }
             mut g_gn_conflict = 0
             while lit < 2 {
-                mut p = ast_field(f, g_ast_a)
-                mut w = ast_field(args, g_ast_b)
+                mut p = ast_a(f)
+                mut w = ast_b(args)
                 while p > 0 && w > 0 {
-                    mut r = gn_unify(g, extract_type(p), ty_at(ast_field(w, g_ast_a)), binds, lit)
+                    mut r = gn_unify(g, extract_type(p), ty_at(ast_a(w)), binds, lit)
                     mut p = extract_next(p)
-                    mut w = ast_field(w, g_ast_b)
+                    mut w = ast_b(w)
                 }
                 mut lit = lit + 1
             }
@@ -739,10 +739,10 @@ fn ck_gen_fn_arg(args: i64, line: i64) (r: i64)
                 if __mem_load(binds + i * 8) == 0 { mut ok = 0 } else { if gn_open(__mem_load(binds + i * 8)) == 1 { mut ok = 0 } }
                 mut i = i + 1
             }
-            if ok == 1 { mut ok = gn_cons_ok(g, binds, line, ast_field(first, g_ast_val)) }
+            if ok == 1 { mut ok = gn_cons_ok(g, binds, line, ast_val(first)) }
             if ok == 1 {
                 mut f = gn_fn_copy(g, binds, line)
-                put_name(first, ast_field(f, g_ast_val))
+                put_name(first, ast_val(f))
             }
         }
     }
@@ -760,8 +760,8 @@ fn gn_drop_templates(list: i64) (r: i64)
         mut r = 0
         mut w = list
         while w > 0 {
-            mut nx = ast_field(w, g_ast_b)
-            if gn_of_fn(ast_field(w, g_ast_a)) < 0 {
+            mut nx = ast_b(w)
+            if gn_of_fn(ast_a(w)) < 0 {
                 if r == 0 { mut r = w } else { put_b(last, w) }
                 mut last = w
                 put_b(w, 0)
@@ -1223,19 +1223,19 @@ fn ck_gen_struct(nd: i64, g: i64, st: i64, want: i64) (r: i64)
     mut r = -1
     mut binds = gt_new_binds(g)
     if gt_binds_of_want(g, want, binds) == 0 {
-        mut w = ast_field(nd, g_ast_a)
+        mut w = ast_a(nd)
         while w > 0 {
-            mut s = ast_field(w, g_ast_a)
-            if ck_sf(st, ast_field(ast_field(s, g_ast_a), g_ast_val)) >= 0 { put_b(s, ck_value(ast_field(s, g_ast_b))) }
-            mut w = ast_field(w, g_ast_b)
+            mut s = ast_a(w)
+            if ck_sf(st, ast_val(ast_a(s))) >= 0 { put_b(s, ck_value(ast_b(s))) }
+            mut w = ast_b(w)
         }
         while lit < 2 {
-            mut w = ast_field(nd, g_ast_a)
+            mut w = ast_a(nd)
             while w > 0 {
-                mut s = ast_field(w, g_ast_a)
-                mut i = ck_sf(st, ast_field(ast_field(s, g_ast_a), g_ast_val))
-                if i >= 0 { mut r2 = gn_unify(g, __mem_load(g_sf_ty + i * 8), ty_at(ast_field(s, g_ast_b)), binds, lit) }
-                mut w = ast_field(w, g_ast_b)
+                mut s = ast_a(w)
+                mut i = ck_sf(st, ast_val(ast_a(s)))
+                if i >= 0 { mut r2 = gn_unify(g, __mem_load(g_sf_ty + i * 8), ty_at(ast_b(s)), binds, lit) }
+                mut w = ast_b(w)
             }
             mut lit = lit + 1
         }
@@ -1271,7 +1271,7 @@ fn ck_gen_variant(nd: i64, g: i64, v: i64, args: i64, want: i64) (r: i64)
         // the struct of the variant (=== Patterns ===)
         mut w = args
         while w > 0 {
-            mut a = ck_value(ast_field(w, g_ast_a))
+            mut a = ck_value(ast_a(w))
             put_a(w, a)
             if __mem_load(g_enum_has_arg + v * 8) == 1 && (i == 0 || i < pt_nv(v)) {
                 mut lit = 0
@@ -1281,7 +1281,7 @@ fn ck_gen_variant(nd: i64, g: i64, v: i64, args: i64, want: i64) (r: i64)
                 }
             }
             mut i = i + 1
-            mut w = ast_field(w, g_ast_b)
+            mut w = ast_b(w)
         }
         mut g_gn_conflict = 0
     }

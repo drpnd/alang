@@ -1228,7 +1228,7 @@ fn dfvm_fn_result_type(name: i64) (r: i64)
     mut f = 0
     mut nd = dfvm_fn_node(name)
     if nd > 0 {
-        mut p = __mem_load(g_ast_b + nd * 8)
+        mut p = ast_b(nd)
         while p > 0 {
             if extract_name(p) > 0 {
                 mut f = type_code(extract_type(p))
@@ -1256,7 +1256,7 @@ fn dfvm_fn_table() (r: i64)
     mut list = g_dfvm_funcs
     while list > 0 {
         mut n = n + 1
-        mut list = __mem_load(g_ast_b + list * 8)
+        mut list = ast_b(list)
     }
     mut g_fnt_size = 64
     while g_fnt_size < n * 2 {
@@ -1272,9 +1272,9 @@ fn dfvm_fn_table() (r: i64)
     }
     mut list = g_dfvm_funcs
     while list > 0 {
-        mut nd = __mem_load(g_ast_a + list * 8)
+        mut nd = ast_a(list)
         if nd > 0 {
-            mut nm = __mem_load(g_ast_val + nd * 8)
+            mut nm = ast_val(nd)
             mut h = str_hash_raw(nm) & (g_fnt_size - 1)
             mut done = 0
             while done == 0 {
@@ -1291,7 +1291,7 @@ fn dfvm_fn_table() (r: i64)
                 }
             }
         }
-        mut list = __mem_load(g_ast_b + list * 8)
+        mut list = ast_b(list)
     }
     mut r = 0
 }
@@ -1328,8 +1328,8 @@ fn dfvm_type(nd: i64) (r: i64)
         mut f = type_code(k)
     } else if nd > 0 {
         // a node that the code generator has made
-        mut k = ast_field(nd, g_ast_kind)
-        mut v = ast_field(nd, g_ast_val)
+        mut k = ast_kind(nd)
+        mut v = ast_val(nd)
         if k == ND_FLOAT {
             mut f = 3
         }
@@ -1338,16 +1338,16 @@ fn dfvm_type(nd: i64) (r: i64)
         }
         if k == ND_BINOP {
             if dfvm_float_op(v) > 0 {
-                mut f = dfvm_join(dfvm_type(ast_field(nd, g_ast_a)), dfvm_type(ast_field(nd, g_ast_b)))
+                mut f = dfvm_join(dfvm_type(ast_a(nd)), dfvm_type(ast_b(nd)))
             }
             if v == '^' && g_dfvm_kern == 1 {
                 // a ^ b of vectors
-                mut f = dfvm_join(dfvm_type(ast_field(nd, g_ast_a)), dfvm_type(ast_field(nd, g_ast_b)))
+                mut f = dfvm_join(dfvm_type(ast_a(nd)), dfvm_type(ast_b(nd)))
                 if code_is_vec(f) == 0 { mut f = 0 }
             }
         }
         if k == ND_CALL {
-            mut f = dfvm_ktype(v, ast_field(nd, g_ast_a))
+            mut f = dfvm_ktype(v, ast_a(nd))
         }
         if f < 0 {
             mut f = 0
@@ -1355,7 +1355,7 @@ fn dfvm_type(nd: i64) (r: i64)
                 if __byte_load(v, 1) == '_' {
                     mut f = bi_type(v)
                     if my_str_eq(v, "__call_fn") == 1 {
-                        mut f = dfvm_value_fret(dfvm_arg_node(ast_field(nd, g_ast_a), 0))
+                        mut f = dfvm_value_fret(dfvm_arg_node(ast_a(nd), 0))
                     }
                 }
             } else {
@@ -1369,12 +1369,12 @@ fn dfvm_type(nd: i64) (r: i64)
         }
         if k == ND_UNOP {
             if v == '-' {
-                mut f = dfvm_type(ast_field(nd, g_ast_a))
+                mut f = dfvm_type(ast_a(nd))
             }
         }
         // s[i] of a slice: the type of its elements as a value
         if k == ND_INDEX {
-            mut f = dfvm_type(ast_field(nd, g_ast_a))
+            mut f = dfvm_type(ast_a(nd))
             if code_is_slice(f) == 1 {
                 mut f = slice_elem_code(f)
             } else {
@@ -1386,7 +1386,7 @@ fn dfvm_type(nd: i64) (r: i64)
         if k == ND_MAKE_SLICE { mut f = v }
         if k == ND_VIEW { mut f = v }
         if k == ND_SLICE_LIT { mut f = v }
-        if k == ND_SUBSLICE { mut f = dfvm_type(ast_field(nd, g_ast_a)) }
+        if k == ND_SUBSLICE { mut f = dfvm_type(ast_a(nd)) }
         if k == ND_CONV { mut f = type_code(v) }
     }
     mut r = f
@@ -1422,8 +1422,8 @@ fn dfvm_value_fret(nd: i64) (r: i64)
 {
     mut r = 0
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_IDENT {
-            mut r = var_fret_lookup(ast_field(nd, g_ast_val))
+        if ast_kind(nd) == ND_IDENT {
+            mut r = var_fret_lookup(ast_val(nd))
         }
     }
 }
@@ -1506,7 +1506,7 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
     let done: i64 = 0
     mut sw = want
     mut t = dfvm_type(nd)
-    mut k = ast_field(nd, g_ast_kind)
+    mut k = ast_kind(nd)
     mut done = 0
     // a vector (in a kernel fn): a number goes into every lane
     if code_is_vec(sw) == 1 {
@@ -1531,17 +1531,17 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
     if sw == 2 {
         if t == 3 {
             if k == ND_FLOAT {
-                if ast_field(nd, g_ast_a) == 0 - 1 {
+                if ast_a(nd) == 0 - 1 {
                     mut r = error_at(ast_line(nd), "a float literal too large for an f32", 0)
                 }
-                mut r = dfvm_ins_i64(ast_field(nd, g_ast_a))
+                mut r = dfvm_ins_i64(ast_a(nd))
                 mut done = 1
             }
             if k == ND_BINOP {
-                mut done = dfvm_float_arith(ast_field(nd, g_ast_val), ast_field(nd, g_ast_a), ast_field(nd, g_ast_b), 2)
+                mut done = dfvm_float_arith(ast_val(nd), ast_a(nd), ast_b(nd), 2)
             }
             if k == ND_UNOP {
-                mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 2)
+                mut r = dfvm_expr_to(ast_a(nd), 2)
                 mut r = dfvm_fneg()
                 mut done = 1
             }

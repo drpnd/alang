@@ -69,7 +69,7 @@ fn parse_select() (r: i64)
         if first == 0 {
             mut first = w
         } else {
-            __mem_store(g_ast_b + last * 8, w)
+            put_b(last, w)
         }
         mut last = w
         if is_op(',') == 1 {
@@ -158,10 +158,10 @@ fn sl_add(l: i64, x: i64) (r: i64)
             mut r = w
         } else {
             mut r = l
-            while ast_field(l, g_ast_b) > 0 {
-                mut l = ast_field(l, g_ast_b)
+            while ast_b(l) > 0 {
+                mut l = ast_b(l)
             }
-            __mem_store(g_ast_b + l * 8, w)
+            put_b(l, w)
         }
     }
 }
@@ -172,15 +172,15 @@ fn sl_add_body(l: i64, b: i64) (r: i64)
     let w: i64 = 0
     mut r = l
     if b > 0 {
-        if ast_field(b, g_ast_kind) == ND_LIST {
+        if ast_kind(b) == ND_LIST {
             if l == 0 {
                 mut r = b
             } else {
                 mut w = l
-                while ast_field(w, g_ast_b) > 0 {
-                    mut w = ast_field(w, g_ast_b)
+                while ast_b(w) > 0 {
+                    mut w = ast_b(w)
                 }
-                __mem_store(g_ast_b + w * 8, b)
+                put_b(w, b)
             }
         } else {
             mut r = sl_add(l, b)
@@ -246,10 +246,10 @@ fn sl_lower(nd: i64) (r: i64)
     mut r = nd
     mut errs = g_compile_errors
     mut line = ast_line(nd)
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
-        mut kind = ast_field(c, g_ast_val)
+        mut c = ast_a(w)
+        mut kind = ast_val(c)
         if kind == SL_ANY {
             if any > 0 { mut e = error_at(ast_line(c), "a select has one arm _", 0) }
             mut any = c
@@ -259,7 +259,7 @@ fn sl_lower(nd: i64) (r: i64)
         } else {
             mut k = k + 1
         }
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     if any > 0 && after > 0 {
         mut e = error_at(ast_line(after), "after never runs in a select with the arm _, which runs when no other arm can go at once", 0)
@@ -276,26 +276,26 @@ fn sl_lower(nd: i64) (r: i64)
     if after > 0 { mut flags = flags | 2 }
     mut l = sl_add(l, sl_call("__mem_store", sl_addr(s, 8, line), sl_at(emit_int(flags), line), 0, line))
     if after > 0 {
-        mut v = ck_to(ast_field(after, g_ast_c), TY_I64, "after" + 0)
+        mut v = ck_to(ast_c(after), TY_I64, "after" + 0)
         mut v = sl_at(emit_binop('+', sl_call("__clock_ns", 0, 0, 0, line), sl_at(emit_binop('*', v, sl_at(emit_int(1000000), line)), line)), line)
         mut l = sl_add(l, sl_call("__mem_store", sl_addr(s, 16, line), v, 0, line))
     }
     // the arms with a channel: their channels and values, in their order
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     mut i = 0
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
-        if ast_field(c, g_ast_val) == SL_RECV {
-            mut left = ast_field(c, g_ast_a)
+        mut c = ast_a(w)
+        if ast_val(c) == SL_RECV {
+            mut left = ast_a(c)
             // NAME <- CHANNEL takes a value; CHANNEL <- VALUE sends one
             mut kind = SL_SEND
-            if ast_field(left, g_ast_kind) == ND_IDENT {
-                mut name = ast_field(left, g_ast_val)
+            if ast_kind(left) == ND_IDENT {
+                mut name = ast_val(left)
                 if my_str_eq(name, "_") == 1 || ck_find(name) < 0 && eg_mget(g_ck_globs, str_hash(name)) < 0 { mut kind = SL_RECV }
             }
             put_val(c, kind)
             if kind == SL_RECV {
-                mut ch = ck_value(ast_field(c, g_ast_c))
+                mut ch = ck_value(ast_c(c))
             } else {
                 mut ch = ck_value(left)
             }
@@ -311,40 +311,40 @@ fn sl_lower(nd: i64) (r: i64)
             mut l = sl_add(l, sl_call("__mem_store", sl_addr(s, 64 + 24 * i, line), sl_call("i64", ch, 0, 0, line), 0, line))
             mut l = sl_add(l, sl_call("__mem_store", sl_addr(s, 72 + 24 * i, line), sl_at(emit_int(kind), line), 0, line))
             if kind == SL_SEND {
-                mut v = ck_item(ck_to(ast_field(c, g_ast_c), t, 0), t, 0)
+                mut v = ck_item(ck_to(ast_c(c), t, 0), t, 0)
                 mut l = sl_add(l, sl_call("__mem_store", sl_addr(s, 80 + 24 * i, line), v, 0, line))
             }
             mut i = i + 1
         }
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut l = sl_add(l, sl_at(emit_let(ix, TY_I64, sl_call("__select", sl_at(emit_ident(s), line), 0, 0, line)), line))
     // what runs: no arm (-2), then _, after and the arms, the last first
     mut chain = sl_end(0, s, k, info, size, 0 - 1, line)
     if any > 0 {
-        mut arm = sl_add_body(sl_end(0, s, k, info, size, 0 - 1, line), ast_field(any, g_ast_b))
+        mut arm = sl_add_body(sl_end(0, s, k, info, size, 0 - 1, line), ast_b(any))
         mut chain = sl_at(emit_if(sl_at(emit_binop(OP_EQ, sl_at(emit_ident(ix), line), sl_at(emit_int(k + 1), line)), line), arm, chain), line)
         mut chain = emit_stmtlist(chain, 0)
     }
     if after > 0 {
-        mut arm = sl_add_body(sl_end(0, s, k, info, size, 0 - 1, line), ast_field(after, g_ast_b))
+        mut arm = sl_add_body(sl_end(0, s, k, info, size, 0 - 1, line), ast_b(after))
         mut chain = sl_at(emit_if(sl_at(emit_binop(OP_EQ, sl_at(emit_ident(ix), line), sl_at(emit_int(k), line)), line), arm, chain), line)
         mut chain = emit_stmtlist(chain, 0)
     }
     mut i = k - 1
     while i >= 0 {
         // the arm number i
-        mut w = ast_field(nd, g_ast_a)
+        mut w = ast_a(nd)
         mut n = 0 - 1
         while w > 0 && n < i {
-            mut c = ast_field(w, g_ast_a)
-            if ast_field(c, g_ast_val) == SL_RECV || ast_field(c, g_ast_val) == SL_SEND { mut n = n + 1 }
-            mut w = ast_field(w, g_ast_b)
+            mut c = ast_a(w)
+            if ast_val(c) == SL_RECV || ast_val(c) == SL_SEND { mut n = n + 1 }
+            mut w = ast_b(w)
         }
         mut arm = 0
         mut t = __mem_load(info + i * 16 + 8)
-        if ast_field(c, g_ast_val) == SL_RECV {
-            mut name = ast_field(ast_field(c, g_ast_a), g_ast_val)
+        if ast_val(c) == SL_RECV {
+            mut name = ast_val(ast_a(c))
             if my_str_eq(name, "_") == 0 {
                 mut val = sl_call("__mem_load", sl_addr(s, 24, line), 0, 0, line)
                 if code_is_wide(t) == 1 {
@@ -357,14 +357,14 @@ fn sl_lower(nd: i64) (r: i64)
                 mut arm = sl_add(0, sl_call("__heap_free", sl_call("__mem_load", sl_addr(s, 24, line), 0, 0, line), sl_at(emit_int(type_words(t) * 8), line), 0, line))
             }
         }
-        mut arm = sl_add_body(sl_end(arm, s, k, info, size, i, line), ast_field(c, g_ast_b))
+        mut arm = sl_add_body(sl_end(arm, s, k, info, size, i, line), ast_b(c))
         mut chain = sl_at(emit_if(sl_at(emit_binop(OP_EQ, sl_at(emit_ident(ix), line), sl_at(emit_int(i), line)), line), arm, chain), line)
         mut chain = emit_stmtlist(chain, 0)
         mut i = i - 1
     }
     mut l = sl_add_body(l, chain)
     // if true { ... } in place of the select
-    __mem_store(g_ast_kind + nd * 8, ND_IF)
+    put_kind(nd, ND_IF)
     put_val(nd, 0)
     put_a(nd, sl_at(emit_node(ND_INT, 1, 1, 0, 0), line))
     put_b(nd, l)

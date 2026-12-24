@@ -85,38 +85,6 @@ fn ck_set(nd: i64, t: i64) (r: i64)
     mut r = nd
 }
 
-// Stores v in a field of the node nd.  The value comes first: making it
-// can add nodes, which moves the tables (ast_grow).
-fn put_val(nd: i64, v: i64) (r: i64)
-{
-    __mem_store(g_ast_val + nd * 8, v)
-    mut r = 0
-}
-
-fn put_name(nd: i64, name: string) (r: i64)
-{
-    __mem_store(g_ast_val + nd * 8, name)
-    mut r = 0
-}
-
-fn put_a(nd: i64, v: i64) (r: i64)
-{
-    __mem_store(g_ast_a + nd * 8, v)
-    mut r = 0
-}
-
-fn put_b(nd: i64, v: i64) (r: i64)
-{
-    __mem_store(g_ast_b + nd * 8, v)
-    mut r = 0
-}
-
-fn put_c(nd: i64, v: i64) (r: i64)
-{
-    __mem_store(g_ast_c + nd * 8, v)
-    mut r = 0
-}
-
 // "expected A, and this is B"
 fn ck_mismatch(line: i64, want: i64, have: i64, name: i64) (r: i64)
 {
@@ -199,22 +167,22 @@ fn ck_const(nd: i64) (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     mut r = 0
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
     if k == ND_INT {
         mut g_ck_cv = v
         mut r = 1
     }
     if k == ND_UNOP {
-        mut r = ck_const(ast_field(nd, g_ast_a))
+        mut r = ck_const(ast_a(nd))
         if v == '-' { mut g_ck_cv = 0 - g_ck_cv }
         if v == '~' { mut g_ck_cv = 0 - 1 - g_ck_cv }
         if v == '!' { mut r = 0 }
     }
     if k == ND_BINOP {
-        mut r = ck_const(ast_field(nd, g_ast_a))
+        mut r = ck_const(ast_a(nd))
         mut a = g_ck_cv
-        if r == 1 { mut r = ck_const(ast_field(nd, g_ast_b)) }
+        if r == 1 { mut r = ck_const(ast_b(nd)) }
         mut b = g_ck_cv
         if r == 1 {
             mut r = 0
@@ -259,17 +227,17 @@ fn ck_fits(nd: i64, t: i64) (r: i64)
         if ck_const(nd) == 1 {
             mut r = ck_in_range(g_ck_cv, t)
         } else {
-            if ast_field(nd, g_ast_kind) == ND_BINOP {
-                mut v = ast_field(nd, g_ast_val)
+            if ast_kind(nd) == ND_BINOP {
+                mut v = ast_val(nd)
                 if v == '&' {
                     // x & 255
-                    if ck_const(ast_field(nd, g_ast_b)) == 1 {
+                    if ck_const(ast_b(nd)) == 1 {
                         if g_ck_cv >= 0 { mut r = ck_in_range(g_ck_cv, t) }
                     }
                 }
             }
-            if ast_field(nd, g_ast_kind) == ND_CALL {
-                if my_str_eq(ast_field(nd, g_ast_val), "__byte_load") == 1 {
+            if ast_kind(nd) == ND_CALL {
+                if my_str_eq(ast_val(nd), "__byte_load") == 1 {
                     if ck_in_range(255, t) == 1 { mut r = 1 }
                 }
             }
@@ -297,7 +265,7 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
                     if ck_in_range(g_ck_cv, t) == 0 {
                         mut r = error_at(line, str_join("this number does not fit in the type ", ty_name(t)), name)
                     }
-                    if t == TY_U64 && g_ck_cv < 0 && ast_field(e, g_ast_kind) != ND_INT {
+                    if t == TY_U64 && g_ck_cv < 0 && ast_kind(e) != ND_INT {
                         mut r = error_at(line, "a u64 is never negative", name)
                     }
                 }
@@ -405,8 +373,8 @@ fn ck_wraps(nd: i64) (r: i64)
     let k: i64 = 0
     let v: i64 = 0
     mut r = 0
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
     if k == ND_BINOP && (v == '+' || v == '-' || v == '*' || v == '/' || v == OP_SHL) { mut r = 1 }
     if k == ND_UNOP && v == '-' { mut r = 1 }
     if k == ND_UNOP && v == '~' && ty_unsigned(ty_at(nd)) == 1 { mut r = 1 }
@@ -591,9 +559,9 @@ fn ck_value(nd: i64) (r: i64)
     if nd > 0 {
         mut r = ck_expr(nd)
         if ty_at(r) == TY_NONE {
-            if ast_field(r, g_ast_kind) == ND_CALL {
-                mut r = error_at(ast_line(nd), "this call gives no value (the function declares no result)", ast_field(nd, g_ast_val))
-            } else if ast_field(r, g_ast_kind) == ND_TRY {
+            if ast_kind(r) == ND_CALL {
+                mut r = error_at(ast_line(nd), "this call gives no value (the function declares no result)", ast_val(nd))
+            } else if ast_kind(r) == ND_TRY {
                 mut r = error_at(ast_line(nd), "this ? gives no value: the variant Ok of its Result holds none", 0)
             } else {
                 mut r = error_at(ast_line(nd), "expected a value", 0)
@@ -617,23 +585,23 @@ fn ck_slice_lit(nd: i64) (r: i64)
     let e: i64 = 0
     let t: i64 = 0
     mut t = TY_I64
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     if g_ck_lit_elem > 0 {
         mut t = g_ck_lit_elem
         mut g_ck_lit_elem = 0
     } else if w > 0 {
-        mut e = ck_value(ast_field(w, g_ast_a))
+        mut e = ck_value(ast_a(w))
         mut t = ty_at(e)
         if t == TY_INT { mut t = TY_I64 }
         if t == TY_FLOAT { mut t = TY_F64 }
         mut e = ck_conv(e, t, 0)
         put_a(w, e)
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     while w > 0 {
-        mut e = ck_to(ast_field(w, g_ast_a), t, 0)
+        mut e = ck_to(ast_a(w), t, 0)
         put_a(w, e)
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut r = ty_slice(t)
     put_val(nd, r)
@@ -644,7 +612,7 @@ fn ck_to(nd: i64, t: i64, name: i64) (r: i64)
     mut r = nd
     if nd > 0 {
         // [a, b] where a slice of type t is wanted has its elements
-        if ast_field(nd, g_ast_kind) == ND_SLICE_LIT && code_is_slice(t) == 1 && ty_at(nd) < 0 {
+        if ast_kind(nd) == ND_SLICE_LIT && code_is_slice(t) == 1 && ty_at(nd) < 0 {
             mut g_ck_lit_elem = ty_of(t)
         }
         if ty_at(nd) < 0 && ty_is_any(t) == 0 && t != TY_NONE { mut g_ck_want = t }
@@ -664,16 +632,16 @@ fn ck_expr(nd: i64) (r: i64)
     mut want = g_ck_want
     mut g_ck_want = 0
     mut r = 0
-    if ast_field(nd, g_ast_kind) == ND_CALL && ty_at(nd) < 0 && my_str_eq(ast_field(nd, g_ast_val), "public") == 1 && eg_mget(g_ck_fns, str_hash("public")) < 0 && ck_find(ast_field(nd, g_ast_val)) < 0 {
-        mut args = ast_field(nd, g_ast_a)
+    if ast_kind(nd) == ND_CALL && ty_at(nd) < 0 && my_str_eq(ast_val(nd), "public") == 1 && eg_mget(g_ck_fns, str_hash("public")) < 0 && ck_find(ast_val(nd)) < 0 {
+        mut args = ast_a(nd)
         if args == 0 {
             mut r = error_at(ast_line(nd), "public takes one value: public(E)", 0)
             mut r = ck_set(nd, TY_ANY)
         } else {
-            if ast_field(args, g_ast_b) > 0 {
+            if ast_b(args) > 0 {
                 mut r = error_at(ast_line(nd), "public takes one value: public(E)", 0)
             }
-            mut r = ck_value(ast_field(args, g_ast_a))
+            mut r = ck_value(ast_a(args))
             if g_ct_pub == 0 { mut g_ct_pub = eg_mnew() }
             mut args = eg_mput(g_ct_pub, r, 1)
         }
@@ -693,9 +661,9 @@ fn ck_expr_of(nd: i64) (r: i64)
     mut want = g_ck_want_now
     mut g_ck_want_now = 0
     mut r = nd
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
-    mut a = ast_field(nd, g_ast_a)
+    mut k = ast_kind(nd)
+    mut v = ast_val(nd)
+    mut a = ast_a(nd)
     mut t = ty_at(nd)
     if t < 0 {
         if k == ND_IDENT {
@@ -703,9 +671,9 @@ fn ck_expr_of(nd: i64) (r: i64)
             // parser did not know it (emit_name)
             if ck_find(v) < 0 && const_find(v) >= 0 {
                 mut t = const_into(nd, const_find(v))
-                mut k = ast_field(nd, g_ast_kind)
-                mut v = ast_field(nd, g_ast_val)
-                mut a = ast_field(nd, g_ast_a)
+                mut k = ast_kind(nd)
+                mut v = ast_val(nd)
+                mut a = ast_a(nd)
             }
         }
         mut t = TY_ANY
@@ -732,7 +700,7 @@ fn ck_expr_of(nd: i64) (r: i64)
             mut g_ck_want_now = want
             mut t = ck_call(nd)
             // (a conversion such as i64(x) is a call no longer)
-            if g_ck_rgn > 0 && ast_field(nd, g_ast_kind) == ND_CALL { mut r = ck_rsend(nd) }
+            if g_ck_rgn > 0 && ast_kind(nd) == ND_CALL { mut r = ck_rsend(nd) }
         }
         if k == ND_BINOP { mut t = ck_binop(nd) }
         if k == ND_UNOP { mut t = ck_unop(nd) }
@@ -747,7 +715,7 @@ fn ck_expr_of(nd: i64) (r: i64)
         }
         if k == ND_SIZE_OF {
             // __size_of(T) is a number from here on
-            __mem_store(g_ast_kind + nd * 8, ND_INT)
+            put_kind(nd, ND_INT)
             put_val(nd, ty_size(v))
             mut t = TY_INT
         }
@@ -761,7 +729,7 @@ fn ck_expr_of(nd: i64) (r: i64)
         if k == ND_SLICE_LIT { mut t = ck_slice_lit(nd) }
         if k == ND_VIEW {
             put_a(nd, ck_value(a))
-            put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
+            put_b(nd, ck_to(ast_b(nd), TY_I64, 0))
             mut t = v
         }
         if k == ND_HEAP_COPY { mut t = TY_I64 }
@@ -778,9 +746,9 @@ fn ck_expr_of(nd: i64) (r: i64)
         }
         if k == ND_SUBSLICE {
             put_a(nd, ck_value(a))
-            put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
-            put_c(nd, ck_to(ast_field(nd, g_ast_c), TY_I64, 0))
-            mut t = ty_at(ast_field(nd, g_ast_a))
+            put_b(nd, ck_to(ast_b(nd), TY_I64, 0))
+            put_c(nd, ck_to(ast_c(nd), TY_I64, 0))
+            mut t = ty_at(ast_a(nd))
             if code_is_slice(t) == 0 && ty_is_any(t) == 0 {
                 mut r = error_at(ast_line(nd), "expected a slice, and this is", ty_name(t))
                 mut t = TY_ANY
@@ -793,9 +761,9 @@ fn ck_expr_of(nd: i64) (r: i64)
         mut r = ck_set(nd, t)
         if k == ND_HEAP_VALUE {
             // nothing to do for one word
-            if code_is_wide(v) == 0 { mut r = ast_field(nd, g_ast_a) }
+            if code_is_wide(v) == 0 { mut r = ast_a(nd) }
         }
-        if ast_field(nd, g_ast_kind) == ND_CALL && g_ck_kern == 0 { mut r = ck_chan_call(nd, t) }
+        if ast_kind(nd) == ND_CALL && g_ck_kern == 0 { mut r = ck_chan_call(nd, t) }
     }
 }
 
@@ -809,8 +777,8 @@ fn ck_chan_call(nd: i64, t: i64) (r: i64)
     let name: i64 = 0
     let args: i64 = 0
     mut r = nd
-    mut name = ast_field(nd, g_ast_val)
-    mut args = ast_field(nd, g_ast_a)
+    mut name = ast_val(nd)
+    mut args = ast_a(nd)
     if code_is_wide(t) == 1 && my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") > 0 {
         mut r = ck_set(nd, TY_I64)
         mut r = emit_node(ND_HEAP_VALUE, t, nd, 0, 0)
@@ -818,9 +786,9 @@ fn ck_chan_call(nd: i64, t: i64) (r: i64)
         mut r = ck_set(r, t)
     }
     if args > 0 && my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
-        mut args = ast_field(args, g_ast_b)
+        mut args = ast_b(args)
         if args > 0 {
-            if ast_field(ast_field(args, g_ast_a), g_ast_kind) == ND_HEAP_COPY {
+            if ast_kind(ast_a(args)) == ND_HEAP_COPY {
                 mut r = emit_node(ND_SEND_COPY, 0, nd, 0, 0)
                 __mem_store(g_ast_line + r * 8, ast_line(nd))
                 mut r = ck_set(r, TY_I64)
@@ -859,7 +827,7 @@ fn ck_ident(nd: i64) (r: i64)
     let want: i64 = 0
     mut want = g_ck_want_now
     mut g_ck_want_now = 0
-    mut name = ast_field(nd, g_ast_val)
+    mut name = ast_val(nd)
     mut h = str_hash(name)
     mut s = ck_find(name)
     mut r = TY_ANY
@@ -915,9 +883,9 @@ fn ck_binop(nd: i64) (r: i64)
     let fl: i64 = 0
     let cmp: i64 = 0
     mut line = ast_line(nd)
-    mut v = ast_field(nd, g_ast_val)
-    mut a = ck_value(ast_field(nd, g_ast_a))
-    mut b = ck_value(ast_field(nd, g_ast_b))
+    mut v = ast_val(nd)
+    mut a = ck_value(ast_a(nd))
+    mut b = ck_value(ast_b(nd))
     put_a(nd, a)
     put_b(nd, b)
     mut ta = ty_at(a)
@@ -1004,7 +972,7 @@ fn ck_mixed(line: i64, a: i64, b: i64) (r: i64)
         if ty_unsigned(ty_at(o)) == 0 {
             if ck_const(o) == 0 {
                 mut r = ck_mismatch(line, TY_U64, ty_at(o), 0)
-            } else if g_ck_cv < 0 && ast_field(o, g_ast_kind) != ND_INT { mut r = ck_mismatch(line, TY_U64, ty_at(o), 0) }
+            } else if g_ck_cv < 0 && ast_kind(o) != ND_INT { mut r = ck_mismatch(line, TY_U64, ty_at(o), 0) }
         }
     }
     mut r = 0
@@ -1073,7 +1041,7 @@ fn ck_cond_type(nd: i64) (r: i64)
     mut t = ty_at(nd)
     if t != TY_BOOL && ty_is_any(t) == 0 {
         mut r = 0
-        if ast_field(nd, g_ast_kind) == ND_UNOP { mut r = ast_field(nd, g_ast_val) }
+        if ast_kind(nd) == ND_UNOP { mut r = ast_val(nd) }
         if r == '~' {
             mut r = error_at(ast_line(nd), "! of an integer is the bitwise not and cannot be a condition: compare with == 0, or declare the value as bool", 0)
         } else {
@@ -1097,8 +1065,8 @@ fn ck_unop(nd: i64) (r: i64)
     let t: i64 = 0
     let line: i64 = 0
     mut line = ast_line(nd)
-    mut v = ast_field(nd, g_ast_val)
-    mut a = ck_value(ast_field(nd, g_ast_a))
+    mut v = ast_val(nd)
+    mut a = ck_value(ast_a(nd))
     put_a(nd, a)
     mut t = ty_at(a)
     if g_ck_tmpl == 1 {
@@ -1240,7 +1208,7 @@ fn ck_try(nd: i64) (r: i64)
     let msg: string = 0
     let r2: i64 = 0
     mut line = ast_line(nd)
-    mut a = ck_value(ast_field(nd, g_ast_a))
+    mut a = ck_value(ast_a(nd))
     put_a(nd, a)
     mut t = ty_at(a)
     mut en = ck_try_enum(t)
@@ -1366,8 +1334,8 @@ fn ck_field(nd: i64) (r: i64)
     let i: i64 = 0
     let st: i64 = 0
     let s: string = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut a = ck_value(ast_field(nd, g_ast_a))
+    mut name = ast_val(nd)
+    mut a = ck_value(ast_a(nd))
     put_a(nd, a)
     mut t = ty_at(a)
     mut r = TY_ANY
@@ -1420,8 +1388,8 @@ fn ck_index(nd: i64) (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     let t: i64 = 0
-    mut a = ck_value(ast_field(nd, g_ast_a))
-    mut b = ck_to(ast_field(nd, g_ast_b), TY_I64, 0)
+    mut a = ck_value(ast_a(nd))
+    mut b = ck_to(ast_b(nd), TY_I64, 0)
     put_a(nd, a)
     put_b(nd, b)
     mut t = ty_at(a)
@@ -1445,7 +1413,7 @@ fn ck_deref(nd: i64) (r: i64)
 {
     let a: i64 = 0
     let t: i64 = 0
-    mut a = ck_value(ast_field(nd, g_ast_a))
+    mut a = ck_value(ast_a(nd))
     put_a(nd, a)
     mut t = ty_at(a)
     mut r = TY_ANY
@@ -1464,8 +1432,8 @@ fn ck_in_memory(nd: i64) (r: i64)
     let k: i64 = 0
     let a: i64 = 0
     mut r = 0
-    mut k = ast_field(nd, g_ast_kind)
-    mut a = ast_field(nd, g_ast_a)
+    mut k = ast_kind(nd)
+    mut a = ast_a(nd)
     if k == ND_INDEX || k == ND_DEREF { mut r = 1 }
     if k == ND_FIELD {
         if ty_kind(ty_at(a)) == TYK_PTR {
@@ -1480,17 +1448,17 @@ fn ck_addr(nd: i64) (r: i64)
     let a: i64 = 0
     let t: i64 = 0
     let k: i64 = 0
-    mut a = ck_value(ast_field(nd, g_ast_a))
+    mut a = ck_value(ast_a(nd))
     put_a(nd, a)
     mut t = ty_at(a)
-    mut k = ast_field(a, g_ast_kind)
+    mut k = ast_kind(a)
     if ck_in_memory(a) == 0 {
         mut r = error_at(ast_line(nd), "& takes a place in memory: p.x, *p, s[i] (a variable has no address; make(T) makes a T in memory)", 0)
         mut t = TY_ANY
     } else {
         if k == ND_INDEX {
             // the elements as they lie there
-            mut a = ty_at(ast_field(a, g_ast_a))
+            mut a = ty_at(ast_a(a))
             if code_is_slice(a) == 1 { mut t = ty_of(a) }
         }
         if k == ND_FIELD && (ty_bits(t) < 64 || t == TY_F32) {
@@ -1525,7 +1493,7 @@ fn ck_struct(nd: i64) (r: i64)
     let want: i64 = 0
     mut want = g_ck_want_now
     mut g_ck_want_now = 0
-    mut name = ast_field(nd, g_ast_val)
+    mut name = ast_val(nd)
     mut r = TY_ANY
     mut st = -1
     while i < g_st_count {
@@ -1549,10 +1517,10 @@ fn ck_struct(nd: i64) (r: i64)
         }
         mut r = ty_make(TYK_STRUCT, st, name)
     }
-    mut w = ast_field(nd, g_ast_a)
+    mut w = ast_a(nd)
     while w > 0 {
-        mut s = ast_field(w, g_ast_a)
-        mut f = ast_field(ast_field(s, g_ast_a), g_ast_val)
+        mut s = ast_a(w)
+        mut f = ast_val(ast_a(s))
         mut t = TY_ANY
         if st >= 0 {
             mut i = ck_sf(st, f)
@@ -1563,15 +1531,15 @@ fn ck_struct(nd: i64) (r: i64)
                 mut t = __mem_load(g_sf_ty + i * 8)
             }
         }
-        mut q = ast_field(nd, g_ast_a)
+        mut q = ast_a(nd)
         while q != w {
-            if my_str_eq(ast_field(ast_field(ast_field(q, g_ast_a), g_ast_a), g_ast_val), f) == 1 {
+            if my_str_eq(ast_val(ast_a(ast_a(q))), f) == 1 {
                 mut i = error_at(ast_line(s), "this field has a value already", f)
             }
-            mut q = ast_field(q, g_ast_b)
+            mut q = ast_b(q)
         }
-        put_b(s, ck_to(ast_field(s, g_ast_b), t, f))
-        mut w = ast_field(w, g_ast_b)
+        put_b(s, ck_to(ast_b(s), t, f))
+        mut w = ast_b(w)
     }
 }
 
@@ -1595,7 +1563,7 @@ fn ck_params(p: i64, line: i64) (r: i64)
                 mut s = error_at(line, "a parameter stream<T> is an edge that a coroutine reads, so it stands in a coroutine (coro) or a graph; a function takes chan<T>", name)
             }
             mut s = ck_declare(name, t, line)
-            mut r = put_name(ast_field(p, g_ast_a), __mem_load(g_sy_slot + s * 8))
+            mut r = put_name(ast_a(p), __mem_load(g_sy_slot + s * 8))
         }
         mut p = extract_next(p)
     }
@@ -1622,7 +1590,7 @@ fn ck_last_value(body: i64, rets: i64) (r: i64)
     if rets > 0 && body > 0 {
         mut last = find_last_stmt(body)
         if extract_name(rets) != 0 && last > 0 && extract_next(rets) == 0 {
-            if dfvm_value_stmt(ast_field(last, g_ast_kind)) == 1 { mut r = last }
+            if dfvm_value_stmt(ast_kind(last)) == 1 { mut r = last }
         }
     }
 }
@@ -1651,19 +1619,19 @@ fn ck_closure(nd: i64) (r: i64)
     let s: i64 = 0
     let line: i64 = 0
     mut line = ast_line(nd)
-    mut extra = ast_field(nd, g_ast_c)
-    mut body = ast_field(nd, g_ast_b)
+    mut extra = ast_c(nd)
+    mut body = ast_b(nd)
     // the variables it takes over, by the names they have here
-    mut q = ast_field(extra, g_ast_b)
+    mut q = ast_b(extra)
     while q > 0 {
-        mut id = ast_field(q, g_ast_a)
-        mut s = ck_find(ast_field(id, g_ast_val))
+        mut id = ast_a(q)
+        mut s = ck_find(ast_val(id))
         if s >= 0 {
             put_name(id, __mem_load(g_sy_slot + s * 8))
         } else {
             put_name(id, "")
         }
-        mut q = ast_field(q, g_ast_b)
+        mut q = ast_b(q)
     }
     mut s_frame = g_ck_frame
     mut s_block = g_ck_block
@@ -1686,7 +1654,7 @@ fn ck_closure(nd: i64) (r: i64)
     mut g_ck_slot0 = g_ck_nslot
     mut g_ck_coro = 0
     mut g_ck_hoist = -1
-    mut rets = ast_field(extra, g_ast_a)
+    mut rets = ast_a(extra)
     mut g_ck_ret = ck_ret_type(rets)
     mut g_ck_last = 0
     mut g_ck_put = 0
@@ -1694,13 +1662,13 @@ fn ck_closure(nd: i64) (r: i64)
     let s_owner: i64 = 0
     mut s_owner = g_rp_owner
     mut g_rp_owner = nd
-    mut r = ck_params(ast_field(nd, g_ast_a), line)
+    mut r = ck_params(ast_a(nd), line)
     mut s = g_sy_n
     mut g_ck_prets = 1
     mut r = ck_params(rets, line)
     mut g_ck_prets = 0
     if g_sy_n == s + 1 { mut g_ck_res = s }
-    if ast_field(extra, g_ast_val) == 1 {
+    if ast_val(extra) == 1 {
         mut g_ck_last = ck_last_value(body, rets)
         if body > 0 { put_b(nd, ck_stmt(body)) }
         // for dfvm_closure_block: the statement whose value is the result
@@ -1755,12 +1723,12 @@ fn ck_args(args: i64, params: i64, fname: i64, line: i64) (r: i64)
             }
         }
         if words == 1 {
-            put_a(args, ck_word(ck_value(ast_field(args, g_ast_a)), t, fname))
+            put_a(args, ck_word(ck_value(ast_a(args)), t, fname))
         } else {
-            put_a(args, ck_to(ast_field(args, g_ast_a), t, fname))
+            put_a(args, ck_to(ast_a(args), t, fname))
         }
         mut n = n + 1
-        mut args = ast_field(args, g_ast_b)
+        mut args = ast_b(args)
     }
     if params >= 0 {
         while p > 0 {
@@ -1842,9 +1810,9 @@ fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
         // fd, then the events, then the time: as it is, or from now and
         // the milliseconds
         if args > 0 {
-            mut second = ast_field(args, g_ast_b)
-            if second > 0 && ast_field(second, g_ast_b) == 0 {
-                mut t = ast_field(second, g_ast_a)
+            mut second = ast_b(args)
+            if second > 0 && ast_b(second) == 0 {
+                mut t = ast_a(second)
                 if until < 0 {
                     mut t = emit_binop('+', emit_call("__clock_ns", 0), emit_binop('*', t, emit_int(1000000)))
                     mut until = 0 - until
@@ -1857,7 +1825,7 @@ fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
     if ev > 0 {
         mut r = "__io_wait" + 0
         if args > 0 {
-            if ast_field(args, g_ast_b) == 0 {
+            if ast_b(args) == 0 {
                 mut w = emit_stmtlist(emit_int(ev), 0)
                 put_b(args, w)
             }
@@ -1921,8 +1889,8 @@ fn ck_call(nd: i64) (r: i64)
     let want: i64 = 0
     mut want = g_ck_want_now
     mut g_ck_want_now = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut args = ast_field(nd, g_ast_a)
+    mut name = ast_val(nd)
+    mut args = ast_a(nd)
     mut line = ast_line(nd)
     mut h = str_hash(name)
     mut r = TY_ANY
@@ -1941,8 +1909,8 @@ fn ck_call(nd: i64) (r: i64)
                 mut done = 1
                 mut r = g_fm_type
             } else if g == 1 {
-                mut name = ast_field(nd, g_ast_val)
-                mut args = ast_field(nd, g_ast_a)
+                mut name = ast_val(nd)
+                mut args = ast_a(nd)
                 mut h = str_hash(name)
                 mut f = eg_mget(g_ck_fns, h)
             }
@@ -2021,8 +1989,8 @@ fn ck_call(nd: i64) (r: i64)
             // (=== Patterns ===)
             if args > 0 && pt_nv(g) > 1 { mut args = pt_tuple_args(nd, g, args, line) }
             if args > 0 {
-                put_a(args, ck_to(ast_field(args, g_ast_a), __mem_load(g_enum_ty + g * 8), name))
-                if ast_field(args, g_ast_b) > 0 { mut r = error_at(line, "this variant holds one value", name) }
+                put_a(args, ck_to(ast_a(args), __mem_load(g_enum_ty + g * 8), name))
+                if ast_b(args) > 0 { mut r = error_at(line, "this variant holds one value", name) }
                 if __mem_load(g_enum_has_arg + g * 8) == 0 { mut r = error_at(line, "this variant holds no value", name) }
             } else if __mem_load(g_enum_has_arg + g * 8) == 1 { mut r = error_at(line, "this variant holds a value: NAME(VALUE)", name) }
             mut r = ty_enum(__mem_load(g_enum_of + g * 8))
@@ -2055,7 +2023,7 @@ fn ck_call(nd: i64) (r: i64)
             }
             if dfvm_is_print_name(name) > 0 {
                 mut r = TY_NONE
-                if args > 0 { mut t = ty_at(ast_field(args, g_ast_a)) }
+                if args > 0 { mut t = ty_at(ast_a(args)) }
                 if g_ck_tmpl == 1 { mut s = ck_tp_op(line, t, GK_EQ, "print and println", "Display") }
                 if t == TY_MSG || ty_kind(t) >= TYK_STRUCT && ty_kind(t) <= TYK_FN {
                     mut s = error_at(line, str_join(name, str_join(" writes numbers and strings, and this is ", ty_name(t))), 0)
@@ -2079,11 +2047,11 @@ fn ck_free(nd: i64, args: i64, line: i64) (r: i64)
     let n: i64 = 0
     mut r = TY_I64
     if args > 0 {
-        mut t = ty_at(ast_field(args, g_ast_a))
-        if ast_field(args, g_ast_b) > 0 { mut args = 0 }
+        mut t = ty_at(ast_a(args))
+        if ast_b(args) > 0 { mut args = 0 }
     }
     if args > 0 && g_ck_rgn > 0 {
-        mut n = ck_rcheck(ast_field(args, g_ast_a), 0, line, "free cannot give back what may be memory of a region: it goes back at the end of the region")
+        mut n = ck_rcheck(ast_a(args), 0, line, "free cannot give back what may be memory of a region: it goes back at the end of the region")
     }
     if args == 0 {
         mut r = error_at(line, "free takes one address, which make(T) gave, or one slice, which make([T], n) gave", 0)
@@ -2123,10 +2091,10 @@ fn ck_hash(nd: i64, args: i64, line: i64) (r: i64)
     mut r = TY_U64
     if args == 0 {
         mut e = error_at(line, "hash(x) takes one value: a whole number, a bool or a string", 0)
-    } else if ast_field(args, g_ast_b) > 0 {
+    } else if ast_b(args) > 0 {
         mut e = error_at(line, "hash(x) takes one value: a whole number, a bool or a string", 0)
     } else {
-        mut t = ty_at(ast_field(args, g_ast_a))
+        mut t = ty_at(ast_a(args))
         if ty_kind(t) == TYK_PARAM {
             if g_ck_tmpl == 1 { mut e = ck_tp_op(line, t, GK_HASH, "a hash (hash(x))", "Hashable") }
         } else if t == TY_STR {
@@ -2165,7 +2133,7 @@ fn ck_call_route(args: i64, name: i64, line: i64) (r: i64)
     if ck_args(args, -1, name, line) != 1 {
         mut r = error_at(line, "a route takes one value", name)
     } else {
-        put_a(args, ck_conv(ast_field(args, g_ast_a), t, name))
+        put_a(args, ck_conv(ast_a(args), t, name))
     }
     mut r = TY_I64
 }
@@ -2182,7 +2150,7 @@ fn ck_call_type(nd: i64, t: i64, args: i64, line: i64) (r: i64)
         mut a = emit_int(0)
         mut f = ck_set(a, TY_INT)
     } else {
-        mut a = ast_field(args, g_ast_a)
+        mut a = ast_a(args)
         mut f = ty_at(a)
         if t == f || ty_is_any(f) == 1 || ty_is_any(t) == 1 { mut ok = 1 }
         if ty_is_int(t) == 1 && ty_is_int(f) + ty_is_float(f) + ty_is_addr(f) > 0 { mut ok = 1 }
@@ -2195,7 +2163,7 @@ fn ck_call_type(nd: i64, t: i64, args: i64, line: i64) (r: i64)
         }
         if ok == 0 { mut r = ck_mismatch(line, t, f, 0) }
     }
-    __mem_store(g_ast_kind + nd * 8, ND_CONV)
+    put_kind(nd, ND_CONV)
     put_val(nd, t)
     put_a(nd, a)
     mut r = t
@@ -2204,13 +2172,13 @@ fn ck_call_type(nd: i64, t: i64, args: i64, line: i64) (r: i64)
 // A call of the function or closure of the node f.
 fn ck_call_node(f: i64, args: i64, name: i64, line: i64) (r: i64)
 {
-    if ast_field(f, g_ast_kind) == ND_CLOSURE {
-        mut r = ck_args(args, ast_field(f, g_ast_a), name, line)
-        mut r = ty_at(ast_field(f, g_ast_c))
+    if ast_kind(f) == ND_CLOSURE {
+        mut r = ck_args(args, ast_a(f), name, line)
+        mut r = ty_at(ast_c(f))
         if r < 0 { mut r = TY_ANY }
     } else {
-        mut r = ck_args(args, ast_field(f, g_ast_a), name, line)
-        mut r = ck_ret_type(ast_field(f, g_ast_b))
+        mut r = ck_args(args, ast_a(f), name, line)
+        mut r = ck_ret_type(ast_b(f))
     }
 }
 
@@ -2221,29 +2189,29 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
     let n: i64 = 0
     let t: i64 = 0
     let next: i64 = 0
-    if args > 0 { mut next = ast_field(args, g_ast_b) }
+    if args > 0 { mut next = ast_b(args) }
     if my_str_eq(name, "__str_len") + my_str_eq(name, "__str_at") > 0 { mut n = 1 }
     if my_str_eq(name, "__str_cat") + my_str_eq(name, "__str_eq") + my_str_eq(name, "__str_cmp") > 0 { mut n = 2 }
     while n > 0 && args > 0 {
-        put_a(args, ck_conv(ast_field(args, g_ast_a), TY_STR, name))
-        mut args = ast_field(args, g_ast_b)
+        put_a(args, ck_conv(ast_a(args), TY_STR, name))
+        mut args = ast_b(args)
         mut n = n - 1
     }
     if next > 0 && my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
-        mut t = ty_at(ast_field(args, g_ast_a))
+        mut t = ty_at(ast_a(args))
         if ty_kind(t) == TYK_CHAN {
             // the first values of an edge of a graph (gp_write_first)
-            mut n = ast_field(args, g_ast_a)
-            if ast_field(n, g_ast_kind) == ND_IDENT {
-                if uri_starts_with(ast_field(n, g_ast_val), "graph.f") == 1 { mut name = "a first value of the edge" + 0 }
+            mut n = ast_a(args)
+            if ast_kind(n) == ND_IDENT {
+                if uri_starts_with(ast_val(n), "graph.f") == 1 { mut name = "a first value of the edge" + 0 }
             }
             mut n = 0
-            put_a(next, ck_item(ast_field(next, g_ast_a), ty_of(t), name))
+            put_a(next, ck_item(ast_a(next), ty_of(t), name))
         }
     }
     // a parameter stream<T> is an edge that the coroutine reads
     if args > 0 {
-        if ty_kind(ty_at(ast_field(args, g_ast_a))) == TYK_STREAM {
+        if ty_kind(ty_at(ast_a(args))) == TYK_STREAM {
             mut n = my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") + my_str_eq(name, "__chan_send_n")
             mut n = n + my_str_eq(name, "__chan_close") + my_str_eq(name, "__chan_free")
             if n > 0 {
@@ -2254,13 +2222,13 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
     }
     // the arguments for the parameters of the function
     if args > 0 && my_str_eq(name, "__coro_create") + my_str_eq(name, "__call_fn") > 0 {
-        mut t = ty_at(ast_field(args, g_ast_a))
+        mut t = ty_at(ast_a(args))
         if ty_kind(t) == TYK_FN {
-            mut t = ast_field(ty_of(t), g_ast_a)
+            mut t = ast_a(ty_of(t))
             while next > 0 && t > 0 {
-                put_a(next, ck_word(ast_field(next, g_ast_a), extract_type(t), name))
+                put_a(next, ck_word(ast_a(next), extract_type(t), name))
                 mut t = extract_next(t)
-                mut next = ast_field(next, g_ast_b)
+                mut next = ast_b(next)
             }
             if next > 0 || t > 0 { mut r = error_at(ast_line(args), "wrong number of arguments for the function", name) }
         }
@@ -2268,7 +2236,7 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
     }
     // yield PORT <- VALUE: the port is the number of a result
     if next > 0 && g_ck_rets > 0 && my_str_eq(name, "__yield_to") == 1 {
-        if ck_const(ast_field(args, g_ast_a)) == 1 {
+        if ck_const(ast_a(args)) == 1 {
             mut n = g_ck_cv
             mut t = g_ck_rets
             while n > 0 && t > 0 {
@@ -2278,7 +2246,7 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
             if t > 0 {
                 mut t = extract_type(t)
                 if ty_kind(t) == TYK_STREAM { mut t = ty_of(t) }
-                put_a(next, ck_item(ast_field(next, g_ast_a), t, 0))
+                put_a(next, ck_item(ast_a(next), t, 0))
             }
         }
     }
@@ -2294,7 +2262,7 @@ fn ck_builtin(name: i64, args: i64) (r: i64)
     mut r = TY_I64
     if f == 1 { mut r = TY_F64 }
     if f == 2 { mut r = TY_F32 }
-    if args > 0 { mut a0 = ast_field(args, g_ast_a) }
+    if args > 0 { mut a0 = ast_a(args) }
     if my_str_eq(name, "__str_cat") == 1 { mut r = TY_STR }
     if my_str_eq(name, "__str_fmt_int") == 1 { mut r = TY_STR }
     if my_str_eq(name, "__str_fmt_u64") == 1 { mut r = TY_STR }
@@ -2306,10 +2274,10 @@ fn ck_builtin(name: i64, args: i64) (r: i64)
         mut r = TY_ANY
         if ty_kind(ty_at(a0)) == TYK_FN {
             mut f = ty_of(ty_at(a0))
-            if ast_field(f, g_ast_kind) == ND_CLOSURE {
-                mut r = ty_at(ast_field(f, g_ast_c))
+            if ast_kind(f) == ND_CLOSURE {
+                mut r = ty_at(ast_c(f))
             } else {
-                mut r = ck_ret_type(ast_field(f, g_ast_b))
+                mut r = ck_ret_type(ast_b(f))
             }
         }
     }
@@ -2323,11 +2291,11 @@ fn ck_kcall(nd: i64, name: i64, args: i64) (r: i64)
     let t: i64 = 0
     let first: i64 = 0
     mut r = -1
-    if args > 0 { mut a0 = ast_field(args, g_ast_a) }
+    if args > 0 { mut a0 = ast_a(args) }
     if my_str_eq(name, "load") == 1 {
         mut r = 40
-        if ast_field(a0, g_ast_kind) == ND_IDENT {
-            mut t = vec_code(ast_field(a0, g_ast_val))
+        if ast_kind(a0) == ND_IDENT {
+            mut t = vec_code(ast_val(a0))
             if t > 0 {
                 mut r = t
                 mut first = 1
@@ -2341,13 +2309,13 @@ fn ck_kcall(nd: i64, name: i64, args: i64) (r: i64)
     if vec_code(name) > 0 { mut r = vec_code(name) }
     if r >= 0 {
         if first == 1 {
-            mut t = ck_args(ast_field(args, g_ast_b), -1, name, 0)
+            mut t = ck_args(ast_b(args), -1, name, 0)
         } else {
             mut t = ck_args(args, -1, name, 0)
         }
         if args > 0 {
-            mut t = ty_at(ast_field(args, g_ast_a))
-            if ast_field(args, g_ast_b) > 0 { mut a1 = ty_at(ast_field(ast_field(args, g_ast_b), g_ast_a)) }
+            mut t = ty_at(ast_a(args))
+            if ast_b(args) > 0 { mut a1 = ty_at(ast_a(ast_b(args))) }
         }
         if r == TY_F32 && t == 41 { mut r = TY_I64 }
         if r == 0 {
@@ -2365,12 +2333,12 @@ fn ck_list(nd: i64) (r: i64)
     let s: i64 = 0
     mut r = nd
     while nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_LIST {
-            mut s = ast_field(nd, g_ast_a)
+        if ast_kind(nd) == ND_LIST {
+            mut s = ast_a(nd)
             if s > 0 { put_a(nd, ck_stmt(s)) }
-            mut s = ast_field(nd, g_ast_b)
+            mut s = ast_b(nd)
             if s > 0 {
-                if ast_field(s, g_ast_kind) != ND_LIST {
+                if ast_kind(s) != ND_LIST {
                     put_b(nd, ck_stmt(s))
                     mut s = 0
                 }
@@ -2408,7 +2376,7 @@ fn ck_hoist_begin(nd: i64) (r: i64)
     mut r = malloc(16)
     __mem_store(r, g_ck_hoist)
     __mem_store(r + 8, g_ck_hslot)
-    if ast_field(nd, g_ast_val) != 0 {
+    if ast_val(nd) != 0 {
         mut g_ck_hoist = -1
         mut g_ck_hslot = 0
     }
@@ -2418,10 +2386,10 @@ fn ck_hoist_end(nd: i64, saved: i64) (r: i64)
 {
     let s: i64 = 0
     let t: i64 = 0
-    if ast_field(nd, g_ast_val) != 0 {
+    if ast_val(nd) != 0 {
         mut t = TY_ANY
         if g_ck_hoist >= 0 { mut t = g_ck_hoist }
-        mut s = ck_declare(ast_field(nd, g_ast_val), t, ast_line(nd))
+        mut s = ck_declare(ast_val(nd), t, ast_line(nd))
         if g_ck_hslot != 0 { __mem_store(g_sy_slot + s * 8, g_ck_hslot) }
         mut g_ck_hoist = __mem_load(saved)
         mut g_ck_hslot = __mem_load(saved + 8)
@@ -2433,9 +2401,9 @@ fn ck_stmt(nd: i64) (r: i64)
 {
     mut r = nd
     if nd > 0 {
-        if ast_field(nd, g_ast_kind) == ND_CONTRACT && ast_field(nd, g_ast_val) == CONTRACT_DEC_CHECK {
+        if ast_kind(nd) == ND_CONTRACT && ast_val(nd) == CONTRACT_DEC_CHECK {
             // a check of a decreases (dec_turn)
-            put_a(nd, ck_cond(ast_field(nd, g_ast_a)))
+            put_a(nd, ck_cond(ast_a(nd)))
             if g_ck_last == nd { mut g_ck_last = 0 }
         } else {
             mut r = ck_stmt_of(nd)
@@ -2458,19 +2426,19 @@ fn ck_stmt_of(nd: i64) (r: i64)
     let r2: i64 = 0
     let dropped: i64 = 0
     mut r = nd
-    mut k = ast_field(nd, g_ast_kind)
-    mut a = ast_field(nd, g_ast_a)
-    mut b = ast_field(nd, g_ast_b)
-    mut c = ast_field(nd, g_ast_c)
+    mut k = ast_kind(nd)
+    mut a = ast_a(nd)
+    mut b = ast_b(nd)
+    mut c = ast_c(nd)
     mut line = ast_line(nd)
     if nd == g_ck_last { mut last = 1 }
     // select: the if that does it (=== Select ===)
     if k == ND_SELECT {
         mut r2 = sl_lower(nd)
         mut k = ND_IF
-        mut a = ast_field(nd, g_ast_a)
-        mut b = ast_field(nd, g_ast_b)
-        mut c = ast_field(nd, g_ast_c)
+        mut a = ast_a(nd)
+        mut b = ast_b(nd)
+        mut c = ast_c(nd)
     }
     if k == ND_LET || k == ND_IF || k == ND_RETURN { mut g_dfvm_stmt_line = line }
     if k == ND_LIST {
@@ -2479,25 +2447,25 @@ fn ck_stmt_of(nd: i64) (r: i64)
     } else if k == ND_LET {
         mut r = ck_let(nd)
     } else if k == ND_ASSIGN {
-        if ast_field(a, g_ast_kind) == ND_IDENT {
-            if ck_find(ast_field(a, g_ast_val)) == g_ck_res { mut g_ck_put = 1 }
+        if ast_kind(a) == ND_IDENT {
+            if ck_find(ast_val(a)) == g_ck_res { mut g_ck_put = 1 }
         }
         mut a = ck_expr(a)
         mut t = ty_at(a)
-        if ast_field(a, g_ast_kind) == ND_FIELD {
+        if ast_kind(a) == ND_FIELD {
             // mut r.x = v sets a part of the result r
             mut s = field_base_var(a)
             if s != 0 && g_ck_res >= 0 {
                 if my_str_eq(s, __mem_load(g_sy_slot + g_ck_res * 8)) == 1 { mut g_ck_put = 1 }
             }
-            if code_is_slice(ty_at(ast_field(a, g_ast_a))) == 1 {
+            if code_is_slice(ty_at(ast_a(a))) == 1 {
                 mut r2 = error_at(line, "the address and the length of a slice cannot be set; make a new slice with view", 0)
             }
         }
         // a store in memory cuts the value to the bits of the element
-        if (ast_field(a, g_ast_kind) == ND_INDEX || ast_field(a, g_ast_kind) == ND_DEREF) && ty_is_int(t) == 1 { mut t = TY_I64 }
+        if (ast_kind(a) == ND_INDEX || ast_kind(a) == ND_DEREF) && ty_is_int(t) == 1 { mut t = TY_I64 }
         put_b(nd, ck_to(b, t, 0))
-        if g_ck_rgn > 0 { mut r2 = ck_rstore(a, ast_field(nd, g_ast_b), line) }
+        if g_ck_rgn > 0 { mut r2 = ck_rstore(a, ast_b(nd), line) }
     } else if k == ND_IF {
         put_a(nd, ck_cond(a))
         mut saved = ck_hoist_begin(nd)
@@ -2529,7 +2497,7 @@ fn ck_stmt_of(nd: i64) (r: i64)
         if last == 1 { mut g_ck_last = 0 }
         if a > 0 {
             put_a(nd, ck_item(ck_expr(a), g_ck_ret, 0))
-            mut r2 = ck_rcheck(ast_field(nd, g_ast_a), g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the coroutine")
+            mut r2 = ck_rcheck(ast_a(nd), g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the coroutine")
         }
     } else if k == ND_LET_MULTI {
         mut r2 = ck_multi(nd)
@@ -2576,14 +2544,14 @@ fn ck_contracts(c: i64, what: i64) (r: i64)
     let w: i64 = 0
     let e: i64 = 0
     while c > 0 {
-        mut w = ast_field(c, g_ast_val)
-        mut e = ast_field(c, g_ast_a)
+        mut w = ast_val(c)
+        mut e = ast_a(c)
         if what == 1 {
             mut g_ck_contract = 1
             if w == CONTRACT_REQUIRES { put_a(c, ck_cond(e)) }
             if w == CONTRACT_SECRET {
-                if ck_find(ast_field(e, g_ast_val)) < 0 {
-                    mut r = error_at(ast_line(c), "secret names a parameter of the function, and this is none", ast_field(e, g_ast_val))
+                if ck_find(ast_val(e)) < 0 {
+                    mut r = error_at(ast_line(c), "secret names a parameter of the function, and this is none", ast_val(e))
                 }
             }
             if w == CONTRACT_OLD {
@@ -2602,7 +2570,7 @@ fn ck_contracts(c: i64, what: i64) (r: i64)
         if what == 3 && w == CONTRACT_INVARIANT { put_a(c, ck_cond(e)) }
         if (what == 1 || what == 3) && w == CONTRACT_DECREASES { put_a(c, ck_measure(e)) }
         mut g_ck_contract = 0
-        mut c = ast_field(c, g_ast_b)
+        mut c = ast_b(c)
     }
     mut r = 0
 }
@@ -2623,9 +2591,9 @@ fn ck_measure(e: i64) (r: i64)
 fn ck_is_assert(nd: i64) (r: i64)
 {
     mut r = 0
-    if my_str_eq(ast_field(nd, g_ast_val), "assert") == 1 {
-        if eg_mget(g_ck_fns, str_hash(ast_field(nd, g_ast_val))) < 0 {
-            if ck_find(ast_field(nd, g_ast_val)) < 0 { mut r = 1 }
+    if my_str_eq(ast_val(nd), "assert") == 1 {
+        if eg_mget(g_ck_fns, str_hash(ast_val(nd))) < 0 {
+            if ck_find(ast_val(nd)) < 0 { mut r = 1 }
         }
     }
 }
@@ -2635,12 +2603,12 @@ fn ck_assert(nd: i64) (r: i64)
 {
     let args: i64 = 0
     let e: i64 = 0
-    mut args = ast_field(nd, g_ast_a)
-    if args > 0 { mut e = ast_field(args, g_ast_a) }
-    if e == 0 || ast_field(args, g_ast_b) > 0 {
+    mut args = ast_a(nd)
+    if args > 0 { mut e = ast_a(args) }
+    if e == 0 || ast_b(args) > 0 {
         mut r = error_at(ast_line(nd), "assert takes one value, a bool: assert(E)", 0)
     }
-    __mem_store(g_ast_kind + nd * 8, ND_CONTRACT)
+    put_kind(nd, ND_CONTRACT)
     put_val(nd, 4)
     put_b(nd, 0)
     put_a(nd, 0)
@@ -2746,8 +2714,8 @@ fn ck_rof(e: i64) (r: i64)
     let a: i64 = 0
     mut r = 0
     if e > 0 && g_ck_rgn > 0 {
-        mut k = ast_field(e, g_ast_kind)
-        mut a = ast_field(e, g_ast_a)
+        mut k = ast_kind(e)
+        mut a = ast_a(e)
         // the copy of a slice or struct that goes to a channel or a
         // coroutine (ck_item) is a number, but holds what the value holds
         if k == ND_HEAP_COPY {
@@ -2756,20 +2724,20 @@ fn ck_rof(e: i64) (r: i64)
         }
         if k > 0 && ck_rbits(ty_at(e), 0) != 0 {
             if k == ND_IDENT {
-                mut s = ck_find_slot(ast_field(e, g_ast_val))
+                mut s = ck_find_slot(ast_val(e))
                 if s >= 0 { mut r = __mem_load(g_sy_rgn + s * 8) }
             }
             if k == ND_MAKE || k == ND_MAKE_SLICE || k == ND_SLICE_LIT { mut r = g_ck_rgn }
             if k == ND_CALL { mut r = ck_rof_call(e) }
             if k == ND_CLOSURE { mut r = ck_rof_closure(e) }
-            if k == ND_BINOP || k == ND_INDEX { mut r = ck_rmax(ck_rof(a), ck_rof(ast_field(e, g_ast_b))) }
+            if k == ND_BINOP || k == ND_INDEX { mut r = ck_rmax(ck_rof(a), ck_rof(ast_b(e))) }
             if k == ND_UNOP || k == ND_FIELD || k == ND_AWAIT || k == ND_VIEW || k == ND_SUBSLICE || k == ND_CONV || k == ND_TRY { mut r = ck_rof(a) }
             if k == ND_DEREF || k == ND_ADDR || k == ND_HEAP_VALUE || k == ND_SEND_COPY { mut r = ck_rof(a) }
             if k == ND_STRUCT_LIT {
                 mut w = a
                 while w > 0 {
-                    mut r = ck_rmax(r, ck_rof(ast_field(ast_field(w, g_ast_a), g_ast_b)))
-                    mut w = ast_field(w, g_ast_b)
+                    mut r = ck_rmax(r, ck_rof(ast_b(ast_a(w))))
+                    mut w = ast_b(w)
                 }
             }
         }
@@ -2786,7 +2754,7 @@ fn ck_rof_call(e: i64) (r: i64)
     let s: i64 = 0
     let bits: i64 = 0
     mut r = 0
-    mut name = ast_field(e, g_ast_val)
+    mut name = ast_val(e)
     mut bits = ck_rbits(ty_at(e), 0)
     if ck_rstr(name) > 0 { mut r = g_ck_rgn }
     if my_str_eq(name, "__region_arena") == 1 { mut r = g_ck_rgn }
@@ -2795,11 +2763,11 @@ fn ck_rof_call(e: i64) (r: i64)
     if s >= 0 {
         if ck_rbits(__mem_load(g_sy_type + s * 8), 0) != 0 { mut r = ck_rmax(r, __mem_load(g_sy_rgn + s * 8)) }
     }
-    mut args = ast_field(e, g_ast_a)
+    mut args = ast_a(e)
     while args > 0 {
-        mut x = ast_field(args, g_ast_a)
+        mut x = ast_a(args)
         if (ck_rbits(ty_at(x), 0) & bits) != 0 { mut r = ck_rmax(r, ck_rof(x)) }
-        mut args = ast_field(args, g_ast_b)
+        mut args = ast_b(args)
     }
 }
 
@@ -2809,13 +2777,13 @@ fn ck_rof_closure(e: i64) (r: i64)
     let q: i64 = 0
     let s: i64 = 0
     mut r = 0
-    mut q = ast_field(ast_field(e, g_ast_c), g_ast_b)
+    mut q = ast_b(ast_c(e))
     while q > 0 {
-        mut s = ck_find_slot(ast_field(ast_field(q, g_ast_a), g_ast_val))
+        mut s = ck_find_slot(ast_val(ast_a(q)))
         if s >= 0 {
             if ck_rbits(__mem_load(g_sy_type + s * 8), 0) != 0 { mut r = ck_rmax(r, __mem_load(g_sy_rgn + s * 8)) }
         }
-        mut q = ast_field(q, g_ast_b)
+        mut q = ast_b(q)
     }
 }
 
@@ -2836,8 +2804,8 @@ fn ck_rown(e: i64) (r: i64)
 {
     let s: i64 = 0
     mut r = 0
-    if ast_field(e, g_ast_kind) == ND_IDENT {
-        mut s = ck_find_slot(ast_field(e, g_ast_val))
+    if ast_kind(e) == ND_IDENT {
+        mut s = ck_find_slot(ast_val(e))
         if s >= 0 { mut r = __mem_load(g_sy_own + s * 8) }
     }
 }
@@ -2847,7 +2815,7 @@ fn ck_rown_init(b: i64, name: i64) (r: i64)
 {
     let k: i64 = 0
     mut r = 0
-    mut k = ast_field(b, g_ast_kind)
+    mut k = ast_kind(b)
     if k == ND_MAKE || k == ND_MAKE_SLICE || k == ND_SLICE_LIT { mut r = g_ck_rgn }
     if k == ND_IDENT { mut r = ck_rown(b) }
     if r > 0 {
@@ -2866,24 +2834,24 @@ fn ck_rchanged(name: i64) (r: i64)
     mut r = 0
     mut i = g_ck_rfirst
     while i < g_ck_rend {
-        mut k = __mem_load(g_ast_kind + i * 8)
+        mut k = ast_kind(i)
         if k == ND_LET {
-            if __mem_load(g_ast_c + i * 8) == 1 {
-                if my_str_eq(__mem_load(g_ast_val + i * 8), name) == 1 { mut r = 1 }
+            if ast_c(i) == 1 {
+                if my_str_eq(ast_val(i), name) == 1 { mut r = 1 }
             }
         }
         if k == ND_ASSIGN {
-            mut t = __mem_load(g_ast_a + i * 8)
-            if __mem_load(g_ast_kind + t * 8) == ND_IDENT {
-                if my_str_eq(__mem_load(g_ast_val + t * 8), name) == 1 { mut r = 1 }
+            mut t = ast_a(i)
+            if ast_kind(t) == ND_IDENT {
+                if my_str_eq(ast_val(t), name) == 1 { mut r = 1 }
             }
         }
         if k == ND_LET_MULTI {
-            if __mem_load(g_ast_val + i * 8) != 1 {
-                mut t = __mem_load(g_ast_a + i * 8)
+            if ast_val(i) != 1 {
+                mut t = ast_a(i)
                 while t > 0 {
-                    if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + t * 8) * 8), name) == 1 { mut r = 1 }
-                    mut t = __mem_load(g_ast_b + t * 8)
+                    if my_str_eq(ast_val(ast_a(t)), name) == 1 { mut r = 1 }
+                    mut t = ast_b(t)
                 }
             }
         }
@@ -2904,13 +2872,13 @@ fn ck_rplace(p: i64) (r: i64)
     mut r = 0
     while go == 1 {
         mut go = 0
-        mut k = ast_field(p, g_ast_kind)
+        mut k = ast_kind(p)
         if k == ND_IDENT {
-            mut s = ck_find_slot(ast_field(p, g_ast_val))
+            mut s = ck_find_slot(ast_val(p))
             if s >= 0 { mut r = __mem_load(g_sy_rgn + s * 8) }
         }
         if k == ND_FIELD || k == ND_INDEX || k == ND_DEREF {
-            mut o = ast_field(p, g_ast_a)
+            mut o = ast_a(p)
             if k == ND_FIELD && code_is_struct(ty_at(o)) == 1 {
                 mut p = o
                 mut go = 1
@@ -2926,8 +2894,8 @@ fn ck_rstore(a: i64, b: i64, line: i64) (r: i64)
 {
     let s: i64 = 0
     let to: i64 = 0
-    if ast_field(a, g_ast_kind) == ND_IDENT {
-        mut s = ck_find_slot(ast_field(a, g_ast_val))
+    if ast_kind(a) == ND_IDENT {
+        mut s = ck_find_slot(ast_val(a))
         if s >= 0 { mut to = __mem_load(g_sy_rgn + s * 8) }
         mut r = ck_rcheck(b, to, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot go into a variable from outside the region")
     } else {
@@ -2943,19 +2911,19 @@ fn ck_rsend(e: i64) (r: i64)
     let args: i64 = 0
     let all: i64 = 0
     mut r = 0
-    mut name = ast_field(e, g_ast_val)
-    mut args = ast_field(e, g_ast_a)
+    mut name = ast_val(e)
+    mut args = ast_a(e)
     if my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
         // the channel itself may be the region's
-        if args > 0 { mut args = ast_field(args, g_ast_b) }
+        if args > 0 { mut args = ast_b(args) }
         mut all = 1
     }
     mut all = all + my_str_eq(name, "__coro_create") + my_str_eq(name, "__thread_spawn")
     mut all = all + my_str_eq(name, "__thread_start") + my_str_eq(name, "__sched_spawn")
     if all > 0 {
         while args > 0 {
-            mut r = ck_rcheck(ast_field(args, g_ast_a), 0, ast_line(e), "this value may be memory of the region around it, which goes back at the end of the region, so it cannot go to another coroutine or thread")
-            mut args = ast_field(args, g_ast_b)
+            mut r = ck_rcheck(ast_a(args), 0, ast_line(e), "this value may be memory of the region around it, which goes back at the end of the region, so it cannot go to another coroutine or thread")
+            mut args = ast_b(args)
         }
     }
 }
@@ -2971,10 +2939,10 @@ fn ck_region(nd: i64) (r: i64)
     }
     mut first = g_ck_rfirst
     mut last = g_ck_rend
-    mut g_ck_rfirst = ast_field(nd, g_ast_val)
+    mut g_ck_rfirst = ast_val(nd)
     mut g_ck_rend = nd
     mut g_ck_rgn = g_ck_rgn + 1
-    put_a(nd, ck_block(ast_field(nd, g_ast_a)))
+    put_a(nd, ck_block(ast_a(nd)))
     mut g_ck_rgn = g_ck_rgn - 1
     mut g_ck_rfirst = first
     mut g_ck_rend = last
@@ -2991,10 +2959,10 @@ fn ck_let(nd: i64) (r: i64)
     let g: i64 = 0
     let line: i64 = 0
     let saved: i64 = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut t = ast_field(nd, g_ast_a)
-    mut b = ast_field(nd, g_ast_b)
-    mut c = ast_field(nd, g_ast_c)
+    mut name = ast_val(nd)
+    mut t = ast_a(nd)
+    mut b = ast_b(nd)
+    mut c = ast_c(nd)
     mut line = ast_line(nd)
     if c == 1 {
         mut s = ck_find(name)
@@ -3062,8 +3030,8 @@ fn ck_for(nd: i64) (r: i64)
     let t: i64 = 0
     let s: i64 = 0
     let saved: i64 = 0
-    mut a = ck_value(ast_field(nd, g_ast_a))
-    mut b = ast_field(nd, g_ast_b)
+    mut a = ck_value(ast_a(nd))
+    mut b = ast_b(nd)
     mut t = TY_I64
     if b == 0 {
         if code_is_slice(ty_at(a)) == 1 {
@@ -3080,11 +3048,11 @@ fn ck_for(nd: i64) (r: i64)
     mut n = g_sy_n
     mut saved = g_ck_block
     mut g_ck_block = n
-    if ast_field(nd, g_ast_val) != 0 {
-        mut s = ck_declare(ast_field(nd, g_ast_val), t, ast_line(nd))
+    if ast_val(nd) != 0 {
+        mut s = ck_declare(ast_val(nd), t, ast_line(nd))
         put_name(nd, __mem_load(g_sy_slot + s * 8))
     }
-    put_c(nd, ck_block(ast_field(nd, g_ast_c)))
+    put_c(nd, ck_block(ast_c(nd)))
     mut r = ck_close(n)
     mut g_ck_block = saved
 }
@@ -3102,33 +3070,33 @@ fn ck_match(nd: i64) (r: i64)
     let bt: i64 = 0
     let saved: i64 = 0
     let hoist: i64 = 0
-    mut a = ck_value(ast_field(nd, g_ast_a))
+    mut a = ck_value(ast_a(nd))
     put_a(nd, a)
     mut t = ty_at(a)
     mut hoist = ck_hoist_begin(nd)
-    mut w = ast_field(nd, g_ast_b)
+    mut w = ast_b(nd)
     // patterns of more than the old forms (=== Patterns ===)
     if pt_match_rich(nd) == 1 {
         mut r = pt_ck_match(nd, t)
         mut w = 0
     }
     while w > 0 {
-        mut c = ast_field(w, g_ast_a)
-        mut what = ast_field(c, g_ast_c)
+        mut c = ast_a(w)
+        mut what = ast_c(c)
         mut n = g_sy_n
         mut saved = g_ck_block
         mut g_ck_block = n
         mut bt = TY_ANY
-        if what == 0 && ast_field(c, g_ast_a) == 0 {
+        if what == 0 && ast_a(c) == 0 {
             // the name of a constant: its literal is the pattern
-            mut g = const_find(ast_field(c, g_ast_val))
-            if g >= 0 && eg_mget(g_ck_vars, str_hash(ast_field(c, g_ast_val))) < 0 {
+            mut g = const_find(ast_val(c))
+            if g >= 0 && eg_mget(g_ck_vars, str_hash(ast_val(c))) < 0 {
                 put_c(c, const_pattern(g, ast_line(c)))
-                mut what = ast_field(c, g_ast_c)
+                mut what = ast_c(c)
             }
         }
         if what == 0 {
-            mut g = eg_mget(g_ck_vars, str_hash(ast_field(c, g_ast_val)))
+            mut g = eg_mget(g_ck_vars, str_hash(ast_val(c)))
             // Some(v) on an Option<i64>: the variant of the copy
             if g >= 0 && g_gn_n > 0 { mut g = ck_gen_pattern(c, g, t) }
             if g >= 0 {
@@ -3136,7 +3104,7 @@ fn ck_match(nd: i64) (r: i64)
                 // a number is the variant of an enum whose variants hold
                 // no value
                 if ty_is_any(t) == 0 && (t != TY_I64 || en_words(__mem_load(g_enum_of + g * 8)) > 1) && t != ty_enum(__mem_load(g_enum_of + g * 8)) {
-                    mut r = ck_mismatch(ast_line(c), t, ty_enum(__mem_load(g_enum_of + g * 8)), ast_field(c, g_ast_val))
+                    mut r = ck_mismatch(ast_line(c), t, ty_enum(__mem_load(g_enum_of + g * 8)), ast_val(c))
                 }
             }
         }
@@ -3144,19 +3112,19 @@ fn ck_match(nd: i64) (r: i64)
             mut r = ck_expr(what)
             if ty_is_any(t) == 0 && ty_at(what) != t {
                 if ty_at(what) != TY_INT || ty_is_int(t) == 0 {
-                    if ty_at(what) != TY_STR || t != TY_I64 { mut r = ck_mismatch(ast_line(c), t, ty_at(what), ast_field(c, g_ast_val)) }
+                    if ty_at(what) != TY_STR || t != TY_I64 { mut r = ck_mismatch(ast_line(c), t, ty_at(what), ast_val(c)) }
                 }
             }
         }
-        if ast_field(c, g_ast_a) != 0 {
-            mut s = ck_declare(ast_field(c, g_ast_a), bt, ast_line(c))
+        if ast_a(c) != 0 {
+            mut s = ck_declare(ast_a(c), bt, ast_line(c))
             put_a(c, __mem_load(g_sy_slot + s * 8))
             mut r = ck_set(c, bt)
         }
-        if ast_field(c, g_ast_b) > 0 { put_b(c, ck_block(ast_field(c, g_ast_b))) }
+        if ast_b(c) > 0 { put_b(c, ck_block(ast_b(c))) }
         mut r = ck_close(n)
         mut g_ck_block = saved
-        mut w = ast_field(w, g_ast_b)
+        mut w = ast_b(w)
     }
     mut r = ck_hoist_end(nd, hoist)
 }
@@ -3171,35 +3139,35 @@ fn ck_multi(nd: i64) (r: i64)
     let id: i64 = 0
     let t: i64 = 0
     let s: i64 = 0
-    mut b = ast_field(nd, g_ast_b)
+    mut b = ast_b(nd)
     put_b(nd, ck_expr(b))
     // (after the call is checked: a call of a generic function is one of
     // its copy now)
-    if ast_field(b, g_ast_kind) == ND_CALL {
-        mut f = eg_mget(g_ck_fns, str_hash(ast_field(b, g_ast_val)))
-        if f > 0 { mut p = ast_field(f, g_ast_b) }
+    if ast_kind(b) == ND_CALL {
+        mut f = eg_mget(g_ck_fns, str_hash(ast_val(b)))
+        if f > 0 { mut p = ast_b(f) }
     }
-    mut names = ast_field(nd, g_ast_a)
+    mut names = ast_a(nd)
     while names > 0 {
-        mut id = ast_field(names, g_ast_a)
+        mut id = ast_a(names)
         mut t = TY_ANY
         if p > 0 {
             mut t = extract_type(p)
             mut p = extract_next(p)
         }
-        if my_str_eq(ast_field(id, g_ast_val), "_") == 0 {
-            if ast_field(nd, g_ast_val) == 1 {
-                mut s = ck_declare(ast_field(id, g_ast_val), t, ast_line(nd))
+        if my_str_eq(ast_val(id), "_") == 0 {
+            if ast_val(nd) == 1 {
+                mut s = ck_declare(ast_val(id), t, ast_line(nd))
                 put_name(id, __mem_load(g_sy_slot + s * 8))
             } else {
-                if ck_find(ast_field(id, g_ast_val)) == g_ck_res { mut g_ck_put = 1 }
+                if ck_find(ast_val(id)) == g_ck_res { mut g_ck_put = 1 }
                 mut r = ck_expr(id)
                 if g_ck_rgn > 0 {
-                    mut r = ck_rstore(id, ck_rmulti(ast_field(nd, g_ast_b), ck_rbits(ty_at(id), 0)), ast_line(nd))
+                    mut r = ck_rstore(id, ck_rmulti(ast_b(nd), ck_rbits(ty_at(id), 0)), ast_line(nd))
                 }
             }
         }
-        mut names = ast_field(names, g_ast_b)
+        mut names = ast_b(names)
     }
     mut r = 0
 }
@@ -3214,15 +3182,15 @@ fn ck_rmulti(b: i64, bits: i64) (r: i64)
     let d: i64 = 0
     mut r = 0
     mut d = 0
-    if ast_field(b, g_ast_kind) == ND_CALL {
-        mut args = ast_field(b, g_ast_a)
+    if ast_kind(b) == ND_CALL {
+        mut args = ast_a(b)
         while args > 0 {
-            mut x = ast_field(args, g_ast_a)
+            mut x = ast_a(args)
             if (ck_rbits(ty_at(x), 0) & bits) != 0 && ck_rof(x) > d {
                 mut d = ck_rof(x)
                 mut r = x
             }
-            mut args = ast_field(args, g_ast_b)
+            mut args = ast_b(args)
         }
     }
 }
@@ -3235,8 +3203,8 @@ fn ck_host(nd: i64, what: string) (r: i64)
     let i: i64 = 0
     let t: i64 = 0
     while i < 2 {
-        mut p = ast_field(nd, g_ast_a)
-        if i == 1 { mut p = ast_field(nd, g_ast_b) }
+        mut p = ast_a(nd)
+        if i == 1 { mut p = ast_b(nd) }
         while p > 0 {
             mut t = extract_type(p)
             if t >= 64 && code_is_wide(t) == 1 {
@@ -3259,12 +3227,12 @@ fn ck_results(nd: i64) (r: i64)
     let untyped: i64 = 0
     let words: i64 = 0
     let line: i64 = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut p = ast_field(nd, g_ast_b)
+    mut name = ast_val(nd)
+    mut p = ast_b(nd)
     mut line = ast_line(nd)
     mut words = dfvm_res_words(p)
     if p > 0 { mut q = extract_next(p) }
-    if q > 0 && ast_field(nd, g_ast_kind) != ND_CORO {
+    if q > 0 && ast_kind(nd) != ND_CORO {
         if words > 8 {
             mut r = error_at(line, "several results of a function take 8 words at most (a slice is 2, a struct the words of its fields)", name)
         }
@@ -3316,7 +3284,7 @@ fn ck_main(nd: i64) (r: i64)
     let p: i64 = 0
     let line: i64 = 0
     mut r = 0
-    mut p = ast_field(nd, g_ast_a)
+    mut p = ast_a(nd)
     // the line of the parameters (that of the function is its end)
     mut line = ast_line(nd)
     if p > 0 {
@@ -3331,7 +3299,7 @@ fn ck_main(nd: i64) (r: i64)
             }
         }
     }
-    mut p = ast_field(nd, g_ast_b)
+    mut p = ast_b(nd)
     if p > 0 {
         if ast_line(p) > 0 { mut line = ast_line(p) }
         if extract_next(p) == 0 && ty_is_int(extract_type(p)) == 0 {
@@ -3361,8 +3329,8 @@ fn ck_func(nd: i64) (r: i64)
     let rets: i64 = 0
     let s: i64 = 0
     mut line = ast_line(nd)
-    mut rets = ast_field(nd, g_ast_b)
-    mut body = ast_field(nd, g_ast_c)
+    mut rets = ast_b(nd)
+    mut body = ast_c(nd)
     mut g_dfvm_stmt_line = line
     mut g_sy_n = 0
     mut g_sy_old_n = 0
@@ -3375,7 +3343,7 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_floor = 0
     mut g_ck_kern = is_kern_node(nd)
     if g_ck_kern == 1 { mut r = ck_host(nd, "a kernel") }
-    mut g_ck_main = my_str_eq(ast_field(nd, g_ast_val), "main")
+    mut g_ck_main = my_str_eq(ast_val(nd), "main")
     if g_ck_main == 1 { mut r = ck_main(nd) }
     mut g_rp_owner = nd
     if nd < g_ast_cap {
@@ -3383,7 +3351,7 @@ fn ck_func(nd: i64) (r: i64)
     }
     mut g_ck_coro = 0
     mut g_ck_rets = 0
-    if ast_field(nd, g_ast_kind) == ND_CORO {
+    if ast_kind(nd) == ND_CORO {
         mut g_ck_coro = 1
         mut g_ck_rets = rets
     }
@@ -3396,7 +3364,7 @@ fn ck_func(nd: i64) (r: i64)
     if g_compile_errors == s {
         let cs: i64 = 0
         if nd < g_ast_cap { mut cs = __mem_load(g_fn_contract + nd * 8) }
-        mut r = ck_params(ast_field(nd, g_ast_a), line)
+        mut r = ck_params(ast_a(nd), line)
         mut r = ck_contracts(cs, 1)
         mut s = g_sy_n
         mut g_ck_prets = 1
@@ -3433,12 +3401,12 @@ fn ck_route_type(i: i64, check: i64) (r: i64)
         if h != 0 { mut f = eg_mget(g_ck_fns, str_hash(h)) }
         if f > 0 {
             mut t = TY_ANY
-            if ast_field(f, g_ast_a) > 0 { mut t = extract_type(ast_field(f, g_ast_a)) }
+            if ast_a(f) > 0 { mut t = extract_type(ast_a(f)) }
             if check == 1 {
-                if ast_field(f, g_ast_a) == 0 || extract_next(ast_field(f, g_ast_a)) > 0 {
+                if ast_a(f) == 0 || extract_next(ast_a(f)) > 0 {
                     mut r2 = error_at(ast_line(f), "the handler of a route takes one parameter, the value of the route", h)
                 }
-                if code_is_wide(ck_ret_type(ast_field(f, g_ast_b))) == 1 {
+                if code_is_wide(ck_ret_type(ast_b(f))) == 1 {
                     mut r2 = error_at(ast_line(f), "the handler of a route gives one word, not a slice or a struct", h)
                 }
                 if r != TY_ANY && t != r { mut r2 = error_at(ast_line(f), str_join("the handlers of a route take values of one type; an arm before takes ", ty_name(r)), h) }
@@ -3486,9 +3454,9 @@ fn ck_program() (r: i64)
     }
     mut list = g_ext_list
     while list > 0 {
-        mut nd = ast_field(list, g_ast_a)
-        mut r = eg_mput(g_ck_fns, str_hash(ast_field(nd, g_ast_val)), nd)
-        mut list = ast_field(list, g_ast_b)
+        mut nd = ast_a(list)
+        mut r = eg_mput(g_ck_fns, str_hash(ast_val(nd)), nd)
+        mut list = ast_b(list)
     }
     mut i = 0
     while i < g_route_count {
@@ -3497,9 +3465,9 @@ fn ck_program() (r: i64)
     }
     mut list = g_func_list
     while list > 0 {
-        mut nd = ast_field(list, g_ast_a)
-        if nd > 0 { mut r = eg_mput(g_ck_fns, str_hash(ast_field(nd, g_ast_val)), nd) }
-        mut list = ast_field(list, g_ast_b)
+        mut nd = ast_a(list)
+        if nd > 0 { mut r = eg_mput(g_ck_fns, str_hash(ast_val(nd)), nd) }
+        mut list = ast_b(list)
     }
     mut i = 0
     while i < g_st_count {
@@ -3522,23 +3490,23 @@ fn ck_program() (r: i64)
     mut r = glob_words()
     mut list = g_ext_list
     while list > 0 {
-        mut r = ck_host(ast_field(list, g_ast_a), "an extern")
-        mut list = ast_field(list, g_ast_b)
+        mut r = ck_host(ast_a(list), "an extern")
+        mut list = ast_b(list)
     }
     // the list starts with the last function of the program
     mut n = 0
     mut list = g_func_list
     while list > 0 {
         mut n = n + 1
-        mut list = ast_field(list, g_ast_b)
+        mut list = ast_b(list)
     }
     mut conds = malloc(n * 8 + 8)
     mut i = n
     mut list = g_func_list
     while list > 0 {
         mut i = i - 1
-        __mem_store(conds + i * 8, ast_field(list, g_ast_a))
-        mut list = ast_field(list, g_ast_b)
+        __mem_store(conds + i * 8, ast_a(list))
+        mut list = ast_b(list)
     }
     // the templates of generic functions first: a copy is made only of a
     // template without errors (=== Generics ===)

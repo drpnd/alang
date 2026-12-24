@@ -363,7 +363,7 @@ fn ck_method(nd: i64) (r: i64)
     let w: i64 = 0
     mut r = 0
     mut line = ast_line(nd)
-    mut recv = ck_value(ast_field(nd, g_ast_a))
+    mut recv = ck_value(ast_a(nd))
     put_a(nd, recv)
     mut t = ty_at(recv)
     mut base = t
@@ -375,27 +375,27 @@ fn ck_method(nd: i64) (r: i64)
     if tname == 0 {
         mut r = 1
         if ty_is_any(t) == 0 {
-            mut s = str_join(str_join("x.", ast_field(nd, g_ast_val)), "(...) calls a function of the impl block of the type of x, a struct or an enum, and this is")
+            mut s = str_join(str_join("x.", ast_val(nd)), "(...) calls a function of the impl block of the type of x, a struct or an enum, and this is")
             mut e = error_at(line, s, ty_name(t))
         }
     } else {
-        mut fname = str_join(str_join(tname, "."), ast_field(nd, g_ast_val))
+        mut fname = str_join(str_join(tname, "."), ast_val(nd))
         mut f = eg_mget(g_ck_fns, str_hash(fname))
         if f <= 0 {
             mut r = 1
-            mut s = str_join(str_join(str_join(str_join("the type ", tname), " has no function "), ast_field(nd, g_ast_val)), " in an impl block (impl ")
-            mut s = str_join(str_join(str_join(str_join(s, tname), " { fn "), ast_field(nd, g_ast_val)), "(self, ...) ... })")
+            mut s = str_join(str_join(str_join(str_join("the type ", tname), " has no function "), ast_val(nd)), " in an impl block (impl ")
+            mut s = str_join(str_join(str_join(str_join(s, tname), " { fn "), ast_val(nd)), "(self, ...) ... })")
             mut e = error_at(line, s, 0)
         } else {
-            mut p = ast_field(f, g_ast_a)
+            mut p = ast_a(f)
             if p == 0 {
                 mut r = 1
             } else if my_str_eq(extract_name(p), "self") == 0 {
                 mut r = 1
             }
             if r == 1 {
-                mut s = str_join(str_join(str_join(str_join(tname, "::"), ast_field(nd, g_ast_val)), " takes no self, so it is called as "), tname)
-                mut s = str_join(str_join(str_join(s, "::"), ast_field(nd, g_ast_val)), "(...)")
+                mut s = str_join(str_join(str_join(str_join(tname, "::"), ast_val(nd)), " takes no self, so it is called as "), tname)
+                mut s = str_join(str_join(str_join(s, "::"), ast_val(nd)), "(...)")
                 mut e = error_at(line, s, 0)
             } else {
                 mut pt = extract_type(p)
@@ -412,8 +412,8 @@ fn ck_method(nd: i64) (r: i64)
                 }
                 if r == 0 {
                     // the call T.f(x, ARGS)
-                    mut w = emit_stmtlist(recv, ast_field(nd, g_ast_b))
-                    __mem_store(g_ast_kind + nd * 8, ND_CALL)
+                    mut w = emit_stmtlist(recv, ast_b(nd))
+                    put_kind(nd, ND_CALL)
                     mut e = put_name(nd, fname)
                     mut e = put_a(nd, w)
                     mut e = put_b(nd, 0)
