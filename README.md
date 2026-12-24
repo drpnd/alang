@@ -307,6 +307,7 @@ every push, on macOS and Linux.
 ./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
 bash lib/tests/run.sh                  # the libraries
 bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
+bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python
 bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
 ```
 
@@ -414,6 +415,9 @@ writes the same assembly.
 - [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)
 - [A library for LLM inference](lib/llm/README.md): Gemma 4, GLM-5, Llama,
   Qwen and others on the CPU ([the program](examples/llm/README.md))
+- [Poptrie and Palmtrie](examples/trie/README.md): a routing table and a
+  table of ternary keys, with lookups that the assembler interleaves
+  when the table is larger than the caches
 - [Changes](CHANGELOG.md)
 
 The design documents (the language reference, the implementation status

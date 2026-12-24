@@ -1,0 +1,27 @@
+Routes, one after the other:
+  0.0.0.0/0 goes to next hop 1
+  10.0.0.0/8 goes to next hop 2
+  10.1.0.0/16 goes to next hop 3
+  10.1.2.0/24 goes to next hop 4
+  10.1.2.128/25 goes to next hop 5
+  2001:db8::/32 goes to next hop 6
+  2001:db8:0:1::/64 goes to next hop 7
+The route with the longest prefix that an address starts with is its route:
+  10.1.2.3: next hop 4
+  10.1.2.200: next hop 5
+  10.1.9.9: next hop 3
+  10.200.0.1: next hop 2
+  192.0.2.1: next hop 1
+  2001:db8:0:1::25: next hop 7
+  2001:db8:ffff::1: next hop 6
+  2001:db9::1: no route
+What the tries take:
+  IPv4: 2 nodes and 5 leaves behind a direct array of 2^16 entries
+  IPv6: 8 nodes and 14 leaves behind a direct array of 2^16 entries
+A route less:
+  10.1.2.0/24 is taken away
+  10.1.2.3: next hop 3
+  10.1.2.200: next hop 5
+  IPv4: 2 nodes and 5 leaves behind a direct array of 2^16 entries
+Many addresses with one call (poptrie_lookup4_n):
+ 3 5 3 2 1

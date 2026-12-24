@@ -43,6 +43,7 @@ graph|the graph of a program, its viewer and editor|selfhost/tests/run_graph_tes
 verify|the proofs of contracts (needs Z3)|selfhost/tests/run_verify_tests.sh
 lib|the libraries in lib/|lib/tests/run.sh
 zkp|the zero-knowledge proofs of examples/zkp|examples/zkp/tests/run.sh
+trie|Poptrie and Palmtrie of examples/trie, also against Python|examples/trie/tests/run.sh
 net|the servers and clients of examples/net|examples/net/tests/run.sh
 agent|the agents and the bot of examples/agent, with a server that plays the model|examples/agent/tests/run.sh
 guide|every program of the developer guide|python3 docs/guide/check_samples.py
@@ -52,7 +53,7 @@ gemma|the Gemma engines against their references|selfhost/tests/run_gemma_check.
 llm|the LLM library against transformers and tokenizers (needs torch)|lib/llm/tests/run.sh
 qemu|machine code for other processors under QEMU|selfhost/tests/run_qemu_tests.sh
 '
-DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp net agent guide daemon"
+DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp trie net agent guide daemon"
 SLOW="daemon"
 EXTRA="ios gemma llm qemu"
 

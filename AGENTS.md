@@ -127,6 +127,10 @@ every push.
   with torch, transformers and tokenizers; `run_all.sh llm`)
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
   against a second implementation in Python
+- `examples/trie/tests/run.sh`: Poptrie and Palmtrie of `examples/trie`
+  against the plainest way to find the same, with their loops as written
+  and interleaved (`--pipeline=0`, `1`, `2`), and against a second
+  implementation in Python
 - `examples/net/tests/run.sh`: the servers and clients of `examples/net`
   (UDP, QUIC, mail, HTTP, the notes server with its WebSocket) against
   each other

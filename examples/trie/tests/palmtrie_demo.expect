@@ -1,0 +1,30 @@
+The rules (action, protocol, source and its ports, destination and its ports, flag);
+the first one that matches a packet is the rule for it:
+  1  permit tcp 10.1.0.0/16 any any 80-443
+  2  deny tcp any any 10.0.0.0/8 23
+  3  permit tcp any any 10.0.0.0/8 any ack
+  4  permit udp any 53 10.0.0.0/8 any
+  5  permit icmp any any any any
+  6  deny any any any any any
+As ternary keys of 128 bits the 6 rules are 13 entries: a prefix is its bits and then *,
+"any" is all *, and a range of ports is a key for every block of 2^j ports in it.
+The destination ports 80-443 of rule 1:
+  000000000101****  80-95
+  00000000011*****  96-127
+  000000001*******  128-255
+  000000010*******  256-383
+  00000001100*****  384-415
+  000000011010****  416-431
+  0000000110110***  432-439
+  00000001101110**  440-443
+Packets (protocol, source, port, destination, port, flags), each looked up in the Palmtrie+,
+the Palmtrie and a list of the keys:
+  tcp,10.1.5.5,40000,192.0.2.7,443,syn: rule 1 permit
+  tcp,10.1.5.5,40000,192.0.2.7,8080,syn: rule 6 deny
+  tcp,192.0.2.7,40000,10.2.0.9,23,syn: rule 2 deny
+  tcp,192.0.2.7,443,10.1.5.5,40000,syn+ack: rule 3 permit
+  tcp,192.0.2.7,40000,10.2.0.9,22,syn: rule 6 deny
+  udp,192.0.2.53,53,10.2.0.9,3333: rule 4 permit
+  icmp,192.0.2.7,0,198.51.100.1,0: rule 5 permit
+  47,192.0.2.7,0,198.51.100.1,0: rule 6 deny
+The Palmtrie+ (stride 8): 22 nodes and leaves, 1760 bytes.

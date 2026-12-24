@@ -83,6 +83,8 @@ jobs:
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh
       - name: The proofs
         run: .github/ci-step.sh "The proofs" examples/zkp/tests/run.sh
+      - name: Poptrie and Palmtrie
+        run: .github/ci-step.sh "Poptrie and Palmtrie" examples/trie/tests/run.sh
       - name: The proofs of contracts
         run: |
           brew install z3
@@ -134,6 +136,8 @@ jobs:
           .github/ci-step.sh "The proofs of contracts" selfhost/tests/run_verify_tests.sh
       - name: The libraries
         run: .github/ci-step.sh "The libraries" lib/tests/run.sh
+      - name: Poptrie and Palmtrie
+        run: .github/ci-step.sh "Poptrie and Palmtrie" examples/trie/tests/run.sh
       - name: The servers and clients
         run: .github/ci-step.sh "The servers and clients" examples/net/tests/run.sh
       - name: The agents

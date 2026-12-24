@@ -1972,6 +1972,7 @@ Not libraries, but code to copy from or import by path:
 |---|---|
 | `examples/llm/`, `examples/gemma4_cpu/`, `examples/gemma4_mlx/` | the programs of `lib/llm`: every family of models on the CPU, Gemma 4 alone, and Gemma 4 on Apple's GPU through a library in C++ ([language models](#language-models)) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
+| `examples/trie/` | two tables of routers and packet filters: Poptrie (the longest prefix of an IP address, IPv4 and IPv6) and Palmtrie (ternary keys: the rules of a packet filter), each with a lookup of many keys at once that is interleaved when the table is larger than the caches ([its README](../../examples/trie/README.md); [lookups that wait for memory](kernels.md#lookups-that-wait-for-memory)) |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
 | `examples/agent/` | programs with language models: `ask.al` (one question, the answer as it comes), `assistant.al` (an agent on the terminal with a clock, a calculator, a folder to read and notes), `server.al` (a bot with its chat page), `pipeline.al` (two agents as nodes of a graph), and `tools.al`, the tools they share ([its README](../../examples/agent/README.md)) |
