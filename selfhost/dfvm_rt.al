@@ -187,31 +187,43 @@ fn rt_str_fmt_int(v: i64) (r: i64)
 }
 
 // Channels.  A channel is a ring of 8-byte values in memory that
-// several threads may use at once.  Its first 80 bytes describe it:
-//
-//   +0   how many values it can hold
-//   +8   the place of the next value to write (head)
-//   +16  the place of the next value to read (tail)
-//   +24  the number of values waiting
-//   +32  a lock (0 free, 1 taken), held while the words above change
-//   +40  1 once the channel is closed
-//   +48  a word that changes when a value comes in or the channel is
-//        closed while threads wait for it (they sleep on its low 4
-//        bytes with __thread_wait)
-//   +56  the number of threads that wait for a value
-//   +64  the coroutines that wait for a value, +72 those that wait for
-//        room: lists through the word +56 of their frames, which the
-//        scheduler fills when a coroutine stops because of the channel
-//        (see "The scheduler")
-//   +80  one slot for every value the channel can hold
-//   then three words, behind the slots: how many values have ever gone
-//        in (the live view of a graph counts the values of its edges so);
-//        what a send does when the channel is full: 0 it fails (and the
-//        sender waits), 1 the new value is dropped, 2 the oldest one is
-//        dropped, plus 256 times the bytes of the heap block that a value
-//        is the address of and that a dropped value gives back (a struct
-//        on an edge of a graph: lib/graph.al sets this word); how many
-//        values were dropped
+// several threads may use at once.  Its first 80 bytes describe it; the
+// first word, +0, is how many values it can hold.  The other words by
+// their offsets:
+const CH_HEAD = 8           // the place of the next value to write
+const CH_TAIL = 16          // the place of the next value to read
+const CH_COUNT = 24         // the number of values waiting
+const CH_LOCK = 32          // a lock (0 free, 1 taken), held while the
+                            //   words above change
+const CH_CLOSED = 40        // 1 once the channel is closed
+const CH_CHANGE = 48        // a word that changes when a value comes in or
+                            //   the channel is closed while threads wait
+                            //   for it (they sleep on its low 4 bytes with
+                            //   __thread_wait)
+const CH_THREADS = 56       // the number of threads that wait for a value
+const CH_RECV_WAIT = 64     // the coroutines that wait for a value, and
+const CH_SEND_WAIT = 72     //   those that wait for room: lists through
+                            //   the word CO_LINK of their frames, which
+                            //   the scheduler fills when a coroutine stops
+                            //   because of the channel (see "The
+                            //   scheduler")
+const CH_SLOTS = 80         // one slot for every value the channel can
+                            //   hold
+// Three words lie behind the slots, at these offsets plus 8 for every
+// slot:
+const CH_SENT = 80          // how many values have ever gone in (the live
+                            //   view of a graph counts the values of its
+                            //   edges so)
+const CH_FULL = 88          // what a send does when the channel is full:
+                            //   0 it fails (and the sender waits), 1 the
+                            //   new value is dropped, 2 the oldest one is
+                            //   dropped, plus 256 times the bytes of the
+                            //   heap block that a value is the address of
+                            //   and that a dropped value gives back (a
+                            //   struct on an edge of a graph: lib/graph.al
+                            //   sets this word)
+const CH_DROPPED = 96       // how many values were dropped
+const CH_SIZE = 104         // the bytes of a channel without its slots
 //
 // A value sent before the channel is closed can still be received; a
 // send after the close fails.  A receiver learns of the close from
@@ -222,11 +234,11 @@ fn rt_str_fmt_int(v: i64) (r: i64)
 fn rt_chan_create(cap: i64) (r: i64)
 {
     let c: i64 = 0
-    mut c = __malloc(104 + cap * 8)
+    mut c = __malloc(CH_SIZE + cap * 8)
     __mem_store(c, cap)
-    __mem_store(c + 80 + cap * 8, 0)
-    __mem_store(c + 88 + cap * 8, 0)
-    __mem_store(c + 96 + cap * 8, 0)
+    __mem_store(c + CH_SENT + cap * 8, 0)
+    __mem_store(c + CH_FULL + cap * 8, 0)
+    __mem_store(c + CH_DROPPED + cap * 8, 0)
     mut r = c
 }
 
@@ -237,13 +249,13 @@ fn rt_chan_drop(c: i64, v: i64) (r: i64)
     let cap: i64 = 0
     let k: i64 = 0
     mut cap = __mem_load(c)
-    mut k = __mem_load(c + 88 + cap * 8) >> 8
+    mut k = __mem_load(c + CH_FULL + cap * 8) >> 8
     if k > 0 {
         if v != 0 {
             mut r = __heap_free(v, k)
         }
     }
-    __mem_store(c + 96 + cap * 8, __mem_load(c + 96 + cap * 8) + 1)
+    __mem_store(c + CH_DROPPED + cap * 8, __mem_load(c + CH_DROPPED + cap * 8) + 1)
     mut r = 0
 }
 
@@ -270,43 +282,48 @@ fn rt_chan_spin(a: i64) (r: i64)
 // Take the lock of the channel c.
 fn rt_chan_lock(c: i64) (r: i64)
 {
-    mut r = rt_chan_spin(c + 32)
+    mut r = rt_chan_spin(c + CH_LOCK)
 }
 
 // Give the lock of the channel c back.
 fn rt_chan_unlock(c: i64) (r: i64)
 {
-    __atomic_store(c + 32, 0)
+    __atomic_store(c + CH_LOCK, 0)
     mut r = 0
 }
 
 // After a value came into the channel c, or it was closed: wake the
 // threads that wait for it, if there are any.  A waiting thread counts
-// itself at +56 before it looks at the channel, and sleeps only while
-// +48 is what it was before that look, so no wake is lost.
+// itself at CH_THREADS before it looks at the channel, and sleeps only
+// while CH_CHANGE is what it was before that look, so no wake is lost.
 fn rt_chan_wake(c: i64) (r: i64)
 {
     let res: i64 = 0
-    if __atomic_load(c + 56) != 0 {
-        mut res = __atomic_add(c + 48, 1)
-        mut res = __thread_wake(c + 48, 2147483647)
+    if __atomic_load(c + CH_THREADS) != 0 {
+        mut res = __atomic_add(c + CH_CHANGE, 1)
+        mut res = __thread_wake(c + CH_CHANGE, 2147483647)
     }
     mut r = 0
 }
 
-// A queue of coroutines: +0 the first, +8 the last, +16 how many; a
-// coroutine points to the next one with the word +56 of its frame.  The
-// caller holds the lock of the queue.  Put the coroutine co at the end.
+// A queue of coroutines is three words: the first, the last and how
+// many; a coroutine points to the next one with the word CO_LINK of its
+// frame.
+const QU_LAST = 8
+const QU_COUNT = 16
+
+// The caller holds the lock of the queue l.  Put the coroutine co at the
+// end.
 fn rt_chan_put(l: i64, co: i64) (r: i64)
 {
-    __mem_store(co + 56, 0)
-    if __mem_load(l + 8) == 0 {
+    __mem_store(co + CO_LINK, 0)
+    if __mem_load(l + QU_LAST) == 0 {
         __mem_store(l, co)
     } else {
-        __mem_store(__mem_load(l + 8) + 56, co)
+        __mem_store(__mem_load(l + QU_LAST) + CO_LINK, co)
     }
-    __mem_store(l + 8, co)
-    __atomic_store(l + 16, __mem_load(l + 16) + 1)
+    __mem_store(l + QU_LAST, co)
+    __atomic_store(l + QU_COUNT, __mem_load(l + QU_COUNT) + 1)
     mut r = 0
 }
 
@@ -318,12 +335,12 @@ fn rt_chan_first(l: i64) (r: i64)
     let nx: i64 = 0
     mut co = __mem_load(l)
     if co != 0 {
-        mut nx = __mem_load(co + 56)
+        mut nx = __mem_load(co + CO_LINK)
         __mem_store(l, nx)
         if nx == 0 {
-            __mem_store(l + 8, 0)
+            __mem_store(l + QU_LAST, 0)
         }
-        __atomic_store(l + 16, __mem_load(l + 16) - 1)
+        __atomic_store(l + QU_COUNT, __mem_load(l + QU_COUNT) - 1)
     }
     mut r = co
 }
@@ -332,25 +349,25 @@ fn rt_chan_first(l: i64) (r: i64)
 // of the same scheduler does this on a worker, co goes to the end of that
 // worker's own queue: it runs on the thread whose cache has its values,
 // and no thread is woken for it (see "The scheduler").  Otherwise it goes
-// into the shared queue of its scheduler (the word +48 of its frame), and
-// a worker that waits is woken.
+// into the shared queue of its scheduler (the word CO_SCHED of its
+// frame), and a worker that waits is woken.
 fn rt_chan_ready(co: i64) (r: i64)
 {
     let q: i64 = 0
     let res: i64 = 0
     let me: i64 = 0
     let w: i64 = 0
-    mut q = __mem_load(co + 48)
+    mut q = __mem_load(co + CO_SCHED)
     mut w = 0
     mut me = __coro_self()
     if me != 0 {
-        if __mem_load(me + 48) == q {
+        if __mem_load(me + CO_SCHED) == q {
             // the record of the worker that runs me, when one does
-            mut w = __mem_load(me + 56) - q
-            if w < 4096 {
+            mut w = __mem_load(me + CO_LINK) - q
+            if w < SC_WORKERS {
                 mut w = 0
             }
-            if w >= 12288 {
+            if w >= SC_PIECES {
                 mut w = 0
             }
         }
@@ -360,17 +377,17 @@ fn rt_chan_ready(co: i64) (r: i64)
         if __atomic_swap(w, 1) != 0 {
             mut res = rt_chan_spin(w)
         }
-        mut res = rt_chan_put(w + 8, co)
+        mut res = rt_chan_put(w + WK_QUEUE, co)
         __atomic_store(w, 0)
     } else {
-        mut res = rt_chan_spin(q + 16)
-        mut res = rt_chan_put(q + 24, co)
-        __atomic_store(q + 16, 0)
-        if __atomic_load(q + 2208) != 0 {
+        mut res = rt_chan_spin(q + SC_LOCK)
+        mut res = rt_chan_put(q + SC_QUEUE, co)
+        __atomic_store(q + SC_LOCK, 0)
+        if __atomic_load(q + SC_IO_WAITING) != 0 {
             mut res = rt_io_kick(q)
-        } else if __atomic_load(q + 48) != 0 {
-            mut res = __atomic_add(q + 56, 1)
-            mut res = __thread_wake(q + 56, 1)
+        } else if __atomic_load(q + SC_SLEEPERS) != 0 {
+            mut res = __atomic_add(q + SC_CHANGE, 1)
+            mut res = __thread_wake(q + SC_CHANGE, 1)
         }
     }
     mut r = 0
@@ -384,9 +401,9 @@ fn rt_chan_ready_all(co: i64) (r: i64)
     let res: i64 = 0
     mut p = co
     while p != 0 {
-        mut nx = __mem_load(p + 56)
+        mut nx = __mem_load(p + CO_LINK)
         // a proxy of a select (see "select") lets it go on once
-        if __mem_load(p + 8) == 0 - 1 {
+        if __mem_load(p + CO_CODE) == 0 - 1 {
             mut res = rt_select_fire(p)
         } else {
             mut res = rt_chan_ready(p)
@@ -397,19 +414,20 @@ fn rt_chan_ready_all(co: i64) (r: i64)
 }
 
 // A coroutine that a worker of a scheduler runs has the record of that
-// worker at +56 of its frame, 4096 to 12287 bytes above its scheduler
-// (+48).  Every channel builtin counts itself in the word +32 of the
-// record, so that other workers see that this one gets on (see "The
-// scheduler").  The address of that word for the coroutine co, or 0.
+// worker at CO_LINK of its frame, from SC_WORKERS to SC_PIECES above its
+// scheduler (CO_SCHED).  Every channel builtin counts itself in the word
+// WK_STEPS of the record, so that other workers see that this one gets on
+// (see "The scheduler").  The address of that word for the coroutine co,
+// or 0.
 fn rt_chan_worker(co: i64) (r: i64)
 {
     let w: i64 = 0
     mut r = 0
     if co != 0 {
-        mut w = __mem_load(co + 56) - __mem_load(co + 48)
-        if w >= 4096 {
-            if w < 12288 {
-                mut r = __mem_load(co + 56) + 32
+        mut w = __mem_load(co + CO_LINK) - __mem_load(co + CO_SCHED)
+        if w >= SC_WORKERS {
+            if w < SC_PIECES {
+                mut r = __mem_load(co + CO_LINK) + WK_STEPS
             }
         }
     }
@@ -430,59 +448,59 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
     mut wl = 0
     mut co = __coro_self()
     if co != 0 {
-        mut w = __mem_load(co + 56) - __mem_load(co + 48)
-        if w >= 4096 {
-            if w < 12288 {
-                mut w = __mem_load(co + 56)
-                __mem_store(w + 32, __mem_load(w + 32) + 1)
+        mut w = __mem_load(co + CO_LINK) - __mem_load(co + CO_SCHED)
+        if w >= SC_WORKERS {
+            if w < SC_PIECES {
+                mut w = __mem_load(co + CO_LINK)
+                __mem_store(w + WK_STEPS, __mem_load(w + WK_STEPS) + 1)
             }
         }
     }
-    if __atomic_swap(c + 32, 1) != 0 {
-        mut res = rt_chan_spin(c + 32)
+    if __atomic_swap(c + CH_LOCK, 1) != 0 {
+        mut res = rt_chan_spin(c + CH_LOCK)
     }
-    if __mem_load(c + 40) != 0 {
+    if __mem_load(c + CH_CLOSED) != 0 {
         mut done = 0 - 1
     } else {
         mut cap = __mem_load(c)
-        if __mem_load(c + 24) >= cap {
+        if __mem_load(c + CH_COUNT) >= cap {
             // full: a channel that drops values
-            mut w = __mem_load(c + 88 + cap * 8) & 255
+            mut w = __mem_load(c + CH_FULL + cap * 8) & 255
             if w == 1 {
                 mut res = rt_chan_drop(c, v)
-                __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + 1)
+                __mem_store(c + CH_SENT + cap * 8, __mem_load(c + CH_SENT + cap * 8) + 1)
                 mut done = 2
             }
             if w == 2 {
-                mut res = rt_chan_drop(c, __mem_load(c + 80 + __mem_load(c + 16) * 8))
-                mut head = __mem_load(c + 16) + 1
+                mut res = rt_chan_drop(c, __mem_load(c + CH_SLOTS + __mem_load(c + CH_TAIL) * 8))
+                mut head = __mem_load(c + CH_TAIL) + 1
                 if head >= cap {
                     mut head = 0
                 }
-                __mem_store(c + 16, head)
-                __mem_store(c + 24, __mem_load(c + 24) - 1)
+                __mem_store(c + CH_TAIL, head)
+                __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) - 1)
             }
         }
-        if __mem_load(c + 24) < cap {
-            mut head = __mem_load(c + 8)
-            __mem_store(c + 80 + head * 8, v)
+        if __mem_load(c + CH_COUNT) < cap {
+            mut head = __mem_load(c + CH_HEAD)
+            __mem_store(c + CH_SLOTS + head * 8, v)
             mut head = head + 1
             if head >= cap {
                 mut head = 0
             }
-            __mem_store(c + 8, head)
-            __mem_store(c + 24, __mem_load(c + 24) + 1)
-            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + 1)
+            __mem_store(c + CH_HEAD, head)
+            __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) + 1)
+            __mem_store(c + CH_SENT + cap * 8, __mem_load(c + CH_SENT + cap * 8) + 1)
             mut done = 1
-            mut wl = __mem_load(c + 64)
-            __mem_store(c + 64, 0)
+            mut wl = __mem_load(c + CH_RECV_WAIT)
+            __mem_store(c + CH_RECV_WAIT, 0)
         }
     }
-    __atomic_store(c + 32, 0)
+    __atomic_store(c + CH_LOCK, 0)
     if done == 2 {
         mut done = 1
     } else if done == 1 {
-        if __atomic_load(c + 56) != 0 {
+        if __atomic_load(c + CH_THREADS) != 0 {
             mut res = rt_chan_wake(c)
         }
         if wl != 0 {
@@ -513,19 +531,19 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
     if w != 0 {
         __mem_store(w, __mem_load(w) + 1)
     }
-    if __atomic_swap(c + 32, 1) != 0 {
-        mut res = rt_chan_spin(c + 32)
+    if __atomic_swap(c + CH_LOCK, 1) != 0 {
+        mut res = rt_chan_spin(c + CH_LOCK)
     }
-    if __mem_load(c + 40) != 0 {
+    if __mem_load(c + CH_CLOSED) != 0 {
         mut done = 0 - 1
     } else {
         mut cap = __mem_load(c)
-        mut k = cap - __mem_load(c + 24)
+        mut k = cap - __mem_load(c + CH_COUNT)
         // a channel that drops values takes all n of them, and they all
         // count as gone in
-        mut i = __mem_load(c + 88 + cap * 8) & 255
+        mut i = __mem_load(c + CH_FULL + cap * 8) & 255
         if i > 0 {
-            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + n)
+            __mem_store(c + CH_SENT + cap * 8, __mem_load(c + CH_SENT + cap * 8) + n)
         }
         if i == 1 {
             while k < n {
@@ -540,14 +558,14 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
                 mut n = n - 1
             }
             while k < n {
-                mut head = __mem_load(c + 16)
-                mut res = rt_chan_drop(c, __mem_load(c + 80 + head * 8))
+                mut head = __mem_load(c + CH_TAIL)
+                mut res = rt_chan_drop(c, __mem_load(c + CH_SLOTS + head * 8))
                 mut head = head + 1
                 if head >= cap {
                     mut head = 0
                 }
-                __mem_store(c + 16, head)
-                __mem_store(c + 24, __mem_load(c + 24) - 1)
+                __mem_store(c + CH_TAIL, head)
+                __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) - 1)
                 mut k = k + 1
             }
         }
@@ -556,35 +574,35 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
             if k > n {
                 mut k = n
             }
-            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) - k)
+            __mem_store(c + CH_SENT + cap * 8, __mem_load(c + CH_SENT + cap * 8) - k)
         }
         if k > n {
             mut k = n
         }
         if k > 0 {
-            mut head = __mem_load(c + 8)
+            mut head = __mem_load(c + CH_HEAD)
             mut i = 0
             while i < k {
-                __mem_store(c + 80 + head * 8, __mem_load(p + i * 8))
+                __mem_store(c + CH_SLOTS + head * 8, __mem_load(p + i * 8))
                 mut head = head + 1
                 if head >= cap {
                     mut head = 0
                 }
                 mut i = i + 1
             }
-            __mem_store(c + 8, head)
-            __mem_store(c + 24, __mem_load(c + 24) + k)
-            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + k)
+            __mem_store(c + CH_HEAD, head)
+            __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) + k)
+            __mem_store(c + CH_SENT + cap * 8, __mem_load(c + CH_SENT + cap * 8) + k)
             if done == 0 {
                 mut done = k
             }
-            mut wl = __mem_load(c + 64)
-            __mem_store(c + 64, 0)
+            mut wl = __mem_load(c + CH_RECV_WAIT)
+            __mem_store(c + CH_RECV_WAIT, 0)
         }
     }
-    __atomic_store(c + 32, 0)
+    __atomic_store(c + CH_LOCK, 0)
     if wl != 0 || (done > 0 && k > 0) {
-        if __atomic_load(c + 56) != 0 {
+        if __atomic_load(c + CH_THREADS) != 0 {
             mut res = rt_chan_wake(c)
         }
         if wl != 0 {
@@ -607,30 +625,30 @@ fn rt_chan_recv(c: i64) (r: i64)
     mut wl = 0
     mut co = __coro_self()
     if co != 0 {
-        mut w = __mem_load(co + 56) - __mem_load(co + 48)
-        if w >= 4096 {
-            if w < 12288 {
-                mut w = __mem_load(co + 56)
-                __mem_store(w + 32, __mem_load(w + 32) + 1)
+        mut w = __mem_load(co + CO_LINK) - __mem_load(co + CO_SCHED)
+        if w >= SC_WORKERS {
+            if w < SC_PIECES {
+                mut w = __mem_load(co + CO_LINK)
+                __mem_store(w + WK_STEPS, __mem_load(w + WK_STEPS) + 1)
             }
         }
     }
-    if __atomic_swap(c + 32, 1) != 0 {
-        mut res = rt_chan_spin(c + 32)
+    if __atomic_swap(c + CH_LOCK, 1) != 0 {
+        mut res = rt_chan_spin(c + CH_LOCK)
     }
-    if __mem_load(c + 24) != 0 {
-        mut tail = __mem_load(c + 16)
-        mut v = __mem_load(c + 80 + tail * 8)
+    if __mem_load(c + CH_COUNT) != 0 {
+        mut tail = __mem_load(c + CH_TAIL)
+        mut v = __mem_load(c + CH_SLOTS + tail * 8)
         mut tail = tail + 1
         if tail >= __mem_load(c) {
             mut tail = 0
         }
-        __mem_store(c + 16, tail)
-        __mem_store(c + 24, __mem_load(c + 24) - 1)
-        mut wl = __mem_load(c + 72)
-        __mem_store(c + 72, 0)
+        __mem_store(c + CH_TAIL, tail)
+        __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) - 1)
+        mut wl = __mem_load(c + CH_SEND_WAIT)
+        __mem_store(c + CH_SEND_WAIT, 0)
     }
-    __atomic_store(c + 32, 0)
+    __atomic_store(c + CH_LOCK, 0)
     if wl != 0 {
         mut res = rt_chan_ready_all(wl)
     }
@@ -654,33 +672,33 @@ fn rt_chan_recv_n(c: i64, p: i64, n: i64) (r: i64)
     if w != 0 {
         __mem_store(w, __mem_load(w) + 1)
     }
-    if __atomic_swap(c + 32, 1) != 0 {
-        mut res = rt_chan_spin(c + 32)
+    if __atomic_swap(c + CH_LOCK, 1) != 0 {
+        mut res = rt_chan_spin(c + CH_LOCK)
     }
-    mut k = __mem_load(c + 24)
+    mut k = __mem_load(c + CH_COUNT)
     if k > n {
         mut k = n
     }
     if k > 0 {
         mut cap = __mem_load(c)
-        mut tail = __mem_load(c + 16)
+        mut tail = __mem_load(c + CH_TAIL)
         mut i = 0
         while i < k {
-            __mem_store(p + i * 8, __mem_load(c + 80 + tail * 8))
+            __mem_store(p + i * 8, __mem_load(c + CH_SLOTS + tail * 8))
             mut tail = tail + 1
             if tail >= cap {
                 mut tail = 0
             }
             mut i = i + 1
         }
-        __mem_store(c + 16, tail)
-        __mem_store(c + 24, __mem_load(c + 24) - k)
-        mut wl = __mem_load(c + 72)
-        __mem_store(c + 72, 0)
+        __mem_store(c + CH_TAIL, tail)
+        __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) - k)
+        mut wl = __mem_load(c + CH_SEND_WAIT)
+        __mem_store(c + CH_SEND_WAIT, 0)
     } else {
         mut k = 0
     }
-    __atomic_store(c + 32, 0)
+    __atomic_store(c + CH_LOCK, 0)
     if wl != 0 {
         mut res = rt_chan_ready_all(wl)
     }
@@ -688,8 +706,8 @@ fn rt_chan_recv_n(c: i64, p: i64, n: i64) (r: i64)
 }
 
 // Take the oldest value out of the channel c for the coroutine that runs:
-// 1, and the value is in the word +40 of its frame, or 0 when the channel
-// is empty.  When several coroutines receive from one channel, another
+// 1, and the value is in the word CO_WAIT_FOR of its frame, or 0 when the
+// channel is empty.  When several coroutines receive from one channel, another
 // one may take the value that chan_wait_recv saw; a receive with
 // chan_recv would give 0 then, which may also be a value.
 fn rt_chan_take(c: i64) (r: i64)
@@ -703,32 +721,32 @@ fn rt_chan_take(c: i64) (r: i64)
     mut wl = 0
     mut co = __coro_self()
     if co != 0 {
-        mut w = __mem_load(co + 56) - __mem_load(co + 48)
-        if w >= 4096 {
-            if w < 12288 {
-                mut w = __mem_load(co + 56)
-                __mem_store(w + 32, __mem_load(w + 32) + 1)
+        mut w = __mem_load(co + CO_LINK) - __mem_load(co + CO_SCHED)
+        if w >= SC_WORKERS {
+            if w < SC_PIECES {
+                mut w = __mem_load(co + CO_LINK)
+                __mem_store(w + WK_STEPS, __mem_load(w + WK_STEPS) + 1)
             }
         }
         // an empty channel needs no lock: the caller waits for a value
-        if __atomic_load(c + 24) != 0 {
-            if __atomic_swap(c + 32, 1) != 0 {
-                mut res = rt_chan_spin(c + 32)
+        if __atomic_load(c + CH_COUNT) != 0 {
+            if __atomic_swap(c + CH_LOCK, 1) != 0 {
+                mut res = rt_chan_spin(c + CH_LOCK)
             }
-            if __mem_load(c + 24) != 0 {
-                mut tail = __mem_load(c + 16)
-                __mem_store(co + 40, __mem_load(c + 80 + tail * 8))
+            if __mem_load(c + CH_COUNT) != 0 {
+                mut tail = __mem_load(c + CH_TAIL)
+                __mem_store(co + CO_WAIT_FOR, __mem_load(c + CH_SLOTS + tail * 8))
                 mut tail = tail + 1
                 if tail >= __mem_load(c) {
                     mut tail = 0
                 }
-                __mem_store(c + 16, tail)
-                __mem_store(c + 24, __mem_load(c + 24) - 1)
-                mut wl = __mem_load(c + 72)
-                __mem_store(c + 72, 0)
+                __mem_store(c + CH_TAIL, tail)
+                __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) - 1)
+                mut wl = __mem_load(c + CH_SEND_WAIT)
+                __mem_store(c + CH_SEND_WAIT, 0)
                 mut r = 1
             }
-            __atomic_store(c + 32, 0)
+            __atomic_store(c + CH_LOCK, 0)
             if wl != 0 {
                 mut res = rt_chan_ready_all(wl)
             }
@@ -739,7 +757,7 @@ fn rt_chan_take(c: i64) (r: i64)
 // The number of values waiting in the channel c.
 fn rt_chan_len(c: i64) (r: i64)
 {
-    mut r = __atomic_load(c + 24)
+    mut r = __atomic_load(c + CH_COUNT)
 }
 
 // Close the channel c: later sends fail, and receivers learn that no
@@ -750,11 +768,11 @@ fn rt_chan_close(c: i64) (r: i64)
     let wr: i64 = 0
     let ws: i64 = 0
     mut res = rt_chan_lock(c)
-    __mem_store(c + 40, 1)
-    mut wr = __mem_load(c + 64)
-    mut ws = __mem_load(c + 72)
-    __mem_store(c + 64, 0)
-    __mem_store(c + 72, 0)
+    __mem_store(c + CH_CLOSED, 1)
+    mut wr = __mem_load(c + CH_RECV_WAIT)
+    mut ws = __mem_load(c + CH_SEND_WAIT)
+    __mem_store(c + CH_RECV_WAIT, 0)
+    __mem_store(c + CH_SEND_WAIT, 0)
     mut res = rt_chan_unlock(c)
     mut res = rt_chan_wake(c)
     mut res = rt_chan_ready_all(wr)
@@ -770,11 +788,11 @@ fn rt_chan_can_recv(c: i64) (r: i64)
 {
     let k: i64 = 0
     mut k = 0 - 1
-    if __atomic_load(c + 24) > 0 {
+    if __atomic_load(c + CH_COUNT) > 0 {
         mut k = 1
-    } else if __atomic_load(c + 40) != 0 {
+    } else if __atomic_load(c + CH_CLOSED) != 0 {
         mut k = 0
-        if __atomic_load(c + 24) > 0 {
+        if __atomic_load(c + CH_COUNT) > 0 {
             mut k = 1
         }
     }
@@ -789,16 +807,16 @@ fn rt_chan_wait_recv(c: i64) (r: i64)
     let k: i64 = 0
     let s: i64 = 0
     let res: i64 = 0
-    mut res = __atomic_add(c + 56, 1)
+    mut res = __atomic_add(c + CH_THREADS, 1)
     mut k = rt_chan_can_recv(c)
     while k < 0 {
-        mut s = __atomic_load(c + 48) & 4294967295
+        mut s = __atomic_load(c + CH_CHANGE) & 4294967295
         mut k = rt_chan_can_recv(c)
         if k < 0 {
-            mut res = __thread_wait(c + 48, s)
+            mut res = __thread_wait(c + CH_CHANGE, s)
         }
     }
-    mut res = __atomic_add(c + 56, 0 - 1)
+    mut res = __atomic_add(c + CH_THREADS, 0 - 1)
     mut r = k
 }
 
@@ -812,17 +830,17 @@ fn rt_chan_free(c: i64) (r: i64)
     let k: i64 = 0
     let res: i64 = 0
     if c != 0 {
-        if __atomic_load(c + 56) != 0 {
+        if __atomic_load(c + CH_THREADS) != 0 {
             mut k = 0 - 1
         }
-        if __atomic_load(c + 64) != 0 {
+        if __atomic_load(c + CH_RECV_WAIT) != 0 {
             mut k = 0 - 1
         }
-        if __atomic_load(c + 72) != 0 {
+        if __atomic_load(c + CH_SEND_WAIT) != 0 {
             mut k = 0 - 1
         }
         if k == 0 {
-            mut res = __release(c, 104 + __mem_load(c) * 8)
+            mut res = __release(c, CH_SIZE + __mem_load(c) * 8)
         }
     }
     mut r = k
@@ -836,27 +854,34 @@ fn rt_chan_free(c: i64) (r: i64)
 // with a channel, all 0 but what it fills) and gives it to __select (rt_select): a .func lets
 // its thread wait in it.  In a coroutine the machine code is a loop
 // around __select_try (rt_select_try), which suspends with the kind 6 and
-// the record at +40 of the frame while no arm can go; the worker that
-// ran the coroutine parks it then (rt_sched_select).  The record:
-//   +0   n, the number of arms with a channel
-//   +8   1 with an arm _ (no waiting), 2 with after (a time), 4 while the
-//        coroutine waits for that time as for a descriptor
-//   +16  the time of after (clock_ns)
-//   +24  the value that a receive took
-//   +32  the wait: 0 open, 1 let go on, 2 being parked, 3 let go on while
-//        being parked
-//   +40  how many proxies and parkers may still touch the record and the
-//        frame; the record goes back only at 0 (rt_select_unpark)
-//   +48  the coroutine that waits, 0 for a thread
-//   +56  a word that the thread sleeps on
-//   +64  the arms, 24 bytes each: the channel, 1 to receive or 2 to send,
-//        the value to send
-//   then a proxy of 64 bytes for each arm.
-// A coroutine is in one list at a time (the word +56 of its frame), so a
-// proxy stands for it in the waiting list of the channel of an arm (+64
-// for a value, +72 for room): +0 the record, +8 -1 (no code: what tells a
-// proxy from the frame of a coroutine), +16 1 while it is in a list, +56
-// the next in the list.  rt_chan_ready_all lets a proxy go with
+// the record at CO_WAIT_FOR of the frame while no arm can go; the worker
+// that ran the coroutine parks it then (rt_sched_select).  The first word
+// of the record, +0, is n, the number of arms with a channel; then:
+const SEL_FLAGS = 8         // 1 with an arm _ (no waiting), 2 with after (a
+                            //   time), 4 while the coroutine waits for
+                            //   that time as for a descriptor
+const SEL_TIME = 16         // the time of after (clock_ns)
+const SEL_VALUE = 24        // the value that a receive took
+const SEL_STATE = 32        // the wait: 0 open, 1 let go on, 2 being
+                            //   parked, 3 let go on while being parked
+const SEL_USERS = 40        // how many proxies and parkers may still touch
+                            //   the record and the frame; the record goes
+                            //   back only at 0 (rt_select_unpark)
+const SEL_CORO = 48         // the coroutine that waits, 0 for a thread
+const SEL_SLEEP = 56        // a word that the thread sleeps on
+const SEL_ARMS = 64         // the arms, 24 bytes each, and behind them a
+                            //   proxy of 64 bytes for each arm
+// An arm is the channel and:
+const ARM_KIND = 8          // 1 to receive or 2 to send
+const ARM_VALUE = 16        // the value to send
+// A coroutine is in one list at a time (the word CO_LINK of its frame),
+// so a proxy stands for it in the waiting list of the channel of an arm
+// (CH_RECV_WAIT for a value, CH_SEND_WAIT for room).  Its first word is
+// the record, its word CO_LINK the next in the list, and:
+const PX_MARK = 8           // -1 (no code: what tells a proxy from the
+                            //   frame of a coroutine, CO_CODE)
+const PX_LISTED = 16        // 1 while it is in a list
+// rt_chan_ready_all lets a proxy go with
 // rt_select_fire, which lets the coroutine (or the thread) go on once.  A
 // coroutine with a time waits as for a descriptor with that time and no
 // descriptor; a proxy that fires sets the time to 0 instead, so that only
@@ -865,11 +890,11 @@ fn rt_chan_free(c: i64) (r: i64)
 // The proxy of the arm i of the record s.
 fn rt_select_proxy(s: i64, i: i64) (r: i64)
 {
-    mut r = s + 64 + __mem_load(s) * 24 + i * 64
+    mut r = s + SEL_ARMS + __mem_load(s) * 24 + i * 64
 }
 
-// Take the oldest value of the channel c into +24 of the record s: 1, 0
-// when the channel is empty, -1 when it is empty and closed.
+// Take the oldest value of the channel c into SEL_VALUE of the record s:
+// 1, 0 when the channel is empty, -1 when it is empty and closed.
 fn rt_select_take(c: i64, s: i64) (r: i64)
 {
     let tail: i64 = 0
@@ -877,19 +902,19 @@ fn rt_select_take(c: i64, s: i64) (r: i64)
     let res: i64 = 0
     mut r = 0
     mut res = rt_chan_lock(c)
-    if __mem_load(c + 24) != 0 {
-        mut tail = __mem_load(c + 16)
-        __mem_store(s + 24, __mem_load(c + 80 + tail * 8))
+    if __mem_load(c + CH_COUNT) != 0 {
+        mut tail = __mem_load(c + CH_TAIL)
+        __mem_store(s + SEL_VALUE, __mem_load(c + CH_SLOTS + tail * 8))
         mut tail = tail + 1
         if tail >= __mem_load(c) {
             mut tail = 0
         }
-        __mem_store(c + 16, tail)
-        __mem_store(c + 24, __mem_load(c + 24) - 1)
-        mut wl = __mem_load(c + 72)
-        __mem_store(c + 72, 0)
+        __mem_store(c + CH_TAIL, tail)
+        __mem_store(c + CH_COUNT, __mem_load(c + CH_COUNT) - 1)
+        mut wl = __mem_load(c + CH_SEND_WAIT)
+        __mem_store(c + CH_SEND_WAIT, 0)
         mut r = 1
-    } else if __mem_load(c + 40) != 0 {
+    } else if __mem_load(c + CH_CLOSED) != 0 {
         mut r = 0 - 1
     }
     mut res = rt_chan_unlock(c)
@@ -915,28 +940,28 @@ fn rt_select_unpark(s: i64) (r: i64)
     mut n = __mem_load(s)
     while i < n {
         mut p = rt_select_proxy(s, i)
-        if __atomic_load(p + 16) == 1 {
-            mut a = s + 64 + i * 24
+        if __atomic_load(p + PX_LISTED) == 1 {
+            mut a = s + SEL_ARMS + i * 24
             mut c = __mem_load(a)
-            mut l = c + 64
-            if __mem_load(a + 8) == 2 {
-                mut l = c + 72
+            mut l = c + CH_RECV_WAIT
+            if __mem_load(a + ARM_KIND) == 2 {
+                mut l = c + CH_SEND_WAIT
             }
             mut res = rt_chan_lock(c)
             mut prev = 0
             mut x = __mem_load(l)
             while (x != 0) & (x != p) {
                 mut prev = x
-                mut x = __mem_load(x + 56)
+                mut x = __mem_load(x + CO_LINK)
             }
             if x == p {
                 if prev == 0 {
-                    __mem_store(l, __mem_load(p + 56))
+                    __mem_store(l, __mem_load(p + CO_LINK))
                 } else {
-                    __mem_store(prev + 56, __mem_load(p + 56))
+                    __mem_store(prev + CO_LINK, __mem_load(p + CO_LINK))
                 }
-                __atomic_store(p + 16, 0)
-                mut res = __atomic_add(s + 40, 0 - 1)
+                __atomic_store(p + PX_LISTED, 0)
+                mut res = __atomic_add(s + SEL_USERS, 0 - 1)
             }
             mut res = rt_chan_unlock(c)
         }
@@ -944,7 +969,7 @@ fn rt_select_unpark(s: i64) (r: i64)
     }
     // the proxies that a channel took out of its list, and a parker
     mut k = 0
-    while __atomic_load(s + 40) != 0 {
+    while __atomic_load(s + SEL_USERS) != 0 {
         mut k = k + 1
         if k > 100 {
             mut res = __thread_yield()
@@ -968,22 +993,22 @@ fn rt_select_try(s: i64) (r: i64)
     let co: i64 = 0
     let res: i64 = 0
     mut res = rt_select_unpark(s)
-    __atomic_store(s + 32, 0)
-    __mem_store(s + 8, __mem_load(s + 8) & 3)
+    __atomic_store(s + SEL_STATE, 0)
+    __mem_store(s + SEL_FLAGS, __mem_load(s + SEL_FLAGS) & 3)
     // a late proxy may have left the time of a wait in the frame
     mut co = __coro_self()
     if co != 0 {
-        __mem_store(co + 32, 0)
-        __mem_store(co + 40, 0)
+        __mem_store(co + CO_WAIT, 0)
+        __mem_store(co + CO_WAIT_FOR, 0)
     }
     mut n = __mem_load(s)
     mut r = 0 - 1
     while (i < n) & (r < 0) {
-        mut a = s + 64 + i * 24
-        if __mem_load(a + 8) == 1 {
+        mut a = s + SEL_ARMS + i * 24
+        if __mem_load(a + ARM_KIND) == 1 {
             mut k = rt_select_take(__mem_load(a), s)
         } else {
-            mut k = rt_chan_send(__mem_load(a), __mem_load(a + 16))
+            mut k = rt_chan_send(__mem_load(a), __mem_load(a + ARM_VALUE))
         }
         if k == 1 {
             mut r = i
@@ -994,10 +1019,10 @@ fn rt_select_try(s: i64) (r: i64)
         mut i = i + 1
     }
     if r < 0 {
-        if (__mem_load(s + 8) & 1) != 0 {
+        if (__mem_load(s + SEL_FLAGS) & 1) != 0 {
             mut r = n + 1
-        } else if (__mem_load(s + 8) & 2) != 0 {
-            if __clock_ns() >= __mem_load(s + 16) {
+        } else if (__mem_load(s + SEL_FLAGS) & 2) != 0 {
+            if __clock_ns() >= __mem_load(s + SEL_TIME) {
                 mut r = n
             }
         } else if closed == n {
@@ -1016,22 +1041,22 @@ fn rt_select_fire(p: i64) (r: i64)
     let res: i64 = 0
     mut s = __mem_load(p)
     while done == 0 {
-        mut v = __atomic_load(s + 32)
+        mut v = __atomic_load(s + SEL_STATE)
         if v == 0 {
-            if __atomic_cas(s + 32, 0, 1) == 0 {
+            if __atomic_cas(s + SEL_STATE, 0, 1) == 0 {
                 mut res = rt_select_wake(s)
                 mut done = 1
             }
         } else if v == 2 {
-            if __atomic_cas(s + 32, 2, 3) == 2 {
+            if __atomic_cas(s + SEL_STATE, 2, 3) == 2 {
                 mut done = 1
             }
         } else {
             mut done = 1
         }
     }
-    __atomic_store(p + 16, 0)
-    mut res = __atomic_add(s + 40, 0 - 1)
+    __atomic_store(p + PX_LISTED, 0)
+    mut res = __atomic_add(s + SEL_USERS, 0 - 1)
     mut r = 0
 }
 
@@ -1041,13 +1066,13 @@ fn rt_select_wake(s: i64) (r: i64)
 {
     let co: i64 = 0
     let res: i64 = 0
-    mut co = __mem_load(s + 48)
+    mut co = __mem_load(s + SEL_CORO)
     if co == 0 {
-        mut res = __atomic_add(s + 56, 1)
-        mut res = __thread_wake(s + 56, 1)
-    } else if (__mem_load(s + 8) & 4) != 0 {
-        __mem_store(co + 32, 5)
-        mut res = rt_io_kick(__mem_load(co + 48))
+        mut res = __atomic_add(s + SEL_SLEEP, 1)
+        mut res = __thread_wake(s + SEL_SLEEP, 1)
+    } else if (__mem_load(s + SEL_FLAGS) & 4) != 0 {
+        __mem_store(co + CO_WAIT, 5)
+        mut res = rt_io_kick(__mem_load(co + CO_SCHED))
     } else {
         mut res = rt_chan_ready(co)
     }
@@ -1056,7 +1081,7 @@ fn rt_select_wake(s: i64) (r: i64)
 
 // The proxies of the record s into the waiting lists of the channels of
 // its arms, unless an arm can go: 1 then, else 0.  The caller has set
-// the state of the wait to 2 and counted itself at +40.
+// the state of the wait to 2 and counted itself at SEL_USERS.
 fn rt_select_park(s: i64) (r: i64)
 {
     let n: i64 = 0
@@ -1069,39 +1094,39 @@ fn rt_select_park(s: i64) (r: i64)
     mut r = 0
     mut n = __mem_load(s)
     while (i < n) & (r == 0) {
-        mut a = s + 64 + i * 24
+        mut a = s + SEL_ARMS + i * 24
         mut c = __mem_load(a)
         mut p = rt_select_proxy(s, i)
         mut res = rt_chan_lock(c)
-        if __mem_load(c + 40) == 0 {
+        if __mem_load(c + CH_CLOSED) == 0 {
             mut cap = __mem_load(c)
-            if __mem_load(a + 8) == 1 {
-                if __mem_load(c + 24) > 0 {
+            if __mem_load(a + ARM_KIND) == 1 {
+                if __mem_load(c + CH_COUNT) > 0 {
                     mut r = 1
                 } else {
                     __mem_store(p, s)
-                    __mem_store(p + 8, 0 - 1)
-                    __atomic_store(p + 16, 1)
-                    __mem_store(p + 56, __mem_load(c + 64))
-                    __mem_store(c + 64, p)
-                    mut res = __atomic_add(s + 40, 1)
+                    __mem_store(p + PX_MARK, 0 - 1)
+                    __atomic_store(p + PX_LISTED, 1)
+                    __mem_store(p + CO_LINK, __mem_load(c + CH_RECV_WAIT))
+                    __mem_store(c + CH_RECV_WAIT, p)
+                    mut res = __atomic_add(s + SEL_USERS, 1)
                 }
             } else {
                 // room, or a channel that drops a value when it is full
-                if (__mem_load(c + 24) < cap) | ((__mem_load(c + 88 + cap * 8) & 255) != 0) {
+                if (__mem_load(c + CH_COUNT) < cap) | ((__mem_load(c + CH_FULL + cap * 8) & 255) != 0) {
                     mut r = 1
                 } else {
                     __mem_store(p, s)
-                    __mem_store(p + 8, 0 - 1)
-                    __atomic_store(p + 16, 1)
-                    __mem_store(p + 56, __mem_load(c + 72))
-                    __mem_store(c + 72, p)
-                    mut res = __atomic_add(s + 40, 1)
+                    __mem_store(p + PX_MARK, 0 - 1)
+                    __atomic_store(p + PX_LISTED, 1)
+                    __mem_store(p + CO_LINK, __mem_load(c + CH_SEND_WAIT))
+                    __mem_store(c + CH_SEND_WAIT, p)
+                    mut res = __atomic_add(s + SEL_USERS, 1)
                 }
             }
-        } else if __mem_load(a + 8) == 1 {
+        } else if __mem_load(a + ARM_KIND) == 1 {
             // closed, and a value still in it
-            if __mem_load(c + 24) > 0 {
+            if __mem_load(c + CH_COUNT) > 0 {
                 mut r = 1
             }
         }
@@ -1109,8 +1134,8 @@ fn rt_select_park(s: i64) (r: i64)
         mut i = i + 1
     }
     if r == 0 {
-        if (__mem_load(s + 8) & 2) != 0 {
-            if __clock_ns() >= __mem_load(s + 16) {
+        if (__mem_load(s + SEL_FLAGS) & 2) != 0 {
+            if __clock_ns() >= __mem_load(s + SEL_TIME) {
                 mut r = 1
             }
         }
@@ -1121,30 +1146,30 @@ fn rt_select_park(s: i64) (r: i64)
 // the scheduler q (0 for a thread): 1 when the select is to go on at
 // once, because an arm could go (go 1) or a proxy fired while it was
 // parked.  A coroutine that waits for its time gets the time 0 then, and
-// the poller lets it go.  The parker does not count at +40 any more after
-// this.
+// the poller lets it go.  The parker does not count at SEL_USERS any more
+// after this.
 fn rt_select_parked(s: i64, go: i64, c: i64, q: i64) (r: i64)
 {
     let old: i64 = 0
     let res: i64 = 0
     mut r = go
     if go == 1 {
-        __atomic_store(s + 32, 1)
+        __atomic_store(s + SEL_STATE, 1)
     } else {
         // open (2 to 0), unless a proxy fired meanwhile (3 to 1): the
         // state never passes 0 then, so no proxy lets it go on as well
-        mut old = __atomic_cas(s + 32, 2, 0)
+        mut old = __atomic_cas(s + SEL_STATE, 2, 0)
         if old == 3 {
-            __atomic_store(s + 32, 1)
-            if (__mem_load(s + 8) & 4) != 0 {
-                __mem_store(c + 32, 5)
+            __atomic_store(s + SEL_STATE, 1)
+            if (__mem_load(s + SEL_FLAGS) & 4) != 0 {
+                __mem_store(c + CO_WAIT, 5)
                 mut res = rt_io_kick(q)
             } else {
                 mut r = 1
             }
         }
     }
-    mut res = __atomic_add(s + 40, 0 - 1)
+    mut res = __atomic_add(s + SEL_USERS, 0 - 1)
 }
 
 // __select(s) in a .func: the thread waits until an arm can go (see
@@ -1158,23 +1183,23 @@ fn rt_select(s: i64) (r: i64)
     let left: i64 = 0
     mut r = rt_select_try(s)
     while r == 0 - 1 {
-        __mem_store(s + 48, 0)
-        mut res = __atomic_add(s + 40, 1)
-        __atomic_store(s + 32, 2)
-        mut w = __atomic_load(s + 56) & 4294967295
+        __mem_store(s + SEL_CORO, 0)
+        mut res = __atomic_add(s + SEL_USERS, 1)
+        __atomic_store(s + SEL_STATE, 2)
+        mut w = __atomic_load(s + SEL_SLEEP) & 4294967295
         mut go = rt_select_park(s)
         mut go = rt_select_parked(s, go, 0, 0)
         if go == 0 {
-            if (__mem_load(s + 8) & 2) != 0 {
-                mut left = (__mem_load(s + 16) - __clock_ns() + 999999) / 1000000
+            if (__mem_load(s + SEL_FLAGS) & 2) != 0 {
+                mut left = (__mem_load(s + SEL_TIME) - __clock_ns() + 999999) / 1000000
                 if left > 1 {
                     mut left = 1
                 }
                 if left > 0 {
                     mut res = __poll(0, 0, left)
                 }
-            } else if __atomic_load(s + 32) == 0 {
-                mut res = __thread_wait(s + 56, w)
+            } else if __atomic_load(s + SEL_STATE) == 0 {
+                mut res = __thread_wait(s + SEL_SLEEP, w)
             }
         }
         mut r = rt_select_try(s)
@@ -1265,19 +1290,19 @@ fn rt_mem_peak() (r: i64)
 //
 // In a coroutine io_wait is machine code (dfvm_as.al) that calls
 // rt_io_ready and yields 0 while that gives 0: the frame says why it
-// waits, +32 is 3 and +40 the word of the pollfd.  A scheduler keeps such
-// a coroutine in its list of descriptor waits and resumes it when poll
-// finds the descriptor ready (see "The scheduler"); a coroutine resumed by
-// hand looks again.  In a function io_wait is rt_io_wait, and the thread
+// waits, CO_WAIT is 3 and CO_WAIT_FOR the word of the pollfd.  A scheduler
+// keeps such a coroutine in its list of descriptor waits and resumes it
+// when poll finds the descriptor ready (see "The scheduler"); a coroutine
+// resumed by hand looks again.  In a function io_wait is rt_io_wait, and the thread
 // waits in poll.
 //
 // io_wait_until(fd, events, t) waits the same way until the time t (of
 // clock_ns) at most: it gives the events, a negative error number, or 0
 // when t came first.  In a coroutine it is machine code that calls
 // rt_io_ready_until and yields 0 while that gives 0, and turns the 65536
-// it gives when t has come into 0.  The frame says why it waits: +32 is 5
-// plus 256 times t in milliseconds (rounded up), +40 the word of the
-// pollfd.  A scheduler resumes it when the descriptor is ready or when
+// it gives when t has come into 0.  The frame says why it waits: CO_WAIT
+// is 5 plus 256 times t in milliseconds (rounded up), CO_WAIT_FOR the word
+// of the pollfd.  A scheduler resumes it when the descriptor is ready or when
 // that time has come.  In a function it is rt_io_wait_until, and the
 // thread waits in poll until t at most.
 
@@ -1304,8 +1329,8 @@ fn rt_io_ready(fd: i64, ev: i64) (r: i64)
     if k == 0 {
         mut c = __coro_self()
         if c != 0 {
-            __mem_store(c + 32, 3)
-            __mem_store(c + 40, w)
+            __mem_store(c + CO_WAIT, 3)
+            __mem_store(c + CO_WAIT_FOR, w)
         }
     }
     // poll leaves a negative descriptor alone: EBADF
@@ -1344,8 +1369,8 @@ fn rt_io_ready_until(fd: i64, ev: i64, t: i64) (r: i64)
             if c != 0 {
                 // the time in milliseconds, rounded up, so that a
                 // coroutine resumed at it finds t has come
-                __mem_store(c + 32, 5 + ((t + 999999) / 1000000) * 256)
-                __mem_store(c + 40, w)
+                __mem_store(c + CO_WAIT, 5 + ((t + 999999) / 1000000) * 256)
+                __mem_store(c + CO_WAIT_FOR, w)
             }
         }
     }
@@ -1418,9 +1443,9 @@ fn rt_io_wait_until(fd: i64, ev: i64, t: i64) (r: i64)
 fn rt_io_kick(q: i64) (r: i64)
 {
     let res: i64 = 0
-    if __atomic_load(q + 2208) != 0 {
-        if __atomic_swap(q + 2216, 1) == 0 {
-            mut res = __os_write(__mem_load(q + 2232), q + 2280, 1)
+    if __atomic_load(q + SC_IO_WAITING) != 0 {
+        if __atomic_swap(q + SC_IO_KICKED, 1) == 0 {
+            mut res = __os_write(__mem_load(q + SC_IO_PAIR_WRITE), q + SC_IO_BYTE, 1)
         }
     }
     mut r = 0
@@ -1585,20 +1610,30 @@ fn rt_slab_destroy(pool: i64) (r: i64)
 
 // Coroutines.  A coroutine is stackless: a function written with .coro
 // in DFVM assembly (coro in alang) keeps what lives across a yield in its
-// frame, memory from the kernel that coro_create gets.  The frame (see
-// "Coroutines" in dfvm_as.al):
-//
-//   +0   where the coroutine continues, 0 before its first resume
-//   +8   the code address of the coroutine
-//   +16  1 when the coroutine has finished
-//   +24  the value of its last yield, or its result
-//   +32  why it waits: 0 it can run, 1 a full channel, 2 an empty one,
-//        3 a descriptor, 5 + 256 t a descriptor until the time t (in
-//        milliseconds of clock_ns; see io_wait_until)
-//   +40  the channel it waits for, or the pollfd word of the descriptor
-//   +48  two words for a scheduler, 0 here
-//   +64  the port of its last __yield_to
-//   +72  its slots, the parameters first, and its operand stack
+// frame, memory from the kernel that coro_create gets.  The first word
+// of the frame, +0, is where the coroutine continues, 0 before its first
+// resume (see "Coroutines" in dfvm_as.al); then:
+const CO_CODE = 8           // the code address of the coroutine
+const CO_DONE = 16          // 1 when the coroutine has finished
+const CO_VALUE = 24         // the value of its last yield, or its result
+const CO_WAIT = 32          // why it waits: 0 it can run, 1 a full channel,
+                            //   2 an empty one, 3 a descriptor, 4 a
+                            //   channel with values that somebody else is
+                            //   to take, 5 + 256 t a descriptor until the
+                            //   time t (in milliseconds of clock_ns; see
+                            //   io_wait_until), 6 a select (and in a
+                            //   coroutine that has finished: a checked
+                            //   failure ended it, rt_sched_guard)
+const CO_WAIT_FOR = 40      // the channel it waits for, the pollfd word of
+                            //   the descriptor, or the record of the
+                            //   select
+const CO_SCHED = 48         // its scheduler, 0 without one
+const CO_LINK = 56          // with a scheduler: the next coroutine of the
+                            //   queue or the waiting list it is in, and
+                            //   the record of its worker while it runs
+const CO_PORT = 64          // the port of its last __yield_to
+const CO_SLOTS = 72         // its slots, the parameters first, and its
+                            //   operand stack
 //
 // The 8 bytes before the code of a coroutine hold the size of its frame
 // (low half) and "CORO" (high half).  Two builtins that exist in machine
@@ -1627,10 +1662,10 @@ fn rt_coro_create(top: i64, n: i64, slot: i64) (r: i64)
         mut size = word & 4294967295
         if 72 + n * 8 + 136 <= size {
             mut c = __malloc(size)
-            __mem_store(c + 8, f)
+            __mem_store(c + CO_CODE, f)
             mut i = 0
             while i < n {
-                __mem_store(c + 72 + i * 8, __mem_load(top + (n - 1 - i) * slot))
+                __mem_store(c + CO_SLOTS + i * 8, __mem_load(top + (n - 1 - i) * slot))
                 mut i = i + 1
             }
         }
@@ -1644,9 +1679,9 @@ fn rt_coro_resume(c: i64) (r: i64)
 {
     mut r = 0
     if c != 0 {
-        if __mem_load(c + 16) == 0 {
+        if __mem_load(c + CO_DONE) == 0 {
             __coro_switch(c)
-            mut r = __mem_load(c + 24)
+            mut r = __mem_load(c + CO_VALUE)
         }
     }
 }
@@ -1656,7 +1691,7 @@ fn rt_coro_done(c: i64) (r: i64)
 {
     mut r = 1
     if c != 0 {
-        mut r = __mem_load(c + 16)
+        mut r = __mem_load(c + CO_DONE)
     }
 }
 
@@ -1665,7 +1700,7 @@ fn rt_coro_port(c: i64) (r: i64)
 {
     mut r = 0
     if c != 0 {
-        mut r = __mem_load(c + 64)
+        mut r = __mem_load(c + CO_PORT)
     }
 }
 
@@ -1685,70 +1720,99 @@ fn rt_coro_port(c: i64) (r: i64)
 // wait of a run on the calling thread turns the run into one of one
 // worker, so that the thread can wait in poll.
 //
-// The memory of a scheduler (40960 bytes from the kernel, 0 at the
-// start):
-//   +0   the number of coroutines spawned that have not finished
-//   +8   how many workers __sched_run may use (1 unless set; 0 one per
-//        processor)
-//   +16  the lock of the shared queue
-//   +24  the shared queue (first, last, count; see rt_chan_put): the
-//        coroutines spawned, those that a descriptor lets go on, and
-//        those that a channel lets go on when no worker of this scheduler
-//        did it
-//   +48  the number of workers that sleep, or are about to
-//   +56  a word that changes when there is new work for sleeping workers
-//        (they sleep on its low 4 bytes)
-//   +64  1 when the run is over
-//   +72  the number of workers still in the run
-//   +80  the number of workers the run may have
-//   +88  set by a program: 1 when the run is to end when every coroutine
-//        waits for a channel and no worker can let one go on (a program
-//        whose other threads send to these channels leaves it 0)
-//   +96  1 when the run ended that way; __sched_run then gives the
-//        number of coroutines that have not finished
-//   +104 the number of workers that run coroutines
-//   +112 the number of workers that have started, +120 a lock for
-//        starting the next one
-//   +1024 for every worker 16 bytes: the scheduler and its number (what
-//        its thread is started with)
-//   +2176 the lock of the descriptor waits, +2184 the first of them (a
-//        list through +56 of the frames), +2192 how many
-//   +2200 1 while a worker polls them (one worker at a time)
-//   +2208 not 0 while that worker may wait in poll: 1 without a limit, 2
-//        for a millisecond; +2216 1 after a byte was written to wake it
-//        and not yet read
-//   +2224 the two ends of a socket pair, the one poll watches and the
-//        one a byte is written to (rt_io_kick); +2272 0 before the pair
-//        is made, 1 made, 2 when it could not be made
-//   +2240 the pollfds of a poll, +2248 how many fit, +2256 the
-//        coroutine of each
-//   +2264 the time (clock_ns) of the last poll; +2280 the byte to write
-//   +2288 a channel, or 0: it gets the address of every coroutine that
-//        has finished (a program stores it there; when the channel is
-//        full, the address is dropped)
-//   +2296 set by a program: 1 when a checked failure in a coroutine ends
-//        that coroutine instead of the program (rt_sched_guard)
-//   +4096 a record for every worker (up to 64), 128 bytes each, so that
-//        two workers never write the same line of a cache: +0 the lock
-//        of its queue, +8 first, +16 last, +24 count, +32 a count of
-//        what the worker does (every coroutine it takes and every
-//        channel builtin of the coroutines it runs), +40 the address of
-//        its lists of pieces of the heap
-//   +12288 for every worker 448 bytes: the pieces of the heap that it
-//        holds (see "The heap")
-// A coroutine of the scheduler holds the address of the scheduler at +48
-// of its frame.  The word +56 is the next coroutine of the queue or the
-// waiting list it is in, and the record of its worker while it runs.
+// The memory of a scheduler is 40960 bytes from the kernel, 0 at the
+// start.  Its first word, +0, is the number of coroutines spawned that
+// have not finished; then:
+const SC_MAX_WORKERS = 8    // how many workers __sched_run may use (1
+                            //   unless set; 0 one per processor)
+const SC_LOCK = 16          // the lock of the shared queue
+const SC_QUEUE = 24         // the shared queue (first, last, count; see
+                            //   rt_chan_put): the coroutines spawned,
+                            //   those that a descriptor lets go on, and
+                            //   those that a channel lets go on when no
+                            //   worker of this scheduler did it
+const SC_QUEUE_COUNT = 40   // its count, SC_QUEUE + QU_COUNT
+const SC_SLEEPERS = 48      // the number of workers that sleep, or are
+                            //   about to
+const SC_CHANGE = 56        // a word that changes when there is new work
+                            //   for sleeping workers (they sleep on its
+                            //   low 4 bytes)
+const SC_OVER = 64          // 1 when the run is over
+const SC_IN_RUN = 72        // the number of workers still in the run
+const SC_RUN_WORKERS = 80   // the number of workers the run may have
+const SC_END_STUCK = 88     // set by a program: 1 when the run is to end
+                            //   when every coroutine waits for a channel
+                            //   and no worker can let one go on (a program
+                            //   whose other threads send to these channels
+                            //   leaves it 0)
+const SC_STUCK = 96         // 1 when the run ended that way; __sched_run
+                            //   then gives the number of coroutines that
+                            //   have not finished
+const SC_BUSY = 104         // the number of workers that run coroutines
+const SC_STARTED = 112      // the number of workers that have started
+const SC_START_LOCK = 120   // a lock for starting the next one
+const SC_STARTS = 1024      // for every worker 16 bytes: the scheduler and
+                            //   its number (what its thread is started
+                            //   with)
+const SC_IO_LOCK = 2176     // the lock of the descriptor waits
+const SC_IO_FIRST = 2184    // the first of them (a list through CO_LINK
+                            //   of the frames)
+const SC_IO_COUNT = 2192    // how many there are
+const SC_IO_POLLING = 2200  // 1 while a worker polls them (one worker at
+                            //   a time)
+const SC_IO_WAITING = 2208  // not 0 while that worker may wait in poll: 1
+                            //   without a limit, 2 for a millisecond
+const SC_IO_KICKED = 2216   // 1 after a byte was written to wake it and
+                            //   not yet read
+const SC_IO_PAIR = 2224     // the two ends of a socket pair: the one poll
+const SC_IO_PAIR_WRITE = 2232   // watches, and the one a byte is written
+                            //   to (rt_io_kick)
+const SC_IO_FDS = 2240      // the pollfds of a poll
+const SC_IO_CAP = 2248      // how many fit
+const SC_IO_COROS = 2256    // the coroutine of each
+const SC_IO_TIME = 2264     // the time (clock_ns) of the last poll
+const SC_IO_PAIR_STATE = 2272   // 0 before the pair is made, 1 made, 2
+                            //   when it could not be made
+const SC_IO_BYTE = 2280     // the byte to write
+const SC_ENDED = 2288       // a channel, or 0: it gets the address of
+                            //   every coroutine that has finished (a
+                            //   program stores it there; when the channel
+                            //   is full, the address is dropped)
+const SC_GUARD = 2296       // set by a program: 1 when a checked failure
+                            //   in a coroutine ends that coroutine instead
+                            //   of the program (rt_sched_guard)
+const SC_WORKERS = 4096     // a record for every worker (up to 64), 128
+                            //   bytes each, so that two workers never
+                            //   write the same line of a cache
+const SC_PIECES = 12288     // for every worker 448 bytes: the pieces of
+                            //   the heap that it holds (see "The heap")
+// The record of a worker begins with the lock of its queue, +0; then:
+const WK_QUEUE = 8          // its queue: first, last, count
+const WK_FIRST = 8
+const WK_LAST = 16
+const WK_COUNT = 24
+const WK_STEPS = 32         // a count of what the worker does (every
+                            //   coroutine it takes and every channel
+                            //   builtin of the coroutines it runs)
+const WK_PIECES = 40        // the address of its lists of pieces of the
+                            //   heap
+const WK_GUARD = 48         // while it runs a coroutine under a guard
+                            //   (SC_GUARD): where a checked failure comes
+                            //   back to (rt_sched_guard)
+// A coroutine of the scheduler holds the address of the scheduler at
+// CO_SCHED of its frame.  The word CO_LINK is the next coroutine of the
+// queue or the waiting list it is in, and the record of its worker while
+// it runs.
 //
 // A worker takes the first coroutine of its own queue; when that is
 // empty, the first of the shared queue; when that is empty too, it looks
 // at the other workers.  After the coroutine has stopped, the worker
 // looks at it: finished, it is counted off, and the last one ends the
-// run; stopped because a channel is full or empty (+32 and +40 of its
-// frame), it goes on the waiting list of the channel, unless the channel
-// changed in the meantime (rt_sched_park); stopped because of a
-// descriptor, it goes on the list of descriptor waits; otherwise it goes
-// to the end of the worker's own queue.
+// run; stopped because a channel is full or empty (CO_WAIT and
+// CO_WAIT_FOR of its frame), it goes on the waiting list of the channel,
+// unless the channel changed in the meantime (rt_sched_park); stopped
+// because of a descriptor, it goes on the list of descriptor waits;
+// otherwise it goes to the end of the worker's own queue.
 //
 // Who runs what.  A coroutine that a channel lets go on is queued on the
 // worker whose coroutine sent, received or closed (rt_chan_ready): a
@@ -1766,7 +1830,7 @@ fn rt_coro_port(c: i64) (r: i64)
 // tells it of new work in the shared queue (rt_io_kick), and, while
 // other workers run coroutines, for a millisecond at most, after which
 // it looks at their queues again.  The other workers without work sleep
-// on the word +56.  When the last worker that looks finds work, it wakes
+// on the word SC_CHANGE.  When the last worker that looks finds work, it wakes
 // a sleeper, or starts the next thread when none sleeps and the run may
 // have more workers: the run begins with the calling thread alone, and
 // has as many threads as had work at the same time.
@@ -1781,36 +1845,37 @@ fn rt_sched_create() (r: i64)
 {
     let q: i64 = 0
     mut q = __os_alloc(40960)
-    __mem_store(q + 8, 1)
+    __mem_store(q + SC_MAX_WORKERS, 1)
     mut r = q
 }
 
 // Run the coroutine c, which the worker with the record rec runs, until
 // its next yield or its end, and come back here when a checked failure
 // happens in it (an index, a division, make, a contract, graph_fail of
-// lib/graph.al): it has ended then, with +32 of its frame 6, +24 the
-// address of the text of the failure (4096 bytes of the kernel, which
-// __os_release gives back) and +40 its length plus 2^32 times the status
-// that the program would have stopped with.  The place to come back to
-// (208 bytes: the registers of catch_set, the text, its length, the
-// status, and the place of the guard around it) is at +48 of the record
-// of the worker while the coroutine runs: rt_bounds_fail finds it there.
+// lib/graph.al): it has ended then, with CO_WAIT of its frame 6, CO_VALUE
+// the address of the text of the failure (4096 bytes of the kernel, which
+// __os_release gives back) and CO_WAIT_FOR its length plus 2^32 times the
+// status that the program would have stopped with.  The place to come
+// back to (208 bytes: the registers of catch_set, the text, its length,
+// the status, and the place of the guard around it) is at WK_GUARD of the
+// record of the worker while the coroutine runs: rt_bounds_fail finds it
+// there.
 fn rt_sched_guard(c: i64, rec: i64) (r: i64)
 {
     let g: i64 = 0
     mut g = __alloca(208)
-    __mem_store(g + 200, __mem_load(rec + 48))
+    __mem_store(g + 200, __mem_load(rec + WK_GUARD))
     mut r = 0
     if __catch_set(g) == 0 {
-        __mem_store(rec + 48, g)
+        __mem_store(rec + WK_GUARD, g)
         __coro_switch(c)
-        __mem_store(rec + 48, __mem_load(g + 200))
+        __mem_store(rec + WK_GUARD, __mem_load(g + 200))
     } else {
-        __mem_store(rec + 48, __mem_load(g + 200))
-        __mem_store(c + 16, 1)
-        __mem_store(c + 32, 6)
-        __mem_store(c + 24, __mem_load(g + 176))
-        __mem_store(c + 40, __mem_load(g + 184) + (__mem_load(g + 192) << 32))
+        __mem_store(rec + WK_GUARD, __mem_load(g + 200))
+        __mem_store(c + CO_DONE, 1)
+        __mem_store(c + CO_WAIT, 6)
+        __mem_store(c + CO_VALUE, __mem_load(g + 176))
+        __mem_store(c + CO_WAIT_FOR, __mem_load(g + 184) + (__mem_load(g + 192) << 32))
     }
 }
 
@@ -1826,7 +1891,7 @@ fn rt_sched_set_workers(q: i64, n: i64) (r: i64)
     if w < 0 {
         mut w = 0
     }
-    __mem_store(q + 8, w)
+    __mem_store(q + SC_MAX_WORKERS, w)
     mut r = 0
 }
 
@@ -1842,11 +1907,11 @@ fn rt_sched_lock(a: i64) (r: i64)
 fn rt_sched_kick(q: i64) (r: i64)
 {
     let res: i64 = 0
-    if __atomic_load(q + 2208) != 0 {
+    if __atomic_load(q + SC_IO_WAITING) != 0 {
         mut res = rt_io_kick(q)
-    } else if __atomic_load(q + 48) != 0 {
-        mut res = __atomic_add(q + 56, 1)
-        mut res = __thread_wake(q + 56, 1)
+    } else if __atomic_load(q + SC_SLEEPERS) != 0 {
+        mut res = __atomic_add(q + SC_CHANGE, 1)
+        mut res = __thread_wake(q + SC_CHANGE, 1)
     }
     mut r = 0
 }
@@ -1856,11 +1921,11 @@ fn rt_sched_spawn(q: i64, c: i64) (r: i64)
 {
     let res: i64 = 0
     if c != 0 {
-        __mem_store(c + 48, q)
+        __mem_store(c + CO_SCHED, q)
         mut res = __atomic_add(q, 1)
-        mut res = rt_sched_lock(q + 16)
-        mut res = rt_chan_put(q + 24, c)
-        __atomic_store(q + 16, 0)
+        mut res = rt_sched_lock(q + SC_LOCK)
+        mut res = rt_chan_put(q + SC_QUEUE, c)
+        __atomic_store(q + SC_LOCK, 0)
         mut res = rt_sched_kick(q)
     }
     mut r = 0
@@ -1875,7 +1940,7 @@ fn rt_sched_push(l: i64, c: i64) (r: i64)
     }
     mut res = rt_chan_put(l, c)
     __atomic_store(l - 8, 0)
-    mut r = __mem_load(l + 16)
+    mut r = __mem_load(l + QU_COUNT)
 }
 
 // The first coroutine of the queue l whose lock is at l - 8, or 0.
@@ -1884,7 +1949,7 @@ fn rt_sched_pop(l: i64) (r: i64)
     let c: i64 = 0
     let res: i64 = 0
     mut c = 0
-    if __atomic_load(l + 16) > 0 {
+    if __atomic_load(l + QU_COUNT) > 0 {
         if __atomic_swap(l - 8, 1) != 0 {
             mut res = rt_sched_lock(l - 8)
         }
@@ -1917,16 +1982,16 @@ fn rt_sched_take(q: i64, k: i64, seen: i64, looks: i64) (r: i64)
     let nx: i64 = 0
     let res: i64 = 0
     let own: i64 = 0
-    mut n = __atomic_load(q + 112)
-    mut own = q + 4096 + k * 128 + 8
+    mut n = __atomic_load(q + SC_STARTED)
+    mut own = q + SC_WORKERS + k * 128 + WK_QUEUE
     mut c = 0
     mut j = 0
     while j < n {
         if (c == 0) & (j != k) {
-            mut v = q + 4096 + j * 128
+            mut v = q + SC_WORKERS + j * 128
             mut e = seen + j * 16
-            if __atomic_load(v + 24) > 0 {
-                mut o = __mem_load(v + 32)
+            if __atomic_load(v + WK_COUNT) > 0 {
+                mut o = __mem_load(v + WK_STEPS)
                 if o != __mem_load(e) {
                     __mem_store(e, o)
                     __mem_store(e + 8, 0)
@@ -1936,23 +2001,23 @@ fn rt_sched_take(q: i64, k: i64, seen: i64, looks: i64) (r: i64)
                 if __mem_load(e + 8) >= looks {
                     __mem_store(e + 8, 0)
                     mut res = rt_sched_lock(v)
-                    mut m = __mem_load(v + 24)
+                    mut m = __mem_load(v + WK_COUNT)
                     if m > 0 {
                         // the first half (rounded up) of the queue, as a chain
                         mut half = (m + 1) / 2
-                        mut c = __mem_load(v + 8)
+                        mut c = __mem_load(v + WK_FIRST)
                         mut t = c
                         mut i = 1
                         while i < half {
-                            mut t = __mem_load(t + 56)
+                            mut t = __mem_load(t + CO_LINK)
                             mut i = i + 1
                         }
-                        __mem_store(v + 8, __mem_load(t + 56))
-                        if __mem_load(v + 8) == 0 {
-                            __mem_store(v + 16, 0)
+                        __mem_store(v + WK_FIRST, __mem_load(t + CO_LINK))
+                        if __mem_load(v + WK_FIRST) == 0 {
+                            __mem_store(v + WK_LAST, 0)
                         }
-                        __atomic_store(v + 24, m - half)
-                        __mem_store(t + 56, 0)
+                        __atomic_store(v + WK_COUNT, m - half)
+                        __mem_store(t + CO_LINK, 0)
                     }
                     __atomic_store(v, 0)
                 }
@@ -1963,9 +2028,9 @@ fn rt_sched_take(q: i64, k: i64, seen: i64, looks: i64) (r: i64)
         mut j = j + 1
     }
     if c != 0 {
-        mut t = __mem_load(c + 56)
+        mut t = __mem_load(c + CO_LINK)
         while t != 0 {
-            mut nx = __mem_load(t + 56)
+            mut nx = __mem_load(t + CO_LINK)
             mut res = rt_sched_push(own, t)
             mut t = nx
         }
@@ -1980,10 +2045,10 @@ fn rt_sched_idle(q: i64) (r: i64)
 {
     let idle: i64 = 0
     mut idle = 1
-    if __atomic_load(q + 64) != 0 {
+    if __atomic_load(q + SC_OVER) != 0 {
         mut idle = 0
     }
-    if __atomic_load(q + 40) != 0 {
+    if __atomic_load(q + SC_QUEUE_COUNT) != 0 {
         mut idle = 0
     }
     mut r = idle
@@ -1996,13 +2061,13 @@ fn rt_sched_empty(q: i64) (r: i64)
     let n: i64 = 0
     let empty: i64 = 0
     mut empty = 1
-    if __atomic_load(q + 40) != 0 {
+    if __atomic_load(q + SC_QUEUE_COUNT) != 0 {
         mut empty = 0
     }
-    mut n = __atomic_load(q + 112)
+    mut n = __atomic_load(q + SC_STARTED)
     mut k = 0
     while k < n {
-        if __atomic_load(q + 4096 + k * 128 + 24) != 0 {
+        if __atomic_load(q + SC_WORKERS + k * 128 + WK_COUNT) != 0 {
             mut empty = 0
         }
         mut k = k + 1
@@ -2018,31 +2083,31 @@ fn rt_sched_more(q: i64) (r: i64)
     let j: i64 = 0
     let res: i64 = 0
     mut r = 0
-    if __atomic_load(q + 112) < __mem_load(q + 80) {
-        mut res = rt_sched_lock(q + 120)
-        mut s = __mem_load(q + 112)
-        if (s < __mem_load(q + 80)) & (__atomic_load(q + 64) == 0) {
-            mut j = q + 1024 + s * 16
+    if __atomic_load(q + SC_STARTED) < __mem_load(q + SC_RUN_WORKERS) {
+        mut res = rt_sched_lock(q + SC_START_LOCK)
+        mut s = __mem_load(q + SC_STARTED)
+        if (s < __mem_load(q + SC_RUN_WORKERS)) & (__atomic_load(q + SC_OVER) == 0) {
+            mut j = q + SC_STARTS + s * 16
             __mem_store(j, q)
             __mem_store(j + 8, s)
-            mut res = __atomic_add(q + 72, 1)
-            __atomic_store(q + 112, s + 1)
+            mut res = __atomic_add(q + SC_IN_RUN, 1)
+            __atomic_store(q + SC_STARTED, s + 1)
             mut res = rt_thread_spawn(rt_sched_worker, j)
             if res < 0 {
                 // no thread: the run has the workers that it has
-                mut res = __atomic_add(q + 72, 0 - 1)
-                __atomic_store(q + 112, s)
-                __mem_store(q + 80, s)
+                mut res = __atomic_add(q + SC_IN_RUN, 0 - 1)
+                __atomic_store(q + SC_STARTED, s)
+                __mem_store(q + SC_RUN_WORKERS, s)
             } else {
                 mut r = 1
             }
         }
-        __atomic_store(q + 120, 0)
+        __atomic_store(q + SC_START_LOCK, 0)
     }
 }
 
 // The coroutine co of a worker stopped because the channel c is full
-// (+32 of its frame is 1) or empty (2), or because it has values that
+// (CO_WAIT of its frame is 1) or empty (2), or because it has values that
 // somebody else is to take (4).  Put it on the waiting list of
 // the channel, under the lock of the channel, unless the channel has
 // room, a value or is closed by now: then the result is 1 and the
@@ -2054,33 +2119,33 @@ fn rt_sched_park(c: i64, co: i64) (r: i64)
     let kind: i64 = 0
     let ready: i64 = 0
     let res: i64 = 0
-    mut kind = __mem_load(co + 32)
+    mut kind = __mem_load(co + CO_WAIT)
     mut ready = 0
     mut res = rt_chan_lock(c)
-    if __mem_load(c + 40) != 0 {
+    if __mem_load(c + CH_CLOSED) != 0 {
         mut ready = 1
     }
     if kind == 2 {
-        if __mem_load(c + 24) > 0 {
+        if __mem_load(c + CH_COUNT) > 0 {
             mut ready = 1
         }
     } else {
-        if __mem_load(c + 24) < __mem_load(c) {
+        if __mem_load(c + CH_COUNT) < __mem_load(c) {
             if kind == 1 {
                 mut ready = 1
             }
         }
-        if __mem_load(c + 24) == 0 {
+        if __mem_load(c + CH_COUNT) == 0 {
             mut ready = 1
         }
     }
     if ready == 0 {
         if kind == 2 {
-            __mem_store(co + 56, __mem_load(c + 64))
-            __mem_store(c + 64, co)
+            __mem_store(co + CO_LINK, __mem_load(c + CH_RECV_WAIT))
+            __mem_store(c + CH_RECV_WAIT, co)
         } else {
-            __mem_store(co + 56, __mem_load(c + 72))
-            __mem_store(c + 72, co)
+            __mem_store(co + CO_LINK, __mem_load(c + CH_SEND_WAIT))
+            __mem_store(c + CH_SEND_WAIT, co)
         }
     }
     mut res = rt_chan_unlock(c)
@@ -2093,16 +2158,16 @@ fn rt_sched_park(c: i64, co: i64) (r: i64)
 fn rt_sched_io_park(q: i64, c: i64) (r: i64)
 {
     let res: i64 = 0
-    mut res = rt_sched_lock(q + 2176)
-    __mem_store(c + 56, __mem_load(q + 2184))
-    __mem_store(q + 2184, c)
-    __atomic_store(q + 2192, __mem_load(q + 2192) + 1)
-    __atomic_store(q + 2176, 0)
+    mut res = rt_sched_lock(q + SC_IO_LOCK)
+    __mem_store(c + CO_LINK, __mem_load(q + SC_IO_FIRST))
+    __mem_store(q + SC_IO_FIRST, c)
+    __atomic_store(q + SC_IO_COUNT, __mem_load(q + SC_IO_COUNT) + 1)
+    __atomic_store(q + SC_IO_LOCK, 0)
     mut r = rt_io_kick(q)
 }
 
 // The coroutine c of the scheduler q waits in a select (kind 6, its
-// record at +40; see "select"): its proxies into the waiting lists of the
+// record at CO_WAIT_FOR; see "select"): its proxies into the waiting lists of the
 // channels, and with a time it waits for that as for a descriptor.  1
 // when it can go on at once.
 fn rt_sched_select(q: i64, c: i64) (r: i64)
@@ -2110,16 +2175,16 @@ fn rt_sched_select(q: i64, c: i64) (r: i64)
     let s: i64 = 0
     let go: i64 = 0
     let res: i64 = 0
-    mut s = __mem_load(c + 40)
-    __mem_store(s + 48, c)
-    mut res = __atomic_add(s + 40, 1)
-    __atomic_store(s + 32, 2)
+    mut s = __mem_load(c + CO_WAIT_FOR)
+    __mem_store(s + SEL_CORO, c)
+    mut res = __atomic_add(s + SEL_USERS, 1)
+    __atomic_store(s + SEL_STATE, 2)
     mut go = rt_select_park(s)
-    if (go == 0) & ((__mem_load(s + 8) & 2) != 0) {
+    if (go == 0) & ((__mem_load(s + SEL_FLAGS) & 2) != 0) {
         // the time in milliseconds, rounded up, and no descriptor
-        __mem_store(c + 32, 5 + ((__mem_load(s + 16) + 999999) / 1000000) * 256)
-        __mem_store(c + 40, 4294967295)
-        __mem_store(s + 8, __mem_load(s + 8) | 4)
+        __mem_store(c + CO_WAIT, 5 + ((__mem_load(s + SEL_TIME) + 999999) / 1000000) * 256)
+        __mem_store(c + CO_WAIT_FOR, 4294967295)
+        __mem_store(s + SEL_FLAGS, __mem_load(s + SEL_FLAGS) | 4)
         mut res = rt_sched_io_park(q, c)
     }
     mut r = rt_select_parked(s, go, c, q)
@@ -2132,21 +2197,21 @@ fn rt_sched_io_pair(q: i64) (r: i64)
 {
     let p: i64 = 0
     let res: i64 = 0
-    if __mem_load(q + 2272) == 0 {
+    if __mem_load(q + SC_IO_PAIR_STATE) == 0 {
         mut p = __alloca(16)
         __mem_store(p, 0)
         mut res = __socket_pair(1, 1, 0, p)
         if res == 0 {
-            __mem_store(q + 2224, __mem_load(p) & 4294967295)
-            __mem_store(q + 2232, (__mem_load(p) >> 32) & 4294967295)
-            mut res = __fcntl_set_nonblock(__mem_load(q + 2224))
-            mut res = __fcntl_set_nonblock(__mem_load(q + 2232))
-            __mem_store(q + 2272, 1)
+            __mem_store(q + SC_IO_PAIR, __mem_load(p) & 4294967295)
+            __mem_store(q + SC_IO_PAIR_WRITE, (__mem_load(p) >> 32) & 4294967295)
+            mut res = __fcntl_set_nonblock(__mem_load(q + SC_IO_PAIR))
+            mut res = __fcntl_set_nonblock(__mem_load(q + SC_IO_PAIR_WRITE))
+            __mem_store(q + SC_IO_PAIR_STATE, 1)
         } else {
-            __mem_store(q + 2272, 2)
+            __mem_store(q + SC_IO_PAIR_STATE, 2)
         }
     }
-    mut r = __mem_load(q + 2272)
+    mut r = __mem_load(q + SC_IO_PAIR_STATE)
 }
 
 // Poll the descriptor waits of q, waiting up to ms milliseconds (-1 no
@@ -2175,7 +2240,7 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
     let kind: i64 = 0
     let due: i64 = 0
     mut got = 0 - 1
-    if __atomic_cas(q + 2200, 0, 1) == 0 {
+    if __atomic_cas(q + SC_IO_POLLING, 0, 1) == 0 {
         mut got = 0
         mut t = ms
         mut pair = 0
@@ -2192,40 +2257,40 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
             }
         }
         // the list, into the arrays, and the socket pair behind it
-        mut res = rt_sched_lock(q + 2176)
-        mut n = __mem_load(q + 2192)
-        if n + 1 > __mem_load(q + 2248) {
+        mut res = rt_sched_lock(q + SC_IO_LOCK)
+        mut n = __mem_load(q + SC_IO_COUNT)
+        if n + 1 > __mem_load(q + SC_IO_CAP) {
             mut cap = (n + 1) * 2
             if cap < 64 {
                 mut cap = 64
             }
-            if __mem_load(q + 2248) > 0 {
-                mut res = __release(__mem_load(q + 2240), __mem_load(q + 2248) * 8)
-                mut res = __release(__mem_load(q + 2256), __mem_load(q + 2248) * 8)
+            if __mem_load(q + SC_IO_CAP) > 0 {
+                mut res = __release(__mem_load(q + SC_IO_FDS), __mem_load(q + SC_IO_CAP) * 8)
+                mut res = __release(__mem_load(q + SC_IO_COROS), __mem_load(q + SC_IO_CAP) * 8)
             }
-            __mem_store(q + 2240, __malloc(cap * 8))
-            __mem_store(q + 2256, __malloc(cap * 8))
-            __mem_store(q + 2248, cap)
+            __mem_store(q + SC_IO_FDS, __malloc(cap * 8))
+            __mem_store(q + SC_IO_COROS, __malloc(cap * 8))
+            __mem_store(q + SC_IO_CAP, cap)
         }
-        mut fds = __mem_load(q + 2240)
-        mut cos = __mem_load(q + 2256)
-        mut c = __mem_load(q + 2184)
+        mut fds = __mem_load(q + SC_IO_FDS)
+        mut cos = __mem_load(q + SC_IO_COROS)
+        mut c = __mem_load(q + SC_IO_FIRST)
         mut i = 0
         mut soon = 0 - 1
         while c != 0 {
-            __mem_store(fds + i * 8, __mem_load(c + 40) & 281474976710655)
+            __mem_store(fds + i * 8, __mem_load(c + CO_WAIT_FOR) & 281474976710655)
             __mem_store(cos + i * 8, c)
             // the earliest time of the waits that have one
-            mut kind = __mem_load(c + 32)
+            mut kind = __mem_load(c + CO_WAIT)
             if (kind & 255) == 5 {
                 if (soon < 0) | ((kind >> 8) < soon) {
                     mut soon = kind >> 8
                 }
             }
             mut i = i + 1
-            mut c = __mem_load(c + 56)
+            mut c = __mem_load(c + CO_LINK)
         }
-        __atomic_store(q + 2176, 0)
+        __atomic_store(q + SC_IO_LOCK, 0)
         // wait no longer than until that time
         if soon >= 0 {
             mut now = __clock_ns() / 1000000
@@ -2237,7 +2302,7 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
         }
         mut m = n
         if pair == 1 {
-            __mem_store(fds + n * 8, __mem_load(q + 2224) | (1 << 32))
+            __mem_store(fds + n * 8, __mem_load(q + SC_IO_PAIR) | (1 << 32))
             mut m = n + 1
             // wait only while the shared queue is empty and there is no
             // new wait: a worker that adds either after this writes a byte
@@ -2247,24 +2312,24 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
             if (t < 0) | (t > 1) {
                 mut res = 1
             }
-            mut res = __atomic_swap(q + 2208, res)
+            mut res = __atomic_swap(q + SC_IO_WAITING, res)
             if rt_sched_idle(q) == 0 {
                 mut t = 0
             }
-            if __atomic_load(q + 2192) != n {
+            if __atomic_load(q + SC_IO_COUNT) != n {
                 mut t = 0
             }
             // while workers run coroutines, look at their queues again
             // after a millisecond; a worker that begins to run one after
             // this writes a byte
             if (t < 0) | (t > 1) {
-                if __atomic_load(q + 104) > 0 {
+                if __atomic_load(q + SC_BUSY) > 0 {
                     mut t = 1
                 }
             }
         }
         mut k = __poll(fds, m, t)
-        __atomic_store(q + 2208, 0)
+        __atomic_store(q + SC_IO_WAITING, 0)
         // the waits whose time has come, as if their descriptors were ready
         mut due = 0
         if soon >= 0 {
@@ -2272,10 +2337,10 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
             mut i = 0
             while i < n {
                 mut c = __mem_load(cos + i * 8)
-                mut kind = __mem_load(c + 32)
+                mut kind = __mem_load(c + CO_WAIT)
                 if (kind & 255) == 5 {
                     if (kind >> 8) <= now {
-                        __mem_store(c + 32, 0)
+                        __mem_store(c + CO_WAIT, 0)
                         mut due = 1
                     }
                 }
@@ -2293,49 +2358,49 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
                     mut buf = __alloca(64)
                     mut res = 1
                     while res > 0 {
-                        mut res = __os_read(__mem_load(q + 2224), buf, 64)
+                        mut res = __os_read(__mem_load(q + SC_IO_PAIR), buf, 64)
                     }
-                    mut res = __atomic_swap(q + 2216, 0)
+                    mut res = __atomic_swap(q + SC_IO_KICKED, 0)
                 }
             }
             mut i = 0
             while i < n {
                 if k > 0 {
                     if (__mem_load(fds + i * 8) >> 48) != 0 {
-                        __mem_store(__mem_load(cos + i * 8) + 32, 0)
+                        __mem_store(__mem_load(cos + i * 8) + CO_WAIT, 0)
                     }
                 }
                 mut i = i + 1
             }
             // the ready ones, from the list into the shared queue
-            mut res = rt_sched_lock(q + 2176)
+            mut res = rt_sched_lock(q + SC_IO_LOCK)
             mut prev = 0
-            mut c = __mem_load(q + 2184)
+            mut c = __mem_load(q + SC_IO_FIRST)
             while c != 0 {
-                mut nx = __mem_load(c + 56)
-                if __mem_load(c + 32) == 0 {
+                mut nx = __mem_load(c + CO_LINK)
+                if __mem_load(c + CO_WAIT) == 0 {
                     if prev == 0 {
-                        __mem_store(q + 2184, nx)
+                        __mem_store(q + SC_IO_FIRST, nx)
                     } else {
-                        __mem_store(prev + 56, nx)
+                        __mem_store(prev + CO_LINK, nx)
                     }
-                    __atomic_store(q + 2192, __mem_load(q + 2192) - 1)
-                    mut res = rt_sched_lock(q + 16)
-                    mut res = rt_chan_put(q + 24, c)
-                    __atomic_store(q + 16, 0)
+                    __atomic_store(q + SC_IO_COUNT, __mem_load(q + SC_IO_COUNT) - 1)
+                    mut res = rt_sched_lock(q + SC_LOCK)
+                    mut res = rt_chan_put(q + SC_QUEUE, c)
+                    __atomic_store(q + SC_LOCK, 0)
                     mut got = got + 1
                 } else {
                     mut prev = c
                 }
                 mut c = nx
             }
-            __atomic_store(q + 2176, 0)
+            __atomic_store(q + SC_IO_LOCK, 0)
             if got > 0 {
                 mut res = rt_sched_kick(q)
             }
         }
-        __mem_store(q + 2264, __clock_ns())
-        __atomic_store(q + 2200, 0)
+        __mem_store(q + SC_IO_TIME, __clock_ns())
+        __atomic_store(q + SC_IO_POLLING, 0)
     }
     mut r = got
 }
@@ -2345,7 +2410,7 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
 fn rt_sched_ended(q: i64, c: i64) (r: i64)
 {
     let ch: i64 = 0
-    mut ch = __mem_load(q + 2288)
+    mut ch = __mem_load(q + SC_ENDED)
     mut r = 0
     if ch != 0 {
         mut r = rt_chan_send(ch, c)
@@ -2376,9 +2441,9 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     mut looks = 128
     mut among = 0
     mut cal = 0
-    mut rec = q + 4096 + k * 128
-    mut own = rec + 8
-    __mem_store(rec + 40, q + 12288 + k * 448)
+    mut rec = q + SC_WORKERS + k * 128
+    mut own = rec + WK_QUEUE
+    __mem_store(rec + WK_PIECES, q + SC_PIECES + k * 448)
     mut seen = __alloca(1024)
     mut i = 0
     while i < 128 {
@@ -2389,19 +2454,19 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     mut tick = 0
     mut on = 0
     mut quiet = 0
-    while __atomic_load(q + 64) == 0 {
+    while __atomic_load(q + SC_OVER) == 0 {
         // now and then the shared queue first, so that coroutines that
         // wait there are not held up by those of the own queue
         mut tick = tick + 1
         mut c = 0
         if (tick & 31) == 0 {
-            mut c = rt_sched_pop(q + 24)
+            mut c = rt_sched_pop(q + SC_QUEUE)
         }
         if c == 0 {
             mut c = rt_sched_pop(own)
         }
         if c == 0 {
-            mut c = rt_sched_pop(q + 24)
+            mut c = rt_sched_pop(q + SC_QUEUE)
         }
         if c == 0 {
             mut c = rt_sched_take(q, k, seen, looks)
@@ -2409,7 +2474,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
         if c == 0 {
             if on == 1 {
                 mut on = 0
-                mut res = __atomic_add(q + 104, 0 - 1)
+                mut res = __atomic_add(q + SC_BUSY, 0 - 1)
             }
             // look again a number of times before sleeping: work often
             // comes within microseconds, and sleeping and waking cost
@@ -2431,17 +2496,17 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                     if cal > 4096 {
                         mut cal = 4096
                     }
-                    if (cal > looks) | (__atomic_load(q + 112) != among) {
+                    if (cal > looks) | (__atomic_load(q + SC_STARTED) != among) {
                         mut looks = cal
-                        mut among = __atomic_load(q + 112)
+                        mut among = __atomic_load(q + SC_STARTED)
                     }
                 }
             }
-            if __atomic_load(q + 2192) > 0 {
+            if __atomic_load(q + SC_IO_COUNT) > 0 {
                 // what coroutines wait for may be there already.  A
                 // worker that is alone waits for it at once: no other one
                 // gives it work, and other threads wake it from poll.
-                if __mem_load(q + 80) == 1 {
+                if __mem_load(q + SC_RUN_WORKERS) == 1 {
                     mut idle = 2001
                 } else if (idle & 63) == 0 {
                     mut res = rt_sched_io_poll(q, 0)
@@ -2453,20 +2518,20 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                 // without a limit when no worker runs a coroutine, else a
                 // millisecond.
                 mut t = 0 - 1
-                if __atomic_load(q + 104) > 0 {
+                if __atomic_load(q + SC_BUSY) > 0 {
                     mut t = 1
                     mut quiet = 0
                 } else {
                     mut s = 0
-                    if __mem_load(q + 88) != 0 {
-                        if __atomic_load(q + 2192) == 0 {
+                    if __mem_load(q + SC_END_STUCK) != 0 {
+                        if __atomic_load(q + SC_IO_COUNT) == 0 {
                             // Nothing runs and nothing waits for a
                             // descriptor.  When all other workers sleep
                             // and all queues are empty, no coroutine can
                             // go on any more; the run ends when that is so
                             // three times, a millisecond apart.
                             mut t = 1
-                            if __atomic_load(q + 48) + 1 >= __atomic_load(q + 112) {
+                            if __atomic_load(q + SC_SLEEPERS) + 1 >= __atomic_load(q + SC_STARTED) {
                                 mut s = rt_sched_empty(q)
                             }
                         }
@@ -2478,10 +2543,10 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                     }
                 }
                 if quiet >= 3 {
-                    __atomic_store(q + 96, 1)
-                    __atomic_store(q + 64, 1)
-                    mut res = __atomic_add(q + 56, 1)
-                    mut res = __thread_wake(q + 56, 2147483647)
+                    __atomic_store(q + SC_STUCK, 1)
+                    __atomic_store(q + SC_OVER, 1)
+                    mut res = __atomic_add(q + SC_CHANGE, 1)
+                    mut res = __thread_wake(q + SC_CHANGE, 2147483647)
                 } else {
                     mut polled = rt_sched_io_poll(q, t)
                     if polled < 0 {
@@ -2489,12 +2554,12 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                         // itself first, then look once more, so that a
                         // coroutine queued meanwhile is not missed
                         mut quiet = 0
-                        mut res = __atomic_add(q + 48, 1)
-                        mut s = __atomic_load(q + 56) & 4294967295
+                        mut res = __atomic_add(q + SC_SLEEPERS, 1)
+                        mut s = __atomic_load(q + SC_CHANGE) & 4294967295
                         if rt_sched_idle(q) == 1 {
-                            mut res = __thread_wait(q + 56, s)
+                            mut res = __thread_wait(q + SC_CHANGE, s)
                         }
-                        mut res = __atomic_add(q + 48, 0 - 1)
+                        mut res = __atomic_add(q + SC_SLEEPERS, 0 - 1)
                     } else if t > 0 {
                         // after a millisecond: a short look at the
                         // other workers is enough
@@ -2505,17 +2570,17 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
         } else {
             if on == 0 {
                 mut on = 1
-                mut res = __atomic_add(q + 104, 1)
+                mut res = __atomic_add(q + SC_BUSY, 1)
                 // When no other worker looks for work now, let one: a
                 // sleeper, or a new thread.  The worker that waits in
                 // poll without a limit learns that one runs.
-                if __atomic_load(q + 2208) == 1 {
+                if __atomic_load(q + SC_IO_WAITING) == 1 {
                     mut res = rt_io_kick(q)
                 }
-                if __atomic_load(q + 104) + __atomic_load(q + 48) >= __atomic_load(q + 112) {
-                    if __atomic_load(q + 48) != 0 {
-                        mut res = __atomic_add(q + 56, 1)
-                        mut res = __thread_wake(q + 56, 1)
+                if __atomic_load(q + SC_BUSY) + __atomic_load(q + SC_SLEEPERS) >= __atomic_load(q + SC_STARTED) {
+                    if __atomic_load(q + SC_SLEEPERS) != 0 {
+                        mut res = __atomic_add(q + SC_CHANGE, 1)
+                        mut res = __thread_wake(q + SC_CHANGE, 1)
                     } else {
                         mut res = rt_sched_more(q)
                     }
@@ -2523,26 +2588,26 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             }
             mut idle = 0
             mut quiet = 0
-            __mem_store(rec + 32, __mem_load(rec + 32) + 1)
-            if __mem_load(c + 16) == 0 {
-                __mem_store(c + 56, rec)
-                if __mem_load(q + 2296) != 0 {
+            __mem_store(rec + WK_STEPS, __mem_load(rec + WK_STEPS) + 1)
+            if __mem_load(c + CO_DONE) == 0 {
+                __mem_store(c + CO_LINK, rec)
+                if __mem_load(q + SC_GUARD) != 0 {
                     mut res = rt_sched_guard(c, rec)
                 } else {
                     mut res = __coro_switch(c)
                 }
             }
-            if __mem_load(c + 16) != 0 {
+            if __mem_load(c + CO_DONE) != 0 {
                 mut res = rt_sched_ended(q, c)
                 if __atomic_add(q, 0 - 1) == 1 {
-                    __atomic_store(q + 64, 1)
-                    mut res = __atomic_add(q + 56, 1)
-                    mut res = __thread_wake(q + 56, 2147483647)
+                    __atomic_store(q + SC_OVER, 1)
+                    mut res = __atomic_add(q + SC_CHANGE, 1)
+                    mut res = __thread_wake(q + SC_CHANGE, 2147483647)
                     mut res = rt_io_kick(q)
                 }
             } else {
                 mut go = 1
-                mut kind = __mem_load(c + 32)
+                mut kind = __mem_load(c + CO_WAIT)
                 if (kind == 3) | ((kind & 255) == 5) {
                     // the poller may take it at once: c is not touched
                     // after this
@@ -2550,13 +2615,13 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                     mut go = 0
                 }
                 if kind == 1 {
-                    mut go = rt_sched_park(__mem_load(c + 40), c)
+                    mut go = rt_sched_park(__mem_load(c + CO_WAIT_FOR), c)
                 }
                 if kind == 2 {
-                    mut go = rt_sched_park(__mem_load(c + 40), c)
+                    mut go = rt_sched_park(__mem_load(c + CO_WAIT_FOR), c)
                 }
                 if kind == 4 {
-                    mut go = rt_sched_park(__mem_load(c + 40), c)
+                    mut go = rt_sched_park(__mem_load(c + CO_WAIT_FOR), c)
                 }
                 if kind == 6 {
                     mut go = rt_sched_select(q, c)
@@ -2566,21 +2631,21 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                 }
             }
             // the descriptor waits, at least every millisecond
-            if __atomic_load(q + 2192) > 0 {
-                if __clock_ns() - __mem_load(q + 2264) > 1000000 {
+            if __atomic_load(q + SC_IO_COUNT) > 0 {
+                if __clock_ns() - __mem_load(q + SC_IO_TIME) > 1000000 {
                     mut res = rt_sched_io_poll(q, 0)
                 }
             }
         }
     }
     if on == 1 {
-        mut res = __atomic_add(q + 104, 0 - 1)
+        mut res = __atomic_add(q + SC_BUSY, 0 - 1)
     }
-    mut res = rt_heap_flush(q + 12288 + k * 448)
+    mut res = rt_heap_flush(q + SC_PIECES + k * 448)
     // the worker that waits in poll is to see the end too
     mut res = rt_io_kick(q)
-    if __atomic_add(q + 72, 0 - 1) == 1 {
-        mut res = __thread_wake(q + 72, 1)
+    if __atomic_add(q + SC_IN_RUN, 0 - 1) == 1 {
+        mut res = __thread_wake(q + SC_IN_RUN, 1)
     }
     mut r = 0
 }
@@ -2598,30 +2663,30 @@ fn rt_sched_workers(q: i64, w: i64) (r: i64)
 {
     let v: i64 = 0
     let res: i64 = 0
-    __mem_store(q + 80, w)
-    __atomic_store(q + 64, 0)
-    __atomic_store(q + 96, 0)
-    __atomic_store(q + 104, 0)
-    __atomic_store(q + 72, 1)
-    __atomic_store(q + 112, 1)
+    __mem_store(q + SC_RUN_WORKERS, w)
+    __atomic_store(q + SC_OVER, 0)
+    __atomic_store(q + SC_STUCK, 0)
+    __atomic_store(q + SC_BUSY, 0)
+    __atomic_store(q + SC_IN_RUN, 1)
+    __atomic_store(q + SC_STARTED, 1)
     mut res = rt_sched_work(q, 0)
-    mut v = __atomic_load(q + 72)
+    mut v = __atomic_load(q + SC_IN_RUN)
     while v != 0 {
-        mut res = __thread_wait(q + 72, v)
-        mut v = __atomic_load(q + 72)
+        mut res = __thread_wait(q + SC_IN_RUN, v)
+        mut v = __atomic_load(q + SC_IN_RUN)
     }
     mut r = 0
 }
 
 // Resume the coroutines of the scheduler q until all have finished.  The
 // number of coroutines that have not: 0, unless the run ended because
-// every coroutine waits (+88 of the scheduler).
+// every coroutine waits (SC_END_STUCK of the scheduler).
 fn rt_sched_run(q: i64) (r: i64)
 {
     let w: i64 = 0
     let c: i64 = 0
     let res: i64 = 0
-    mut w = __mem_load(q + 8)
+    mut w = __mem_load(q + SC_MAX_WORKERS)
     if w <= 0 {
         mut w = rt_par_workers()
     }
@@ -2631,32 +2696,32 @@ fn rt_sched_run(q: i64) (r: i64)
     if w < 1 {
         mut w = 1
     }
-    if (w == 1) & (__mem_load(q + 88) == 0) {
+    if (w == 1) & (__mem_load(q + SC_END_STUCK) == 0) {
         // on this thread, in turn, until a coroutine waits for a
         // descriptor: then the rest of the run is one of one worker
         while __atomic_load(q) > 0 {
-            mut c = rt_sched_pop(q + 24)
+            mut c = rt_sched_pop(q + SC_QUEUE)
             if c == 0 {
                 __atomic_store(q, 0)
             } else {
-                if __mem_load(c + 16) == 0 {
+                if __mem_load(c + CO_DONE) == 0 {
                     mut res = __coro_switch(c)
                 }
-                if __mem_load(c + 16) != 0 {
+                if __mem_load(c + CO_DONE) != 0 {
                     mut res = rt_sched_ended(q, c)
                     mut res = __atomic_add(q, 0 - 1)
-                } else if (__mem_load(c + 32) == 3) | ((__mem_load(c + 32) & 255) == 5) {
+                } else if (__mem_load(c + CO_WAIT) == 3) | ((__mem_load(c + CO_WAIT) & 255) == 5) {
                     mut res = rt_sched_io_park(q, c)
                     if __atomic_load(q) > 0 {
                         mut res = rt_sched_workers(q, 1)
                     }
-                } else if __mem_load(c + 32) == 6 {
+                } else if __mem_load(c + CO_WAIT) == 6 {
                     // a select: the rest of the run is one of one worker,
                     // which parks it on its channels (rt_sched_select)
-                    mut res = rt_sched_push(q + 24, c)
+                    mut res = rt_sched_push(q + SC_QUEUE, c)
                     mut res = rt_sched_workers(q, 1)
                 } else {
-                    mut res = rt_sched_push(q + 24, c)
+                    mut res = rt_sched_push(q + SC_QUEUE, c)
                 }
             }
         }
@@ -3003,9 +3068,9 @@ fn rt_alloc_record(size: i64) (r: i64)
 // asks for and another gives back, for every value, and every string a
 // coroutine joins is a piece.  So that the workers of a scheduler do not
 // all wait for the one lock, each has lists of its own for the 28 sizes
-// up to 4096 bytes, in the memory of the scheduler (+12288, 448 bytes for
-// each worker: for each size the first piece and how many there are; +40
-// of the record of the worker holds their address).  A
+// up to 4096 bytes, in the memory of the scheduler (SC_PIECES, 448 bytes
+// for each worker: for each size the first piece and how many there are;
+// WK_PIECES of the record of the worker holds their address).  A
 // coroutine that a worker runs takes from there and gives back to there
 // without the lock.  A list that is empty gets a batch of pieces from the
 // heap at once (rt_heap_batch), one with more than three batches gives
@@ -3062,12 +3127,12 @@ fn rt_heap_own(k: i64) (r: i64)
         // have
         mut co = __coro_self()
         if co != 0 {
-            mut q = __mem_load(co + 56)
-            mut w = q - __mem_load(co + 48)
-            if w >= 4096 {
-                if w < 12288 {
+            mut q = __mem_load(co + CO_LINK)
+            mut w = q - __mem_load(co + CO_SCHED)
+            if w >= SC_WORKERS {
+                if w < SC_PIECES {
                     // the record of the worker holds where they are
-                    mut r = __mem_load(q + 40) + k * 16
+                    mut r = __mem_load(q + WK_PIECES) + k * 16
                 }
             }
         }
@@ -4066,8 +4131,8 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
 
 // The guard that the running coroutine runs under (208 bytes, see
 // rt_sched_guard), or 0: none, or no coroutine of a scheduler of workers
-// runs (the word +56 of its frame is the record of its worker, from
-// +4096 to +12288 of its scheduler).
+// runs (the word CO_LINK of its frame is the record of its worker, from
+// SC_WORKERS to SC_PIECES of its scheduler).
 fn rt_bounds_guard() (r: i64)
 {
     let c: i64 = 0
@@ -4077,9 +4142,9 @@ fn rt_bounds_guard() (r: i64)
     // a kernel fn on x86-64 may have a value of its own in the register
     // of the coroutine: a frame is a block of the heap
     if c > 1048576 && (c & 15) == 0 {
-        mut w = __mem_load(c + 56) - __mem_load(c + 48)
-        if w >= 4096 && w < 12288 {
-            mut r = __mem_load(__mem_load(c + 56) + 48)
+        mut w = __mem_load(c + CO_LINK) - __mem_load(c + CO_SCHED)
+        if w >= SC_WORKERS && w < SC_PIECES {
+            mut r = __mem_load(__mem_load(c + CO_LINK) + WK_GUARD)
         }
     }
 }
@@ -4954,7 +5019,7 @@ fn rt_web_coro_create(f: i64, n: i64) (r: i64)
             if 72 + n * 8 + 136 <= size {
                 mut c = rt_alloc(size)
                 if c > 0 {
-                    __mem_store(c + 8, f)
+                    __mem_store(c + CO_CODE, f)
                 } else {
                     mut c = 0
                 }
@@ -4974,39 +5039,39 @@ fn rt_web_stuck(c: i64) (r: i64)
     let s: i64 = 0
     let i: i64 = 0
     let a: i64 = 0
-    mut kind = __mem_load(c + 32)
+    mut kind = __mem_load(c + CO_WAIT)
     mut r = 0
     if kind == 6 {
-        mut s = __mem_load(c + 40)
-        if (__mem_load(s + 8) & 2) == 0 {
+        mut s = __mem_load(c + CO_WAIT_FOR)
+        if (__mem_load(s + SEL_FLAGS) & 2) == 0 {
             mut r = 1
             while i < __mem_load(s) {
-                mut a = s + 64 + i * 24
+                mut a = s + SEL_ARMS + i * 24
                 mut ch = __mem_load(a)
-                if __mem_load(ch + 40) == 0 {
-                    if __mem_load(a + 8) == 1 {
-                        if __mem_load(ch + 24) > 0 { mut r = 0 }
-                    } else if __mem_load(ch + 24) < __mem_load(ch) {
+                if __mem_load(ch + CH_CLOSED) == 0 {
+                    if __mem_load(a + ARM_KIND) == 1 {
+                        if __mem_load(ch + CH_COUNT) > 0 { mut r = 0 }
+                    } else if __mem_load(ch + CH_COUNT) < __mem_load(ch) {
                         mut r = 0
                     }
-                } else if __mem_load(a + 8) == 1 {
-                    if __mem_load(ch + 24) > 0 { mut r = 0 }
+                } else if __mem_load(a + ARM_KIND) == 1 {
+                    if __mem_load(ch + CH_COUNT) > 0 { mut r = 0 }
                 }
                 mut i = i + 1
             }
         }
     }
     if (kind == 1) | (kind == 2) | (kind == 4) {
-        mut ch = __mem_load(c + 40)
-        if __mem_load(ch + 40) == 0 {
+        mut ch = __mem_load(c + CO_WAIT_FOR)
+        if __mem_load(ch + CH_CLOSED) == 0 {
             if kind == 1 {
-                if __mem_load(ch + 24) >= __mem_load(ch) { mut r = 1 }
+                if __mem_load(ch + CH_COUNT) >= __mem_load(ch) { mut r = 1 }
             }
             if kind == 2 {
-                if __mem_load(ch + 24) == 0 { mut r = 1 }
+                if __mem_load(ch + CH_COUNT) == 0 { mut r = 1 }
             }
             if kind == 4 {
-                if __mem_load(ch + 24) > 0 { mut r = 1 }
+                if __mem_load(ch + CH_COUNT) > 0 { mut r = 1 }
             }
         }
     }
@@ -5023,8 +5088,8 @@ fn rt_web_sched_run(q: i64) (r: i64)
     let res: i64 = 0
     let waiting: i64 = 0    // coroutines in a row that cannot go on
     mut waiting = 0
-    while (__mem_load(q) > 0) & (waiting <= __mem_load(q + 40)) {
-        mut c = rt_sched_pop(q + 24)
+    while (__mem_load(q) > 0) & (waiting <= __mem_load(q + SC_QUEUE_COUNT)) {
+        mut c = rt_sched_pop(q + SC_QUEUE)
         if c == 0 {
             __mem_store(q, 0)
         } else {
@@ -5032,21 +5097,21 @@ fn rt_web_sched_run(q: i64) (r: i64)
                 mut waiting = waiting + 1
             } else {
                 mut waiting = 0
-                if __mem_load(c + 16) == 0 {
+                if __mem_load(c + CO_DONE) == 0 {
                     mut res = __coro_switch(c)
                 }
             }
-            if __mem_load(c + 16) != 0 {
+            if __mem_load(c + CO_DONE) != 0 {
                 mut res = rt_sched_ended(q, c)
                 __mem_store(q, __mem_load(q) - 1)
             } else {
-                mut res = rt_sched_push(q + 24, c)
+                mut res = rt_sched_push(q + SC_QUEUE, c)
             }
         }
     }
     // as a run that ended because every coroutine waits (+96)
     mut res = 0
     if __mem_load(q) > 0 { mut res = 1 }
-    __mem_store(q + 96, res)
+    __mem_store(q + SC_STUCK, res)
     mut r = __mem_load(q)
 }
