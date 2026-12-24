@@ -13,8 +13,12 @@
 # starts first does not find it.
 #
 # .github/ci-step.sh runs each suite and turns its result into an
-# annotation of the run (the counts, or the FAIL lines and the end of the
-# output), which can be read without signing in to GitHub.
+# annotation of the run (the counts, or the FAIL lines, the lines that say
+# how a script ended and the end of the output), which can be read without
+# signing in to GitHub.  The runner has its own tools, not those of the
+# machine the tests were written on: an older openssl command and a newer
+# Python (the Readme of the image at github.com/actions/runner-images names
+# the versions).
 
 name: CI
 

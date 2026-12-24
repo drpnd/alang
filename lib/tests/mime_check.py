@@ -12,7 +12,7 @@ random, which must give a tree and no crash.
 
     mime_check.py PROGRAM [ARGUMENTS...]     (deno run -A web_run.js mime.wasm
                                               for the web)"""
-import email, email.header, email.policy, email.utils, os, random, re, subprocess, sys, tempfile
+import base64, email, email.header, email.policy, email.utils, os, quopri, random, re, subprocess, sys, tempfile
 from email.message import EmailMessage
 
 prog = sys.argv[1:]
@@ -216,13 +216,28 @@ TEXTS = [('utf-8', 'Grüße, 日本語, 한국어, 中文 😀'), ('iso-2022-jp'
          ('euc-jp', '日本語のテキスト'), ('euc-kr', '한국어 텍스트'), ('gb2312', '中文文本'), ('gbk', '中文文本'), ('gb18030', '中文 € 文本'),
          ('big5', '中文文本'), ('koi8-r', 'Русский текст'), ('windows-1251', 'Русский текст'), ('iso-8859-2', 'Žluťoučký kůň'),
          ('iso-8859-7', 'Ελληνικά'), ('windows-1252', 'naïve café “quotes”'), ('us-ascii', 'plain text')]
+
+
+def text_message(cs, text, cte):
+    """A message whose text is in the charset cs with the encoding cte,
+    written here: what set_content of the email package writes depends on
+    the version of Python (a newer one writes a text in shift_jis or euc-jp
+    as ISO-2022-JP, and fails on what that charset does not have)."""
+    if cte == 'base64':
+        body = base64.encodebytes((text + '\r\n').encode(cs)).replace(b'\n', b'\r\n')
+    elif cte == 'quoted-printable':
+        body = quopri.encodestring((text + '\n').encode(cs)).replace(b'\n', b'\r\n')
+    else:
+        body = (text + '\r\n').encode(cs)
+        if cs == 'iso-2022-jp':
+            cte = '7bit'
+    return (f'Subject: charset\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset="{cs}"\r\n'
+            f'Content-Transfer-Encoding: {cte}\r\n\r\n').encode() + body
+
+
 for cs, text in TEXTS:
     for cte in ('8bit', 'base64', 'quoted-printable'):
-        m = EmailMessage(policy=email.policy.SMTP)
-        m['Subject'] = 'charset'
-        m.set_content(text + '\n', charset=cs, cte=cte) if cs != 'iso-2022-jp' or cte != '8bit' else m.set_content(text + '\n', charset=cs, cte='7bit')
-        raw = m.as_bytes()
-        want = text + '\r\n' if cte != 'quoted-printable' else text + '\r\n'
+        raw = text_message(cs, text, cte)
 
         def test(lines, want=text, cs=cs):
             g = lines[1].split(' ')

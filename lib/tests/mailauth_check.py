@@ -493,6 +493,18 @@ def rsa_key(bits):
     return RSA[bits]
 
 
+def rsa_pkcs1(pem, out):
+    """The key of the file pem as PKCS #1 in the file out.  The rsa command
+    of OpenSSL 3 writes PKCS #8 unless -traditional asks for the old form;
+    LibreSSL (the openssl of macOS) and OpenSSL 1.1 write PKCS #1 and do
+    not know the option."""
+    try:
+        ossl('rsa', '-in', pem, '-traditional', '-out', out)
+    except subprocess.CalledProcessError:
+        ossl('rsa', '-in', pem, '-out', out)
+    assert open(out, 'rb').read().startswith(b'-----BEGIN RSA PRIVATE KEY-----'), 'openssl rsa wrote no PKCS #1 key'
+
+
 ED_SECRET = bytes.fromhex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')
 ED_PUBLIC = ed25519_ref.public(ED_SECRET)
 
@@ -827,7 +839,9 @@ ask(f'psl {PSL_PATH}', 'the list once more', equal('10'))
 # the field
 sel_b = sign(MSG)
 bb = sel_b.split(b'b=')[1][:12].decode()
-bb = f'"{bb}"' if re.search(r'[/+=]', bb) else bb
+# quoted when it is no token of RFC 2045: of the characters of base64, a
+# token has + and has no / and no =
+bb = f'"{bb}"' if re.search(r'[/=]', bb) else bb
 auth(sel_b, V4, 'mx.example.com', 'joe@example.com', 'the field when all pass',
      field=('Authentication-Results: mx.receiver.test;|\tspf=pass smtp.mailfrom=example.com;|'
             f'\tdkim=pass header.d=example.com header.s=sel header.b={bb};|'
@@ -858,7 +872,7 @@ ask(f'strip {write("strip", m5)} mx.receiver.test', 'the fields of this server t
 for bits in (1024, 2048, 3072, 4096):
     pem = rsa_key(bits)[0]
     pkcs1 = os.path.join(work, f'rsa{bits}-pkcs1.pem')
-    ossl('rsa', '-in', pem, '-traditional', '-out', pkcs1)
+    rsa_pkcs1(pem, pkcs1)
     for k, hash_ in enumerate((256, 384, 512)):
         data = bytes(rnd.randrange(256) for _ in range(rnd.randrange(1, 300)))
         digest = hashlib.new(f'sha{hash_}', data).digest()

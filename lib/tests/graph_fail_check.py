@@ -68,9 +68,12 @@ for n in (12, 4, 16, 40):
     else:
         check('restart %d status' % n, s == 1, s)
         check('restart %d text' % n, err == 'graph restart: no 15\ngraph restart: risky failed more than 3 times in 60000 ms\n', err)
-        # what was sent before the fourth failure may not have come out
+        # what was sent before the fourth failure may not have come out:
+        # risky had sent 16 values then, its edge to kept holds 8 of them,
+        # and kept may have taken one more that it has not printed, so 7
+        # are out at least (a busy machine has shown 9)
         got = ints(d, 'risky')
-        check('restart %d values' % n, got == list(range(len(got))) and 12 <= len(got) <= 16, d.get('risky'))
+        check('restart %d values' % n, got == list(range(len(got))) and 7 <= len(got) <= 16, d.get('risky'))
 
 # a node without fail: in a graph whose other nodes have it, and in one
 # without any: the graph stops as it always did

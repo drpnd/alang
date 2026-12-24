@@ -107,6 +107,15 @@ case "$COMPILER" in
 esac
 
 fails=0
+
+# failed: the test $t failed.  Its name goes on a line that begins with
+# FAIL, which the summary of a run of CI shows (.github/ci-step.sh): a
+# check that ends with an exception prints no such line itself.
+failed() {
+    fails=$((fails + 1))
+    echo "FAIL: the library test $t"
+}
+
 for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp mailauth imap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
@@ -117,27 +126,27 @@ for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs 
         continue
     fi
     if [ "$t" = json ]; then
-        python3 "$ROOT/lib/tests/json_check.py" "$WORK/json_test" "$WORK" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/json_check.py" "$WORK/json_test" "$WORK" || failed
     elif [ "$t" = net ]; then
-        python3 "$ROOT/lib/tests/net_check.py" "$WORK/net_test" "$WORK" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/net_check.py" "$WORK/net_test" "$WORK" || failed
     elif [ "$t" = tls ]; then
-        python3 "$ROOT/lib/tests/tls_check.py" "$WORK/tls_test" "$((PORT + 5))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/tls_check.py" "$WORK/tls_test" "$((PORT + 5))" || failed
     elif [ "$t" = tls_client ]; then
-        python3 "$ROOT/lib/tests/tls_client_check.py" "$WORK/tls_client_test" "$WORK/tls_test" "$((PORT + 10))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/tls_client_check.py" "$WORK/tls_client_test" "$WORK/tls_test" "$((PORT + 10))" || failed
     elif [ "$t" = httpc ]; then
-        python3 "$ROOT/lib/tests/httpc_check.py" "$WORK/httpc_test" "$((PORT + 15))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/httpc_check.py" "$WORK/httpc_test" "$((PORT + 15))" || failed
     elif [ "$t" = smtp ]; then
-        python3 "$ROOT/lib/tests/smtp_check.py" "$WORK/smtp_test" "$((PORT + 17))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/smtp_check.py" "$WORK/smtp_test" "$((PORT + 17))" || failed
     elif [ "$t" = mailauth ]; then
-        python3 "$ROOT/lib/tests/mailauth_check.py" "$WORK/mailauth_test" "$((PORT + 33))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/mailauth_check.py" "$WORK/mailauth_test" "$((PORT + 33))" || failed
     elif [ "$t" = imap ]; then
-        python3 "$ROOT/lib/tests/imap_check.py" "$WORK/imap_test" "$((PORT + 34))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/imap_check.py" "$WORK/imap_test" "$((PORT + 34))" || failed
     elif [ "$t" = charset ]; then
         if command -v deno > /dev/null; then
-            deno run --allow-read "$ROOT/lib/tests/charset_gen.js" --check "$ROOT/lib/charset_tables.al" || fails=$((fails + 1))
-            deno run --allow-run --allow-read "$ROOT/lib/tests/charset_check.js" "$WORK/charset_test" || fails=$((fails + 1))
+            deno run --allow-read "$ROOT/lib/tests/charset_gen.js" --check "$ROOT/lib/charset_tables.al" || failed
+            deno run --allow-run --allow-read "$ROOT/lib/tests/charset_check.js" "$WORK/charset_test" || failed
             if "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web >> "$WORK/$t.log" 2>&1; then
-                deno run --allow-run --allow-read "$ROOT/lib/tests/charset_check.js" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+                deno run --allow-run --allow-read "$ROOT/lib/tests/charset_check.js" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
             else
                 cat "$WORK/$t.log"
                 echo "FAIL: lib/tests/charset_test.al does not build for the web"
@@ -147,57 +156,57 @@ for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs 
             echo "charset: no deno, left out"
         fi
     elif [ "$t" = mime ]; then
-        python3 "$ROOT/lib/tests/mime_check.py" "$WORK/mime_test" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/mime_check.py" "$WORK/mime_test" || failed
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web >> "$WORK/$t.log" 2>&1; then
-            python3 "$ROOT/lib/tests/mime_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+            python3 "$ROOT/lib/tests/mime_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
         fi
     elif [ "$t" = udp ]; then
-        python3 "$ROOT/lib/tests/udp_check.py" "$WORK/udp_test" "$((PORT + 20))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/udp_check.py" "$WORK/udp_test" "$((PORT + 20))" || failed
     elif [ "$t" = quic ]; then
-        python3 "$ROOT/lib/tests/quic_check.py" "$WORK/quic_test" "$((PORT + 22))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/quic_check.py" "$WORK/quic_test" "$((PORT + 22))" || failed
     elif [ "$t" = sse ]; then
-        python3 "$ROOT/lib/tests/sse_check.py" "$WORK/sse_test" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/sse_check.py" "$WORK/sse_test" || failed
     elif [ "$t" = llmc ]; then
-        python3 "$ROOT/lib/tests/llmc_check.py" "$WORK/llmc_test" "$((PORT + 26))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/llmc_check.py" "$WORK/llmc_test" "$((PORT + 26))" || failed
     elif [ "$t" = agent ]; then
-        python3 "$ROOT/lib/tests/agent_check.py" "$WORK/agent_test" "$((PORT + 28))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/agent_check.py" "$WORK/agent_test" "$((PORT + 28))" || failed
     elif [ "$t" = bot ]; then
-        bash "$ROOT/lib/bot_embed.sh" --check || fails=$((fails + 1))
-        python3 "$ROOT/lib/tests/bot_check.py" "$WORK/bot_test" "$((PORT + 29))" || fails=$((fails + 1))
+        bash "$ROOT/lib/bot_embed.sh" --check || failed
+        python3 "$ROOT/lib/tests/bot_check.py" "$WORK/bot_test" "$((PORT + 29))" || failed
     elif [ "$t" = x509 ]; then
-        python3 "$ROOT/lib/tests/x509_check.py" "$WORK/x509_test" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/x509_check.py" "$WORK/x509_test" || failed
     elif [ "$t" = dns ]; then
-        python3 "$ROOT/lib/tests/dns_check.py" "$WORK/dns_test" "$((PORT + 14))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/dns_check.py" "$WORK/dns_test" "$((PORT + 14))" || failed
     elif [ "$t" = collections ]; then
-        python3 "$ROOT/lib/tests/collections_check.py" "$WORK/collections_test" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/collections_check.py" "$WORK/collections_test" || failed
         if (cd "$ROOT" && "$COMPILER" lib/tests/collections_test.al "$WORK/collections.dfvm" --dfvm) >> "$WORK/$t.log" 2>&1; then
-            python3 "$ROOT/lib/tests/collections_check.py" "$COMPILER" "$WORK/collections.dfvm" /dev/null --run-dfvm || fails=$((fails + 1))
+            python3 "$ROOT/lib/tests/collections_check.py" "$COMPILER" "$WORK/collections.dfvm" /dev/null --run-dfvm || failed
         else
             cat "$WORK/$t.log"
             echo "FAIL: lib/tests/collections_test.al does not build as bytecode"
             fails=$((fails + 1))
         fi
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
-            python3 "$ROOT/lib/tests/collections_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+            python3 "$ROOT/lib/tests/collections_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
         fi
     elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = aes ] || [ "$t" = pubkey ] || [ "$t" = hpack ] || [ "$t" = blake2b ] || [ "$t" = argon2 ] || [ "$t" = bls12381 ] || [ "$t" = bbs ] || [ "$t" = ristretto255 ] || [ "$t" = zkp ]; then
-        python3 "$ROOT/lib/tests/${t}_check.py" "$WORK/${t}_test" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/${t}_check.py" "$WORK/${t}_test" || failed
         # and as WebAssembly
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
-            python3 "$ROOT/lib/tests/${t}_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+            python3 "$ROOT/lib/tests/${t}_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
         fi
     elif [ "$t" = secure ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/secure.dfasm" "$WORK/secure.wasm" --exec --target=web; then
             web=("$WORK/secure.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
-        python3 "$ROOT/lib/tests/secure_check.py" "$WORK/secure_test" "$((PORT + 1))" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/secure_check.py" "$WORK/secure_test" "$((PORT + 1))" ${web[@]+"${web[@]}"} || failed
         if command -v deno > /dev/null; then
-            deno run --no-config -A "$ROOT/lib/tests/mlkem_check.js" || fails=$((fails + 1))
+            deno run --no-config -A "$ROOT/lib/tests/mlkem_check.js" || failed
         fi
     elif [ "$t" = ws ]; then
         # frames of WebSocket that are right and wrong (lib/ws.al)
-        "$WORK/ws_test" || fails=$((fails + 1))
+        "$WORK/ws_test" || failed
     elif [ "$t" = wrap ]; then
         # the wrappers of builtins: what it writes, in a folder of its own
         mkdir -p "$WORK/wrap"
@@ -215,7 +224,7 @@ for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs 
 for k in range(3):
     if subprocess.run([sys.argv[1]], stdout=subprocess.PIPE, timeout=60).stdout != b"1200\n":
         sys.exit("FAIL: waits_test: the number of answers")
-print("waits_test: ok")' "$WORK/waits_test" || fails=$((fails + 1))
+print("waits_test: ok")' "$WORK/waits_test" || failed
     elif [ "$t" = threads ]; then
         # the same results on every processor as on one, within a minute
         if python3 -c 'import subprocess, sys
@@ -242,13 +251,13 @@ sys.exit(0 if out.endswith(chr(10) + "0" + chr(10)) else 1)' "$WORK/threads_test
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph.dfasm" "$WORK/graph.wasm" --exec --target=web --host-stubs; then
             web=("$WORK/graph.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
-        python3 "$ROOT/lib/tests/graph_check.py" "$WORK/graph_test" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/graph_check.py" "$WORK/graph_test" ${web[@]+"${web[@]}"} || failed
     elif [ "$t" = graph_nest ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph_nest.dfasm" "$WORK/graph_nest.wasm" --exec --target=web --host-stubs; then
             web=("$WORK/graph_nest.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
-        python3 "$ROOT/lib/tests/graph_nest_check.py" "$WORK/graph_nest_test" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/graph_nest_check.py" "$WORK/graph_nest_test" ${web[@]+"${web[@]}"} || failed
     elif [ "$t" = graph_io ]; then
         :       # graph_parts_check.py runs it
     elif [ "$t" = graph_parts ]; then
@@ -261,38 +270,38 @@ sys.exit(0 if out.endswith(chr(10) + "0" + chr(10)) else 1)' "$WORK/threads_test
         fi
         mkdir -p "$WORK/files"
         python3 "$ROOT/lib/tests/graph_parts_check.py" "$WORK/graph_parts_test" "$WORK/graph_io_test" "$WORK/files" \
-            "$((PORT + 2))" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+            "$((PORT + 2))" ${web[@]+"${web[@]}"} || failed
     elif [ "$t" = graph_types ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph_types.dfasm" "$WORK/graph_types.wasm" --exec --target=web --host-stubs; then
             web=("$WORK/graph_types.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
         mkdir -p "$WORK/records"
-        python3 "$ROOT/lib/tests/graph_types_check.py" "$WORK/graph_types_test" "$WORK/records" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/graph_types_check.py" "$WORK/graph_types_test" "$WORK/records" ${web[@]+"${web[@]}"} || failed
     elif [ "$t" = graph_yield ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph_yield.dfasm" "$WORK/graph_yield.wasm" --exec --target=web --host-stubs; then
             web=("$WORK/graph_yield.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
-        python3 "$ROOT/lib/tests/graph_yield_check.py" "$WORK/graph_yield_test" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/graph_yield_check.py" "$WORK/graph_yield_test" ${web[@]+"${web[@]}"} || failed
     elif [ "$t" = graph_spawn ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph_spawn.dfasm" "$WORK/graph_spawn.wasm" --exec --target=web --host-stubs; then
             web=("$WORK/graph_spawn.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
-        python3 "$ROOT/lib/tests/graph_spawn_check.py" "$WORK/graph_spawn_test" "$WORK" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/graph_spawn_check.py" "$WORK/graph_spawn_test" "$WORK" ${web[@]+"${web[@]}"} || failed
     elif [ "$t" = graph_joins ]; then
-        python3 "$ROOT/lib/tests/graph_joins_check.py" "$WORK/graph_joins_test" "$WORK" "$((PORT + 31))" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/graph_joins_check.py" "$WORK/graph_joins_test" "$WORK" "$((PORT + 31))" || failed
     elif [ "$t" = graph_fail ]; then
-        (cd "$ROOT" && python3 "$ROOT/lib/tests/graph_fail_check.py" "$WORK/graph_fail_test") || fails=$((fails + 1))
+        (cd "$ROOT" && python3 "$ROOT/lib/tests/graph_fail_check.py" "$WORK/graph_fail_test") || failed
     elif [ "$t" = graph_state ]; then
-        (cd "$ROOT" && python3 "$ROOT/lib/tests/graph_state_check.py" "$WORK/graph_state_test") || fails=$((fails + 1))
+        (cd "$ROOT" && python3 "$ROOT/lib/tests/graph_state_check.py" "$WORK/graph_state_test") || failed
     elif [ "$t" = graph_record ]; then
-        python3 "$ROOT/lib/tests/graph_record_check.py" "$WORK/graph_record_test" "$WORK" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/graph_record_check.py" "$WORK/graph_record_test" "$WORK" || failed
     elif [ "$t" = group ]; then
-        python3 "$ROOT/lib/tests/group_check.py" "$WORK/group_test" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/group_check.py" "$WORK/group_test" || failed
     else
-        python3 "$ROOT/lib/tests/http_check.py" "$WORK/http_test" "$PORT" || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/http_check.py" "$WORK/http_test" "$PORT" || failed
     fi
 done
 # the WebSocket client and the requests of lib/web.al and web/page.js, in
@@ -301,7 +310,7 @@ if command -v deno > /dev/null; then
     for t in web_ws web_request; do
         if (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
             && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web >> "$WORK/$t.log" 2>&1; then
-            deno run -A "$ROOT/lib/tests/${t}_check.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+            deno run -A "$ROOT/lib/tests/${t}_check.js" "$WORK/$t.wasm" || failed
         else
             cat "$WORK/$t.log"
             echo "FAIL: lib/tests/${t}_test.al does not build"
