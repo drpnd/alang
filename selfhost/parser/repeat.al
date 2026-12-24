@@ -178,6 +178,21 @@ fn rp_node_code(nd: i64) (r: i64)
             } else {
                 mut r = rp_walk(gp_named_fn(a))
             }
+            // the keys and F of join
+            if kind == PART_JOIN {
+                mut j = 1
+                while j < 4 {
+                    mut a = gp_arg(__mem_load(nd + 32), j)
+                    if a > 0 {
+                        if __mem_load(g_ast_kind + a * 8) == ND_CLOSURE {
+                            mut r = rp_walk(a)
+                        } else {
+                            mut r = rp_walk(gp_named_fn(a))
+                        }
+                    }
+                    mut j = j + 1
+                }
+            }
         }
     } else {
         mut r = rp_walk(gp_function(__mem_load(nd)))
@@ -471,12 +486,22 @@ fn rp_repeat(g: i64) (r: i64)
         } else if (__mem_load(nd + 56) & 2) == 2 && (__mem_load(nd + 24) == 0 || rp_many(__mem_load(nd + 24)) == 1) {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " starts copies that run at once, and they send in any order")
-        } else if rp_many(__mem_load(nd + 24)) == 1 {
+        } else if rp_many(__mem_load(nd + 24)) == 1 && __mem_load(__mem_load(rec + 224) + i * 48) != ORDER_KEEP {
             mut r = 0
-            mut g_rp_why = str_join(__mem_load(nd), " has copies, which take the values in any order")
+            if __mem_load(__mem_load(rec + 224) + i * 48) == ORDER_BY {
+                mut g_rp_why = str_join(__mem_load(nd), " has copies by a key, whose results mix in any order")
+            } else {
+                mut g_rp_why = str_join(__mem_load(nd), " has copies, which take the values in any order")
+            }
         } else if __mem_load(nd + 80) == PART_MERGE && gp_port_count(__mem_load(nd + 40)) > 1 {
             mut r = 0
             mut g_rp_why = "merge takes the values of its edges as they come"
+        } else if __mem_load(nd + 80) == PART_COMBINE || __mem_load(nd + 80) == PART_JOIN {
+            mut r = 0
+            mut g_rp_why = str_join(__mem_load(nd), " takes the values of its edges as they come")
+        } else if gp_timed(__mem_load(nd + 80)) == 1 {
+            mut r = 0
+            mut g_rp_why = str_join(__mem_load(nd), " sends when the time comes")
         } else if __mem_load(nd + 72) > 0 && (__mem_load(nd + 56) & 2) == 0 {
             if rp_repeat(__mem_load(nd + 72) - 1) == 0 {
                 mut r = 0
@@ -531,6 +556,9 @@ fn rp_repeat(g: i64) (r: i64)
         } else if nr > 1 {
             mut r = 0
             mut g_rp_why = str_join(str_join("the edge ", ename), " has several nodes that read it, which take its values in any order")
+        } else if __mem_load(__mem_load(rec + 216) + e * 8) != 0 {
+            mut r = 0
+            mut g_rp_why = str_join(str_join("the edge ", ename), " drops values when it is full, which depends on time")
         } else {
             mut g_rp_bad = 0 - 1
         }

@@ -157,10 +157,10 @@ for name, args, text_ in (
         ('a file that cannot be written', ['stdin', 'file:' + path('no/such/file'), 'stdin', 'stdout'],
          'graph io: sink: cannot write the file ' + path('no/such/file')),
         ('a source that is none', ['somewhere', 'stdout', 'stdin', 'stdout'],
-         'graph io: source: a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin, not somewhere'),
+         'graph io: source: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT or stdin, not somewhere'),
         ('a sink that is none', ['stdin', 'stdin', 'stdin', 'stdout'],
-         'graph io: sink: a sink is stdout, file:PATH or tcp:PORT, not stdin'),
-        ('no place', [], 'graph io: source: a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin, not nothing'),
+         'graph io: sink: a sink is stdout, file:PATH, tcp:PORT or udp:PORT, not stdin'),
+        ('no place', [], 'graph io: source: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT or stdin, not nothing'),
         ('no port', ['tcp-listen:http', 'stdout', 'stdin', 'stdout'], 'graph io: source: no port: tcp-listen:http'),
         ('nobody listens', ['stdin', 'tcp:%d' % port, 'stdin', 'stdout'], 'graph io: sink: cannot connect to %d' % port)):
     s, out, err = run([io], *args)

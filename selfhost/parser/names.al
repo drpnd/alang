@@ -177,6 +177,31 @@ const PART_PROGRAM_ROUTE = 11 // a route of the program
 const PART_EACH = 12        // a function at the end of a chain
 const PART_DELAY = 13       // delay(V): V first, then what it reads
 const PART_SCAN = 14        // scan(F, FIRST): reduce that sends every step
+const PART_ZIP = 15         // zip(F): F of one value of each of two edges
+const PART_COMBINE = 16     // combine_latest(F): F of the newest of each
+const PART_JOIN = 17        // join(KA, KB, N, F): F of values with one key
+const PART_TICKS = 18       // ticks(MS): 0, 1, 2, ... every MS ms
+const PART_WINDOW = 19      // window(N): the values in slices of N
+const PART_WINDOW_MS = 20   // window_ms(MS): a slice of every MS ms
+const PART_TIMEOUT = 21     // timeout(MS, V): V when MS ms pass without one
+const PART_DEBOUNCE = 22    // debounce(MS): the last value of each burst
+
+// What a full edge does with a value sent to it (NAME = chan<T>(N, full:
+// ...)), as the channel says it (dfvm_rt.al, "Channels"); latest is
+// drop_oldest with one value.
+const FULL_DROP_NEW = 1
+const FULL_DROP_OLDEST = 2
+const FULL_LATEST = 3
+
+// The options of a node in its brackets, NAME[N, OPTION, ...]: how its
+// copies take their values (gp_nopt +0), and what a failure in the node
+// does (+16).
+const ORDER_KEEP = 1        // ordered: the results in the order of the values
+const ORDER_BY = 2          // by F: each value to the copy of its key
+const FAIL_STOP = 1         // fail: stop, the whole graph stops (the default)
+const FAIL_SKIP = 2         // fail: skip, the value is dropped
+const FAIL_RESTART = 3      // fail: restart(K, MS), the copy starts again
+const FAIL_EDGE = 4         // fail: EDGE, the text of the failure goes there
 
 // The instructions of DFVM by their numbers in the bytecode
 // (dfvm/ASSEMBLY.md, "Instructions"; dfvm_mnemonic has their names in

@@ -2042,7 +2042,7 @@ fn ck_call(nd: i64) (r: i64)
         }
     }
     if g_gp_pcks > 0 {
-        if my_str_eq(name, "graph_part") == 1 { mut s = gp_ck_part(nd) }
+        if my_str_eq(name, "graph_part") == 1 || my_str_eq(name, "graph_part3") == 1 || my_str_eq(name, "graph_order") == 1 { mut s = gp_ck_part(nd) }
     }
 }
 
@@ -3006,7 +3006,7 @@ fn ck_let(nd: i64) (r: i64)
                 mut t = ty_of_value(ty_at(b))
             }
         } else {
-            mut b = ck_to(b, t, name)
+            mut b = ck_to(b, t, gp_let_name(name))
         }
         mut g_ck_new = saved
         if c == 2 {

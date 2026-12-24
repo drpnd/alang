@@ -250,13 +250,20 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
     let head: i64 = 0
     let op: i64 = 0
     mut r = 0
-    if kind == PART_MERGE && nin > 1 {
-        // merge: a helper for every edge it reads
+    if gp_timed(kind) == 1 {
+        // a part of time sends when the time comes: not checked
+        mut g_gw_on = 0
+    }
+    if (kind == PART_MERGE || kind == PART_COMBINE || kind == PART_JOIN) && nin > 1 {
+        // merge: a helper for every edge it reads; combine_latest and join
+        // send any number of values for one that comes
+        mut op = 1
+        if kind != PART_MERGE { mut op = 2 }
         while k < nin {
             mut p = gw_proc(name, 0)
             mut r = gw_uses(p, __mem_load(ins + k * 8), 0)
             mut r = gw_uses(p, __mem_load(outs), 1)
-            mut r = gw_flow(__mem_load(ins + k * 8), outs, 1, 1)
+            mut r = gw_flow(__mem_load(ins + k * 8), outs, 1, op)
             mut r = gw_add(GW_END, 0, 0, 0)
             mut k = k + 1
         }
@@ -302,6 +309,17 @@ fn gw_part(kind: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r
             if kind == PART_FILTER { mut r = gw_flow(__mem_load(ins), outs, 1, 2) }
             if kind == PART_BROADCAST { mut r = gw_flow(__mem_load(ins), outs, nout, 1) }
             if kind == PART_SPLIT || kind == PART_ROUTE || kind == PART_PROGRAM_ROUTE { mut r = gw_flow(__mem_load(ins), outs, nout, 2) }
+            if kind == PART_WINDOW { mut r = gw_flow(__mem_load(ins), outs, 1, 2) }
+            if kind == PART_ZIP && nin == 2 {
+                // zip: a value of each edge, then one goes on
+                mut head = g_gw_nop
+                mut op = gw_add(GW_RECVB, __mem_load(ins), 0, 0)
+                mut k = gw_add(GW_RECVB, __mem_load(ins + 8), 0, 0)
+                mut r = gw_add(GW_SEND, __mem_load(outs), 0, 0)
+                mut r = gw_add(GW_JMP, 0, head, 0)
+                mut r = gw_set_t1(op, g_gw_nop)
+                mut r = gw_set_t1(k, g_gw_nop)
+            }
             if kind == PART_CONCAT {
                 // concat: each edge it reads to the end, in turn
                 mut k = 0
@@ -901,6 +919,9 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
             __mem_store(map + i * 8, gw_edge(c, __mem_load(e)))
             mut f = __mem_load(__mem_load(rec + 192) + i * 8)
             if f != 0 && g_gw_on == 1 { mut r = gw_first(__mem_load(map + i * 8), gp_count(f)) }
+            // an edge that drops values never makes its writers wait: not
+            // checked
+            if __mem_load(__mem_load(rec + 216) + i * 8) != 0 { mut g_gw_on = 0 }
         }
         mut i = i + 1
     }

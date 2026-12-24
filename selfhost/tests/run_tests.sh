@@ -3289,11 +3289,11 @@ done
 compile_fails "error_graph_source_uri" \
     'import "lib/graph.al"
 graph g { source("x") |> sink("stdout") }' \
-    "line 2: a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin: x"
+    "line 2: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT or stdin: x"
 compile_fails "error_graph_sink_uri" \
     'import "lib/graph.al"
 graph g { source("file:x") |> sink("out") }' \
-    "line 2: a sink is stdout, file:PATH or tcp:PORT: out"
+    "line 2: a sink is stdout, file:PATH, tcp:PORT or udp:PORT: out"
 compile_fails "error_graph_without_sink" \
     'import "lib/graph.al"
 graph g { source("file:x") }' \

@@ -805,7 +805,15 @@ const GV_PARTS = {
     split: {ins: 1, outs: 2, same: true, args: 'F', says: 'the values for which F(v) is true to the first edge, the others to the second'},
     route: {ins: 1, outs: 'n', same: true, args: 'F', says: 'every value to the edge with the number F(v), counted from 0'},
     delay: {ins: 1, outs: 1, same: true, args: 'VALUE', says: 'VALUE first, then the values of its edge: its edge holds VALUE when the graph starts'},
-    scan: {ins: 1, outs: 1, args: 'F, FIRST', says: 'every step: r = F(v, r) for every value, from r = FIRST, and r goes on each time'}
+    scan: {ins: 1, outs: 1, args: 'F, FIRST', says: 'every step: r = F(v, r) for every value, from r = FIRST, and r goes on each time'},
+    zip: {ins: 2, outs: 1, args: 'F', says: 'F(a, b) of one value of each edge, as long as the shorter edge'},
+    combine_latest: {ins: 2, outs: 1, args: 'F', says: 'F(a, b) of the newest value of each edge, whenever one comes, once both have'},
+    join: {ins: 2, outs: 1, args: 'KA, KB, N, F', says: 'F(a, b) for values with the same key KA(a) == KB(b), among the last N of each edge'},
+    ticks: {ins: 0, outs: 1, args: 'MS', says: '0, 1, 2, ... every MS ms'},
+    window: {ins: 1, outs: 1, args: 'N', says: 'the values in slices [T] of N, the last one shorter'},
+    window_ms: {ins: 1, outs: 1, args: 'MS', says: 'a slice [T] of the values of every MS ms'},
+    timeout: {ins: 1, outs: 1, same: true, args: 'MS, VALUE', says: 'the values, and VALUE when MS ms pass without one'},
+    debounce: {ins: 1, outs: 1, same: true, args: 'MS', says: 'a value when MS ms pass without a newer one: the last of a burst'}
 };
 
 // A graph block that can be drawn and edited (the graphs of version 1

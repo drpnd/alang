@@ -75,7 +75,9 @@
 #                                        for lib/quic.al, PORT + 26 and 27
 #                                        for lib/llmc.al, PORT + 28 for
 #                                        lib/agent.al, PORT + 29 and 30
-#                                        for lib/bot.al)
+#                                        for lib/bot.al, PORT + 31 and 32
+#                                        for the datagrams and connections
+#                                        of graph_joins_test.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -97,7 +99,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -248,6 +250,8 @@ sys.exit(0 if out.endswith(chr(10) + "0" + chr(10)) else 1)' "$WORK/threads_test
             web=("$WORK/graph_spawn.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
         python3 "$ROOT/lib/tests/graph_spawn_check.py" "$WORK/graph_spawn_test" "$WORK" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+    elif [ "$t" = graph_joins ]; then
+        python3 "$ROOT/lib/tests/graph_joins_check.py" "$WORK/graph_joins_test" "$WORK" "$((PORT + 31))" || fails=$((fails + 1))
     elif [ "$t" = group ]; then
         python3 "$ROOT/lib/tests/group_check.py" "$WORK/group_test" || fails=$((fails + 1))
     else

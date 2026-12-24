@@ -2412,6 +2412,10 @@ fn eg_b_chan(c: i64) (r: i64)
         mut r = eg_field_num("line", __mem_load(g_gp_edge + e * 48 + 16))
         if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_gp_edge + e * 48 + 8))) }
         mut r = eg_b_first(e)
+        mut fi = __mem_load(g_gp_efull + e * 8)
+        if fi == FULL_DROP_NEW { mut r = eg_field_str("full", "drop_new") }
+        if fi == FULL_DROP_OLDEST { mut r = eg_field_str("full", "drop_oldest") }
+        if fi == FULL_LATEST { mut r = eg_field_str("full", "latest") }
         mut r = eg_b_edge_at(e)
     }
     mut r = eg_ch('}')
@@ -2662,6 +2666,11 @@ fn eg_b_graphs() (r: i64)
             if __mem_load(nd + 24) != 0 {
                 mut r = eg_field("copies")
                 mut r = eg_text(__mem_load(nd + 24))
+            }
+            if __mem_load(g_gp_nopt + i * 48) == ORDER_KEEP { mut r = eg_field_num("ordered", 1) }
+            if __mem_load(g_gp_nopt + i * 48) == ORDER_BY {
+                mut r = eg_field("by")
+                mut r = eg_text(__mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 48 + 8) * 8))
             }
             if __mem_load(nd + 32) != 0 {
                 mut r = eg_field("args")

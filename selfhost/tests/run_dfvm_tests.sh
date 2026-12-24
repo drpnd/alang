@@ -1747,7 +1747,7 @@ coro print(a: chan<i64>) { for v in a { println(v) } }
 graph main {
     from(3) |> print[2
 }' \
-    "error: line 5: expected ] after the number of copies: print"
+    "error: line 5: expected ] after the number of copies and the options of the node: print"
 
 dfvm_compile_error_test "dfvm_err_graph_parameters" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -2223,27 +2223,27 @@ graph main { gen |> route |> eat }' \
 dfvm_compile_error_test "dfvm_err_part_source_place" \
     "$PARTS_TOP"'
 graph main { source("x") |> eat }' \
-    'error: line 8: a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin: x'
+    'error: line 8: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT or stdin: x'
 
 dfvm_compile_error_test "dfvm_err_part_sink_place" \
     "$PARTS_TOP"'
 graph main { gen |> sink("stdin") }' \
-    'error: line 8: a sink is stdout, file:PATH or tcp:PORT: stdin'
+    'error: line 8: a sink is stdout, file:PATH, tcp:PORT or udp:PORT: stdin'
 
 dfvm_compile_error_test "dfvm_err_part_port" \
     "$PARTS_TOP"'
 graph main { gen |> sink("tcp:http") }' \
-    'error: line 8: tcp-listen: and tcp: need a port (a number up to 65535), and file: a path: tcp:http'
+    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), and file: a path: tcp:http'
 
 dfvm_compile_error_test "dfvm_err_part_port_high" \
     "$PARTS_TOP"'
 graph main { source("tcp-listen:65536") |> eat }' \
-    'error: line 8: tcp-listen: and tcp: need a port (a number up to 65535), and file: a path: tcp-listen:65536'
+    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), and file: a path: tcp-listen:65536'
 
 dfvm_compile_error_test "dfvm_err_part_path" \
     "$PARTS_TOP"'
 graph main { source("file:") |> eat }' \
-    'error: line 8: tcp-listen: and tcp: need a port (a number up to 65535), and file: a path: file:'
+    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), and file: a path: file:'
 
 dfvm_compile_error_test "dfvm_err_part_place_number" \
     "$PARTS_TOP"'
@@ -2456,7 +2456,7 @@ graph main { points |> sink("stdout") }' \
 dfvm_compile_error_test "dfvm_err_edge_types_source" \
     "$TYPES_TOP"'
 graph main { source("stdin") |> show }' \
-    'error: line 14: a source gives numbers, bool, msg and structs of numbers: they are the bytes of a file or a connection'
+    'error: line 14: a source gives numbers, bool, msg and structs of numbers, which are the bytes of a file or a connection, or strings, its lines'
 
 dfvm_compile_error_test "dfvm_err_edge_types_sink" \
     "$TYPES_TOP"'

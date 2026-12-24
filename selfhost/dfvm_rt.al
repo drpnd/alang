@@ -204,8 +204,14 @@ fn rt_str_fmt_int(v: i64) (r: i64)
 //        scheduler fills when a coroutine stops because of the channel
 //        (see "The scheduler")
 //   +80  one slot for every value the channel can hold
-//   then one word, behind the slots: how many values have ever gone in
-//        (the live view of a graph counts the values of its edges so)
+//   then three words, behind the slots: how many values have ever gone
+//        in (the live view of a graph counts the values of its edges so);
+//        what a send does when the channel is full: 0 it fails (and the
+//        sender waits), 1 the new value is dropped, 2 the oldest one is
+//        dropped, plus 256 times the bytes of the heap block that a value
+//        is the address of and that a dropped value gives back (a struct
+//        on an edge of a graph: lib/graph.al sets this word); how many
+//        values were dropped
 //
 // A value sent before the channel is closed can still be received; a
 // send after the close fails.  A receiver learns of the close from
@@ -216,9 +222,29 @@ fn rt_str_fmt_int(v: i64) (r: i64)
 fn rt_chan_create(cap: i64) (r: i64)
 {
     let c: i64 = 0
-    mut c = __malloc(88 + cap * 8)
+    mut c = __malloc(104 + cap * 8)
     __mem_store(c, cap)
+    __mem_store(c + 80 + cap * 8, 0)
+    __mem_store(c + 88 + cap * 8, 0)
+    __mem_store(c + 96 + cap * 8, 0)
     mut r = c
+}
+
+// The value v that a full channel c drops (the word behind its count of
+// values): the heap block that it is the address of goes back.
+fn rt_chan_drop(c: i64, v: i64) (r: i64)
+{
+    let cap: i64 = 0
+    let k: i64 = 0
+    mut cap = __mem_load(c)
+    mut k = __mem_load(c + 88 + cap * 8) >> 8
+    if k > 0 {
+        if v != 0 {
+            mut r = __heap_free(v, k)
+        }
+    }
+    __mem_store(c + 96 + cap * 8, __mem_load(c + 96 + cap * 8) + 1)
+    mut r = 0
 }
 
 // Take the lock at address a (0 free, 1 taken): while another thread
@@ -414,6 +440,24 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
         mut done = 0 - 1
     } else {
         mut cap = __mem_load(c)
+        if __mem_load(c + 24) >= cap {
+            // full: a channel that drops values
+            mut w = __mem_load(c + 88 + cap * 8) & 255
+            if w == 1 {
+                mut res = rt_chan_drop(c, v)
+                __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + 1)
+                mut done = 2
+            }
+            if w == 2 {
+                mut res = rt_chan_drop(c, __mem_load(c + 80 + __mem_load(c + 16) * 8))
+                mut head = __mem_load(c + 16) + 1
+                if head >= cap {
+                    mut head = 0
+                }
+                __mem_store(c + 16, head)
+                __mem_store(c + 24, __mem_load(c + 24) - 1)
+            }
+        }
         if __mem_load(c + 24) < cap {
             mut head = __mem_load(c + 8)
             __mem_store(c + 80 + head * 8, v)
@@ -430,7 +474,9 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
         }
     }
     __atomic_store(c + 32, 0)
-    if done == 1 {
+    if done == 2 {
+        mut done = 1
+    } else if done == 1 {
         if __atomic_load(c + 56) != 0 {
             mut res = rt_chan_wake(c)
         }
@@ -446,6 +492,7 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
 // full; -1 when it is closed.
 fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
 {
+    let n0: i64 = 0
     let cap: i64 = 0
     let head: i64 = 0
     let done: i64 = 0
@@ -455,6 +502,7 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
     let k: i64 = 0
     let i: i64 = 0
     mut done = 0
+    mut n0 = n
     mut wl = 0
     mut w = rt_chan_worker(__coro_self())
     if w != 0 {
@@ -468,6 +516,43 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
     } else {
         mut cap = __mem_load(c)
         mut k = cap - __mem_load(c + 24)
+        // a channel that drops values takes all n of them, and they all
+        // count as gone in
+        mut i = __mem_load(c + 88 + cap * 8) & 255
+        if i > 0 {
+            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + n)
+        }
+        if i == 1 {
+            while k < n {
+                mut res = rt_chan_drop(c, __mem_load(p + (n - 1) * 8))
+                mut n = n - 1
+            }
+        }
+        if i == 2 {
+            while n > cap {
+                mut res = rt_chan_drop(c, __mem_load(p))
+                mut p = p + 8
+                mut n = n - 1
+            }
+            while k < n {
+                mut head = __mem_load(c + 16)
+                mut res = rt_chan_drop(c, __mem_load(c + 80 + head * 8))
+                mut head = head + 1
+                if head >= cap {
+                    mut head = 0
+                }
+                __mem_store(c + 16, head)
+                __mem_store(c + 24, __mem_load(c + 24) - 1)
+                mut k = k + 1
+            }
+        }
+        if i > 0 {
+            mut done = n0
+            if k > n {
+                mut k = n
+            }
+            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) - k)
+        }
         if k > n {
             mut k = n
         }
@@ -485,13 +570,15 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
             __mem_store(c + 8, head)
             __mem_store(c + 24, __mem_load(c + 24) + k)
             __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + k)
-            mut done = k
+            if done == 0 {
+                mut done = k
+            }
             mut wl = __mem_load(c + 64)
             __mem_store(c + 64, 0)
         }
     }
     __atomic_store(c + 32, 0)
-    if done > 0 {
+    if wl != 0 || (done > 0 && k > 0) {
         if __atomic_load(c + 56) != 0 {
             mut res = rt_chan_wake(c)
         }
@@ -730,7 +817,7 @@ fn rt_chan_free(c: i64) (r: i64)
             mut k = 0 - 1
         }
         if k == 0 {
-            mut res = __release(c, 88 + __mem_load(c) * 8)
+            mut res = __release(c, 104 + __mem_load(c) * 8)
         }
     }
     mut r = k
