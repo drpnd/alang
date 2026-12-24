@@ -1946,6 +1946,8 @@ fn do_parse(arg1_ptr: string) (r: i64)
         }
         // Option, Result and their functions (=== The prelude ===)
         mut r = prelude_read()
+        // what format and buf_format call (=== Formatting ===)
+        mut r = fm_read()
         // parser --test: the main of the tests (=== Test functions ===)
         if g_test_on == 1 { mut r = test_read_runner() }
         mut r = ty_resolve()

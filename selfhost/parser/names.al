@@ -150,6 +150,22 @@ const ND_METHOD = 46        // x.f(ARGS), a call of a method: val the name f,
                             //   "Names and types" makes it a call of the
                             //   function T.f of an impl block (ck_method)
 
+// The spec of a value of format, one word that the functions of the
+// format text read (=== Formatting ===): the fill, a code point, in bits
+// 0 to 20 (0 for a space), then these bits, and the kind, the bits of a
+// narrow number, the width and the precision times their unit.
+const FS_LEFT = 2097152              // <: to the left (bits 21 and 22)
+const FS_RIGHT = 4194304             // >
+const FS_CENTER = 6291456            // ^
+const FS_PLUS = 8388608              // +: a sign also before 0 and more
+const FS_ALT = 16777216              // #: 0x, 0o or 0b in front
+const FS_ZERO = 33554432             // 0: zeros between sign and digits
+const FS_PREC = 67108864             // there is a precision
+const FS_KIND = 134217728            // times 1 x, 2 X, 3 o, 4 b, 5 ? (bits 27 to 29)
+const FS_BITS = 1073741824           // times 1, 2, 3: a number of 8, 16, 32 bits with a sign (bits 30 and 31)
+const FS_WIDTH = 4294967296          // times the width (bits 32 to 47)
+const FS_PRECISION = 281474976710656 // times the precision (bits 48 to 62)
+
 // The kinds of contracts (the field val of a node ND_CONTRACT; see
 // contract_word and the list above it).
 const CONTRACT_REQUIRES = 1 // requires E

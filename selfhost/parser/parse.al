@@ -355,6 +355,10 @@ fn clo_free_names(t0: i64, t1: i64, params: i64, rets: i64) (r: i64)
                 mut list = emit_stmtlist(emit_ident(nm), list)
             }
         }
+        // the names in the braces of the text of a format (=== Formatting ===)
+        if __mem_load(g_tok_type + i * 8) == TK_STR && g_fm_toks != 0 {
+            if eg_mget(g_fm_toks, i) > 0 { mut list = fm_free_names(__mem_load(g_tok_val + i * 8), list, params, rets) }
+        }
         mut i = i + 1
     }
     mut r = list
@@ -604,6 +608,8 @@ fn parse_primary() (r: i64)
     let name: i64 = 0
     let first_arg: i64 = 0
     let next_arg: i64 = 0
+    let fa0: i64 = 0
+    let fa1: i64 = 0
     mut t = cur_type()
     if is_op('|') == 1 {
         mut nd = parse_closure()
@@ -658,6 +664,7 @@ fn parse_primary() (r: i64)
                 if is_op(')') == 0 {
                     let a0: i64 = 0
                     mut a0 = g_tok_idx
+                    mut fa0 = a0
                     mut first_arg = parse_expr()
                     if g_emit_graph == 1 { mut r = eg_cap_note(name, first_arg, a0) }
                     let arg_last: i64 = 0
@@ -665,6 +672,7 @@ fn parse_primary() (r: i64)
                     mut first_arg = arg_last
                     while is_op(',') == 1 {
                         mut r = advance()
+                        if fa1 == 0 { mut fa1 = g_tok_idx }
                         mut next_arg = parse_expr()
                         let arg_wrapper: i64 = 0
                         mut arg_wrapper = emit_stmtlist(next_arg, 0)
@@ -683,6 +691,8 @@ fn parse_primary() (r: i64)
                 }
                 // graph_eval(NODE, VALUES) (=== Graphs on given values ===)
                 if my_str_eq(name, "graph_eval") == 1 { mut r = ge_note(nd) }
+                // format and buf_format need the format text (=== Formatting ===)
+                mut r = fm_note(name, fa0, fa1)
             }
         } else {
             let is_sl: i64 = 0

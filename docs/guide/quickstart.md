@@ -154,17 +154,11 @@ fn main(args: [string]) (r: i64) {
     match numbers(args[1..]) {
         Some(xs) => {
             let s: Stats = stats_of(xs)
-            print("count ")
-            println(s.count)
-            print("sum   ")
-            println(s.sum)
-            print("range ")
-            print(s.least)
-            print(" .. ")
-            println(s.most)
-            let mean: f64 = s.sum
-            print("mean  ")
-            println(mean / f64(s.count))
+            let mean = f64(s.sum) / f64(s.count)
+            println(format("count {s.count}"))
+            println(format("sum   {s.sum}"))
+            println(format("range {s.least} .. {s.most}"))
+            println(format("mean  {mean:.2}"))
         },
         None => {
             println(USAGE)
@@ -206,6 +200,13 @@ mean  4.25
   Names that start with `__` are the builtins under the libraries: a
   program does not call them, and the compiler warns when one does
   ([builtins](builtins.md#for-programs)).
+- `format("range {s.least} .. {s.most}")` is the text with the values of
+  the names in its braces, and `{mean:.2}` writes a float with two digits
+  behind the point; `{n:>8}`, `{n:05}` and `{n:#x}` pad and write in hex,
+  as in Rust ([language](language.md#formatting)). The compiler checks
+  each name and that the spec fits its type. `println(format(...))`
+  writes the text; a `format` kept in a variable is new memory, which
+  `str_free` of `lib/str.al` gives back.
 - `Option<T>` and `Result<T, E>` are in every program (the prelude): a
   value that may be missing is `Some(v)` or `None`. In a function that
   gives an `Option`, `to_number(t)?` is the number, or the function gives

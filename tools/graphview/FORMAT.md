@@ -33,8 +33,10 @@ program was given so.
 
 `texts` has the text of each file of `files` that is no file on disk but
 a text in the compiler: `prelude`, which every program has (`SYNTAX.md`,
-"The prelude"), and `tests`, the main of `parser --test` ("Tests"). A
-reader takes their text from there; they are not edited.
+"The prelude"), `tests`, the main of `parser --test` ("Tests"), and
+`format`, the functions that `format(...)` calls, in a program that
+formats ("Formatting"). A reader takes their text from there; they are
+not edited.
 
 ## Functions
 

@@ -18,7 +18,9 @@ alang is a data flow programming language with a self-hosting compiler.
     `--verify` runs Z3 itself and builds with its answers; `--test`
     runs the `test fn`s of a file, each in a process of its own.
     Every program has the prelude (`selfhost/parser/prelude.al`):
-    `Option<T>`, `Result<T, E>` and a few functions on them.
+    `Option<T>`, `Result<T, E>` and a few functions on them; a program
+    that calls `format("n = {n}")` also gets the functions `__fmt_...`
+    that it becomes (`selfhost/parser/format.al`).
   - `selfhost/dfvm_as.al` and the files of `selfhost/dfvm_as/`, which it
     imports: the DFVM assembler. It writes executables
     (`--exec`, no linker), object files (`--object`), WebAssembly

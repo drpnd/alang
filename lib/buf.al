@@ -13,8 +13,14 @@
 //   buf_str(b, "tokens: ")
 //   buf_num(b, 42)
 //   let t = buf_view(b)                // the 10 bytes so far
+//   let ok = buf_format(b, " {n:>6} {x:.2}")
 //   buf_free(b)                        // the bytes
 //   free(b)                            // and the Buf
+//
+// buf_format(b, TEXT) is the compiler's: it writes the text of
+// format(TEXT) (SYNTAX.md, "Formatting") here, with no string between,
+// and gives 1, or 0 when there was no memory.  Its functions grow the
+// bytes as buf_room does, so the fields of Buf stay as they are.
 //
 // Import it as import "lib/buf.al" (from the top of the repository, as
 // every import names a path from the directory the compiler runs in).

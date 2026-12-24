@@ -300,6 +300,11 @@ let g_st_line: i64 = 0
 let g_st_size: i64 = 0
 let g_st_count: i64 = 0
 let g_glob_init: i64 = 0       // the value of a global of a struct type
+let g_fm_used: i64 = 0          // 1 when the program calls format or buf_format
+let g_fm_on: i64 = 0            // 1 while the parser reads the format text
+let g_fm_file: i64 = -1         // its number among the files
+let g_fm_type: i64 = 0          // the type of the call that fm_call checked
+let g_fm_toks: i64 = 0          // the tokens of the texts of format (fm_note)
 
 // Token types: 0=EOF 1=IDENT 2=INT 3=STR 4=OP 5=KW
 // Keyword numbers: see check_keyword.

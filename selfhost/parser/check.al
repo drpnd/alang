@@ -1876,7 +1876,7 @@ fn builtin_warn(name: i64, line: i64) (r: i64)
         if path_has(path, "lib/") + path_has(path, "selfhost/") + path_has(path, "dfvm/") > 0 { mut low = 1 }
     }
     if my_str_eq(name, "__size_of") == 1 { mut low = 1 }
-    if g_prelude_on > 0 || g_test_runner == 1 { mut low = 1 }
+    if g_prelude_on > 0 || g_test_runner == 1 || g_fm_on == 1 { mut low = 1 }
     // a copy of a generic function or type is read again where it is
     // made, but the text is that of its declaration, warned about once
     if g_gx_on == 1 { mut low = 1 }
@@ -1928,8 +1928,22 @@ fn ck_call(nd: i64) (r: i64)
     if done == 0 {
         mut s = ck_find(name)
         mut f = eg_mget(g_ck_fns, h)
-        // a name of a builtin for programs: chan_send is __chan_send_b
+        // format, buf_format, and print of a format: calls of the
+        // functions of the format text (=== Formatting ===)
         if s < 0 && f < 0 {
+            mut g = fm_call(nd, name, args)
+            if g == 2 {
+                mut done = 1
+                mut r = g_fm_type
+            } else if g == 1 {
+                mut name = ast_field(nd, g_ast_val)
+                mut args = ast_field(nd, g_ast_a)
+                mut h = str_hash(name)
+                mut f = eg_mget(g_ck_fns, h)
+            }
+        }
+        // a name of a builtin for programs: chan_send is __chan_send_b
+        if s < 0 && f < 0 && done == 0 {
             mut g = ck_public_name(nd, name, args)
             if g != 0 {
                 mut name = g

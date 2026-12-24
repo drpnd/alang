@@ -2880,6 +2880,12 @@ fn eg_build(path: i64) (r: i64)
         mut r = eg_ch(':')
         mut r = eg_str(test_runner_text())
     }
+    if g_fm_file >= 0 {
+        mut r = eg_ch(',')
+        mut r = eg_str(__mem_load(g_files + g_fm_file * 8))
+        mut r = eg_ch(':')
+        mut r = eg_str(fm_text())
+    }
     mut r = eg_ch('}')
     mut r = eg_raw(",")
     mut r = eg_ch('\n')

@@ -7084,6 +7084,200 @@ const_error no_address 'const N = 5
 fn main() (r: i64) { let p = &N  mut r = 0 }' \
     "error: line 2: & takes a place in memory"
 
+echo "--- Formatting ---"
+# format("...{x}...") gives a new string with the values of the names in
+# its braces (a name, a field of one, or nothing for the next value after
+# the text), each with an optional spec as in Rust; buf_format writes the
+# same into a Buf of lib/buf.al; print and println of a format write it
+# without a string.  The compiler checks the names and the types.
+compile_and_run "format_names" 'struct Point { x: i64, y: f64 }
+struct Line { from: Point, name: string }
+fn main() (r: i64) {
+    let n = 42
+    let name = "Ada"
+    let p = make(Point)
+    mut p.x = 7
+    mut p.y = 2.5
+    let l = Line { from: Point { x: 1, y: 0.5 }, name: "l1" }
+    let s = format("n = {n}, name = {name}, p = ({p.x}, {p.y}), {l.name} from {l.from.x}")
+    println(s)
+    println(format("{} and {}: {{braces}} {n}", n + 1, "two"))
+    println(format("no values"))
+    print(format("{n}"))
+    print(format(" "))
+    println(format("{}", 0.1 + 0.2))
+    println(format("{}{}", true, false))
+    mut r = 0
+}' 'n = 42, name = Ada, p = (7, 2.5), l1 from 1
+43 and two: {braces} 42
+no values
+42 0.30000000000000004
+truefalse' exact
+compile_and_run "format_whole_numbers" 'fn main() (r: i64) {
+    let n = 42
+    let m = -42
+    let small: i8 = -1
+    let half: i32 = -2
+    let byte: u8 = 200
+    let big: u64 = 18446744073709551615
+    let low = -9223372036854775807 - 1
+    println(format("[{n:5}][{n:<5}][{n:^5}][{n:>5}][{n:05}][{m:05}][{n:+}][{m:+}]"))
+    println(format("[{n:*^7}][{n:-<6}][{m:x>6}][{n:é>4}]"))
+    println(format("[{n:x}][{n:X}][{n:o}][{n:b}][{n:#x}][{n:#X}][{n:#o}][{n:#b}][{n:#010x}][{n:+#x}]"))
+    println(format("[{small:x}][{half:X}][{byte:x}][{m:x}][{big}][{big:x}][{low}][{byte:08b}]"))
+    mut r = 0
+}' '[   42][42   ][ 42  ][   42][00042][-0042][+42][-42]
+[**42***][42----][xxx-42][éé42]
+[2a][2A][52][101010][0x2a][0x2A][0o52][0b101010][0x0000002a][+0x2a]
+[ff][FFFFFFFE][c8][ffffffffffffffd6][18446744073709551615][ffffffffffffffff][-9223372036854775808][11001000]' exact
+compile_and_run "format_floats" 'fn main() (r: i64) {
+    let x = 3.14159265
+    let third = f32(1) / 3
+    let inf = 1.0 / 0.0
+    let nan = 0.0 / 0.0
+    let nz = -0.0
+    println(format("[{x}][{x:.3}][{x:10.2}][{x:<10.4}][{x:+.1}][{x:09.3}][{x:.0}]"))
+    println(format("[{third}][{third:.10}][{inf}][{inf:08.2}][{nan:6}][{nz:.2}][{nz}]"))
+    let tricky = [0.125, 0.375, 2.675, 1.005, 0.15, 0.25, 0.35, 2.5, 3.5, -0.5, 9.995]
+    let digits = [2, 2, 2, 2, 1, 1, 1, 0, 0, 0, 2]
+    for i in 0..tricky.len {
+        let v = tricky[i]
+        if digits[i] == 0 { print(format("{v:.0} ")) }
+        if digits[i] == 1 { print(format("{v:.1} ")) }
+        if digits[i] == 2 { print(format("{v:.2} ")) }
+    }
+    println(format(""))
+    let tiny = 5e-324
+    let huge = 1.7976931348623157e308
+    let tenth = 0.1
+    let e22 = 1e22
+    println(format("{tiny:.3} {tenth:.20} {e22:.1}"))
+    println(format("{huge:.0}"))
+    mut r = 0
+}' '[3.14159265][3.142][      3.14][3.1416    ][+3.1][00003.142][3]
+[0.33333334][0.3333333433][inf][     inf][   NaN][-0.00][-0.0]
+0.12 0.38 2.67 1.00 0.1 0.2 0.3 2 4 -0 9.99 
+0.000 0.10000000000000000555 10000000000000000000000.0
+179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368' exact
+compile_and_run "format_strings" 'fn main() (r: i64) {
+    let s = "héllo"
+    let q = "a\"b\\c\n\x01é"
+    let yes = true
+    println(format("[{s:8}][{s:>8}][{s:^9}][{s:.2}][{s:>4.2}][{s:é^9}]"))
+    println(format("[{q:?}][{s:?}][{yes:?}][{s:>9?}]"))
+    mut r = 0
+}' '[héllo   ][   héllo][  héllo  ][hé][  hé][ééhélloéé]
+["a\"b\\c\n\x01é"]["héllo"][true][  "héllo"]' exact
+compile_and_run "format_buf" 'import "lib/buf.al"
+import "lib/str.al"
+fn main() (r: i64) {
+    let b = make(Buf)
+    let n = 12
+    let ok = buf_format(b, "n = {n:04}, hex {n:#x}; ")
+    let ok2 = buf_format(b, "{}{}", "x", 2.5)
+    for i in 0..100 {
+        let e = buf_format(b, "{i:>3}")
+    }
+    println(ok + ok2)
+    println(buf_len(b))
+    println(str_part(str_from(buf_view(b)), 0, 32))
+    buf_free(b)
+    mut r = 0
+}' '2
+323
+n = 0012, hex 0xc; x2.5  0  1  2' exact
+compile_and_run "format_region_generic_closure" 'import "lib/str.al"
+fn show<T: Display>(label: string, x: T) (s: string) {
+    mut s = format("{label}={x:>4}")
+}
+fn twice(n: i64) (s: string) {
+    mut s = format("{n}{n}")
+}
+fn main() (r: i64) {
+    let total = 0
+    let who = "w"
+    for i in 0..1000 {
+        region {
+            let s = format("item {i}")
+            let t = format("{s}!")
+            mut total = total + str_len(t)
+        }
+    }
+    println(total)
+    println(show("int", 42))
+    println(show("str", "ab"))
+    println(show("f", 1.5))
+    println(format("nested {}", twice(7)))
+    let f = |k: i64| format("{who}{total}{k}")
+    let g = || { println(format("block {who:>3}")) }
+    println(f(1))
+    g()
+    let kept = format("kept {total}")
+    println(kept)
+    str_free(kept)
+    mut r = 0
+}' '8890
+int=  42
+str=  ab
+f= 1.5
+nested 77
+w88901
+block   w
+kept 8890' exact
+compile_and_run "format_own_function_first" 'fn format(x: i64) (r: i64) { mut r = x * 2 }
+fn main() (r: i64) { println(format(21)) mut r = 0 }' "42"
+# a program that does not format has none of the functions of format, and
+# println(format(...)) writes the text with no string
+TOTAL=$((TOTAL + 1))
+printf 'fn main() (r: i64) { println("plain") mut r = 0 }\n' > "$TMPDIR/format_none.al"
+printf 'fn main() (r: i64) { let n = 1 println(format("{n}")) mut r = 0 }\n' > "$TMPDIR/format_some.al"
+if $COMPILER "$TMPDIR/format_none.al" "$TMPDIR/format_none.dfasm" > /dev/null 2>&1 \
+    && $COMPILER "$TMPDIR/format_some.al" "$TMPDIR/format_some.dfasm" > /dev/null 2>&1 \
+    && ! grep -q "__fmt_" "$TMPDIR/format_none.dfasm" && grep -q "call @__fmt_print" "$TMPDIR/format_some.dfasm" \
+    && ! grep -q "call @__fmt_end" "$TMPDIR/format_some.dfasm"; then
+    echo "PASS: format_text_only_when_used"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: format_text_only_when_used"
+    FAIL=$((FAIL + 1))
+fi
+format_error() {
+    compile_fails "format_$1" "struct P { x: i64 }
+fn main() (r: i64) {
+    let n = 1
+    let s = \"a\"
+    let p = P { x: 1 }
+$2
+    mut r = 0 }" "$3"
+}
+format_error unknown_name 'println(format("{m}"))' 'line 6: undefined variable or function: m'
+format_error unknown_field 'println(format("{p.y}"))' 'line 6: .*y'
+format_error struct_value 'println(format("{p}"))' 'line 6: format writes numbers, bool and strings, and this is P'
+format_error precision_of_int 'println(format("{n:.3}"))' 'line 6: a precision (.3) is for floats and strings, and this is i64'
+format_error hex_of_string 'println(format("{s:x}"))' 'line 6: x, X, o and b write whole numbers, and this is string'
+format_error zero_of_string 'println(format("{s:05}"))' 'line 6: 0 pads numbers, and this is string; a fill pads anything, as in {s:0>8}'
+format_error plus_of_string 'println(format("{s:+}"))' 'line 6: + is for numbers, and this is string'
+format_error alt_alone 'println(format("{n:#}"))' 'line 6: # puts 0x, 0o or 0b before a number of x, X, o or b'
+format_error bad_spec 'println(format("{n:z}"))' 'line 6: the spec of a value of format is \[\[fill\]align\]\[+\]\[#\]\[0\]\[width\]\[.precision\]\[x|X|o|b|?\], and this is: z'
+format_error dot_alone 'println(format("{n:.}"))' 'line 6: a . in the spec of a value of format comes before the digits of its precision'
+format_error width_too_large 'println(format("{n:70000}"))' 'line 6: the width of a value of format is at most 65535'
+format_error lone_close 'println(format("{n} }"))' 'line 6: a } of format stands alone: }} writes one'
+format_error no_close 'println(format("{n"))' 'line 6: a { of format has no } after it: {{ writes one'
+format_error bad_name 'println(format("{n.}"))' 'line 6: in the braces of format stands a name, a field of one (p.x) or nothing, and this is: n.'
+format_error index 'println(format("{1}"))' 'line 6: in the braces of format stands a name, a field of one (p.x) or nothing, and this is: 1'
+format_error too_few 'println(format("{} {}", n))' 'line 6: format has fewer values after its text than {} in it'
+format_error too_many 'println(format("{}", n, n))' 'line 6: format has more values after its text than {} in it'
+format_error not_a_literal 'let t = "{n}"
+println(format(t))' 'line 7: format takes a string literal, whose braces name the values: format("n = {n}")'
+format_error into_int 'let k: i64 = format("{n}")' 'line 6: expected i64, and this is string: k'
+format_error buf_not_buf 'let k = buf_format(n, "{n}")' 'line 6: buf_format writes into a \*Buf of lib/buf.al (import "lib/buf.al"; let b = make(Buf)), and this is: i64'
+format_error out_of_region 'let keep = ""
+region { mut keep = format("x{n}") }' 'line 7: this value may be memory of the region around it, which goes back at the end of the region, so it cannot go into a variable from outside the region'
+compile_fails "format_template_without_display" 'fn show<T>(x: T) (s: string) { mut s = format("{x}") }
+fn main() (r: i64) { println(show(1)) mut r = 0 }' 'line 1: the type parameter T may be a type without format; its constraints say what it has, as in <T: Display>'
+compile_fails "format_in_kernel" 'kernel fn k(a: [f32], n: i64) { println(format("{n}")) }
+fn main() (r: i64) { mut r = 0 }' 'line 1: a kernel fn calls no function: format'
+
 set -e
 
 echo ""

@@ -92,15 +92,22 @@ each is an error with its line:
 - A division by 0 ends the program: `FILE:LINE: division by zero`, status
   101. A float divided by 0.0 is `inf` or `NaN`.
 - `println(x)` of a float writes as many digits as it needs. For a fixed
-  number of them, see `print_fixed` in [language](language.md#floats).
+  number of them, `format("{x:.2}")` ([language](language.md#formatting)).
+  It rounds the exact value of the float, so `{x:.2}` of 2.675 is `2.67`:
+  2.675 is a little less than that as a float.
 - A `NaN` is not equal to itself: `x != x` finds it.
 - A `string` of 0 is no string. It is not equal to `""`, though
   `str_len(0)` is 0.
 - `let h: f64 = n / 2` with `n: i64` divides whole numbers first: write
   `let h: f64 = n` and then `mut h = h / 2.0`.
-- `str_cat` and `str_of_int` take new memory every time and never give
-  it back by themselves: in loops and servers, put the work in a
-  `region { }`, or use a buffer of `lib/buf.al`.
+- `str_cat`, `str_of_int` and `format` take new memory every time and
+  never give it back by themselves: in loops and servers, put the work in a
+  `region { }`, give it back with `str_free(s)`, or use a buffer of
+  `lib/buf.al` and `buf_format`. `println(format(...))` makes no string.
+- The text of `format` is a string literal: `format(t)` of a variable is
+  an error, and so is an expression in the braces (`{a + b}`, `{xs[0]}`):
+  put it after the text, `format("{}", a + b)`. `{` and `}` in the text
+  are `{{` and `}}`.
 
 ## Functions, structs and closures
 

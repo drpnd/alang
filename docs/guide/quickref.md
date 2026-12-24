@@ -146,7 +146,8 @@ one argument
 | lists, maps, sets | `lib/vec.al`: `let v: *Vec<i64> = Vec::new()`, `v.push(x)`, `v.pop()` (an `Option`), `v.get(i)`, `v.items()` (a `[T]` for `for`), `v.sort(\|a: i64, b: i64\| a < b)`; `lib/map.al`: `let m: *Map<string, i64> = Map::new()`, `m.put(k, v)`, `m.get(k)` (an `Option`), `m.get_or(k, d)`, `m.remove(k)`, `m.keys()`, `m.values()` in the order they came; `lib/set.al`: `s.add(x)`, `s.has(x)`; keys are whole numbers, `bool` or strings, hashed by `hash(x)` |
 | methods | `impl Point { fn len2(self) (r: i64) { ... } fn move_by(self: *Point, d: i64) { ... } fn origin() (r: Self) { ... } }`: `p.len2()`, `q.move_by(1)` (`q` an address, or a field behind one), `Point::origin()`; `impl<T> Stack<T> { ... }` for a generic one; `o.unwrap_or(d)`, `x.is_ok()` of the prelude; no traits |
 | print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool`s (`true`, `false`) and strings |
-| strings | `a == b`; `lib/str.al`: `str_len`, `str_cmp`, `str_at`, `str_cat`, `str_of_int`, `str_of_f64`, `str_bytes`, `str_find` (new strings go back with `str_free(s)`) |
+| format | `format("{name}: {n} items, {p.x:>8.3} {s:?}")` a new string; in the braces a name, a field, or `{}` for the next value after the text (`format("{} + {}", a, b)`); spec `[[fill]align][+][#][0][width][.precision][x\|X\|o\|b\|?]` as in Rust (`{n:05}`, `{n:#x}`, `{x:.2}`, `{s:*^9}`); `println(format(...))` makes no string; `buf_format(b, "...")` into a `*Buf` of `lib/buf.al`; `{{` `}}` one brace; the compiler checks names, types and specs |
+| strings | `a == b`; `lib/str.al`: `str_len`, `str_cmp`, `str_at`, `str_cat`, `str_of_int`, `str_of_f64`, `str_bytes`, `str_find` (new strings, also of `format`, go back with `str_free(s)`) |
 | imports | `import "lib/json.al"`, `import "src/util.al"`: next to the importing file, then the folder the compiler runs in, then `$ALANG_HOME`; each file once |
 | coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `coro_new(f, args)`, `coro_resume(c)`, `coro_done(c)` |
 | channels | `chan_new(n)`, `chan_send(c, v)` / `chan_recv(c)` (wait in a coro), `for v in c` (in a coro), `chan_close(c)`, `chan_free(c)` (memory back) |
@@ -175,8 +176,9 @@ one argument
 6. `if` and `match` give a value only behind `let v =`, `mut v =` and
    `return`, and at the end of a function; not as an argument.
 7. Nothing is freed for you: `make(T)` and `make([T], n)` need a `free`,
-   and a `str_cat` in a loop a `str_free(s)`, unless
-   they are made in a `region { }`, which gives them all back at its end.
+   and a `str_cat` or `format` in a loop a `str_free(s)`, unless
+   they are made in a `region { }`, which gives them all back at its end
+   (`println(format(...))` makes no string).
 8. An import looks next to the importing file before the folder the
    compiler runs in and `$ALANG_HOME`.
 

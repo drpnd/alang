@@ -99,7 +99,7 @@ whether a result is no error.
 | `os_stdin()`, `os_stdout()`, `os_stderr()`, `os_eprintln(s)`, `os_exit(status)` | the standard streams; a line on the standard error; the end |
 | `os_ok(n)`, `os_again(n)` | no error; a descriptor that does not wait has nothing for now |
 | `str_eq(a, b)` | equal (a `bool`); `str_len`, `str_cmp`, `str_at`, `str_cat` and `str_of_int` need no import ([builtins](builtins.md#for-programs)) |
-| `str_from(bytes)`, `str_part(s, a, b)` | new strings, which `str_free(s)` gives back, as those of `str_cat` and `str_of_int` |
+| `str_from(bytes)`, `str_part(s, a, b)` | new strings, which `str_free(s)` gives back, as those of `str_cat`, `str_of_int` and `format` |
 | `str_bytes(s)`, `str_starts(s, t)`, `str_ends(s, t)`, `str_find(s, t, from)` | the bytes as a `[u8]` without a copy; tests and search |
 | `time_clock_ns()`, `time_now_ns()`, `time_now_s()` | a clock that never goes back; the time of day (UTC) |
 | `sys_os()`, `sys_cpu()`, `sys_cpus()` | `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`; `SysAarch64`, `SysX86_64`, `SysWasm`; processors |
@@ -149,6 +149,7 @@ The functions take its address, a `*Buf`. Every function that adds gives
 | `buf_init(b, cap)`, `buf_free(b)` | start with room for `cap` bytes; give the bytes back (and `free(b)` the `Buf` of `make`) |
 | `buf_str(b, s)`, `buf_add(b, t)`, `buf_bytes(b, p, n)`, `buf_byte(b, c)` | add a C string, a `[u8]`, `n` bytes at `p`, one byte |
 | `buf_num(b, v)`, `buf_hex(b, v, digits)` | add a number in decimal or hexadecimal |
+| `buf_format(b, "n = {n:>6}")` | add the text of `format` ([language](language.md#formatting)), with no string between; the compiler knows it, and `b` is a `*Buf` |
 | `buf_ptr(b)`, `buf_len(b)`, `buf_view(b)` | the bytes, their number, a `[u8]` of them (valid until the buffer grows) |
 | `buf_drop(b, n)`, `buf_cut(b, n)`, `buf_clear(b)` | drop the first `n` bytes, keep the first `n`, empty it |
 | `buf_copy(d, s, n)`, `buf_cstr_len(s)` | copy bytes; the length of a C string |
@@ -156,6 +157,30 @@ The functions take its address, a `*Buf`. Every function that adds gives
 Build output in a buffer and write it with one `os_write(os_stdout(),
 buf_view(b))` (`lib/os.al`): that is faster than many `print` calls, and
 the strings of `str_cat` need not be given back one by one.
+
+<!-- check: run -->
+```alang
+import "lib/buf.al"
+import "lib/os.al"
+
+fn main() (r: i64) {
+    let b = make(Buf)
+    for i in 1..4 {
+        let sq = i * i
+        let ok = buf_format(b, "{i:>2} {sq:>3} {sq:#x}\n")
+    }
+    let n = os_write(os_stdout(), buf_view(b))
+    buf_free(b)
+    free(b)
+    mut r = 0
+}
+```
+
+```output
+ 1   1 0x1
+ 2   4 0x4
+ 3   9 0x9
+```
 
 ## Lists, maps and sets
 
@@ -1746,9 +1771,9 @@ Write these yourself, or ask for them in the repository:
 - images and files in messages to a model, embeddings, and the tools of
   other programs over MCP;
 - sorted maps (a `Map` and a sort of its keys in a `Vec`);
-- formatting floats as text (`print_fixed` in
-  [language](language.md#floats)), parsing numbers from text (a loop over
-  the digits, see `atoi` in `lib/tests/http_test.al`);
+- parsing numbers from text (a loop over the digits, see `atoi` in
+  `lib/tests/http_test.al`); the text of numbers is `format`
+  ([language](language.md#formatting));
 - dates and wall-clock time, environment variables by name
   ([build and run](build-and-run.md#arguments-input-output-and-status)),
   folders' contents.

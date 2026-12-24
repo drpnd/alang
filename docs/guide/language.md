@@ -442,13 +442,73 @@ true
 A string is not a number: `i64(s)` is its address, and an `i64` that holds
 the address of a text goes into a `string` as it is (`let s: string = p`).
 
-`str_cat` and `str_of_int` take new memory from the heap each time,
+`str_cat`, `str_of_int` and `format` take new memory from the heap each time,
 which `str_free(s)` gives back; nothing gives it back for you. Strings made for one piece of work
 go back together at the end of a `region { }` block
 ([Regions](#regions)). For text that is built in a loop, or that a server
 makes for every request, a buffer of `lib/buf.al`
 ([libraries](libraries.md)) is simpler.
 To work on the bytes, view the string as a slice: `str_bytes(s)`.
+
+### Formatting
+
+`format("...")` makes a string of a text and values: each name in braces
+is replaced by its value, written as `println` writes it. In the braces
+stands a name or a field of one (`{p.x}`), or nothing, which takes the
+next value after the text (`{}`), and after a `:` a spec as in Rust:
+`[[fill]align][+][#][0][width][.precision][x|X|o|b|?]`. `{{` and `}}`
+are one brace.
+
+```alang
+import "lib/str.al"
+
+struct Item { name: string, price: f64, count: i64 }
+
+fn main() (r: i64) {
+    let it = Item { name: "tea", price: 3.5, count: 12 }
+    let total = it.price * it.count
+    let line = format("{it.name}: {it.count} x {it.price} = {total:.2}")
+    println(line)
+    str_free(line)                                  // new memory, as str_cat's
+    println(format("[{it.name:<8}][{it.count:>5}][{it.count:05}][{total:+.1}]"))
+    println(format("[{it.name:*^9}][{it.name:.2}][{it.name:?}]"))
+    println(format("{it.count:x} {it.count:#X} {it.count:o} {it.count:#b}"))
+    println(format("{} + {} = {}", 1, 2, 1 + 2))    // {} takes the values after the text
+    println(format("{{literal}} {}", 0.1 + 0.2))
+    let small: i8 = -1
+    let tie = 0.125
+    println(format("{small:x} {tie:.2}"))           // the bits of an i8; a tie to even
+    mut r = 0
+}
+```
+
+```output
+tea: 12 x 3.5 = 42.00
+[tea     ][   12][00012][+42.0]
+[***tea***][te]["tea"]
+c 0xC 14 0b1100
+1 + 2 = 3
+{literal} 0.30000000000000004
+ff 0.12
+```
+
+The spec, piece by piece: a fill character and `<` `^` `>` (numbers go to
+the right of the width and the rest to the left without one), `+` for a
+sign also before a number that is not negative, `#` for `0x`, `0o` or
+`0b`, `0` for zeros between the sign and the digits, the width in
+characters, `.N` for the digits of a float behind the point (rounded
+from the exact value of the float, a tie to an even digit) or the most
+characters of a string, and `x`, `X`, `o`, `b` for a whole number in
+hexadecimal, octal or binary, `?` for a string in quotes with escapes.
+SYNTAX.md, "Formatting", has the table.
+
+The compiler reads the text, which is a string literal: a name it does
+not know, a struct in braces, `{n:.3}` of a whole number or `{s:x}` of a
+string is an error at the line of the call. `println(format(...))` and
+`print(format(...))` write the text and make no string, so they need no
+`str_free`; in a `region { }` the string of `format` is the region's.
+`buf_format(b, "...")` writes the same text into a buffer of `lib/buf.al`
+([libraries](libraries.md#buffers-and-text)).
 
 ## Floats
 
@@ -463,25 +523,11 @@ into a float. **A float does not become a whole number by itself**:
 `i64(x)` drops what is behind the point, and `let n: i64 = x` is an error.
 
 `println` writes a float with the fewest digits that give the same float
-back. For a fixed number of digits, format it yourself:
+back. For a fixed number of digits, `format("{x:.2}")`
+([Formatting](#formatting)):
 
 ```alang
 import "lib/str.al"
-
-fn print_fixed(x: f64, digits: i64) {
-    let scale: i64 = 1
-    for i in 0..digits { mut scale = scale * 10 }
-    let a = if x < 0.0 { -x } else { x }
-    let t = i64(a * scale + 0.5)           // rounded, then whole
-    if x < 0.0 { print("-") }
-    print(t / scale)
-    if digits > 0 {
-        print(".")
-        let f: string = str_of_int(t % scale + scale) + 1
-        print(f)                           // without the leading 1
-    }
-    println("")
-}
 
 fn main() (r: i64) {
     let a: f64 = 1.5
@@ -495,9 +541,10 @@ fn main() (r: i64) {
     println(b * 3)                         // f32 arithmetic
     println(1.0 / 3)
     println(1e300 * 1e10)
-    print_fixed(a * 3, 2)
-    print_fixed(sqrt(2.0), 4)
-    print_fixed(-0.25, 2)
+    let x = a * 3
+    let root = sqrt(2.0)
+    let q = -0.25
+    println(format("{x:.2} {root:.4} {q:.2} {root:8.3}|"))
     println(i64(2.9))
     println(str_cat("a = ", str_of_f64(a)))
     mut r = 0
@@ -512,9 +559,7 @@ fn main() (r: i64) {
 0.3
 0.3333333333333333
 inf
-4.50
-1.4142
--0.25
+4.50 1.4142 -0.25    1.414|
 2
 a = 1.5
 ```

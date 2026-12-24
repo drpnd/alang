@@ -3,12 +3,13 @@
 // A string is the address of bytes that end with a zero byte; 0 is no
 // string, whose length is 0.  The compiler has names for the builtins of
 // strings: str_len(s), str_cmp(a, b), str_at(s, i), str_cat(a, b),
-// str_of_int(n), str_of_u64(n), str_of_f64(x), str_of_f32(x), with no
-// import (a string that str_cat makes in a region { } comes from the
-// region).  This file adds a bool for equal strings, the bytes of a
-// string as a [u8] that it lends, strings of bytes, search, and
-// str_free, which gives back a string that str_cat, str_of_*, str_from
-// or str_part made outside a region.
+// str_of_int(n), str_of_u64(n), str_of_f64(x), str_of_f32(x), and
+// format("n = {n}") (SYNTAX.md, "Formatting"), with no import (a string
+// that str_cat or format makes in a region { } comes from the region).
+// This file adds a bool for equal strings, the bytes of a string as a
+// [u8] that it lends, strings of bytes, search, and str_free, which gives
+// back a string that str_cat, str_of_*, format, str_from or str_part made
+// outside a region.
 //
 //   import "lib/str.al"
 //

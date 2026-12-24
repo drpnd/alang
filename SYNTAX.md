@@ -799,6 +799,64 @@ they are read:
 text: `println` of a struct, an enum, a channel or a function value is an
 error.
 
+### Formatting
+
+`format("TEXT")` gives a new string: the text, with the value of each
+name in braces in its place. In the braces stands a name, a field of one
+(`p.x`, `a.b.c`), or nothing, which takes the next value after the text;
+after a `:` comes a spec of how to write the value. `{{` and `}}` write
+one brace.
+
+    let n = 42
+    let x = 3.14159
+    let name = "Ada"
+    let p = Point { x: 1, y: 2 }
+    let s = format("{name} has {n} items at ({p.x}, {p.y})")
+    println(format("{} + {} = {}", 1, 2, 1 + 2))   // 1 + 2 = 3
+    println(format("{n:>6}|{n:<6}|{n:06}|{n:#x}"))  //     42|42    |000042|0x2a
+    println(format("{x:.3} {name:?}"))              // 3.142 "Ada"
+
+A value is written as `println` writes it: a whole number in decimal, a
+`bool` as `true` or `false`, a float with the fewest digits that give it
+back, a string as its text. Other values are an error, as for `println`.
+The spec is that of Rust, `[[fill]align][+][#][0][width][.precision][type]`:
+
+| | |
+|---|---|
+| `<` `^` `>` | the value to the left, in the middle, to the right of the width; without one numbers go to the right and the rest to the left |
+| fill | the character before the alignment fills the width, a space without one: `{n:*^9}` is `***42****` |
+| `+` | a `+` before a number that is not negative |
+| `#` | `0x`, `0o` or `0b` before a number of `x`, `X`, `o` or `b` |
+| `0` | zeros between the sign and the digits, up to the width: `{n:05}` of -42 is `-0042`; for numbers |
+| width | the least number of characters (code points) the value takes, at most 65535 |
+| `.precision` | of a float the digits behind the point, from the exact value of the float, rounded to the nearest and a tie to an even digit (`{x:.2}` of 0.125 is `0.12`, of 2.675 `2.67`, since 2.675 is 2.67499999... as a float); of a string the most code points it writes; at most 32767 |
+| `x` `X` `o` `b` | a whole number in hexadecimal (with small or capital letters), octal or binary; a negative one in the bits of its type (`{n:x}` of an `i8` -1 is `ff`) |
+| `?` | a string in quotes, with `\"`, `\\`, `\n`, `\r`, `\t` and `\xHH` for the bytes below 32 and 127; other values as without it |
+
+A float with a precision is never written with an exponent (`{x:.1}` of
+1e22 is `10000000000000000000000.0`); `inf`, `-inf` and `NaN` stay as
+they are and are padded with the fill, not with zeros.
+
+The text of `format` is a string literal, and the compiler reads it: a
+name that it does not know, a value that has no text, a spec that does
+not fit the type of its value (`.3` of a whole number, `x` of a string, `+`
+or `0` of a string), a `{` without its `}` and more or fewer values after
+the text than `{}` in it are errors at the line of the call. In a generic
+function the value of a type parameter needs the constraint `Display`.
+
+The string is new memory of the heap, which `str_free(s)` of
+`lib/str.al` gives back; in a `region { }` block it is memory of the
+region ("Regions"). `print(format(...))` and `println(format(...))` write
+the text and make no string. `buf_format(b, "TEXT")` writes the same text
+at the end of the buffer `b`, a `*Buf` of `lib/buf.al`, and gives 1, or 0
+when there was no memory, as the functions of that file do.
+
+A function or a variable of the program named `format` or `buf_format`
+comes first. The calls become calls of functions `__fmt_...` that a
+program which formats has without an import, from a text of the compiler
+named `format` (`selfhost/parser/format.al`), as the prelude is read; a
+crash in one of them names that file.
+
 ## Advanced features
 
 
@@ -1931,10 +1989,10 @@ makes one, all 0, and gives its address:
   `free`; nor a slice from anywhere but `make([T], n)`, or a part of one.
   Memory that is never given back stays until the program ends.
 - `make(T)`, `make([T], n)`, `__malloc(n)` and the strings that the
-  program joins or writes (`__str_cat`, `__str_fmt_int`, ...) take their
-  memory from one heap: up to 32768 bytes a piece of 16 bytes or more,
-  larger ones whole pages of the kernel. What `free` gives back is used
-  again for the next memory of that size.
+  program joins or writes (`format`, `__str_cat`, `__str_fmt_int`, ...)
+  take their memory from one heap: up to 32768 bytes a piece of 16 bytes
+  or more, larger ones whole pages of the kernel. What `free` gives back
+  is used again for the next memory of that size.
 - A `*` or `&` at the start of a line begins a new statement or
   expression, so `*p` may be the last line of a function. An expression
   that goes on in the next line ends its line with the operator, or stands
@@ -1948,7 +2006,7 @@ converts ("Types").
 
 `region { ... }` is a block whose memory goes back as a whole at its end.
 In it, `make(T)`, `make([T], n)` and the strings that the program joins
-or writes (`__str_cat`, `__str_fmt_int`, `__str_fmt_u64`,
+or writes (`format`, `__str_cat`, `__str_fmt_int`, `__str_fmt_u64`,
 `__str_fmt_f64`, `__str_fmt_f32`) take their memory from an arena of the
 block, and nothing gives it back one by one. The block ends at its `}`,
 and also when `return`, `break` or `continue` leaves it; then the arena
@@ -3437,7 +3495,8 @@ A string literal takes the escapes `\a \b \f \n \r \t \v \\ \' \"`,
 `\xHH` (a byte), `\NNN` (a byte in octal), `\uXXXX` and `\UXXXXXXXX` (a
 code point, written as UTF-8). A string cannot hold a zero byte. A
 character literal `'a'`, `'\n'`, `'é'` is the whole number of its code
-point.
+point. `format("n = {n}")` makes a string of a text and values
+("Formatting").
 
 ## What the compiler rejects
 
@@ -3512,6 +3571,10 @@ does not have, these are errors:
   type parameters, or with anything but `fn` in it ("Methods");
 - `hash(x)` of a value that is not a whole number, a `bool` or a string,
   and `region_arena()` outside a region block or in a closure;
+- a `format` or `buf_format` whose text is no string literal, a name in
+  its braces that the function does not see, a value that has no text, a
+  spec that does not fit its value, a lone `{` or `}`, and more or fewer
+  values after the text than `{}` in it ("Formatting");
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.
