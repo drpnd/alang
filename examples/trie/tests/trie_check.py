@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Poptrie and Palmtrie of examples/trie against a second implementation.
 
-    trie_check.py POPTRIE_DEMO PALMTRIE_DEMO [SEED]
+    trie_check.py POPTRIE_DEMO PALMTRIE_DEMO [POPTRIE_BENCH PALMTRIE_BENCH]
 
 Makes a random routing table (IPv4 and IPv6) with addresses to look up,
 and a random list of rules of a packet filter with packets, gives them
@@ -10,6 +10,11 @@ print with what this file finds in the plainest way: for an address the
 longest prefix of the table that it starts with, for a packet the first
 rule of the list that matches.  It shares no code with the alang, only
 the forms of the files (poptrie_demo.al, palmtrie_demo.al).
+
+With the two benchmark programs it also gives them a table and a list
+in the forms of the C code of the papers (a routing table with addresses
+as next hops; ternary keys and packets as hexadecimal digits), and
+compares the sums that they print with its own.
 """
 
 import ipaddress
@@ -283,12 +288,125 @@ def palmtrie(program, rng, work, count, catch_all):
     return path
 
 
+# --- The files of the C code, read by the benchmarks ---
+
+M64 = (1 << 64) - 1
+
+
+def xorshift(seed):
+    """The random numbers of tables.al (xorshift64*)."""
+    s = (seed * 0x9e3779b97f4a7c15 + 0x2545f4914f6cdd1d) & M64 or 1
+    while True:
+        s ^= s >> 12
+        s ^= (s << 25) & M64
+        s ^= s >> 27
+        yield (s * 0x2545f4914f6cdd1d) & M64
+
+
+def the_sum(out, what):
+    for line in out:
+        if "sum: " in line:
+            return int(line.split("sum: ")[1].split()[0])
+    print("  no sum in the output of " + what)
+    return None
+
+
+def poptrie_bench(program, rng, work):
+    """A table whose next hops are addresses; 2^20 addresses of 10.0.0.0/8
+    drawn as the benchmark draws them."""
+    hops = [rng.getrandbits(32) for _ in range(40)]
+    lengths = [8, 12, 16, 20, 24, 28, 32]
+    table = {}
+    lines = ["# made by trie_check.py"]
+    number = {}
+    for i in range(30000):
+        length = rng.choice(lengths)
+        a = (10 << 24) | rng.getrandbits(24)
+        prefix = a >> (32 - length)
+        hop = rng.choice(hops)
+        lines.append("%s/%d %s" % (text_of(32, prefix << (32 - length)), length, text_of(32, hop)))
+        number.setdefault(hop, len(number) + 1)     # the numbers 1, 2, ... as they come
+        table[(length, prefix)] = number[hop]
+    path = os.path.join(work, "rib.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    p = subprocess.run([program, path, "10.0.0.0/8"], capture_output=True, text=True, timeout=600)
+    want = 0
+    g = xorshift(99)
+    for i in range(1 << 20):
+        a = (10 << 24) | ((next(g) >> 32) >> 8)
+        for length in reversed(lengths):
+            hop = table.get((length, a >> (32 - length)))
+            if hop is not None:
+                want += hop
+                break
+    got = the_sum(p.stdout.splitlines(), "poptrie_bench")
+    check(p.returncode == 0 and "the same results: true" in p.stdout and got == want,
+          "poptrie_bench with a table from a file: the sum of 2^20 next hops (%d)" % want)
+
+
+def hex_of(v):
+    """128 bits as the C code writes a key: 16 bytes from the lowest."""
+    return v.to_bytes(16, "little").hex()
+
+
+def palmtrie_bench(program, rng, work):
+    """Ternary keys with priorities above and below 0, and packets."""
+    full = (1 << 128) - 1
+    entries = {}
+    lines = []
+    for i in range(400):
+        mask = rng.getrandbits(128) | rng.getrandbits(128)
+        if i % 3 == 0:
+            mask |= rng.getrandbits(128)
+        data = rng.getrandbits(128) & ~mask & full
+        if i % 50 == 0:
+            data &= 0xff
+        priority = rng.randint(-500, 500)
+        lines.append("%s %s %d 0" % (hex_of(data | (rng.getrandbits(128) & mask)), hex_of(mask), priority))
+        old = entries.get((data, mask))
+        if old is None or priority >= old:      # the higher priority stays
+            entries[(data, mask)] = priority
+    path = os.path.join(work, "list.tcam")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    keys = list(entries)
+    packets = []
+    for i in range(5000):
+        if i % 4 == 0:
+            packets.append(rng.getrandbits(128))
+        else:
+            data, mask = rng.choice(keys)
+            packets.append(data | (rng.getrandbits(128) & mask))
+    ppath = os.path.join(work, "packets.txt")
+    with open(ppath, "w") as f:
+        f.write("\n".join(hex_of(v) for v in packets) + "\n")
+    want = 0
+    found = 0
+    for v in packets:
+        best = None
+        for (data, mask), priority in entries.items():
+            if (v ^ data) & ~mask & full == 0 and (best is None or priority > best):
+                best = priority
+        if best is not None:
+            want += best + (1 << 20) + 1
+            found += 1
+    p = subprocess.run([program, path, ppath], capture_output=True, text=True, timeout=600)
+    got = the_sum(p.stdout.splitlines(), "palmtrie_bench")
+    check(p.returncode == 0 and "the same results: true" in p.stdout and got == want and 0 < found < len(packets),
+          "palmtrie_bench with a list and packets from files: the sum of what %d packets found (%d of them an entry)"
+          % (len(packets), found))
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
-    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 20261225
+    seed = 20261225
     rng = random.Random(seed)
     with tempfile.TemporaryDirectory() as work:
+        if len(sys.argv) > 4:
+            poptrie_bench(sys.argv[3], rng, work)
+            palmtrie_bench(sys.argv[4], rng, work)
         poptrie(sys.argv[1], rng, work)
         palmtrie(sys.argv[2], rng, work, 40, False)
         path = palmtrie(sys.argv[2], rng, work, 400, True)

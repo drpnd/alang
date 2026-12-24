@@ -14,7 +14,9 @@
 #   compares them for random routes and rules with a second
 #   implementation in Python (needs python3).
 # - The two benchmarks run with small tables and say that every way of
-#   looking up gave the same.
+#   looking up gave the same; trie_check.py gives them a table and a
+#   list in the forms of the C code of the papers, and compares their
+#   sums with its own.
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -119,9 +121,15 @@ for t in poptrie palmtrie; do
         DEMOS=0
     fi
 done
+BENCHES=""
+if compile poptrie_bench poptrie_bench && build poptrie_bench poptrie_bench \
+    && compile palmtrie_bench palmtrie_bench && build palmtrie_bench palmtrie_bench; then
+    BENCHES="$WORK/poptrie_bench $WORK/palmtrie_bench"
+fi
 if [ "$DEMOS" -eq 1 ]; then
     if command -v python3 > /dev/null 2>&1; then
-        python3 "$ROOT/examples/trie/tests/trie_check.py" "$WORK/poptrie_demo" "$WORK/palmtrie_demo" > "$WORK/check.out" 2>&1
+        # shellcheck disable=SC2086
+        python3 "$ROOT/examples/trie/tests/trie_check.py" "$WORK/poptrie_demo" "$WORK/palmtrie_demo" $BENCHES > "$WORK/check.out" 2>&1
         status=$?
         grep -E '^(PASS|FAIL|  wanted)' "$WORK/check.out"
         PASS=$((PASS + $(grep -c '^PASS' "$WORK/check.out")))
@@ -136,7 +144,7 @@ if [ "$DEMOS" -eq 1 ]; then
 fi
 
 # The benchmarks, with small tables.
-if compile poptrie_bench poptrie_bench && build poptrie_bench poptrie_bench; then
+if [ -n "$BENCHES" ]; then
     "$WORK/poptrie_bench" 20000 30000 > "$WORK/poptrie_bench.out" 2>&1
     status=$?
     if [ "$status" -eq 0 ] && [ "$(grep -c 'the same results: true' "$WORK/poptrie_bench.out")" -eq 3 ]; then
@@ -145,8 +153,6 @@ if compile poptrie_bench poptrie_bench && build poptrie_bench poptrie_bench; the
         tail -6 "$WORK/poptrie_bench.out"
         fail "poptrie_bench (status $status)"
     fi
-fi
-if compile palmtrie_bench palmtrie_bench && build palmtrie_bench palmtrie_bench; then
     "$WORK/palmtrie_bench" 2 6 > "$WORK/palmtrie_bench.out" 2>&1
     status=$?
     if [ "$status" -eq 0 ] && [ "$(grep -c 'the same results: true' "$WORK/palmtrie_bench.out")" -eq 4 ]; then

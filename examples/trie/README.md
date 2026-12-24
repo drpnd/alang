@@ -25,7 +25,8 @@ wait for memory" below).
 | `acl.al` | the rules of a packet filter as ternary keys (prefixes, ranges of ports, TCP flags), the access list of a campus network that the paper measures (D_q), its two kinds of traffic, and a sorted list to compare with |
 | `addr.al` | IPv4 and IPv6 addresses and prefixes read from text |
 | `poptrie_demo.al`, `palmtrie_demo.al` | a small table step by step, and tables from files |
-| `poptrie_bench.al`, `palmtrie_bench.al` | the measurements below |
+| `poptrie_bench.al`, `palmtrie_bench.al` | the measurements below, on tables that they make and on the files of the C code of the papers |
+| `compare/` | `run.sh`: the same tables and packets through the reference implementations in C and through this code; `poptrie_c.c` and `palmtrie_c.c` time the C libraries |
 | `tests/` | `run.sh`: both tables against the plainest way to find the same, with the loops as written and interleaved, and against a second implementation in Python (`trie_check.py`) |
 
 ## Building and running
@@ -51,7 +52,9 @@ palmtrie_demo RULES PACKET...     the rule for every PACKET
 palmtrie_demo RULES -             the same for the packets of the standard input
 
 poptrie_bench [ROUTES [HOSTS]]    million lookups a second, two tables
+poptrie_bench FILE [PREFIX]       the same for the routes of FILE (next hops may be addresses)
 palmtrie_bench [Q...]             the same for the lists D_Q, Q from 0 to 16
+palmtrie_bench LIST PACKETS       the same for a list and packets in the files of the C code
 ```
 
 `ROUTES` is a file with a route a line, IPv4 or IPv6, and `RULES` one
@@ -274,6 +277,11 @@ The Palmtrie+ lookup is such a loop too, although a turn of it is a
 search with a stack: the stack is `frame([u32], 256)`, memory in the
 frame of the function that every turn has for itself.
 
+What is gained is gained over the same loop as alang runs it as
+written. How both stand beside C code, whose short loop a large
+processor overlaps by itself, is in "Beside the C code of the papers"
+below.
+
 ## Measurements
 
 Millions of lookups a second on one core, the best of several runs, on
@@ -314,38 +322,127 @@ other. First the tables with a call for each packet:
 
 | List, traffic | Machine | Sorted list | Palmtrie (8) | Palmtrie+ (6) | Palmtrie+ (8) |
 |---|---|---|---|---|---|
-| D_8, uniform | M5 Max | 0.32 | 2.0 | 5.4 | 4.9 |
-| D_8, uniform | Zen 3 | 0.11 | 0.64 | 1.75 | 1.60 |
-| D_16, uniform | M5 Max | | 0.19 | 3.7 | 2.9 |
-| D_16, uniform | Zen 3 | | 0.20 | 0.94 | 0.78 |
+| D_8, uniform | M5 Max | 0.27 | 1.9 | 4.6 | 4.5 |
+| D_8, uniform | Zen 3 | 0.10 | 0.64 | 1.52 | 1.34 |
+| D_16, uniform | M5 Max | | 0.18 | 2.9 | 2.4 |
+| D_16, uniform | Zen 3 | | 0.21 | 0.74 | 0.62 |
 
 and the Palmtrie+ with one call for all packets:
 
 | List, traffic | Stride | M5 Max: as written | chosen | interleaved | Zen 3: as written | chosen | interleaved |
 |---|---|---|---|---|---|---|---|
-| D_8, uniform | 6 | 10.1 | 10.1 | 6.1 | 4.18 | 4.13 | 2.46 |
-| D_8, scan | 6 | 12.3 | 13.6 | 12.2 | 4.76 | 4.64 | 3.77 |
-| D_12, uniform | 6 | 8.2 | 8.2 | 5.9 | 3.08 | 3.18 | 2.24 |
-| D_12, scan | 6 | 10.5 | 11.5 | 10.3 | 4.08 | 4.12 | 3.33 |
-| D_16, uniform | 6 | 5.4 | 5.7 | 5.8 | 1.47 | 2.00 | 1.91 |
-| D_16, uniform | 8 | 3.7 | 5.0 | 5.1 | 1.04 | 1.72 | 1.72 |
-| D_16, scan | 6 | 7.9 | 10.3 | 9.4 | 2.37 | 2.90 | 2.87 |
-| D_16, scan | 8 | 4.4 | 7.2 | 7.4 | 1.47 | 2.14 | 2.12 |
+| D_8, uniform | 6 | 10.0 | 9.5 | 6.9 | 5.01 | 5.04 | 3.83 |
+| D_8, scan | 6 | 14.5 | 16.7 | 16.4 | 6.46 | 6.58 | 7.03 |
+| D_12, uniform | 6 | 8.2 | 7.6 | 6.3 | 3.65 | 3.73 | 3.51 |
+| D_12, scan | 6 | 12.2 | 16.4 | 15.8 | 5.29 | 5.97 | 6.45 |
+| D_16, uniform | 6 | 4.5 | 5.6 | 5.0 | 1.32 | 2.47 | 2.60 |
+| D_16, uniform | 8 | 3.2 | 4.6 | 4.6 | 1.09 | 1.67 | 1.72 |
+| D_16, scan | 6 | 6.9 | 13.0 | 13.2 | 2.39 | 4.81 | 5.40 |
+| D_16, scan | 8 | 4.2 | 6.9 | 6.9 | 1.48 | 2.06 | 2.08 |
 
-A lookup in a Palmtrie+ visits about ten nodes, and only two or three
-of them are not in the caches, so interleaving gains less here than for
-Poptrie: up to 1.6 times on the M5 Max and 1.65 times on the Zen 3 for
-the largest list, and little or nothing for the lists that fit into the
-caches, where the program stays with the loop as written most of the
-time. The numbers of the choice move by a few percent from run to run:
-it is made from what the program measures, and when the two ways are
-close it may be either. The stride 6 is the faster one in every row
-here: a node of the stride 8 is ten numbers in two lines of the cache,
-one of the stride 6 is six numbers in one.
+A lookup in a Palmtrie+ visits ten to twenty nodes, and only some of
+them are not in the caches, so interleaving gains less here than for
+Poptrie: up to 1.9 times on the M5 Max and 2 times on the Zen 3 for the
+largest list, and nothing for uniform traffic in the lists that fit
+into the caches. The numbers of the choice move by a few percent from
+run to run: it is made from what the program measures, and it is not
+always the better way (D_8 and D_12 with uniform traffic on the M5
+Max). The stride 6 is the faster one in every row here: a node of the
+stride 8 is ten numbers in two lines of the cache, one of the stride 6
+is six numbers in one, and the lookup of the stride 6 is the one that
+was written for the few registers of a kernel function (next section).
 
-The lists and the traffic are made as the papers describe theirs, but
-they are not the same data, and the numbers are not to be set beside
-those of the papers.
+These tables and lists are made as the papers describe theirs. The
+next section has the papers' own files.
+
+## Beside the C code of the papers
+
+The reference implementations in C (github.com/drpnd/poptrie at
+`5373bb0`, github.com/drpnd/palmtrie at `94bf31c`) and this code,
+measured on the same files with the same keys:
+
+```bash
+bash examples/trie/compare/run.sh POPTRIE_DIR PALMTRIE_DIR
+```
+
+The script compiles the C libraries of the two checkouts (it writes
+nothing there) with two small programs of `compare/` that time
+`poptrie_lookup()` and `palmtrie_lookup()` as the alang benchmarks time
+their own lookups, and gives the alang benchmarks the same files. C is
+compiled with `-O3` (Apple clang 21 on the Mac, gcc 15 with `-mpopcnt`
+on the Zen 3), the Palmtrie library with keys of 128 bits
+(`-DPALMTRIE_SHORT=1`), as its `run_evaluation.sh` builds it. Both sides
+find the same for every key: the sums of all results agree in every
+row. Millions of lookups a second:
+
+**Poptrie**, 2^20 random addresses. "LINX" is the table of the C
+repository (`tests/linx-rib.20141217.0000-p46.txt`, 518,231 routes, 1.7
+MB as a Poptrie), "4M addresses" four million single addresses of
+10.0.0.0/8 that the script makes (118 MB):
+
+| Table | Machine | C | alang: a call for each key | one call, as written | one call, default |
+|---|---|---|---|---|---|
+| LINX | M5 Max | 812 | 228 | 740 | 759 |
+| LINX | Zen 3 | 279 | 53 | 147 | 156 |
+| 4M addresses | M5 Max | 60 | 26 | 37 | 67 |
+| 4M addresses | Zen 3 | 13.8 | 4.0 | 7.2 | 23.5 |
+
+In the caches the C code is the faster one: alang's loop over the keys
+keeps up with a call of the C library for each key on the M5 Max and is
+half as fast on the Zen 3, and a call of alang for each key is 2 to 5
+times slower than one of C. (With `-flto`, which puts the C lookup into
+the loop of the program that calls it, C reaches 1247 and 91 on the M5
+Max, 328 and 14.7 on the Zen 3.) For the table that is larger than the
+caches, the interleaved loop of alang is 1.7 times as fast as the C
+code on the Zen 3. On the M5 Max it only draws level: that processor
+overlaps the lookups of the short C loop by itself, and the loop that
+alang writes is too long for it to do so.
+
+**Palmtrie+**, the lists of the paper (`datasets/tcam/acl-D8.tcam`,
+`acl-D12.tcam`, `acl-D16.tcam`) with its two files of packets:
+`tests/traffic.sfl2` (1,179,648 packets) and `tests/acl-1000.ross` (the
+scan, 2^24 packets). The alang columns are the stride 6:
+
+| List, packets | Machine | C, stride 8 | C, stride 6 | alang: a call for each packet | one call, as written | one call, default |
+|---|---|---|---|---|---|---|
+| D_8, sfl | M5 Max | 21.2 | 17.9 | 3.4 | 8.1 | 7.6 |
+| D_8, sfl | Zen 3 | 9.9 | 9.7 | 1.0 | 3.9 | 4.0 |
+| D_8, ross | M5 Max | 32.2 | 28.7 | 4.5 | 9.4 | 10.1 |
+| D_8, ross | Zen 3 | 13.3 | 15.1 | 1.4 | 5.1 | 5.2 |
+| D_12, sfl | M5 Max | 18.3 | 13.3 | 2.4 | 5.6 | 5.6 |
+| D_12, sfl | Zen 3 | 7.4 | 6.3 | 0.7 | 2.6 | 2.6 |
+| D_12, ross | M5 Max | 24.0 | 24.6 | 3.4 | 7.1 | 7.2 |
+| D_12, ross | Zen 3 | 10.1 | 11.2 | 1.05 | 4.3 | 4.3 |
+| D_16, sfl | M5 Max | 6.6 | 5.0 | 1.5 | 3.3 | 4.1 |
+| D_16, sfl | Zen 3 | 2.3 | 1.7 | 0.47 | 1.05 | 1.85 |
+| D_16, ross | M5 Max | 21.0 | 19.5 | 3.5 | 7.9 | 8.0 |
+| D_16, ross | Zen 3 | 6.3 | 7.2 | 1.05 | 3.7 | 3.8 |
+
+Here the C code is 2 to 3.4 times as fast as the best that alang does,
+and 4 to 11 times as fast as a call of alang for each packet. Only for
+the largest list with packets all over it (D_16, sfl) does the
+interleaved loop come near: 4.1 against 5.0 and 6.6 on the M5 Max, 1.85
+against 1.7 and 2.3 on the Zen 3.
+
+Both visit the same nodes, 14 to 24 for a lookup in these lists; the
+difference is the code of a visit. A `kernel fn` gives a variable a
+register for the whole function, 15 of them on aarch64 and 6 on x86-64,
+and the other variables live in memory; it checks every index; and the
+assembler writes the code of one DFVM instruction after the other,
+without an optimizer. clang and gcc keep everything of this loop in
+registers and check nothing. The lookup for strides up to 6
+(`pplus_lookup6_n`) was written a second time for few variables, which
+made it 1.1 to 1.3 times as fast on the M5 Max and 1.4 to 1.5 times on
+the Zen 3; the one for the stride 8 still has some forty, and so the
+stride 8, the faster one in C, is the slower one here. What would close more of the gap is in the compiler and the
+assembler, not in these files: registers for variables by where they
+live, and checks of an index left out where a check before covers it.
+
+Making the tables is the other way round for Poptrie: the C code reads
+the routes of LINX and adds them one by one in 1.3 s on the M5 Max,
+where this code reads the file in 0.28 s and makes the trie in 27 ms.
+For D_16 the C code takes 0.8 s to read the list into a Palmtrie and 1.0
+to 1.4 s for the Palmtrie+, this code 2.9 s and 0.6 s.
 
 ## Tests
 
@@ -366,6 +463,8 @@ bash examples/trie/tests/run.sh
 - `tests/trie_check.py` makes 7,000 random routes and 440 random rules,
   asks the two demos for 12,000 addresses and 12,000 packets, and
   compares every answer with the longest prefix and the first matching
-  rule as Python finds them.
+  rule as Python finds them. It also gives the two benchmarks a routing
+  table and a list with packets in the forms of the C code, and compares
+  the sums of their results with its own.
 - The benchmarks run with small tables and say that every way of
   looking up gave the same.
