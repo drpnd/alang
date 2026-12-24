@@ -7,7 +7,9 @@
 # lib/p256.al against RFC 6979 and a second implementation (p256_check.py),
 # lib/mldsa.al against the ML-DSA of OpenSSL (mldsa_check.py), lib/cert.al
 # (the certificates of an overlay network) with a second reader, the
-# Ed25519 of ed25519_ref.py, OpenSSL and changed bytes (cert_check.py), lib/aes.al
+# Ed25519 of ed25519_ref.py, OpenSSL and changed bytes (cert_check.py),
+# lib/overlay.al with two nodes that show each other who they are and
+# the ways that fails (overlay_check.py), lib/aes.al
 # against FIPS 197, the vectors of GCM and a second implementation
 # (aes_check.py), lib/bigint.al, lib/rsa.al and lib/p384.al against Python
 # and signatures that openssl made (pubkey_check.py), lib/bls12381.al
@@ -87,7 +89,8 @@
 #                                        for the datagrams and connections
 #                                        of graph_joins_test.al, PORT + 33
 #                                        for the checks of mail, PORT + 34
-#                                        for lib/imap.al)
+#                                        for lib/imap.al, PORT + 36 for
+#                                        lib/overlay.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -118,7 +121,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp mailauth imap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -141,6 +144,8 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         python3 "$ROOT/lib/tests/smtp_check.py" "$WORK/smtp_test" "$((PORT + 17))" || failed
     elif [ "$t" = mailauth ]; then
         python3 "$ROOT/lib/tests/mailauth_check.py" "$WORK/mailauth_test" "$((PORT + 33))" || failed
+    elif [ "$t" = overlay ]; then
+        python3 "$ROOT/lib/tests/overlay_check.py" "$WORK/overlay_test" "$WORK/cert_test" "$((PORT + 36))" || failed
     elif [ "$t" = imap ]; then
         python3 "$ROOT/lib/tests/imap_check.py" "$WORK/imap_test" "$((PORT + 34))" || failed
     elif [ "$t" = charset ]; then

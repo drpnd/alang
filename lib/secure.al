@@ -21,8 +21,9 @@
 // bytes: a word that somebody has thought up can be found by trying words
 // on a recorded first message.
 //
-// On the wire: the side that connects sends the 8 bytes "dfvm-n1\n" and
-// the first message of the handshake (1248 bytes: its key of X25519, its
+// On the wire: the side that connects sends the 8 bytes "dfvm-n1\n" (or
+// "dfvm-n2\n", secure_new2, which the digest takes in, so that the two
+// kinds never meet) and the first message of the handshake (1248 bytes: its key of X25519, its
 // key of ML-KEM with 16 bytes that authenticate it, and 16 more), the
 // other side answers with the second (1152 bytes: its key, the wrapped
 // secret and 16, and 16).  A record is its length in 2 bytes, the
@@ -36,6 +37,7 @@
 //   ... and to send:
 //   let n: i64 = secure_send(s, fd, p, len)         // how much it took
 //   while secure_left(s) > 0 { ... secure_push(s, fd) ... }
+//   secure_hash(s)                                  // 32 bytes, once ready
 //
 // The compiler checks that the time all this takes does not depend on the
 // keys (secret, and public where the protocol lets a value be known:
@@ -908,8 +910,12 @@ struct Secure {
     last_out: i64,
     other_pub: Key32,   // the public key of the other side (on the side that
                         // is called)
-    kem: *u8            // the secret key of ML-KEM (2400 bytes) until the
+    kem: *u8,           // the secret key of ML-KEM (2400 bytes) until the
                         // handshake is done
+    greet: i64,         // 2: the greeting is "dfvm-n2\n" (secure_new2), else
+                        // "dfvm-n1\n"
+    hash: Key32         // the digest of the whole handshake, once it is
+                        // done (secure_hash): the same on both sides
 }
 
 // The digest of the handshake takes in n bytes at address p.
@@ -1055,6 +1061,7 @@ fn secure_split(s: *Secure) (r: i64) {
     mut r = secure_hmac(&s.chain, view([u8], t, 0), 0, t)
     mut r = secure_hmac(t, view([u8], t, 0), 1, mine)
     mut r = secure_hmac(t, view([u8], mine, 32), 2, other)
+    mut s.hash = s.digest
     // nothing of the handshake is needed any more
     let none: Key32
     mut s.chain = none
@@ -1073,9 +1080,23 @@ fn secure_split(s: *Secure) (r: i64) {
 // A connection for the shared secret: connects is 1 on the side that has
 // connected.  0 without memory or random bytes.
 fn secure_new(connects: i64, secret: [u8]) (r: *Secure) secret secret {
+    mut r = secure_new_as(connects, secret, 1)
+}
+
+// The same with the greeting "dfvm-n2\n", for the nodes of an overlay
+// network (lib/overlay.al), which prove who they are after the handshake
+// with certificates; the secret is then a name of the network that both
+// sides know, so that a connection of another network or another kind
+// fails at once.
+fn secure_new2(connects: i64, secret: [u8]) (r: *Secure) secret secret {
+    mut r = secure_new_as(connects, secret, 2)
+}
+
+fn secure_new_as(connects: i64, secret: [u8], greet: i64) (r: *Secure) secret secret {
     mut r = make(Secure)
     if r != 0 {
         mut r.connects = connects
+        mut r.greet = greet
         buf_init(&r.got, 4096)
         buf_init(&r.out, 4096)
         sha256(secret, view([u8], &r.psk, 32))
@@ -1121,10 +1142,10 @@ fn secure_keys(s: *Secure) (r: i64) {
 fn secure_begin(s: *Secure) (r: i64) {
     mut r = sha256(view([u8], "Noise_NNpsk0+hfs_25519+MLKEM768_ChaChaPoly_SHA256", 49), view([u8], &s.digest, 32))
     mut s.chain = s.digest
-    mut r = secure_mix_hash(s, "dfvm-n1\n", 8)
+    mut r = secure_mix_hash(s, secure_greeting_of(s), 8)
     mut r = secure_mix_key(s, &s.psk, 1)
     if s.connects == 1 {
-        mut r = buf_str(&s.out, "dfvm-n1\n")
+        mut r = buf_bytes(&s.out, secure_greeting_of(s), 8)
         mut r = secure_keys(s)
         let seed: i64 = __alloca(64)
         if secure_random(seed, 64) == 0 {
@@ -1170,11 +1191,35 @@ fn secure_same(p: i64, q: string, n: i64) (r: i64) {
 // 1 when the n bytes at address p may be the begin of an encrypted
 // connection.
 fn secure_greeting(p: i64, n: i64) (r: i64) {
+    mut r = secure_greeting_is(p, n, "dfvm-n1\n")
+}
+
+// The same for a connection of an overlay network (secure_new2).
+fn secure_greeting2(p: i64, n: i64) (r: i64) {
+    mut r = secure_greeting_is(p, n, "dfvm-n2\n")
+}
+
+fn secure_greeting_is(p: i64, n: i64, g: string) (r: i64) {
     let k: i64 = n
     if k > 8 {
         mut k = 8
     }
-    mut r = secure_same(p, "dfvm-n1\n", k)
+    mut r = secure_same(p, g, k)
+}
+
+// The greeting of the connection s.
+fn secure_greeting_of(s: *Secure) (r: string) {
+    mut r = "dfvm-n1\n"
+    if s.greet == 2 {
+        mut r = "dfvm-n2\n"
+    }
+}
+
+// The 32 bytes of the digest of the handshake, once it is done: the same
+// on both sides, and on no other connection, so that a side can sign it
+// to show who it is (lib/overlay.al).
+fn secure_hash(s: *Secure) (r: [u8]) {
+    mut r = view([u8], &s.hash, 32)
 }
 
 // === Records ===
@@ -1299,7 +1344,7 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
             // the first message has a greeting in front
             let skip: i64 = 8 - s.connects * 8
             if skip > 0 {
-                if secure_greeting(p, n) == 0 {
+                if secure_greeting_is(p, n, secure_greeting_of(s)) == 0 {
                     mut r = 0 - 2
                 }
             } else {
