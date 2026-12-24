@@ -2012,9 +2012,12 @@ fn ck_call(nd: i64) (r: i64)
                     if t >= 0 { mut g = t }
                 }
             }
+            // several values: one of the struct of the variant
+            // (=== Patterns ===)
+            if args > 0 && pt_nv(g) > 1 { mut args = pt_tuple_args(nd, g, args, line) }
             if args > 0 {
                 put_a(args, ck_to(ast_field(args, g_ast_a), __mem_load(g_enum_ty + g * 8), name))
-                if ast_field(args, g_ast_b) > 0 { mut r = error_at(line, "a variant holds one value", name) }
+                if ast_field(args, g_ast_b) > 0 { mut r = error_at(line, "this variant holds one value", name) }
                 if __mem_load(g_enum_has_arg + g * 8) == 0 { mut r = error_at(line, "this variant holds no value", name) }
             } else if __mem_load(g_enum_has_arg + g * 8) == 1 { mut r = error_at(line, "this variant holds a value: NAME(VALUE)", name) }
             mut r = ty_enum(__mem_load(g_enum_of + g * 8))
@@ -3091,6 +3094,11 @@ fn ck_match(nd: i64) (r: i64)
     mut t = ty_at(a)
     mut hoist = ck_hoist_begin(nd)
     mut w = ast_field(nd, g_ast_b)
+    // patterns of more than the old forms (=== Patterns ===)
+    if pt_match_rich(nd) == 1 {
+        mut r = pt_ck_match(nd, t)
+        mut w = 0
+    }
     while w > 0 {
         mut c = ast_field(w, g_ast_a)
         mut what = ast_field(c, g_ast_c)

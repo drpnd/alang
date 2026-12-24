@@ -7278,6 +7278,146 @@ fn main() (r: i64) { println(show(1)) mut r = 0 }' 'line 1: the type parameter T
 compile_fails "format_in_kernel" 'kernel fn k(a: [f32], n: i64) { println(format("{n}")) }
 fn main() (r: i64) { mut r = 0 }' 'line 1: a kernel fn calls no function: format'
 
+echo "--- Patterns ---"
+# Patterns of match, if let, while let and let ... else: a variant with
+# several values, names that take values, |, ranges, guards, struct
+# patterns and patterns inside patterns (examples/patterns.al has the
+# rest); every value has an arm and every arm can run.
+compile_and_run "pattern_generic_nested" 'enum Pair<T> { Two(T, T), One(T), Zero }
+enum Shape { Rect(i64, i64), Circle(i64), Dot }
+fn sum<T: Numeric>(p: Pair<T>) (r: T) {
+    mut r = match p {
+        Two(a, b) => a + b,
+        One(a) => a,
+        Zero => T(0),
+    }
+}
+fn main() (r: i64) {
+    let a = Two(3, 4)
+    let b: Pair<f64> = Two(1.5, 2.25)
+    println(sum(a))
+    println(sum(b))
+    println(sum(One(9)))
+    let o: Option<Shape> = Some(Rect(2, 5))
+    match o {
+        Some(Rect(w, h)) => println(w * h),
+        Some(Circle(_)) | Some(Dot) => println(0),
+        None => println(-1),
+    }
+    let u: u64 = 18446744073709551615
+    match u {
+        0..=9 => println("small"),
+        18446744073709551610..=18446744073709551615 => println("top"),
+        _ => println("mid"),
+    }
+    let n = match "bob" {
+        "al" | "bob" => 1,
+        s => str_len(s),
+    }
+    println(n)
+    for w in ["x", "yy", "zzz", "wwww"] {
+        let k = match str_len(w) { 1 => "one", 2 | 3 => "few", _ => "many" }
+        print(k)
+        print(" ")
+    }
+    println("")
+    let t = true
+    match t { true => println("yes"), false => println("no") }
+    let q = 7
+    match q { 0..5 => println("low"), 5..10 => println("mid"), _ => println("high") }
+    mut r = 0
+}' '7
+3.75
+9
+10
+top
+1
+one few few many 
+yes
+mid' exact
+compile_and_run "pattern_let_else_and_loops" 'struct Point { x: i64, y: i64 }
+enum Cmd { Move(i64, i64), Say(string), Stop }
+fn step(c: Cmd, p: *Point) (r: bool) {
+    let Move(dx, dy) = c else { return false }
+    mut p.x = p.x + dx
+    mut p.y = p.y + dy
+    mut r = true
+}
+fn main() (r: i64) {
+    let p = make(Point)
+    let cmds = [Move(1, 2), Move(3, 4), Say("hi"), Stop, Move(9, 9)]
+    let moved = 0
+    for c in cmds {
+        if step(c, p) { mut moved = moved + 1 }
+        if let Say(s) = c { println(s) }
+    }
+    let Point { x, y } = *p
+    println(format("{moved} moves to {x}, {y}"))
+    let i = 0
+    while let Move(a, b) = cmds[i] {
+        println(a + b)
+        mut i = i + 1
+    }
+    for c in cmds {
+        let Move(a, _) = c else { continue }
+        if a > 2 { break }
+        println(a)
+    }
+    mut r = 0
+}' 'hi
+3 moves to 13, 15
+3
+7
+1'
+pattern_error() {
+    compile_fails "pattern_$1" "enum Shape { Rect(i64, i64), Circle(i64), Dot }
+struct P { x: i64, y: i64 }
+fn main() (r: i64) {
+    let s = Dot
+    let p = P { x: 1, y: 2 }
+    let n = 5
+$2
+    mut r = 0 }" "$3"
+}
+pattern_error no_arm_for_a_variant 'match s { Rect(w, h) => println(w), Circle(c) => println(c) }' \
+    'line 7: a match needs an arm for every variant, or _ for the rest; this one has none for: Dot'
+pattern_error values_left_out 'match s { Rect(1, h) => println(h), Circle(c) => println(c), Dot => println(0) }' \
+    'line 7: a match needs an arm for every value: the arms of this variant leave some of its values out (add an arm for them, or _ for the rest): Rect'
+pattern_error arm_never_runs 'match s { Rect(w, h) => println(w), Rect(1, 2) => println(1), _ => println(0) }' \
+    'line 7: this arm never runs: the arms before it take every value it takes'
+pattern_error after_a_name 'match n { 1..=3 => println(1), x => println(x), _ => println(0) }' \
+    'line 7: this arm never runs'
+pattern_error guard_is_no_arm 'match n > 2 { true => println(1), x if x => println(0) }' \
+    'line 7: this match has no arm for some values: add the arm _ for them'
+pattern_error or_names 'match s { Rect(w, h) | Circle(w) => println(w), Dot => println(0) }' \
+    'line 7: the alternatives of a pattern (|) take the same names, and this one takes fewer than the first'
+pattern_error let_else_stays 'let Rect(w, h) = s else { println(1) }' \
+    'line 7: the else of let ... else runs when the value does not fit the pattern, so it leaves: it ends with return, break or continue'
+pattern_error let_refutable 'let Rect(w, h) = s' \
+    'line 7: this pattern does not take every value: let PATTERN = VALUE else { ... } says what the others do'
+pattern_error values_of_a_call 'let t = Rect(1)' \
+    'line 7: this variant holds 2 values: NAME(A, B, ...): Rect'
+pattern_error values_of_a_pattern 'match s { Rect(w) => println(w), _ => println(0) }' \
+    'line 7: this variant holds 2 values, and its pattern has one for each: Rect'
+pattern_error one_value 'match s { Circle(a, b) => println(a), _ => println(0) }' \
+    'line 7: this variant holds one value, so its pattern has one: Circle'
+pattern_error no_value 'match s { Dot(a) => println(a), _ => println(0) }' \
+    'line 7: this variant holds no value: Dot'
+pattern_error struct_field_left_out 'match p { P { x } => println(x) }' \
+    'line 7: this pattern of the struct P has none for a field: name it, or end the pattern with .. for the rest: y'
+pattern_error struct_no_field 'match p { P { x, z, .. } => println(x) }' \
+    'line 7: the struct P has no such field: z'
+pattern_error struct_other_type 'match s { P { x, .. } => println(x), _ => println(0) }' \
+    'line 7: expected Shape, and this is a pattern of the struct: P'
+pattern_error empty_range 'match n { 5..=3 => println(1), _ => println(0) }' \
+    'line 7: this range has no number in it'
+pattern_error unknown_variant 'match n { Foo => println(1), _ => println(0) }' \
+    'line 7: no enum has this variant'
+pattern_error float 'let f = 0.5 match f { 0.5 => println(1), _ => println(0) }' \
+    'line 7: a float is no pattern: compare it in a guard'
+pattern_error literal_type 'match n { "a" => println(1), x if x > 2 => println(0), _ => println(2) }' \
+    'line 7: expected i64, and this is string'
+
 set -e
 
 echo ""

@@ -47,6 +47,7 @@
 //                            the syntax tree; Start-up and parsing
 //   parser/prelude.al        The prelude
 //   parser/format.al         Formatting
+//   parser/patterns.al       Patterns
 //   parser/testing.al        Test functions, Graphs on given values
 //   parser/emit.al           DFVM output: strings, bytecode and the
 //                            function table; DFVM assembly text; Builtins;
@@ -79,6 +80,7 @@ import "parser/graphs.al"
 import "parser/program.al"
 import "parser/prelude.al"
 import "parser/format.al"
+import "parser/patterns.al"
 import "parser/testing.al"
 import "parser/emit.al"
 import "parser/check.al"

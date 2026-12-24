@@ -1262,16 +1262,26 @@ fn ck_gen_variant(nd: i64, g: i64, v: i64, args: i64, want: i64) (r: i64)
     let a: i64 = 0
     let t: i64 = 0
     let r2: i64 = 0
+    let w: i64 = 0
+    let i: i64 = 0
     mut r = -1
     mut binds = gt_new_binds(g)
     if gt_binds_of_want(g, want, binds) == 0 && args > 0 {
-        mut a = ck_value(ast_field(args, g_ast_a))
-        put_a(args, a)
-        if __mem_load(g_enum_has_arg + v * 8) == 1 {
-            while lit < 2 {
-                mut r2 = gn_unify(g, __mem_load(g_enum_ty + v * 8), ty_at(a), binds, lit)
-                mut lit = lit + 1
+        // each value against its type: several values are the fields of
+        // the struct of the variant (=== Patterns ===)
+        mut w = args
+        while w > 0 {
+            mut a = ck_value(ast_field(w, g_ast_a))
+            put_a(w, a)
+            if __mem_load(g_enum_has_arg + v * 8) == 1 && (i == 0 || i < pt_nv(v)) {
+                mut lit = 0
+                while lit < 2 {
+                    mut r2 = gn_unify(g, pt_value_ty(v, i), ty_at(a), binds, lit)
+                    mut lit = lit + 1
+                }
             }
+            mut i = i + 1
+            mut w = ast_field(w, g_ast_b)
         }
         mut g_gn_conflict = 0
     }

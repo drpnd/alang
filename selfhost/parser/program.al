@@ -494,6 +494,8 @@ fn parse_enum_decl() (r: i64)
     let tok0: i64 = 0
     let ename: string = 0
     let key: string = 0
+    let tys: i64 = 0
+    let nv: i64 = 0
     mut tok0 = g_tok_idx
     mut line = cur_line()
     if g_enum_n < 8191 { mut g_enum_n = g_enum_n + 1 }
@@ -518,17 +520,30 @@ fn parse_enum_decl() (r: i64)
             mut r = advance()
             mut en_has_arg = 0
             mut en_ty = 0
+            mut nv = 0
             if is_op('(') == 1 {
                 mut r = advance()
                 if is_op(')') == 0 {
                     mut en_has_arg = 1
                     mut en_ty = need_type()
+                    mut nv = 1
+                    // several values: the fields of a struct of the
+                    // compiler (=== Patterns ===)
                     if is_op(',') == 1 {
-                        mut r = unexpected("a variant holds one value; expected )")
-                        mut r = skip_list()
+                        mut tys = malloc(8)
+                        __mem_store(tys, en_ty)
+                        while is_op(',') == 1 && nv < 64 {
+                            mut r = advance()
+                            if is_op(')') == 0 {
+                                mut tys = grow_table(tys, nv * 8)
+                                __mem_store(tys + nv * 8, need_type())
+                                mut nv = nv + 1
+                            }
+                        }
+                        if nv > 1 { mut en_ty = pt_tuple_type(ename, en_name, tys, nv, line) }
                     }
                 }
-                mut r = expect_op(')', "expected ) after the type of the variant's value")
+                mut r = expect_op(')', "expected , or ) after the type of a value of the variant")
             }
             if g_gx_on == 1 {
                 // the variants of a copy are its own: Option<i64>.Some
@@ -541,6 +556,7 @@ fn parse_enum_decl() (r: i64)
             }
             mut r = enum_add(key + 0, en_tag, en_has_arg, en_ty)
             __mem_store(g_enum_str + (g_enum_count - 1) * 8, en_name)
+            mut r = pt_tuple_note(g_enum_count - 1, nv)
             mut en_tag = en_tag + 1
             if is_op(',') == 1 {
                 mut r = advance()

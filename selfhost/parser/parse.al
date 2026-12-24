@@ -1369,6 +1369,9 @@ fn parse_let() (r: i64)
     }
     if tok_is_op(t, '(') == 1 {
         mut r = parse_let_results()
+    } else if is_kw(KW_LET) == 1 && pt_let_starts() == 1 {
+        // let P = E else { ... } (=== Patterns ===)
+        mut r = parse_let_pattern()
     } else {
         mut r = parse_let_one()
     }
@@ -1704,23 +1707,28 @@ fn parse_if() (r: i64)
     let else_blk: i64 = 0
     let start: i64 = 0
     mut r = advance()
-    mut cond = parse_expr()
-    mut then_blk = parse_block()
-    if is_kw(KW_ELSE) == 1 {
-        mut r = advance()
-        if is_kw(KW_IF) == 1 {
-            // else if: the if is the one statement of the else block.
-            // (parse_block, given no {, took the statements up to the
-            // end of the enclosing block into the else branch.)
-            mut start = cur_line()
-            mut else_blk = parse_if()
-            if else_blk > 0 && else_blk < g_ast_cap { __mem_store(g_ast_start + else_blk * 8, start) }
-            mut else_blk = emit_stmtlist(else_blk, 0)
-        } else {
-            mut else_blk = parse_block()
+    if is_kw(KW_LET) == 1 {
+        // if let P = E (=== Patterns ===)
+        mut r = parse_if_let()
+    } else {
+        mut cond = parse_expr()
+        mut then_blk = parse_block()
+        if is_kw(KW_ELSE) == 1 {
+            mut r = advance()
+            if is_kw(KW_IF) == 1 {
+                // else if: the if is the one statement of the else block.
+                // (parse_block, given no {, took the statements up to the
+                // end of the enclosing block into the else branch.)
+                mut start = cur_line()
+                mut else_blk = parse_if()
+                if else_blk > 0 && else_blk < g_ast_cap { __mem_store(g_ast_start + else_blk * 8, start) }
+                mut else_blk = emit_stmtlist(else_blk, 0)
+            } else {
+                mut else_blk = parse_block()
+            }
         }
+        mut r = emit_if(cond, then_blk, else_blk)
     }
-    mut r = emit_if(cond, then_blk, else_blk)
 }
 
 // while COND invariant E ... { BODY }: the invariants are the contracts 3
@@ -1732,15 +1740,20 @@ fn parse_while() (r: i64)
     let saved_bool: i64 = 0
     let inv: i64 = 0
     mut r = advance()
-    mut cond = parse_expr()
-    mut inv = parse_contracts(3)
-    mut saved_bool = g_bool_var_count
-    mut body = parse_body()
-    mut g_bool_var_count = saved_bool
-    mut body = dec_turn(inv, body)
-    mut r = emit_while(cond, body)
-    __mem_store(g_ast_c + r * 8, inv)
-    mut r = dec_while(inv, r)
+    if is_kw(KW_LET) == 1 {
+        // while let P = E (=== Patterns ===)
+        mut r = parse_while_let()
+    } else {
+        mut cond = parse_expr()
+        mut inv = parse_contracts(3)
+        mut saved_bool = g_bool_var_count
+        mut body = parse_body()
+        mut g_bool_var_count = saved_bool
+        mut body = dec_turn(inv, body)
+        mut r = emit_while(cond, body)
+        __mem_store(g_ast_c + r * 8, inv)
+        mut r = dec_while(inv, r)
+    }
 }
 
 // The contract decreases of the list c (8), 0 without; a second one is an
@@ -2106,64 +2119,27 @@ fn parse_for() (r: i64)
     __mem_store(g_ast_line + r * 8, line)
 }
 
-// A pattern of a match (the cases are nodes ND_CASE: val the name of
-// the variant or the text of the pattern, a the name in parentheses or 0,
-// b the body, c what is compared: 0 a variant, -1 nothing (_), else the
-// node of a number or a string).
+// The pattern of an arm of a match, and its guard (if COND): its node
+// ND_CASE.  The forms that match had before keep their old shape (val the
+// name of the variant or the text of the pattern, a the name in
+// parentheses or 0, b the body, c what is compared: 0 a variant, -1
+// nothing (_), else the node of a number or a string):
 //   NAME  NAME(v)  NAME(_)     a variant of an enum
 //   5  -5  'a'  true  "abc"    a number, a bool, a string
 //   _                          everything
+// any other has its pattern (ND_PAT) in c and its guard in a
+// (=== Patterns ===).
 fn parse_pattern() (r: i64)
 {
-    let name: string = 0
-    let bind: i64 = 0
-    let what: i64 = 0
-    let neg: i64 = 0
-    let r2: i64 = 0
-    mut name = tok_text()
-    if cur_type() == TK_IDENT {
-        mut name = cur_val()
-        mut r2 = advance()
-        if my_str_eq(name, "_") == 1 {
-            mut what = 0 - 1
-        } else if bool_literal(name) >= 0 {
-            mut what = emit_name(name)
-        } else if is_op('(') == 1 {
-            mut r2 = advance()
-            if cur_type() == TK_IDENT {
-                mut bind = cur_val()
-                if my_str_eq(bind, "_") == 1 { mut bind = 0 }
-                mut r2 = advance()
-            } else {
-                mut r2 = unexpected("expected a name or _ for the value of the variant")
-            }
-            if is_op(',') == 1 {
-                mut r2 = unexpected("a variant holds one value, so its pattern has one name")
-                mut r2 = skip_list()
-            }
-            mut r2 = expect_op(')', "expected ) after the name in a pattern")
-        }
-    } else {
-        if is_op('-') == 1 {
-            mut neg = 1
-            mut r2 = advance()
-            mut name = str_join("-", tok_text())
-        }
-        if cur_type() == TK_INT {
-            mut what = cur_val()
-            if neg == 1 { mut what = 0 - what }
-            mut what = emit_int(what)
-            mut r2 = advance()
-        } else if cur_type() == TK_STR && neg == 0 {
-            mut what = emit_str(cur_val())
-            mut r2 = advance()
-        } else {
-            mut r2 = unexpected("expected a pattern: a variant of an enum, a number, a string or _")
-            mut what = 0 - 1
-            if is_op(OP_FAT_ARROW) == 0 && is_op('}') == 0 && cur_type() != TK_EOF { mut r2 = advance() }
-        }
+    let p: i64 = 0
+    let g: i64 = 0
+    let e: i64 = 0
+    mut p = parse_pat()
+    if is_kw(KW_IF) == 1 {
+        mut e = advance()
+        mut g = parse_expr()
     }
-    mut r = emit_node(ND_CASE, name + 0, bind, 0, what)
+    mut r = pt_case(p, g)
 }
 
 // After an error in parentheses: on to their ).

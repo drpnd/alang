@@ -916,11 +916,11 @@ box
 
 ## Enums and match
 
-An enum has variants, and a variant may carry one value of any type; for
-several, use a struct (`Line(Segment)`). A value of an enum is a value
-like a struct: the variant's number and the words of its value, copied
-where it goes, with no memory to give back; `match` finds the variant and
-takes the value out.
+An enum has variants, and a variant may carry a value of any type, or
+several (`Rect(i64, i64)`). A value of an enum is a value like a struct:
+the variant's number and the words of its values, copied where it goes,
+with no memory to give back; `match` finds the variant and takes the
+values out.
 
 ```alang
 enum Shape { Circle(i64), Square(i64), Empty }
@@ -998,13 +998,84 @@ many
 2
 ```
 
-Every `match` has an arm for every value: one for each variant, `true` and
-`false`, or `_`; a match of numbers or strings needs `_`, and `_ => {}`
-is the arm for the values that need nothing. Without one the compiler
-names what has no arm. The patterns of one `match` are all variants of
-one enum, all numbers or all strings. An arm
-that can never run is an error. There are no ranges (`1..5 =>`), no
-alternatives (`1 | 2 =>`) and no conditions (`n if n > 2 =>`) in patterns.
+Every `match` has an arm for every value: one for each variant and all
+of its values, `true` and `false`, or `_`; a match of numbers or strings
+needs `_` (or a name), and `_ => {}` is the arm for the values that need
+nothing. Without one the compiler names what has no arm. An arm that can
+never run, because the arms before it take all its values, is an error.
+
+### Patterns
+
+A pattern takes a value apart, and patterns stand inside one another:
+the values of a variant (`Rect(w, h)`, `Some(Rect(w, _))`), the fields of
+a struct (`Point { x: 0, y }`, with `..` for the fields it leaves out), a
+range of numbers or characters (`'0'..='9'`, `0..10`), alternatives
+(`'a' | 'e'`), a literal, `_`, and a name with a small letter, which
+takes the value. An arm may have a guard, `if COND`, after its pattern.
+`if let` runs a block when a value fits a pattern, `while let` loops as
+long as it does, and `let PATTERN = VALUE else { ... }` takes a value
+apart or leaves (the `else` ends with `return`, `break` or `continue`):
+
+```alang
+enum Shape { Rect(i64, i64), Circle(i64), Dot }
+struct Point { x: i64, y: i64 }
+
+fn name(s: Shape) (r: string) {
+    mut r = match s {
+        Rect(w, h) if w == h => "square",
+        Rect(_, _) => "rectangle",
+        Circle(0) | Dot => "dot",
+        Circle(_) => "circle",
+    }
+}
+
+fn kind(c: i64) (r: string) {
+    mut r = match c {
+        'a' | 'e' | 'i' | 'o' | 'u' => "vowel",
+        '0'..='9' => "digit",
+        n if n < 0 => "negative",
+        _ => "other",
+    }
+}
+
+fn area(o: Option<Shape>) (r: i64) {
+    let Some(Rect(w, h)) = o else { return 0 }
+    mut r = w * h
+}
+
+fn main() (r: i64) {
+    println(name(Rect(2, 2)))
+    println(name(Rect(2, 5)))
+    println(name(Dot))
+    println(kind('7'))
+    println(area(Some(Rect(3, 4))))
+    println(area(Some(Dot)))
+    let p = Point { x: 0, y: 7 }
+    match p {
+        Point { x: 0, y } => println(y),
+        Point { x, .. } => println(x),
+    }
+    let Point { x, y } = p
+    if let Circle(rad) = Circle(x + y) { println(rad) }
+    mut r = 0
+}
+```
+
+```output
+square
+rectangle
+dot
+digit
+12
+0
+7
+7
+```
+
+The names of a pattern are new variables of the arm (or, for `let ...
+else`, of the rest of the block), so they cannot be the names of
+variables around it. A name with a capital letter that is no variant is
+an error, not a name that takes the value.
 
 A value of an enum takes as many words as the variant with the largest
 value, plus one: `Circle(i64)` and `Square(i64)` make a `Shape` two words.

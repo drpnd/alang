@@ -3329,8 +3329,25 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
 // of the variant; with a name in parentheses it stores the value that the
 // variant holds in the local of that name.  A number is compared with ==, a
 // string by its bytes (__str_eq), and _ takes everything.  When no arm
-// fits, nothing runs.
+// fits, nothing runs.  A match of patterns of more than these forms is
+// pt_emit_match's (=== Patterns ===).
 fn dfvm_match(nd: i64) (r: i64)
+{
+    let cases: i64 = 0
+    mut r = 0
+    mut cases = __mem_load(g_ast_b + nd * 8)
+    if cases > 0 {
+        if pt_rich(__mem_load(g_ast_a + cases * 8)) == 1 { mut r = 1 }
+    }
+    if r == 1 {
+        mut r = pt_emit_match(nd)
+    } else {
+        mut r = dfvm_match_arms(nd)
+    }
+}
+
+// match of the old forms.
+fn dfvm_match_arms(nd: i64) (r: i64)
 {
     let cases: i64 = 0
     let c: i64 = 0

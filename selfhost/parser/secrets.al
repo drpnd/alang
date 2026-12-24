@@ -947,6 +947,39 @@ fn ct_place(line: i64) (r: i64)
     mut r = err_num(line_of(line))
 }
 
+// An arm c of a match of patterns (=== Patterns ===) on a value that
+// holds x: its names hold what the value holds, and a guard that reads a
+// secret decides on it.
+fn ct_arm(c: i64, x: i64) (r: i64)
+{
+    let q: i64 = 0
+    let y: i64 = 0
+    mut r = 0
+    mut q = pt_binds(ast_field(c, g_ast_c), 0)
+    while q > 0 {
+        mut r = ct_put(ct_name(ast_field(ast_field(q, g_ast_a), g_ast_val)), x)
+        mut q = ast_field(q, g_ast_b)
+    }
+    if ast_field(c, g_ast_a) > 0 {
+        mut y = ct_expr(ast_field(c, g_ast_a))
+        if (y & 1) == 1 { mut r = ct_leak(ast_field(c, g_ast_a), "a guard of a match on a secret") }
+    }
+    mut r = 0
+}
+
+// The names of the pattern of the arm c, among the variables.
+fn ct_arm_decl(c: i64) (r: i64)
+{
+    let q: i64 = 0
+    mut r = 0
+    mut q = pt_binds(ast_field(c, g_ast_c), 0)
+    while q > 0 {
+        mut r = ct_ref(str_hash(ast_field(ast_field(q, g_ast_a), g_ast_val)), 0)
+        mut q = ast_field(q, g_ast_b)
+    }
+    mut r = 0
+}
+
 // The time depends on a secret at nd: in the last turn, a leak to say.
 fn ct_leak(nd: i64, what: string) (r: i64)
 {
@@ -1632,7 +1665,11 @@ fn ct_stmt(nd: i64) (r: i64)
             mut w = ast_field(nd, g_ast_b)
             while w > 0 {
                 mut c = ast_field(w, g_ast_a)
-                if ast_field(c, g_ast_a) != 0 { mut r = ct_put(ct_name(ast_field(c, g_ast_a)), x) }
+                if pt_rich(c) == 1 {
+                    mut r = ct_arm(c, x)
+                } else if ast_field(c, g_ast_a) != 0 {
+                    mut r = ct_put(ct_name(ast_field(c, g_ast_a)), x)
+                }
                 mut r = ct_stmt(ast_field(c, g_ast_b))
                 mut w = ast_field(w, g_ast_b)
             }
@@ -1777,7 +1814,11 @@ fn ct_decl(nd: i64) (r: i64)
             mut w = ast_field(nd, g_ast_b)
             while w > 0 {
                 mut c = ast_field(w, g_ast_a)
-                if ast_field(c, g_ast_a) != 0 { mut r = ct_ref(str_hash(ast_field(c, g_ast_a)), 0) }
+                if pt_rich(c) == 1 {
+                    mut r = ct_arm_decl(c)
+                } else if ast_field(c, g_ast_a) != 0 {
+                    mut r = ct_ref(str_hash(ast_field(c, g_ast_a)), 0)
+                }
                 mut r = ct_decl(ast_field(c, g_ast_b))
                 mut w = ast_field(w, g_ast_b)
             }

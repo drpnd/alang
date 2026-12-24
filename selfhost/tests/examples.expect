@@ -261,6 +261,28 @@
 | QoS(10) = priority 1
 | packet classifier test passed
 == packet_parser 61
+== patterns 0
+| square 3
+| wide 4
+| wide 7
+| a dot of a circle
+| circle 5
+| dot
+| small text
+| text big
+| vowel
+| digit
+| negative
+| other
+| 8 is at 1
+| no 9
+| 4
+| -1
+| 12
+| x 3 at the height 4
+| 42
+| 1
+| 2
 == pipeline 0
 == power 0
 == primes 0

@@ -155,8 +155,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     enum_variant =
             identifier
-            | identifier "(" type ")"
-            | identifier "(" type_list ")"          (* planned *)
+            | identifier "(" type_list ")"          (* one value or several *)
             | identifier "{" member_list "}"        (* planned *)
 
     enum_variant_list =
@@ -174,6 +173,8 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "let" [ "mut" ] identifier [ ":" type ] "=" value
             | "let" [ "mut" ] identifier ":" type       (* starts with 0 *)
             | "let" [ "mut" ] results_names "=" p_expr  (* a call of a function *)
+            | "let" pattern "=" expression [ "else" block ]
+                    (* a pattern that begins with NAME( or NAME { *)
 
     reassign =
             "mut" place assign_op expression
@@ -287,11 +288,26 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     (* PATTERNS *)
 
-    pattern =
+    literal_pattern =
             [ "-" ] integer | char | string | "true" | "false"
-            | identifier                                (* a variant *)
-            | identifier "(" ( identifier | "_" ) ")"   (* and its value *)
-            | "_"                                       (* everything else *)
+
+    field_pattern =
+            identifier [ ":" pattern ]                  (* F alone takes F *)
+
+    one_pattern =
+            literal_pattern
+            | literal_pattern ( ".." | "..=" ) literal_pattern
+            | identifier            (* a variant, a constant, or a name
+                                       with a small letter that takes
+                                       the value *)
+            | identifier "(" pattern ( "," pattern )* [ "," ] ")"
+            | identifier "{" [ field_pattern ( "," field_pattern )* ]
+                  [ "," ".." | ".." ] "}"               (* a struct *)
+            | "(" pattern ")"
+            | "_"                                       (* everything *)
+
+    pattern =
+            one_pattern ( "|" one_pattern )*
 
     (* STATEMENTS *)
 
@@ -301,9 +317,10 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     if_stmt =
             "if" expression block [ else_block ]
+            | "if" "let" pattern "=" expression block [ else_block ]
 
     match_arm =
-            pattern "=>" ( block | statement )
+            pattern [ "if" expression ] "=>" ( block | statement )
 
     match_stmt =
             "match" expression "{"
@@ -319,6 +336,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
     while_stmt =
             "while" expression ( "invariant" expression
                                | "decreases" expression )* block
+            | "while" "let" pattern "=" expression block
 
     for_stmt =
             "for" identifier "in" ( range | expression ) block
@@ -2098,15 +2116,13 @@ first one that fits:
         _ => println("many"),
     }
 
-- A pattern is a whole number, a character, `true` or `false`, a string
-  (compared by its bytes), or a variant of an enum: `Circle`, or
-  `Square(side)`, which gives the value of the variant the name `side` in
-  the arm. `Square(_)` leaves the value out. `_` takes everything else.
-  A variant holds at most one value, of any type: a number, a struct, a
-  slice (`enum Shape { Dot(Point), Outline([Point]), None }`).
+- A variant of an enum holds no value, one value of any type (a number,
+  a struct, a slice), or several, which are written in its parentheses
+  as its values are: `enum Shape { Dot(Point), Outline([Point]), Rect(i64,
+  i64), None }`, and `Rect(3, 4)` is a value of it.
 - A value of an enum is a value like a struct, and takes no memory: the
-  number of its variant, then the words of the value that the variant
-  holds, as many as the largest value of a variant takes (a `Dot(Point)`
+  number of its variant, then the words of the values that the variant
+  holds, as many as the largest values of a variant take (a `Dot(Point)`
   of the enum above is three words, and so is `None`). It is copied by
   assignments, as an argument and a result, into fields, elements,
   channels and closures. A value whose words are all 0 (`let s: Shape`,
@@ -2114,18 +2130,76 @@ first one that fits:
   0. An enum whose variants hold no value is one word, the number of the
   variant, which `i64(c)` gives. An enum cannot hold itself; a variant may
   hold the address of one (`*List`, from `make(List)`).
-- The patterns of one `match` are all numbers, all strings, or all variants
-  of one enum.
 - An arm is one statement or a block. Arms are separated by `,` or a new
   line.
-- An arm that can never run is an error: one after `_`, or one with the
-  pattern of an earlier arm.
-- Every `match` has an arm for every value: one for each variant of the
-  enum, both `true` and `false`, or `_`. A match of numbers or strings
-  needs `_`. One without is an error that names a variant without an arm
-  (`a match needs an arm for every variant, or _ for the rest; this one
-  has none for: Empty`); `_ => {}` is the arm for values that need
-  nothing.
+
+A pattern is one of these, and a pattern may stand in another where a
+value of a variant or a field is taken apart:
+
+| Pattern | Takes |
+|---|---|
+| `5`, `-1`, `'a'`, `true`, `"abc"` | that number, character, `bool` or string (by its bytes); the name of a constant is its value |
+| `'0'..='9'`, `0..10` | a whole number or a character from the first to the last (`..=`) or before the last (`..`); a `u64` is compared without a sign |
+| `Circle`, `Square(side)`, `Rect(w, h)`, `Rect(_, 0)` | the variant, and its values with the patterns in the parentheses, one for each value; `Square` alone takes the variant with any value |
+| `Point { x: 0, y }`, `Point { x, .. }` | a struct, and its fields with their patterns; a field alone takes its value under its name; `..` leaves the other fields out, and without it every field has a pattern |
+| `n`, `side` | any value, under that name in the arm: a name that begins with a small letter or `_` and is no variant and no constant |
+| `A \| B \| C` | a value that one of them takes; the alternatives take the same names, of the same types |
+| `_` | any value, and gives it no name |
+
+    match s {
+        Rect(w, h) if w == h => square(w),      // if COND: a guard
+        Rect(w, _) | Line(w) => wide(w),
+        Circle(0) => dot(),
+        Circle(r) => round(r),
+        Text(Label { size: 1..=9, .. }) => small(),
+        Some(Rect(w, h)) => ...,                // inside one another
+        _ => other(),
+    }
+
+- An arm may have a guard after its pattern, `if COND`: it runs when the
+  value fits the pattern and `COND`, with the names of the pattern, is
+  true; else the next arm is tried.
+- The patterns of one `match` are of the type of its value. A float is
+  no pattern; compare it in a guard.
+- An arm that can never run is an error: one after `_` or a name, or one
+  whose values the arms before it all take (`this arm never runs: the arms
+  before it take every value it takes`). An arm with a guard takes none
+  for this, since its guard may be false.
+- Every `match` has an arm for every value, without a guard: for every
+  variant of the enum and for all of its values, `true` and `false`,
+  every value of the fields of a struct, or `_` or a name. A match of
+  numbers or strings needs `_` or a name. One without is an error that
+  names a variant without an arm (`a match needs an arm for every
+  variant, or _ for the rest; this one has none for: Empty`), or one
+  some of whose values have none; `_ => {}` is the arm for values that
+  need nothing.
+
+### if let, while let and let ... else
+
+`if let PATTERN = VALUE { ... } else { ... }` runs its block with the
+names of the pattern when the value fits it, and the `else` when it does
+not; it gives a value as `if` does. `while let PATTERN = VALUE { ... }`
+runs the block as long as the value, read again before every turn,
+fits. `let PATTERN = VALUE else { ... }` takes the value apart into
+variables that the rest of the block sees, or runs the block of the
+`else`, which leaves: it ends with `return`, `break` or `continue`.
+`let PATTERN = VALUE` without `else` takes a pattern that every value
+fits, such as the fields of a struct. Such a `let` begins with the
+pattern of a variant or of a struct (`let Some(v)`, `let Point { x, y }`).
+
+    if let Some(i) = find(xs, k) {
+        println(i)
+    } else {
+        println("none")
+    }
+    while let Some(job) = next(queue) {
+        run(job)
+    }
+    fn first_word(s: string) (r: Option<string>) {
+        let Some(at) = find_space(s) else { return None }
+        mut r = Some(str_part(s, 0, at))
+    }
+    let Point { x, y } = p
 
 ### Their value
 
@@ -3540,6 +3614,13 @@ does not have, these are errors:
   function whose one result is not such a Result (an Option): `main`, a
   coroutine, a kernel fn, a function with no result or with several
   ("Errors: Result and `?`");
+- a pattern of another type than its value, a variant with another
+  number of values than it holds, a struct pattern without `..` that
+  leaves a field out or names a field that the struct does not have, a
+  float or an empty range as a pattern, a name with a capital letter that
+  is no variant, alternatives (`|`) that take other names, a `let ...
+  else` whose `else` does not leave, and a `let` of a pattern that not
+  every value fits ("if and match");
 - an enum or a struct named `Option` or `Result`, and a variant `Some`,
   `None`, `Ok` or `Err` of the program's own ("The prelude");
 - a `test fn` with parameters, a result or type parameters, and

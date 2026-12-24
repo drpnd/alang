@@ -149,6 +149,24 @@ const ND_METHOD = 46        // x.f(ARGS), a call of a method: val the name f,
                             //   a x, b the list of arguments; the pass
                             //   "Names and types" makes it a call of the
                             //   function T.f of an impl block (ck_method)
+const ND_PAT = 47           // a pattern (=== Patterns ===): val its kind
+                            //   (PT_), a, b and c as that says
+
+// The kinds of patterns (the field val of a node ND_PAT).
+const PT_ANY = 1            // _
+const PT_NAME = 2           // a name, a: the pass "Names and types" makes
+                            //   it a variant, a constant or a binding
+const PT_BIND = 3           // a name that takes the value: a the name, b
+                            //   its variable (ck_slot)
+const PT_LIT = 4            // a literal: a its node (ND_INT, ND_STR)
+const PT_RANGE = 5          // A..B, A..=B: a and b the nodes, c 1 with =
+const PT_VARIANT = 6        // NAME(P, ...): a the name, b the list of the
+                            //   patterns, c the number of the variant + 1
+const PT_STRUCT = 7         // NAME { F: P, ... }: a the name, b the list of
+                            //   fields (PT_FIELD), c 1 with ..
+const PT_FIELD = 8          // F: P of a struct pattern: a the name, b P, c
+                            //   the number of the field + 1
+const PT_OR = 9             // P | Q | ...: b the list of the patterns
 
 // The spec of a value of format, one word that the functions of the
 // format text read (=== Formatting ===): the fill, a code point, in bits

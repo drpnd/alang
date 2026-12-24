@@ -1498,6 +1498,37 @@ fn vc_if(nd: i64) (r: i64)
     mut r = vc_join(st, vc_save())
 }
 
+// The names of the pattern p take values that are not known.
+fn vc_pat_names(p: i64) (r: i64)
+{
+    let k: i64 = 0
+    let w: i64 = 0
+    let s2: string = 0
+    mut r = 0
+    if p > 0 {
+        mut k = ast_field(p, g_ast_val)
+        if k == PT_BIND {
+            mut s2 = vc_unknown(ty_at(p))
+            mut r = vc_set(ast_field(p, g_ast_b), ty_at(p), s2, g_vc_len)
+        }
+        if k == PT_VARIANT || k == PT_OR {
+            mut w = ast_field(p, g_ast_b)
+            while w > 0 {
+                mut r = vc_pat_names(ast_field(w, g_ast_a))
+                mut w = ast_field(w, g_ast_b)
+            }
+        }
+        if k == PT_STRUCT {
+            mut w = ast_field(p, g_ast_b)
+            while w > 0 {
+                mut r = vc_pat_names(ast_field(ast_field(w, g_ast_a), g_ast_b))
+                mut w = ast_field(w, g_ast_b)
+            }
+        }
+    }
+    mut r = 0
+}
+
 // match: the arms in their order; an arm of a number, a char or a bool
 // is taken when the value is that one, an arm of a string or a variant
 // when the prover does not know.
@@ -1524,13 +1555,21 @@ fn vc_match(nd: i64) (r: i64)
         mut r = vc_load(s0)
         mut g_vc_pc = rest
         mut cond = 0
-        if what > 0 && (ty_is_int(tv) == 1 || tv == TY_BOOL) && ty_at(what) != TY_STR {
+        if what > 0 && pt_rich(c) == 0 && (ty_is_int(tv) == 1 || tv == TY_BOOL) && ty_at(what) != TY_STR {
             mut cond = vc_def(2, "=", s, vc_expr(what), 0)
         }
         if what == 0 && my_str_eq(ast_field(c, g_ast_val), "_") == 1 { mut cond = "true" }
+        // a pattern of nodes (=== Patterns ===): a condition not known,
+        // and its names values not known
+        if pt_rich(c) == 1 {
+            mut cond = vc_decl(2)
+            if ast_field(ast_field(c, g_ast_c), g_ast_val) == PT_ANY && ast_field(c, g_ast_a) == 0 { mut cond = "true" }
+        }
         if cond == 0 { mut cond = vc_decl(2) }
         mut r = vc_assume(cond)
-        if ast_field(c, g_ast_a) != 0 {
+        if pt_rich(c) == 1 {
+            mut r = vc_pat_names(ast_field(c, g_ast_c))
+        } else if ast_field(c, g_ast_a) != 0 {
             mut s2 = vc_unknown(ty_at(c))
             mut r = vc_set(ast_field(c, g_ast_a), ty_at(c), s2, g_vc_len)
         }
