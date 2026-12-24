@@ -28,7 +28,10 @@
 # STARTTLS and servers that are wrong (tls_client_check.py; TLS_WORLD=1
 # also mail servers of the world), lib/httpc.al against the HTTP/2 and
 # HTTP/1.1 server of deno (httpc_check.py), lib/smtp.al with the client of
-# Python's smtplib and with a server in Python (smtp_check.py), lib/udp.al
+# Python's smtplib and with a server in Python (smtp_check.py), the checks
+# of a mail's sender (lib/base64.al, lib/mail.al, lib/spf.al, lib/dkim.al,
+# lib/dmarc.al, lib/mailauth.al) against a second DKIM in Python, the
+# records of RFC 7208 and name servers in Python (mailauth_check.py), lib/udp.al
 # with Python's sockets (udp_check.py), lib/quic.al with itself over a
 # line that loses datagrams, with the QUIC of deno both ways and with the
 # client of OpenSSL (quic_check.py), lib/sse.al against a reader written
@@ -77,7 +80,8 @@
 #                                        lib/agent.al, PORT + 29 and 30
 #                                        for lib/bot.al, PORT + 31 and 32
 #                                        for the datagrams and connections
-#                                        of graph_joins_test.al)
+#                                        of graph_joins_test.al, PORT + 33
+#                                        for the checks of mail)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -99,7 +103,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp mailauth udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -120,6 +124,8 @@ for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs 
         python3 "$ROOT/lib/tests/httpc_check.py" "$WORK/httpc_test" "$((PORT + 15))" || fails=$((fails + 1))
     elif [ "$t" = smtp ]; then
         python3 "$ROOT/lib/tests/smtp_check.py" "$WORK/smtp_test" "$((PORT + 17))" || fails=$((fails + 1))
+    elif [ "$t" = mailauth ]; then
+        python3 "$ROOT/lib/tests/mailauth_check.py" "$WORK/mailauth_test" "$((PORT + 33))" || fails=$((fails + 1))
     elif [ "$t" = udp ]; then
         python3 "$ROOT/lib/tests/udp_check.py" "$WORK/udp_test" "$((PORT + 20))" || fails=$((fails + 1))
     elif [ "$t" = quic ]; then

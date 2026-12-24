@@ -44,6 +44,10 @@ that before you use one.
 | `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
 | `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
+| `lib/base64.al` | base64, written and read (with the folds of MIME) | buf |
+| `lib/mail.al` | the header of a mail: its fields, unfolded, and the addresses in them (RFC 5322); the words of the results of checks | buf |
+| `lib/spf.al`, `lib/dkim.al`, `lib/dmarc.al` | the checks of a mail's sender: SPF, DKIM signatures, DMARC and organizational domains | mail, dns, base64, x509, map |
+| `lib/mailauth.al` | the three checks at once, and the field Authentication-Results | dmarc |
 | `lib/quic.al` | QUIC version 1: connections over UDP with the handshake of TLS 1.3 and many streams, the client side and the server side | udp, tls, dns |
 | `lib/sse.al` | server-sent events, read and written | buf |
 | `lib/llmc.al` | a client of language models: OpenAI's chat completions and Anthropic's Messages API, answers as they are written, calls of tools | httpc, json, sse, vec, os, time |
@@ -69,7 +73,8 @@ error text, tables made on first use): use them from one thread, or ask.
 
 Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) ·
 [Lists, maps and sets](#lists-maps-and-sets) · [JSON](#json) ·
-[Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) · [QUIC](#quic) ·
+[Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) ·
+[The checks of a mail's sender](#the-checks-of-a-mails-sender) · [QUIC](#quic) ·
 [Agents and bots](#agents-and-bots) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
@@ -656,11 +661,138 @@ taken, 250
 ```
 
 Not there: sending to the MX records of a domain (the client goes to
-the server it is given), queues and retries, DKIM, SMTPUTF8 and
-CHUNKING. `lib/tests/smtp_check.py` checks the server with Python's
-`smtplib` and the client with a server in Python, in all three modes;
-`examples/net/smtp_mail.al` is a program that sends a mail and one that
-takes mail in.
+the server it is given; `dns_mx` gives them), queues and retries,
+SMTPUTF8 and CHUNKING. `lib/tests/smtp_check.py` checks the server with
+Python's `smtplib` and the client with a server in Python, in all three
+modes; `examples/net/smtp_mail.al` is a program that sends a mail and one
+that takes mail in.
+
+### The checks of a mail's sender
+
+A server that takes in the mail of its domain is its border: it checks
+who sent each message. `lib/mailauth.al` makes the three checks of the
+mail of today and writes their results as the field that a mail program
+reads:
+
+| Check | File | What it asks |
+|---|---|---|
+| SPF (RFC 7208) | `lib/spf.al` | may the client's address send for the domain of MAIL FROM (or of HELO, for a bounce)? |
+| DKIM (RFC 6376, 8301, 8463) | `lib/dkim.al` | did the domain d= of each signature sign these bytes? `rsa-sha256` and `ed25519-sha256` |
+| DMARC (RFC 7489) | `lib/dmarc.al` | did SPF or DKIM pass for a domain aligned with that of From, and what does that domain ask for a message that fails? |
+
+`mailauth_check(c, psl, msg, ip, helo, mail_from, receiver, max)` takes
+the configuration of DNS (`dns_conf()`), the list of public suffixes
+(`dmarc_psl_file(path)` of
+[public_suffix_list.dat](https://publicsuffix.org/list/), or 0), the
+whole message, the client's address (`net_peer`), the name it gave in
+HELO, the sender of the envelope (`smtpd_from`), the name of this server
+(for `%{r}` of SPF) and the most DKIM signatures to check, and gives a
+`*MailAuth`: `a.spf` (a `SpfResult`: `result`, `domain`, `why`, `exp`),
+`a.dkim[0..a.dkim_count]` (`DkimResult`s: `result`, `domain`,
+`selector`, `auid`, `why`, `bits`, `testing`) and `a.dmarc` (a
+`DmarcResult`: `result`, `from`, `org`, `policy`, `pct`, `spf_aligned`,
+`dkim_aligned`). The results are the words of RFC 8601 as constants of
+`lib/mail.al`: `AUTH_NONE`, `AUTH_PASS`, `AUTH_FAIL`, `AUTH_SOFTFAIL`,
+`AUTH_NEUTRAL`, `AUTH_POLICY`, `AUTH_TEMPERROR` (no answer from DNS now:
+try again later; an SMTP server answers 451) and `AUTH_PERMERROR` (a
+record or a signature that is not right). `auth_word(r)` is the word,
+`dmarc_disposition(&a.dmarc)` what to do with the message (`DMARC_NONE`,
+`DMARC_QUARANTINE` or `DMARC_REJECT`, after `pct=`), and
+`mailauth_field(a, authserv_id, b)` writes the field
+`Authentication-Results` into a buffer, with every value from the
+message as a token or a quoted string:
+
+```text
+Authentication-Results: mx.example.org;
+	spf=pass smtp.mailfrom=example.com;
+	dkim=pass header.d=example.com header.s=sel header.b=F45dVWDfMbQD;
+	dmarc=pass (p=reject) header.from=example.com
+```
+
+Put it in front of the message after `mailauth_strip(msg, authserv_id,
+b)` took out the fields of that name that claim to come from this server.
+Each check also works alone: `spf_check(c, ip, helo, mail_from,
+receiver, res)`, `dkim_verify(c, msg, res)` (as many signatures as the
+slice `res` holds; 0 is a message without one), `dmarc_check(c, psl,
+msg, spf, dkim, n, res)`.
+
+What the checks do, and what they leave to you:
+
+- **SPF**: every mechanism, modifier and macro of RFC 7208 (with the
+  explanation of `exp=` for a fail), and its limits: 10 terms that ask
+  DNS, 10 MX records, 10 names of PTR, 2 lookups that find nothing; a
+  record or a term that is not right is a permerror.
+- **DKIM**: every tag (`l=`, `t=`, `x=`, `h=`, `i=`, `z=` passed over),
+  both canonical forms, keys as SubjectPublicKeyInfo or RSAPublicKey,
+  revoked keys, the flags `t=y` (`res.testing`, which you weigh) and
+  `t=s`; an RSA key below 1024 bits is `policy`, `rsa-sha1` a permerror
+  (RFC 8301). Lines that end in LF alone are taken as CR LF. A signature
+  says that d= signed these bytes, not who wrote them: that is what
+  DMARC asks.
+- **DMARC**: one From field whose addresses have one domain, else a
+  permerror; the record of `_dmarc` and that domain, else of its
+  organizational domain (with `sp=`); `adkim=` and `aspf=`. The
+  organizational domain (`dmarc_org(psl, name, b)`) comes from the list
+  of public suffixes, with its wildcards and exceptions; without a list
+  it is the last two labels of a name, which is wrong under suffixes
+  such as `co.uk`. Reports (`rua=`, `ruf=`) are not sent.
+- Every length is checked: the header, the tags, the records and the
+  keys are what anybody sends. The work one message can cause is bounded
+  by `max` signatures and the limits of SPF; the lookups hold the thread
+  (as `lib/dns.al` does), so a server of many connections checks beside
+  its coroutines.
+
+`lib/mail.al` is what they read a message with, and serves other
+programs too: `mail_head(msg, max)` gives the fields (`name`, `value` and
+`raw`, views into the message) and where the body starts;
+`mail_find(h, "from", 0)` the place of a field; `mail_unfold(b, value)`
+its value on one line; `mail_addrs(value, out)` the addresses of From,
+To or Cc (`name`, `local`, `domain`, `group`; groups, comments, quoted
+strings, routes and domain literals as RFC 5322 has them, -1 for text
+that is no address list), which `mail_addr_put(b, &a)` writes back.
+`lib/base64.al` is base64 (`b64_put`, `b64_get`, `b64_into`), which takes
+folds and spaces in what it reads.
+
+<!-- check: run -->
+```alang
+import "lib/mail.al"
+import "lib/base64.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    let msg: string = "From: \"Lee, Ann\" <ann@Example.ORG> (work)\r\nTo: team: bob@example.net, carl@example.net;\r\nSubject: Lunch\r\n\r\nAt one?\r\n"
+    let h: *MailHead = mail_head(str_bytes(msg), 100)
+    let addrs: [MailAddr] = make([MailAddr], 8)
+    for name in ["from", "to"] {
+        let i: i64 = mail_find(h, name, 0)
+        let n: i64 = mail_addrs(h.fields[i].value, addrs)
+        for k in 0..n {
+            println(format("{name}: {} at {} in group {}", str_from(addrs[k].local), str_from(addrs[k].domain), addrs[k].group))
+        }
+        mail_addrs_free(addrs, n)
+    }
+    let b = make(Buf)
+    let e: i64 = b64_put(b, str_bytes("At one?"))
+    println(str_from(buf_view(b)))
+    mail_head_free(h)
+    mut r = 0
+}
+```
+
+```output
+from: ann at Example.ORG in group 0
+to: bob at example.net in group 1
+to: carl at example.net in group 1
+QXQgb25lPw==
+```
+
+`lib/tests/mailauth_check.py` checks them with name servers in Python:
+DKIM against messages that a second implementation in Python signs (RSA
+by the openssl command, Ed25519 by `ed25519_ref.py`), changed in every
+way that must fail and in the ways that relaxed forms let pass; SPF
+against records of every mechanism and limit, and its macros against the
+examples of RFC 7208, section 7.4; DMARC with records of every kind and a
+list of public suffixes; the field; and messages damaged at random.
 
 ## QUIC
 

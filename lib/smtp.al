@@ -56,8 +56,10 @@
 // comes with its lines ending in CR LF and without the dots that the
 // client doubled.
 //
-// Not here: sending to the MX records of a domain (the client goes to the
-// server it is given), queues and retries, DKIM, SMTPUTF8, CHUNKING.
+// The checks of who sent a message that came in (SPF, DKIM, DMARC) are
+// lib/mailauth.al.  Not here: sending to the MX records of a domain (the
+// client goes to the server it is given; dns_mx of lib/dns.al gives them),
+// queues and retries, SMTPUTF8, CHUNKING.
 //
 // Import it as import "lib/smtp.al" (it imports lib/tls.al, lib/dns.al and
 // the libraries they import).
