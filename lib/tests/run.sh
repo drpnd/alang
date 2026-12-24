@@ -5,7 +5,9 @@
 # and hmac (sha256_check.py), lib/sha512.al and lib/ed25519.al against
 # hashlib, hmac, RFC 8032 and a second implementation (ed25519_check.py),
 # lib/p256.al against RFC 6979 and a second implementation (p256_check.py),
-# lib/mldsa.al against the ML-DSA of OpenSSL (mldsa_check.py), lib/aes.al
+# lib/mldsa.al against the ML-DSA of OpenSSL (mldsa_check.py), lib/cert.al
+# (the certificates of an overlay network) with a second reader, the
+# Ed25519 of ed25519_ref.py, OpenSSL and changed bytes (cert_check.py), lib/aes.al
 # against FIPS 197, the vectors of GCM and a second implementation
 # (aes_check.py), lib/bigint.al, lib/rsa.al and lib/p384.al against Python
 # and signatures that openssl made (pubkey_check.py), lib/bls12381.al
@@ -116,7 +118,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp mailauth imap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp mailauth imap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -189,7 +191,7 @@ for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs 
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
             python3 "$ROOT/lib/tests/collections_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
         fi
-    elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = aes ] || [ "$t" = pubkey ] || [ "$t" = hpack ] || [ "$t" = blake2b ] || [ "$t" = argon2 ] || [ "$t" = bls12381 ] || [ "$t" = bbs ] || [ "$t" = ristretto255 ] || [ "$t" = zkp ]; then
+    elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = cert ] || [ "$t" = aes ] || [ "$t" = pubkey ] || [ "$t" = hpack ] || [ "$t" = blake2b ] || [ "$t" = argon2 ] || [ "$t" = bls12381 ] || [ "$t" = bbs ] || [ "$t" = ristretto255 ] || [ "$t" = zkp ]; then
         python3 "$ROOT/lib/tests/${t}_check.py" "$WORK/${t}_test" || failed
         # and as WebAssembly
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
