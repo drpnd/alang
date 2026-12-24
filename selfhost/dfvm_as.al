@@ -62,6 +62,8 @@
 //   dfvm_as/x86_64.al        Machine code: x86-64
 //   dfvm_as/lines.al         Declarations and lines; Lines and crashes
 //   dfvm_as/kernels.al       Vector kernels; Kernel functions
+//   dfvm_as/kernels_a64.al   Kernel functions: aarch64
+//   dfvm_as/kernels_x64.al   Kernel functions: x86-64
 //   dfvm_as/registers.al     Register functions
 //   dfvm_as/loops.al         Loops of a kernel
 //   dfvm_as/wasm.al          WebAssembly
@@ -80,6 +82,8 @@ import "dfvm_as/aarch64.al"
 import "dfvm_as/x86_64.al"
 import "dfvm_as/lines.al"
 import "dfvm_as/kernels.al"
+import "dfvm_as/kernels_a64.al"
+import "dfvm_as/kernels_x64.al"
 import "dfvm_as/registers.al"
 import "dfvm_as/loops.al"
 import "dfvm_as/wasm.al"

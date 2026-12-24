@@ -44,7 +44,10 @@ The files in the order the compiler works:
 | `generics.al` | generic functions, structs and enums: templates and their copies |
 | `methods.al` | `impl` blocks: their functions `T.f`, the calls `x.f(...)` and `T::f(...)` |
 | `parse.al` | the parser of expressions, statements, functions, constants and globals |
-| `graphs.al` | `graph` blocks: nodes, edges, parts of the library, spawn |
+| `graphs.al` | `graph` blocks as they are read: the records of a graph, its edges, nodes, chains and parameters |
+| `graph_check.al` | graphs: coroutines that yield as nodes, the checks of nodes and edges, ports by name, edges between hosts, the closures of nodes |
+| `graph_parts.al` | graphs: the parts of the library (`source`, `map`, ...) and routes as nodes |
+| `graph_write.al` | graphs: nodes whose values are structs or slices, the function that a graph becomes, runs of functions as one node, spawn, `parse_graph` |
 | `program.al` | imports, structs and enums, routes; the tables of variables, names, structs and enums; `do_parse` |
 | `prelude.al` | the prelude that every program has (`Option`, `Result` and their functions), read after the files of the program |
 | `format.al` | `format("...{x}...")` and `buf_format`: the text of the functions `__fmt_...` that a program which formats gets (read after the prelude), and the check that reads the braces of the text and makes the call calls of those functions (`fm_call`) |
@@ -82,7 +85,9 @@ of a node. The fields of a node `nd` are read with `ast_kind(nd)`,
 | `aarch64.al` | machine code for aarch64: instructions, coroutines, threads and atomics, calls through the C library |
 | `x86_64.al` | machine code for x86-64 |
 | `lines.al` | the declarations of the text (`.func`, `.global`, ...), one line at a time (`do_line`); the line table and the handler of crashes; DWARF |
-| `kernels.al` | vector kernels and `.kernel` functions for both processors |
+| `kernels.al` | vector kernels; `.kernel` functions: what both processors share |
+| `kernels_a64.al` | `.kernel` functions for aarch64 |
+| `kernels_x64.al` | `.kernel` functions for x86-64 |
 | `registers.al` | functions whose values are in registers |
 | `loops.al` | the loops of kernel functions: counted and pipelined |
 | `wasm.al` | WebAssembly modules |
@@ -145,7 +150,11 @@ commit on. Push the tag before the commit that names it.
 ## Conventions
 
 - Numbers that mean something are constants in `names.al`; the code of a
-  character is a character literal (`'\n'`, `'_'`).
+  character is a character literal (`'\n'`, `'_'`). The fields of a
+  record that one file keeps are constants next to its accessors: `PN_`,
+  `PS_`, `PT_` in `dfvm_as/loops.al`, and in `dfvm_rt.al` the offsets of a
+  channel `CH_`, of the frame of a coroutine `CO_`, of a scheduler `SC_`
+  and of a worker `WK_`. A negative number is `-1`, not `0 - 1`.
 - A function names its result in the signature, `fn f(a: i64) (r: i64)`,
   and its last statement is not a call or a store (its value would be
   the result): end with `mut r = ...`.

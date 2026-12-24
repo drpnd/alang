@@ -1292,7 +1292,9 @@ block `j` in lane `j`. `lib/kernels.al` computes `vec_matvec_q8`
 that way, with the same bits.
 
 The code writer gives every value a register (the comment "Kernel
-functions" in `selfhost/dfvm_as/kernels.al` has the details):
+functions" in `selfhost/dfvm_as/kernels.al` has the details, and
+`kernels_a64.al` and `kernels_x64.al` beside it what each processor
+needs):
 
 - depth `k` of the operand stack is a register (`x0` to `x5`; `rax`,
   `rcx`, `rdx`, `rsi`, `rdi`, `r8`), and of the vector stack a pair of

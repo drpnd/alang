@@ -39,6 +39,10 @@
 //                            Statements and blocks; Functions; Constants
 //                            and globals
 //   parser/graphs.al         Graphs
+//   parser/graph_check.al    Graphs: checks, ports and hosts
+//   parser/graph_parts.al    Graphs: parts of the library and routes as
+//                            nodes
+//   parser/graph_write.al    Graphs: the function of a graph
 //   parser/program.al        Imports, modules, extern and export, structs
 //                            and enums; Errors; Routes, pipelines and the
 //                            program; Tables of the program: variables,
@@ -78,6 +82,9 @@ import "parser/generics.al"
 import "parser/methods.al"
 import "parser/parse.al"
 import "parser/graphs.al"
+import "parser/graph_check.al"
+import "parser/graph_parts.al"
+import "parser/graph_write.al"
 import "parser/program.al"
 import "parser/prelude.al"
 import "parser/format.al"

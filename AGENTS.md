@@ -160,8 +160,14 @@ every push.
   `selfhost/dfvm_as/names.al` (`TK_`, `KW_`, `OP_`, `ND_`, `INS_`, `BI_`,
   `FMT_`, `ISA_`, `OS_`, `SYS_`, ...), and the code of a character is a
   character literal. A new kind gets its constant there, with what it
-  means; `k == 37` and `is_op(125)` are not written any more. A choice
-  between cases is `if ... { } else if ... { } else { }`.
+  means; `k == 37` and `is_op(125)` are not written any more. The fields
+  of a record that one file keeps are constants next to its accessors
+  (`PN_...` in `selfhost/dfvm_as/loops.al`; `CH_`, `CO_`, `SC_`, `WK_`,
+  the offsets of channels, coroutines, schedulers and workers, in
+  `selfhost/dfvm_rt.al`), the types of slices and vectors are
+  `TY_SLICE_...` and `TY_F32X8` (`selfhost/parser/tree.al`). A negative
+  number is `-1`, not `0 - 1`. A choice between cases is
+  `if ... { } else if ... { } else { }`.
 - The source of the compiler and of the assembler is in parts, each
   starting with a line `// === NAME ===`; the header of `parser.al` and
   of `dfvm_as.al` lists the files and the parts of each. A new part goes
