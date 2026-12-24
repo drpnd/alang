@@ -222,7 +222,7 @@ fn gp_first_edge(nd: i64, way: i64) (r: i64)
 {
     let p: i64 = 0
     mut r = -1
-    mut p = __mem_load(nd + 40 + way * 8)
+    mut p = __mem_load(nd + GN_READS + way * 8)
     if p > 0 { mut r = __mem_load(g_gp_port + p * 16) }
 }
 
@@ -246,7 +246,7 @@ fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
     let t: i64 = 0
     let line: i64 = 0
     let form: string = 0
-    mut line = __mem_load(nd + 16)
+    mut line = __mem_load(nd + GN_LINE)
     mut form = gp_part_form(kind)
     mut want = 1
     if gp_fold(kind) == 1 { mut want = 2 }
@@ -322,10 +322,10 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
     let line: i64 = 0
     let a: i64 = 0
     let k: i64 = 0
-    mut line = __mem_load(nd + 16)
-    mut nin = gp_port_count(__mem_load(nd + 40))
-    mut nout = gp_port_count(__mem_load(nd + 48))
-    mut args = __mem_load(nd + 32)
+    mut line = __mem_load(nd + GN_LINE)
+    mut nin = gp_port_count(__mem_load(nd + GN_READS))
+    mut nout = gp_port_count(__mem_load(nd + GN_WRITES))
+    mut args = __mem_load(nd + GN_ARGS)
     if kind == PART_SOURCE && nin == 0 && nout == 1 { mut ok = 1 }
     if kind == PART_SINK && nin == 1 && nout == 0 { mut ok = 1 }
     if kind >= PART_MAP && kind <= PART_REDUCE && nin == 1 && nout == 1 { mut ok = 1 }
@@ -345,7 +345,7 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
         mut r = err_num(nout)
         mut r = err_newline()
     }
-    if __mem_load(nd + 56) == 1 {
+    if __mem_load(nd + GN_FLAGS) == 1 {
         if nin != 1 {
             mut r = error_at(line, "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
             mut ok = 0
@@ -421,7 +421,7 @@ fn gp_second_edge(nd: i64) (r: i64)
 {
     let p: i64 = 0
     mut r = -1
-    mut p = __mem_load(nd + 40)
+    mut p = __mem_load(nd + GN_READS)
     if p > 0 { mut p = __mem_load(g_gp_port + p * 16 + 8) }
     if p > 0 { mut r = __mem_load(g_gp_port + p * 16) }
 }
@@ -434,7 +434,7 @@ fn gp_check_count(nd: i64, a: i64, what: string) (r: i64)
     if a > 0 {
         mut k = ast_kind(a)
         if k == ND_STR || k == ND_FLOAT || k == ND_CLOSURE {
-            mut r = error_at(__mem_load(nd + 16), str_join(what, " is a whole number"), 0)
+            mut r = error_at(__mem_load(nd + GN_LINE), str_join(what, " is a whole number"), 0)
         }
     }
 }
@@ -451,27 +451,27 @@ fn gp_check_opts(i: i64) (r: i64)
     mut r = 0
     mut nd = g_gp_node + i * 96
     mut o = g_gp_nopt + i * 64
-    mut line = __mem_load(nd + 16)
+    mut line = __mem_load(nd + GN_LINE)
     if __mem_load(o + 48) == 1 { mut r = gp_check_state(i) }
     if __mem_load(o) != 0 {
-        if (__mem_load(nd + 56) & 2) == 2 {
+        if (__mem_load(nd + GN_FLAGS) & 2) == 2 {
             mut r = error_at(line, "spawn starts a copy for every value: ordered and by F are for the copies of a node", __mem_load(nd))
-        } else if (__mem_load(nd + 56) & 1) == 1 {
+        } else if (__mem_load(nd + GN_FLAGS) & 1) == 1 {
             mut r = error_at(line, "a node on a group of hosts takes its values as its hosts come, not in order or by a key", __mem_load(nd))
-        } else if __mem_load(nd + 72) != 0 {
+        } else if __mem_load(nd + GN_GRAPH) != 0 {
             mut r = error_at(line, "the copies of a graph in a graph take no values in order or by a key; its nodes can", __mem_load(nd))
-        } else if gp_port_count(__mem_load(nd + 40)) != 1 {
+        } else if gp_port_count(__mem_load(nd + GN_READS)) != 1 {
             mut r = error_at(line, "the copies of a node that take its values in order or by a key read one edge", __mem_load(nd))
         } else if __mem_load(o) == ORDER_BY {
             mut r = gp_check_key(nd, ast_a(__mem_load(o + 8)), gp_first_edge(nd, 0))
         }
     }
     if __mem_load(o + 16) > FAIL_STOP {
-        if (__mem_load(nd + 56) & 2) == 2 {
+        if (__mem_load(nd + GN_FLAGS) & 2) == 2 {
             mut r = error_at(line, "spawn starts a copy for every value: fail: is for a node that runs its copies itself, and for the nodes of what spawn starts", __mem_load(nd))
-        } else if (__mem_load(nd + 56) & 1) == 1 {
+        } else if (__mem_load(nd + GN_FLAGS) & 1) == 1 {
             mut r = error_at(line, "a node on a group of hosts gives its values to another host when one is lost: fail: is for the nodes of one host", __mem_load(nd))
-        } else if __mem_load(nd + 72) != 0 {
+        } else if __mem_load(nd + GN_GRAPH) != 0 {
             mut r = error_at(line, "fail: is for a node: the nodes of the graph in the graph can say it", __mem_load(nd))
         } else if __mem_load(o) == ORDER_KEEP {
             mut r = error_at(line, "a node whose copies keep the order of the values stops the graph when it fails: fail: and ordered do not go together", __mem_load(nd))
@@ -481,8 +481,8 @@ fn gp_check_opts(i: i64) (r: i64)
             mut r = gp_check_count(nd, __mem_load(o + 32), "MS of restart(K, MS)")
         }
         if __mem_load(o + 16) == FAIL_EDGE {
-            if __mem_load(g_gp_edge + __mem_load(o + 40) * 48 + 8) != 0 && __mem_load(g_gp_edge + __mem_load(o + 40) * 48 + 8) != TY_STR {
-                mut r = error_at(line, "fail: EDGE sends the text of a failure, so the edge carries strings, and this one carries", ty_name(__mem_load(g_gp_edge + __mem_load(o + 40) * 48 + 8)))
+            if __mem_load(g_gp_edge + __mem_load(o + 40) * 48 + GE_TYPE) != 0 && __mem_load(g_gp_edge + __mem_load(o + 40) * 48 + GE_TYPE) != TY_STR {
+                mut r = error_at(line, "fail: EDGE sends the text of a failure, so the edge carries strings, and this one carries", ty_name(__mem_load(g_gp_edge + __mem_load(o + 40) * 48 + GE_TYPE)))
             } else {
                 mut r = gp_edge_use(nd, __mem_load(o + 40), TY_STR)
             }
@@ -503,21 +503,21 @@ fn gp_check_state(i: i64) (r: i64)
     let t: i64 = 0
     mut r = 0
     mut nd = g_gp_node + i * 96
-    mut line = __mem_load(nd + 16)
+    mut line = __mem_load(nd + GN_LINE)
     mut f = gp_function(__mem_load(nd))
-    if (__mem_load(nd + 56) & 2) == 2 {
+    if (__mem_load(nd + GN_FLAGS) & 2) == 2 {
         mut r = error_at(line, "spawn starts a copy for every value: state is for the copies of a node", __mem_load(nd))
-    } else if (__mem_load(nd + 56) & 1) == 1 {
+    } else if (__mem_load(nd + GN_FLAGS) & 1) == 1 {
         mut r = error_at(line, "a node on a group of hosts keeps no state: a host that is lost would take it along", __mem_load(nd))
-    } else if __mem_load(nd + 72) != 0 {
+    } else if __mem_load(nd + GN_GRAPH) != 0 {
         mut r = error_at(line, "the copies of a graph in a graph keep no state of their own; its nodes can", __mem_load(nd))
     } else if __mem_load(g_gp_nopt + i * 64) == ORDER_KEEP {
         mut r = error_at(line, "a node with state takes its values as they come or by a key: state and ordered do not go together", __mem_load(nd))
-    } else if f <= 0 || __mem_load(nd + 80) != 0 {
+    } else if f <= 0 || __mem_load(nd + GN_PART) != 0 {
         mut r = error_at(line, "state is for a coroutine of the program, whose last parameter *S is the address of its state", __mem_load(nd))
     } else if ast_kind(f) != ND_CORO {
         mut r = error_at(line, "state is for a coroutine of the program, whose last parameter *S is the address of its state", __mem_load(nd))
-    } else if gp_port_count(__mem_load(nd + 40)) != 1 {
+    } else if gp_port_count(__mem_load(nd + GN_READS)) != 1 {
         mut r = error_at(line, "a node with state reads one edge: the library hands its copies one value at a time", __mem_load(nd))
     } else {
         mut l = ast_a(f)
@@ -563,7 +563,7 @@ fn gp_write_state(i: i64) (r: i64)
     let c: i64 = 0
     mut c = emit_node(ND_SIZE_OF, gp_state_type(i), 0, 0, 0)
     mut c = emit_call("graph_state_node", gp_args(emit_ident(gp_node_var(i)), c, 0))
-    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + 16))
+    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + GN_LINE))
     mut r = gp_stmt(c)
 }
 
@@ -573,7 +573,7 @@ fn gp_check_key(nd: i64, e: i64, ein: i64) (r: i64)
 {
     let f: i64 = 0
     let line: i64 = 0
-    mut line = __mem_load(nd + 16)
+    mut line = __mem_load(nd + GN_LINE)
     mut r = 0
     if e > 0 {
         if ast_kind(e) == ND_CLOSURE {
@@ -608,7 +608,7 @@ fn gp_check_f2(nd: i64, kind: i64, e: i64, e0: i64, e1: i64, eout: i64) (r: i64)
     let params: i64 = 0
     let rets: i64 = 0
     let line: i64 = 0
-    mut line = __mem_load(nd + 16)
+    mut line = __mem_load(nd + GN_LINE)
     mut r = 0
     if e > 0 {
         if ast_kind(e) == ND_CLOSURE {
@@ -654,12 +654,12 @@ fn gp_check_route(nd: i64, rt: i64) (r: i64)
     let h: i64 = 0
     let f: i64 = 0
     let p: i64 = 0
-    mut line = __mem_load(nd + 16)
+    mut line = __mem_load(nd + GN_LINE)
     mut hands = __mem_load(g_route_state + rt * 40 + 48)
     mut n = __mem_load(g_route_state + rt * 40 + 64)
-    mut nin = gp_port_count(__mem_load(nd + 40))
-    mut nout = gp_port_count(__mem_load(nd + 48))
-    if __mem_load(nd + 32) != 0 {
+    mut nin = gp_port_count(__mem_load(nd + GN_READS))
+    mut nout = gp_port_count(__mem_load(nd + GN_WRITES))
+    if __mem_load(nd + GN_ARGS) != 0 {
         mut r = error_at(line, "a route as a node has no arguments", __mem_load(nd))
     }
     if nin != 1 || (nout != 1 && nout != n) {
@@ -673,7 +673,7 @@ fn gp_check_route(nd: i64, rt: i64) (r: i64)
         mut r = err_puts(" arms")
         mut r = err_newline()
     } else {
-        mut p = __mem_load(nd + 48)
+        mut p = __mem_load(nd + GN_WRITES)
         while j < n {
             mut h = __mem_load(hands + j * 8)
             mut f = 0
@@ -709,9 +709,9 @@ fn gp_part_type(nd: i64) (r: i64)
     let t: i64 = 0
     mut r = 0
     while way < 2 {
-        mut p = __mem_load(nd + 40 + way * 8)
+        mut p = __mem_load(nd + GN_READS + way * 8)
         while p > 0 {
-            mut t = __mem_load(g_gp_edge + __mem_load(g_gp_port + p * 16) * 48 + 8)
+            mut t = __mem_load(g_gp_edge + __mem_load(g_gp_port + p * 16) * 48 + GE_TYPE)
             if r == 0 { mut r = t }
             mut p = __mem_load(g_gp_port + p * 16 + 8)
         }
@@ -727,11 +727,11 @@ fn gp_part_spread(nd: i64, t: i64) (r: i64)
     let e: i64 = 0
     mut r = 0
     while way < 2 {
-        mut p = __mem_load(nd + 40 + way * 8)
+        mut p = __mem_load(nd + GN_READS + way * 8)
         while p > 0 {
             mut e = g_gp_edge + __mem_load(g_gp_port + p * 16) * 48
-            if __mem_load(e + 8) == 0 {
-                __mem_store(e + 8, t)
+            if __mem_load(e + GE_TYPE) == 0 {
+                __mem_store(e + GE_TYPE, t)
                 mut r = 1
             }
             mut p = __mem_load(g_gp_port + p * 16 + 8)
@@ -759,22 +759,22 @@ fn gp_window_type(nd: i64) (r: i64)
     let to: i64 = 0
     mut r = 0
     mut eo = g_gp_edge + gp_first_edge(nd, 1) * 48
-    mut to = __mem_load(eo + 8)
-    if __mem_load(nd + 80) == PART_TICKS {
+    mut to = __mem_load(eo + GE_TYPE)
+    if __mem_load(nd + GN_PART) == PART_TICKS {
         if to == 0 {
-            __mem_store(eo + 8, TY_I64)
+            __mem_store(eo + GE_TYPE, TY_I64)
             mut r = 1
         }
     } else {
         mut ei = g_gp_edge + gp_first_edge(nd, 0) * 48
-        mut ti = __mem_load(ei + 8)
+        mut ti = __mem_load(ei + GE_TYPE)
         if ti != 0 && to == 0 {
-            __mem_store(eo + 8, ty_slice(ti))
+            __mem_store(eo + GE_TYPE, ty_slice(ti))
             mut r = 1
         }
         if ti == 0 && to != 0 {
             if code_is_slice(to) == 1 {
-                __mem_store(ei + 8, ty_of(to))
+                __mem_store(ei + GE_TYPE, ty_of(to))
                 mut r = 1
             }
         }
@@ -798,7 +798,7 @@ fn gp_part_types() (r: i64)
         mut i = 0
         while i < g_gp_nodes {
             mut nd = g_gp_node + i * 96
-            if gp_one_type(__mem_load(nd + 80)) == 1 {
+            if gp_one_type(__mem_load(nd + GN_PART)) == 1 {
                 mut t = gp_part_type(nd)
                 if t != 0 {
                     if gp_part_spread(nd, t) == 1 { mut again = 1 }
@@ -809,7 +809,7 @@ fn gp_part_types() (r: i64)
         mut i = 0
         while i < g_gp_nodes && again == 0 {
             mut nd = g_gp_node + i * 96
-            mut kind = __mem_load(nd + 80)
+            mut kind = __mem_load(nd + GN_PART)
             if kind == PART_MAP || gp_fold(kind) == 1 {
                 mut t = gp_part_type(nd)
                 if t != 0 {
@@ -835,11 +835,11 @@ fn gp_part_wide(nd: i64) (r: i64)
     mut r = 0
     mut e = gp_first_edge(nd, 0)
     if e >= 0 {
-        if code_is_wide(__mem_load(g_gp_edge + e * 48 + 8)) > 0 { mut r = 1 }
+        if code_is_wide(__mem_load(g_gp_edge + e * 48 + GE_TYPE)) > 0 { mut r = 1 }
     }
     mut e = gp_first_edge(nd, 1)
     if e >= 0 {
-        if code_is_wide(__mem_load(g_gp_edge + e * 48 + 8)) > 0 { mut r = 1 }
+        if code_is_wide(__mem_load(g_gp_edge + e * 48 + GE_TYPE)) > 0 { mut r = 1 }
     }
 }
 
@@ -862,15 +862,15 @@ fn gp_part_done() (r: i64)
     let par: i64 = 0
     while i < g_gp_nodes {
         mut nd = g_gp_node + i * 96
-        mut kind = __mem_load(nd + 80)
+        mut kind = __mem_load(nd + GN_PART)
         if gp_one_type(kind) == 1 {
             mut t0 = 0
             mut bad = 0
             mut way = 0
             while way < 2 {
-                mut p = __mem_load(nd + 40 + way * 8)
+                mut p = __mem_load(nd + GN_READS + way * 8)
                 while p > 0 {
-                    mut t = __mem_load(g_gp_edge + __mem_load(g_gp_port + p * 16) * 48 + 8)
+                    mut t = __mem_load(g_gp_edge + __mem_load(g_gp_port + p * 16) * 48 + GE_TYPE)
                     if t0 == 0 { mut t0 = t }
                     if t != t0 { mut bad = t }
                     mut p = __mem_load(g_gp_port + p * 16 + 8)
@@ -878,7 +878,7 @@ fn gp_part_done() (r: i64)
                 mut way = way + 1
             }
             if bad != 0 {
-                mut r = error_at(__mem_load(nd + 16), "this part passes values on, so all its edges carry one type", __mem_load(nd))
+                mut r = error_at(__mem_load(nd + GN_LINE), "this part passes values on, so all its edges carry one type", __mem_load(nd))
                 mut r = err_puts("  one carries ")
                 mut r = err_puts(ty_name(t0))
                 mut r = err_puts(", another ")
@@ -886,11 +886,11 @@ fn gp_part_done() (r: i64)
                 mut r = err_newline()
             }
         }
-        if ((kind >= PART_MAP && kind <= PART_ROUTE) || kind == PART_SCAN) && __mem_load(nd + 32) != 0 {
-            mut a = ast_a(__mem_load(nd + 32))
+        if ((kind >= PART_MAP && kind <= PART_ROUTE) || kind == PART_SCAN) && __mem_load(nd + GN_ARGS) != 0 {
+            mut a = ast_a(__mem_load(nd + GN_ARGS))
             if ast_kind(a) != ND_CLOSURE && gp_named_fn(a) == 0 {
                 if gp_part_wide(nd) == 1 {
-                    mut r = error_at(__mem_load(nd + 16), "with a struct or a slice on its edges, F is the name of a function or a closure", gp_part_form(kind))
+                    mut r = error_at(__mem_load(nd + GN_LINE), "with a struct or a slice on its edges, F is the name of a function or a closure", gp_part_form(kind))
                 }
             }
             if ast_kind(a) == ND_CLOSURE {
@@ -898,38 +898,38 @@ fn gp_part_done() (r: i64)
                 if p > 0 && gp_first_edge(nd, 0) >= 0 {
                     mut par = ast_a(p)
                     if ast_a(par) == 0 {
-                        put_a(par, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8))
+                        put_a(par, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE))
                     }
                     mut p = ast_b(p)
                 }
                 if gp_fold(kind) == 1 && p > 0 && gp_first_edge(nd, 1) >= 0 {
                     mut par = ast_a(p)
                     if ast_a(par) == 0 {
-                        put_a(par, __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8))
+                        put_a(par, __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE))
                     }
                 }
             }
         }
-        if gp_pair(kind) == 1 && __mem_load(nd + 32) != 0 && gp_second_edge(nd) >= 0 {
-            mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
-            mut t0 = __mem_load(g_gp_edge + gp_second_edge(nd) * 48 + 8)
-            mut a = ast_a(__mem_load(nd + 32))
+        if gp_pair(kind) == 1 && __mem_load(nd + GN_ARGS) != 0 && gp_second_edge(nd) >= 0 {
+            mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE)
+            mut t0 = __mem_load(g_gp_edge + gp_second_edge(nd) * 48 + GE_TYPE)
+            mut a = ast_a(__mem_load(nd + GN_ARGS))
             if kind == PART_JOIN {
                 mut r = gp_part_fn_done(nd, kind, a, t, 0)
-                mut r = gp_part_fn_done(nd, kind, gp_arg(__mem_load(nd + 32), 1), t0, 0)
-                mut a = gp_arg(__mem_load(nd + 32), 3)
+                mut r = gp_part_fn_done(nd, kind, gp_arg(__mem_load(nd + GN_ARGS), 1), t0, 0)
+                mut a = gp_arg(__mem_load(nd + GN_ARGS), 3)
             }
             mut r = gp_part_fn_done(nd, kind, a, t, t0)
         }
         if __mem_load(g_gp_nopt + i * 64) == ORDER_BY && gp_first_edge(nd, 0) >= 0 {
-            mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
+            mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE)
             mut r = gp_part_fn_done(nd, -1, ast_a(__mem_load(g_gp_nopt + i * 64 + 8)), t, 0)
         }
         if gp_windows(kind) == 1 && gp_first_edge(nd, 0) >= 0 && gp_first_edge(nd, 1) >= 0 {
-            mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
-            mut t0 = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8)
+            mut t = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE)
+            mut t0 = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE)
             if code_is_slice(t0) == 0 || ty_of(t0) != t {
-                mut r = error_at(__mem_load(nd + 16), str_join(__mem_load(nd), " gives a slice of the values it reads, [T] of T"), 0)
+                mut r = error_at(__mem_load(nd + GN_LINE), str_join(__mem_load(nd), " gives a slice of the values it reads, [T] of T"), 0)
                 mut r = err_puts("  it reads ")
                 mut r = err_puts(ty_name(t))
                 mut r = err_puts(", and its edge carries ")
@@ -953,9 +953,9 @@ fn gp_part_fn_done(nd: i64, kind: i64, a: i64, t1: i64, t2: i64) (r: i64)
     if a > 0 {
         if ast_kind(a) != ND_CLOSURE && gp_named_fn(a) == 0 {
             if kind < 0 && code_is_wide(t1) > 0 {
-                mut r = error_at(__mem_load(nd + 16), "with a struct or a slice on its edge, F of by F is the name of a function or a closure", __mem_load(nd))
+                mut r = error_at(__mem_load(nd + GN_LINE), "with a struct or a slice on its edge, F of by F is the name of a function or a closure", __mem_load(nd))
             } else if kind >= 0 && (gp_part_wide(nd) == 1 || code_is_wide(t1) + code_is_wide(t2) > 0) {
-                mut r = error_at(__mem_load(nd + 16), "with a struct or a slice on its edges, F is the name of a function or a closure", gp_part_form(kind))
+                mut r = error_at(__mem_load(nd + GN_LINE), "with a struct or a slice on its edges, F is the name of a function or a closure", gp_part_form(kind))
             }
         }
         if ast_kind(a) == ND_CLOSURE {
@@ -978,9 +978,9 @@ fn gp_part_fn_done(nd: i64, kind: i64, a: i64, t1: i64, t2: i64) (r: i64)
 fn gp_closure_of(nd: i64, c: i64, fr: i64) (r: i64)
 {
     let x: i64 = 0
-    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + GN_LINE))
     mut x = emit_node(ND_CLOSURE_INFO, 0, 0, fr, 0)
     mut r = emit_node(ND_CLOSURE, 0, 0, c, x)
-    __mem_store(g_ast_line + r * 8, __mem_load(nd + 16))
+    __mem_store(g_ast_line + r * 8, __mem_load(nd + GN_LINE))
     mut r = r + 0
 }

@@ -945,7 +945,7 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                     if en < 0 {
                         mut en = gp_edge_find(ast_val(p))
                         if en >= 0 {
-                            if __mem_load(g_gp_edge + en * 48 + 40) != 0 { mut en = -1 }
+                            if __mem_load(g_gp_edge + en * 48 + GE_SIZE) != 0 { mut en = -1 }
                         }
                     }
                     if en >= 0 && en < g_gp_edges { mut r = eg_key_of(5, en, gi) }
@@ -2348,7 +2348,7 @@ fn eg_b_first(e: i64) (r: i64)
         while l > 0 || i < g_gp_nodes {
             if l == 0 {
                 mut nd = g_gp_node + i * 96
-                if __mem_load(nd + 80) == PART_DELAY && gp_first_edge(nd, 1) == e { mut l = __mem_load(nd + 32) }
+                if __mem_load(nd + GN_PART) == PART_DELAY && gp_first_edge(nd, 1) == e { mut l = __mem_load(nd + GN_ARGS) }
                 mut i = i + 1
             }
             if l > 0 {
@@ -2407,10 +2407,10 @@ fn eg_b_chan(c: i64) (r: i64)
     if e >= 0 {
         mut r = gp_load(eg_key_b(__mem_load(p)))
         mut r = eg_field_str("graph", g_gp_name)
-        if __mem_load(g_gp_edge + e * 48 + 40) == 0 { mut r = eg_field_num("param", gp_param_index(__mem_load(g_gp_edge + e * 48))) }
+        if __mem_load(g_gp_edge + e * 48 + GE_SIZE) == 0 { mut r = eg_field_num("param", gp_param_index(__mem_load(g_gp_edge + e * 48))) }
         mut r = eg_field_num("file", g_gp_where >> 24)
-        mut r = eg_field_num("line", __mem_load(g_gp_edge + e * 48 + 16))
-        if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_gp_edge + e * 48 + 8))) }
+        mut r = eg_field_num("line", __mem_load(g_gp_edge + e * 48 + GE_LINE))
+        if __mem_load(g_gp_edge + e * 48 + GE_TYPE) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_gp_edge + e * 48 + GE_TYPE))) }
         mut r = eg_b_first(e)
         mut fi = __mem_load(g_gp_efull + e * 8)
         if fi == FULL_DROP_NEW { mut r = eg_field_str("full", "drop_new") }
@@ -2589,7 +2589,7 @@ fn eg_b_gparams() (r: i64)
                 mut e = gp_edge_find(ast_val(par))
                 if e >= 0 {
                     mut r = eg_field_num("edge", eg_chan_of_key(eg_key_of(5, e, g_gp_cur)))
-                    if __mem_load(g_gp_edge + e * 48 + 32) > 0 {
+                    if __mem_load(g_gp_edge + e * 48 + GE_READERS) > 0 {
                         mut r = eg_field_str("way", "in")
                     } else {
                         mut r = eg_field_str("way", "out")
@@ -2646,11 +2646,11 @@ fn eg_b_graphs() (r: i64)
             mut r = eg_str("fn")
             mut r = eg_ch(':')
             mut r = eg_str(__mem_load(nd))
-            if __mem_load(nd + 80) == PART_PROGRAM_ROUTE {
+            if __mem_load(nd + GN_PART) == PART_PROGRAM_ROUTE {
                 mut r = eg_field_str("kind", "route")
-            } else if __mem_load(nd + 80) != 0 {
+            } else if __mem_load(nd + GN_PART) != 0 {
                 mut r = eg_field_str("kind", "part")
-            } else if __mem_load(nd + 72) != 0 || ((__mem_load(nd + 56) & 2) == 2 && __mem_load(nd + 88) > 0) {
+            } else if __mem_load(nd + GN_GRAPH) != 0 || ((__mem_load(nd + GN_FLAGS) & 2) == 2 && __mem_load(nd + GN_EXTRA) > 0) {
                 mut r = eg_field_str("kind", "graph")
             } else {
                 mut f = gp_function(__mem_load(nd))
@@ -2660,13 +2660,13 @@ fn eg_b_graphs() (r: i64)
                     mut r = eg_field_str("kind", "fn")
                 }
             }
-            mut r = eg_field_num("line", __mem_load(nd + 16))
-            if __mem_load(nd + 8) != 0 { mut r = eg_field_str("host", __mem_load(nd + 8)) }
-            if (__mem_load(nd + 56) & 1) == 1 { mut r = eg_field_num("group", 1) }
-            if (__mem_load(nd + 56) & 2) == 2 { mut r = eg_field_num("spawn", 1) }
-            if __mem_load(nd + 24) != 0 {
+            mut r = eg_field_num("line", __mem_load(nd + GN_LINE))
+            if __mem_load(nd + GN_HOST) != 0 { mut r = eg_field_str("host", __mem_load(nd + GN_HOST)) }
+            if (__mem_load(nd + GN_FLAGS) & 1) == 1 { mut r = eg_field_num("group", 1) }
+            if (__mem_load(nd + GN_FLAGS) & 2) == 2 { mut r = eg_field_num("spawn", 1) }
+            if __mem_load(nd + GN_COPIES) != 0 {
                 mut r = eg_field("copies")
-                mut r = eg_text(__mem_load(nd + 24))
+                mut r = eg_text(__mem_load(nd + GN_COPIES))
             }
             if __mem_load(g_gp_nopt + i * 64) == ORDER_KEEP { mut r = eg_field_num("ordered", 1) }
             if __mem_load(g_gp_nopt + i * 64) == ORDER_BY {
@@ -2684,7 +2684,7 @@ fn eg_b_graphs() (r: i64)
             if f == FAIL_RESTART { mut r = eg_field_str("fail", "restart") }
             if f == FAIL_EDGE { mut r = eg_field_str("fail", __mem_load(g_gp_edge + __mem_load(g_gp_nopt + i * 64 + 40) * 48)) }
             // the arguments as written: with state, graph_state() is not
-            mut f = __mem_load(nd + 32)
+            mut f = __mem_load(nd + GN_ARGS)
             if __mem_load(g_gp_nopt + i * 64 + 48) == 1 {
                 mut r = eg_field_num("state", 1)
                 mut f = __mem_load(g_gp_nopt + i * 64 + 56)
@@ -2697,9 +2697,9 @@ fn eg_b_graphs() (r: i64)
                 mut r = eg_ch('"')
             }
             mut r = eg_field("reads")
-            mut r = eg_b_ports(__mem_load(nd + 40))
+            mut r = eg_b_ports(__mem_load(nd + GN_READS))
             mut r = eg_field("writes")
-            mut r = eg_b_ports(__mem_load(nd + 48))
+            mut r = eg_b_ports(__mem_load(nd + GN_WRITES))
             mut r = eg_b_node_at(i)
             mut r = eg_ch('}')
             mut i = i + 1
@@ -2841,7 +2841,7 @@ fn eg_build(path: i64) (r: i64)
         mut r = gp_load(g)
         mut i = 0
         while i < g_gp_edges {
-            mut r = eg_ch_add(eg_key_of(5, i, g), __mem_load(g_gp_edge + i * 48 + 40), -1, __mem_load(g_gp_edge + i * 48 + 16), 0, i)
+            mut r = eg_ch_add(eg_key_of(5, i, g), __mem_load(g_gp_edge + i * 48 + GE_SIZE), -1, __mem_load(g_gp_edge + i * 48 + GE_LINE), 0, i)
             mut i = i + 1
         }
         mut g = g + 1

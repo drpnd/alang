@@ -898,7 +898,7 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
     // the edges: its own, and those of its parameters, in their order
     while i < ne && g_gw_on == 1 {
         mut e = ebase + i * 48
-        if __mem_load(e + 40) == 0 {
+        if __mem_load(e + GE_SIZE) == 0 {
             if params == 0 || np >= 64 {
                 mut g_gw_on = 0
             } else {
@@ -906,7 +906,7 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
             }
             mut np = np + 1
         } else {
-            mut c = gw_size(__mem_load(e + 40), rec)
+            mut c = gw_size(__mem_load(e + GE_SIZE), rec)
             if c < 1 { mut g_gw_on = 0 }
             __mem_store(map + i * 8, gw_edge(c, __mem_load(e)))
             mut f = __mem_load(__mem_load(rec + 192) + i * 8)
@@ -923,14 +923,14 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
         mut name = __mem_load(nd)
         mut ins = vc_alloc(32 * 8)
         mut outs = vc_alloc(32 * 8)
-        mut nin = gw_ports(__mem_load(nd + 40), map, ins)
-        mut nout = gw_ports(__mem_load(nd + 48), map, outs)
+        mut nin = gw_ports(__mem_load(nd + GN_READS), map, ins)
+        mut nout = gw_ports(__mem_load(nd + GN_WRITES), map, outs)
         mut copies = 1
-        if __mem_load(nd + 24) != 0 { mut copies = gw_const(__mem_load(nd + 24), -1) }
+        if __mem_load(nd + GN_COPIES) != 0 { mut copies = gw_const(__mem_load(nd + GN_COPIES), -1) }
         if copies < 1 || copies > 4 { mut g_gw_on = 0 }
-        if (__mem_load(nd + 56) & 3) != 0 { mut g_gw_on = 0 }
-        mut h = __mem_load(nd + 72) - 1
-        mut kind = __mem_load(nd + 80)
+        if (__mem_load(nd + GN_FLAGS) & 3) != 0 { mut g_gw_on = 0 }
+        mut h = __mem_load(nd + GN_GRAPH) - 1
+        mut kind = __mem_load(nd + GN_PART)
         mut c = 0
         mut first = g_gw_np
         while c < copies && g_gw_on == 1 {
@@ -954,7 +954,7 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
                 if f <= 0 {
                     mut g_gw_on = 0
                 } else if ast_kind(f) == ND_CORO {
-                    mut r = gw_coro(f, name, ins, nin, outs, nout, __mem_load(nd + 88))
+                    mut r = gw_coro(f, name, ins, nin, outs, nout, __mem_load(nd + GN_EXTRA))
                 } else {
                     // a function of a value: map, or sink without a result;
                     // one that gives a Result to two edges sends to one of

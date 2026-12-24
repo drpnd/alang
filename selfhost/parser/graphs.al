@@ -34,26 +34,33 @@
 let g_gp_name: string = 0      // the name of the graph, 0 without one
 let g_gp_line: i64 = 0
 let g_gp_edge: i64 = 0      // edges of 48 bytes: the name (0: between two
-let g_gp_edges: i64 = 0     //   nodes), +8 the type of the values (0: not
-                            //   known yet), +16 the line, +24 the nodes
-                            //   that write it, +32 those that read it,
-                            //   +40 its size, an expression; 0 for a
-                            //   parameter of the graph
-let g_gp_node: i64 = 0      // nodes of 96 bytes: the name, +8 the host
-let g_gp_nodes: i64 = 0     //   (0: none), +16 the line, +24 how many
-                            //   copies (0: one), +32 the arguments, +40
-                            //   and +48 the ports read and written, +56
-                            //   1 when the host is a group, + 2 for
-                            //   spawn NAME, +64 the names in the arguments
-                            //   (clo_free_names), +72 the graph that
-                            //   the node is, plus 1 (0: none), +80 the
-                            //   part of the library that it is
+let g_gp_edges: i64 = 0     //   nodes), then the fields GE_...
+const GE_TYPE = 8           // the type of the values (0: not known yet)
+const GE_LINE = 16          // the line
+const GE_WRITERS = 24       // the nodes that write it
+const GE_READERS = 32       // those that read it
+const GE_SIZE = 40          // its size, an expression; 0 for a parameter
+                            //   of the graph
+let g_gp_node: i64 = 0      // nodes of 96 bytes: the name, then the
+let g_gp_nodes: i64 = 0     //   fields GN_...
+const GN_HOST = 8           // the host (0: none)
+const GN_LINE = 16          // the line
+const GN_COPIES = 24        // how many copies (0: one)
+const GN_ARGS = 32          // the arguments
+const GN_READS = 40         // the ports read
+const GN_WRITES = 48        // the ports written
+const GN_FLAGS = 56         // 1 when the host is a group, + 2 for spawn
+                            //   NAME
+const GN_NAMES = 64         // the names in the arguments (clo_free_names)
+const GN_GRAPH = 72         // the graph that the node is, plus 1 (0: none)
+const GN_PART = 80          // the part of the library that it is
                             //   (gp_part_kind), 11 for a route of the
-                            //   program, 0 for a coroutine, a function
-                            //   or a graph, +88 the number of that
-                            //   route; for a coroutine that yields its
-                            //   form, and for spawn the graph that it
-                            //   starts, plus 1 (0: a coroutine)
+                            //   program, 0 for a coroutine, a function or
+                            //   a graph
+const GN_EXTRA = 88         // the number of that route; for a coroutine
+                            //   that yields its form, and for spawn the
+                            //   graph that it starts, plus 1 (0: a
+                            //   coroutine)
 let g_gp_port: i64 = 0      // ports of 16 bytes, the edge and the next
 let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list.  One
                             //   table for all graphs
@@ -76,8 +83,8 @@ let g_gp_nopt: i64 = 0      // for each node its options (NAME[N, OPTION]),
                             //   FAIL_..., +24 K and +32 MS of restart(K,
                             //   MS), +40 the edge of fail: EDGE, +48 1 for
                             //   state, +56 then the arguments as written
-                            //   (+32 of the node has graph_state() behind
-                            //   them)
+                            //   (GN_ARGS of the node has graph_state()
+                            //   behind them)
 let g_gp_efull: i64 = 0     // for each edge what it does when it is full
                             //   (FULL_...), 0: its writers wait
 let g_gp_din: i64 = 0       // a graph with ports (stream<T> parameters
@@ -282,7 +289,7 @@ fn gp_fn_name(name: string) (r: string)
 fn gp_edge_var(e: i64) (r: string)
 {
     mut r = str_join("graph.e", int_text(e))
-    if __mem_load(g_gp_edge + e * 48 + 40) == 0 { mut r = __mem_load(g_gp_edge + e * 48) }
+    if __mem_load(g_gp_edge + e * 48 + GE_SIZE) == 0 { mut r = __mem_load(g_gp_edge + e * 48) }
 }
 fn gp_node_var(i: i64) (r: string)
 {
@@ -347,9 +354,9 @@ fn gp_edge_add(name: string, el: i64, size: i64, line: i64) (r: i64)
     } else {
         mut e = g_gp_edge + g_gp_edges * 48
         __mem_store(e, name)
-        __mem_store(e + 8, el)
-        __mem_store(e + 16, line)
-        __mem_store(e + 40, size)
+        __mem_store(e + GE_TYPE, el)
+        __mem_store(e + GE_LINE, line)
+        __mem_store(e + GE_SIZE, size)
         mut e = g_gp_eat + g_gp_edges * 64
         __mem_store(e, -1)
         __mem_store(e + 8, 0)
@@ -375,7 +382,8 @@ fn gp_edge_add(name: string, el: i64, size: i64, line: i64) (r: i64)
     }
 }
 
-// The edge e behind the list of ports at address a (+40 or +48 of a node).
+// The edge e behind the list of ports at address a (GN_READS or GN_WRITES
+// of a node).
 fn gp_port_add(a: i64, e: i64) (r: i64)
 {
     let p: i64 = 0
@@ -686,9 +694,9 @@ fn gp_group_differs(at: i64, n: i64, host: i64, group: i64) (r: i64)
     mut r = 0
     while i < n {
         mut p = at + i * 96
-        if __mem_load(p + 8) != 0 && r == 0 {
-            if my_str_eq(__mem_load(p + 8), host) == 1 {
-                if (__mem_load(p + 56) & 1) != group { mut r = 1 }
+        if __mem_load(p + GN_HOST) != 0 && r == 0 {
+            if my_str_eq(__mem_load(p + GN_HOST), host) == 1 {
+                if (__mem_load(p + GN_FLAGS) & 1) != group { mut r = 1 }
             }
         }
         mut i = i + 1
@@ -709,11 +717,11 @@ fn gp_check_group(nd: i64, host: i64, group: i64) (r: i64)
         mut g = g + 1
     }
     if r == 1 {
-        mut r = error_at(__mem_load(nd + 16), "a host is a group (@HOST[]/) in all nodes or in none", host)
+        mut r = error_at(__mem_load(nd + GN_LINE), "a host is a group (@HOST[]/) in all nodes or in none", host)
     }
     if group == 1 {
         if my_str_eq(host, "here") == 1 {
-            mut r = error_at(__mem_load(nd + 16), "here is one host, not a group", 0)
+            mut r = error_at(__mem_load(nd + GN_LINE), "here is one host, not a group", 0)
         }
     }
 }
@@ -733,8 +741,8 @@ fn gp_is_spawn() (r: i64)
 }
 
 // [@HOST/][spawn ]NAME[[COPIES]][(ARGUMENTS)]: its number, or -1 after an
-// error.  With spawn, +56 of the node has 2 added, and [COPIES] is how many
-// of what it starts may run at once (on each host of a group).
+// error.  With spawn, GN_FLAGS of the node has 2 added, and [COPIES] is how
+// many of what it starts may run at once (on each host of a group).
 fn gp_parse_node() (r: i64)
 {
     let host: i64 = 0
@@ -802,11 +810,11 @@ fn gp_parse_node() (r: i64)
         }
         mut nd = g_gp_node + g_gp_nodes * 96
         __mem_store(nd, name)
-        __mem_store(nd + 8, host)
-        __mem_store(nd + 16, line)
-        __mem_store(nd + 56, group)
+        __mem_store(nd + GN_HOST, host)
+        __mem_store(nd + GN_LINE, line)
+        __mem_store(nd + GN_FLAGS, group)
         if host != 0 { mut e = gp_check_group(nd, host, group) }
-        if sp == 1 { __mem_store(nd + 56, group + 2) }
+        if sp == 1 { __mem_store(nd + GN_FLAGS, group + 2) }
         mut e = 0
         while e < 64 {
             __mem_store(g_gp_nopt + g_gp_nodes * 64 + e, 0)
@@ -816,7 +824,7 @@ fn gp_parse_node() (r: i64)
         if is_op('[') == 1 && cur_line() == line {
             mut tc = g_tok_idx
             mut e = advance()
-            if gp_opt_word() == 0 { __mem_store(nd + 24, parse_expr()) }
+            if gp_opt_word() == 0 { __mem_store(nd + GN_COPIES, parse_expr()) }
             mut e = gp_parse_opts(g_gp_nopt + g_gp_nodes * 64, line, name)
             if is_op(']') == 1 {
                 mut e = advance()
@@ -827,16 +835,16 @@ fn gp_parse_node() (r: i64)
         if tc >= 0 { mut tc = (tc << 20) + g_tok_idx - 1 }
         if is_op('(') == 1 && cur_line() == line {
             mut ta = g_tok_idx
-            __mem_store(nd + 32, gp_parse_args(name))
-            __mem_store(nd + 64, clo_free_names(ta, g_tok_idx, 0, 0))
+            __mem_store(nd + GN_ARGS, gp_parse_args(name))
+            __mem_store(nd + GN_NAMES, clo_free_names(ta, g_tok_idx, 0, 0))
             mut ta = (ta << 20) + g_tok_idx - 1
         }
         // state: the library gives the last parameter, graph_state()
         if __mem_load(g_gp_nopt + g_gp_nodes * 64 + 48) == 1 {
-            __mem_store(g_gp_nopt + g_gp_nodes * 64 + 56, __mem_load(nd + 32))
+            __mem_store(g_gp_nopt + g_gp_nodes * 64 + 56, __mem_load(nd + GN_ARGS))
             mut e = emit_call("graph_state", 0)
             __mem_store(g_ast_line + e * 8, line)
-            __mem_store(nd + 32, gp_args_plus(__mem_load(nd + 32), e))
+            __mem_store(nd + GN_ARGS, gp_args_plus(__mem_load(nd + GN_ARGS), e))
         }
         // where it is
         mut nd = g_gp_nat + g_gp_nodes * 88
@@ -1065,11 +1073,11 @@ fn gp_parse_chain() (r: i64)
             if nd >= 0 && prev >= 0 {
                 // an edge without a name, with the line of its reader
                 mut e = gp_edge_add(0, 0, emit_int(8), line)
-                mut r = gp_port_add(g_gp_node + prev * 96 + 48, e)
-                mut r = gp_port_add(g_gp_node + nd * 96 + 40, e)
+                mut r = gp_port_add(g_gp_node + prev * 96 + GN_WRITES, e)
+                mut r = gp_port_add(g_gp_node + nd * 96 + GN_READS, e)
             }
-            if nd >= 0 && prev < 0 { __mem_store(g_gp_node + nd * 96 + 40, __mem_load(before)) }
-            if nd < 0 && prev >= 0 { __mem_store(g_gp_node + prev * 96 + 48, __mem_load(here)) }
+            if nd >= 0 && prev < 0 { __mem_store(g_gp_node + nd * 96 + GN_READS, __mem_load(before)) }
+            if nd < 0 && prev >= 0 { __mem_store(g_gp_node + prev * 96 + GN_WRITES, __mem_load(here)) }
             if nd < 0 && prev < 0 {
                 mut r = error_at(line, "two edges follow each other: a node must stand between them", 0)
             }
@@ -1104,22 +1112,22 @@ fn gp_directions() (r: i64)
     let e: i64 = 0
     while i < g_gp_nodes {
         mut nd = g_gp_node + i * 96
-        mut p = __mem_load(nd + 40)
+        mut p = __mem_load(nd + GN_READS)
         while p > 0 {
             mut e = g_gp_edge + __mem_load(g_gp_port + p * 16) * 48
-            __mem_store(e + 32, __mem_load(e + 32) + 1)
+            __mem_store(e + GE_READERS, __mem_load(e + GE_READERS) + 1)
             mut p = __mem_load(g_gp_port + p * 16 + 8)
         }
-        mut p = __mem_load(nd + 48)
+        mut p = __mem_load(nd + GN_WRITES)
         while p > 0 {
             mut e = g_gp_edge + __mem_load(g_gp_port + p * 16) * 48
-            __mem_store(e + 24, __mem_load(e + 24) + 1)
+            __mem_store(e + GE_WRITERS, __mem_load(e + GE_WRITERS) + 1)
             mut p = __mem_load(g_gp_port + p * 16 + 8)
         }
         // fail: EDGE writes the edge too
         if __mem_load(g_gp_nopt + i * 64 + 16) == FAIL_EDGE {
             mut e = g_gp_edge + __mem_load(g_gp_nopt + i * 64 + 40) * 48
-            __mem_store(e + 24, __mem_load(e + 24) + 1)
+            __mem_store(e + GE_WRITERS, __mem_load(e + GE_WRITERS) + 1)
         }
         mut i = i + 1
     }
@@ -1385,15 +1393,15 @@ fn gp_edge_use(nd: i64, e: i64, t: i64) (r: i64)
     let have: i64 = 0
     mut r = 0
     mut p = g_gp_edge + e * 48
-    mut have = __mem_load(p + 8)
+    mut have = __mem_load(p + GE_TYPE)
     if t != 0 {
         if have == 0 {
-            __mem_store(p + 8, t)
+            __mem_store(p + GE_TYPE, t)
             if gp_type_ok(t) == 0 {
-                mut r = error_at(__mem_load(nd + 16), "a vector cannot go through an edge: it is a local of a kernel fn", ty_name(t))
+                mut r = error_at(__mem_load(nd + GN_LINE), "a vector cannot go through an edge: it is a local of a kernel fn", ty_name(t))
             }
         } else if have != t {
-            mut r = error_at(__mem_load(nd + 16), "this node has another type for the values of an edge than the edge or its other end", __mem_load(nd))
+            mut r = error_at(__mem_load(nd + GN_LINE), "this node has another type for the values of an edge than the edge or its other end", __mem_load(nd))
             mut r = err_puts("  the values are ")
             mut r = err_puts(ty_name(have))
             mut r = err_puts(", the node has ")
@@ -1406,7 +1414,7 @@ fn gp_edge_use(nd: i64, e: i64, t: i64) (r: i64)
 // "NODE gets N of the edges it reads, N ... and has N parameters".
 fn gp_count_error(nd: i64, nin: i64, nout: i64, args: i64, params: i64) (r: i64)
 {
-    mut r = error_at(__mem_load(nd + 16), "the parameters of this node do not fit: first the channels it reads, then those it writes, then its arguments", __mem_load(nd))
+    mut r = error_at(__mem_load(nd + GN_LINE), "the parameters of this node do not fit: first the channels it reads, then those it writes, then its arguments", __mem_load(nd))
     mut r = err_puts("  it reads ")
     mut r = err_num(nin)
     mut r = err_puts(", writes ")

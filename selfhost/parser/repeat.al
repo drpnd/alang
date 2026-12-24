@@ -161,9 +161,9 @@ fn rp_node_code(nd: i64) (r: i64)
     let n: i64 = 0
     let j: i64 = 0
     mut r = 0
-    mut kind = __mem_load(nd + 80)
+    mut kind = __mem_load(nd + GN_PART)
     if kind == PART_PROGRAM_ROUTE {
-        mut rt = __mem_load(nd + 88)
+        mut rt = __mem_load(nd + GN_EXTRA)
         mut hands = __mem_load(g_route_state + rt * 40 + 48)
         mut n = __mem_load(g_route_state + rt * 40 + 64)
         while j < n {
@@ -171,8 +171,8 @@ fn rp_node_code(nd: i64) (r: i64)
             mut j = j + 1
         }
     } else if kind > 0 {
-        if __mem_load(nd + 32) != 0 && kind != PART_DELAY && kind > PART_SINK {
-            mut a = ast_a(__mem_load(nd + 32))
+        if __mem_load(nd + GN_ARGS) != 0 && kind != PART_DELAY && kind > PART_SINK {
+            mut a = ast_a(__mem_load(nd + GN_ARGS))
             if ast_kind(a) == ND_CLOSURE {
                 mut r = rp_walk(a)
             } else {
@@ -182,7 +182,7 @@ fn rp_node_code(nd: i64) (r: i64)
             if kind == PART_JOIN {
                 mut j = 1
                 while j < 4 {
-                    mut a = gp_arg(__mem_load(nd + 32), j)
+                    mut a = gp_arg(__mem_load(nd + GN_ARGS), j)
                     if a > 0 {
                         if ast_kind(a) == ND_CLOSURE {
                             mut r = rp_walk(a)
@@ -200,8 +200,8 @@ fn rp_node_code(nd: i64) (r: i64)
     mut r = 0
 }
 
-// 1 when the expression of the copies of a node (its +24) is more than
-// one copy.
+// 1 when the expression of the copies of a node (its GN_COPIES) is more
+// than one copy.
 fn rp_many(c: i64) (r: i64)
 {
     mut r = 0
@@ -252,22 +252,22 @@ fn rp_nodes(g: i64, many: i64, inh: i64, depth: i64) (r: i64)
     mut rec = g_gp_graph + g * 256
     while i < __mem_load(rec + 48) && depth < 64 {
         mut nd = __mem_load(rec + 40) + i * 96
-        mut host = __mem_load(nd + 8)
+        mut host = __mem_load(nd + GN_HOST)
         if host == 0 { mut host = inh }
         mut m = many
-        if rp_many(__mem_load(nd + 24)) == 1 { mut m = 1 }
-        if (__mem_load(nd + 56) & 1) == 1 { mut m = 1 }
-        if (__mem_load(nd + 56) & 2) == 2 {
+        if rp_many(__mem_load(nd + GN_COPIES)) == 1 { mut m = 1 }
+        if (__mem_load(nd + GN_FLAGS) & 1) == 1 { mut m = 1 }
+        if (__mem_load(nd + GN_FLAGS) & 2) == 2 {
             // spawn: a copy for every value, which run at once unless
             // spawn NAME[1]
-            if __mem_load(nd + 24) == 0 { mut m = 1 }
-            if __mem_load(nd + 88) > 0 {
-                mut r = rp_nodes(__mem_load(nd + 88) - 1, m, host, depth + 1)
+            if __mem_load(nd + GN_COPIES) == 0 { mut m = 1 }
+            if __mem_load(nd + GN_EXTRA) > 0 {
+                mut r = rp_nodes(__mem_load(nd + GN_EXTRA) - 1, m, host, depth + 1)
             } else {
                 mut r = rp_node_one(nd, m, host)
             }
-        } else if __mem_load(nd + 72) > 0 {
-            mut r = rp_nodes(__mem_load(nd + 72) - 1, m, host, depth + 1)
+        } else if __mem_load(nd + GN_GRAPH) > 0 {
+            mut r = rp_nodes(__mem_load(nd + GN_GRAPH) - 1, m, host, depth + 1)
         } else {
             mut r = rp_node_one(nd, m, host)
         }
@@ -282,7 +282,7 @@ fn rp_node_one(nd: i64, many: i64, host: i64) (r: i64)
     mut g_rp_wr = rp_set()
     mut g_rp_chance = 0
     mut r = rp_node_code(nd)
-    mut r = rp_node_add(__mem_load(nd), __mem_load(nd + 16), many, host)
+    mut r = rp_node_add(__mem_load(nd), __mem_load(nd + GN_LINE), many, host)
 }
 
 // 1 when the graph g runs on one thread: let NAME: i64 = graph_threads(1).
@@ -434,8 +434,8 @@ fn rp_program() (r: i64)
         mut i = 0
         while i < __mem_load(rec + 48) {
             mut nd = __mem_load(rec + 40) + i * 96
-            if __mem_load(nd + 72) > 0 { __mem_store(used + (__mem_load(nd + 72) - 1) * 8, 1) }
-            if (__mem_load(nd + 56) & 2) == 2 && __mem_load(nd + 88) > 0 { __mem_store(used + (__mem_load(nd + 88) - 1) * 8, 1) }
+            if __mem_load(nd + GN_GRAPH) > 0 { __mem_store(used + (__mem_load(nd + GN_GRAPH) - 1) * 8, 1) }
+            if (__mem_load(nd + GN_FLAGS) & 2) == 2 && __mem_load(nd + GN_EXTRA) > 0 { __mem_store(used + (__mem_load(nd + GN_EXTRA) - 1) * 8, 1) }
             mut i = i + 1
         }
         mut g = g + 1
@@ -480,37 +480,37 @@ fn rp_repeat(g: i64) (r: i64)
     // its nodes
     while i < __mem_load(rec + 48) && r == 1 {
         mut nd = __mem_load(rec + 40) + i * 96
-        if (__mem_load(nd + 56) & 1) == 1 {
+        if (__mem_load(nd + GN_FLAGS) & 1) == 1 {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " runs on a group of hosts, which take its values in any order")
-        } else if (__mem_load(nd + 56) & 2) == 2 && (__mem_load(nd + 24) == 0 || rp_many(__mem_load(nd + 24)) == 1) {
+        } else if (__mem_load(nd + GN_FLAGS) & 2) == 2 && (__mem_load(nd + GN_COPIES) == 0 || rp_many(__mem_load(nd + GN_COPIES)) == 1) {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " starts copies that run at once, and they send in any order")
-        } else if rp_many(__mem_load(nd + 24)) == 1 && __mem_load(__mem_load(rec + 224) + i * 48) != ORDER_KEEP {
+        } else if rp_many(__mem_load(nd + GN_COPIES)) == 1 && __mem_load(__mem_load(rec + 224) + i * 48) != ORDER_KEEP {
             mut r = 0
             if __mem_load(__mem_load(rec + 224) + i * 48) == ORDER_BY {
                 mut g_rp_why = str_join(__mem_load(nd), " has copies by a key, whose results mix in any order")
             } else {
                 mut g_rp_why = str_join(__mem_load(nd), " has copies, which take the values in any order")
             }
-        } else if __mem_load(nd + 80) == PART_MERGE && gp_port_count(__mem_load(nd + 40)) > 1 {
+        } else if __mem_load(nd + GN_PART) == PART_MERGE && gp_port_count(__mem_load(nd + GN_READS)) > 1 {
             mut r = 0
             mut g_rp_why = "merge takes the values of its edges as they come"
-        } else if __mem_load(nd + 80) == PART_COMBINE || __mem_load(nd + 80) == PART_JOIN {
+        } else if __mem_load(nd + GN_PART) == PART_COMBINE || __mem_load(nd + GN_PART) == PART_JOIN {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " takes the values of its edges as they come")
-        } else if gp_timed(__mem_load(nd + 80)) == 1 {
+        } else if gp_timed(__mem_load(nd + GN_PART)) == 1 {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " sends when the time comes")
         } else if __mem_load(__mem_load(rec + 224) + i * 48 + 16) == FAIL_RESTART {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " starts again after a failure only so many times in a time")
-        } else if __mem_load(nd + 72) > 0 && (__mem_load(nd + 56) & 2) == 0 {
-            if rp_repeat(__mem_load(nd + 72) - 1) == 0 {
+        } else if __mem_load(nd + GN_GRAPH) > 0 && (__mem_load(nd + GN_FLAGS) & 2) == 0 {
+            if rp_repeat(__mem_load(nd + GN_GRAPH) - 1) == 0 {
                 mut r = 0
                 mut g_rp_why = str_join(str_join(str_join("the graph ", __mem_load(nd)), " in it does not: "), g_rp_why)
             }
-        } else if __mem_load(nd + 72) == 0 && (__mem_load(nd + 56) & 2) == 0 {
+        } else if __mem_load(nd + GN_GRAPH) == 0 && (__mem_load(nd + GN_FLAGS) & 2) == 0 {
             mut g_rp_stamp = g_rp_stamp + 1
             mut g_rp_words = (g_glob_count + 63) / 64
             if g_rp_seen == 0 { mut g_rp_seen = eg_mnew() }
@@ -537,7 +537,7 @@ fn rp_repeat(g: i64) (r: i64)
             mut nd = __mem_load(rec + 40) + i * 96
             mut way = 0
             while way < 2 {
-                mut p = __mem_load(nd + 40 + way * 8)
+                mut p = __mem_load(nd + GN_READS + way * 8)
                 while p > 0 {
                     if __mem_load(g_gp_port + p * 16) == e {
                         if way == 0 { mut nr = nr + 1 } else { mut nw = nw + 1 }

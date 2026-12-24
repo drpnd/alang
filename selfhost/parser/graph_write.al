@@ -151,7 +151,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
     let q: i64 = 0
     let c: i64 = 0
     mut nd = g_gp_node + i * 96
-    mut line = __mem_load(nd + 16)
+    mut line = __mem_load(nd + GN_LINE)
     mut win = code_is_wide(tin)
     mut wout = code_is_wide(tout)
     mut call = "graph__f"
@@ -255,7 +255,7 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
     // the closure also takes over what F and FIRST use
     mut extra = ast_c(r)
     mut list = ast_b(extra)
-    mut q = __mem_load(nd + 64)
+    mut q = __mem_load(nd + GN_NAMES)
     while q > 0 {
         mut list = gp_free_add(list, ast_val(ast_a(q)))
         mut q = ast_b(q)
@@ -322,16 +322,16 @@ fn gp_part_closure(i: i64) (r: i64)
     let tout: i64 = 0
     let p: i64 = 0
     mut nd = g_gp_node + i * 96
-    mut kind = __mem_load(nd + 80)
+    mut kind = __mem_load(nd + GN_PART)
     mut nv = gp_node_var(i)
-    mut fr = gp_free_add(__mem_load(nd + 64), nv)
-    mut args = __mem_load(nd + 32)
+    mut fr = gp_free_add(__mem_load(nd + GN_NAMES), nv)
+    mut args = __mem_load(nd + GN_ARGS)
     if args > 0 {
         mut a0 = ast_a(args)
         if ast_b(args) > 0 { mut a1 = ast_a(ast_b(args)) }
     }
-    if gp_first_edge(nd, 0) >= 0 { mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8) }
-    if gp_first_edge(nd, 1) >= 0 { mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8) }
+    if gp_first_edge(nd, 0) >= 0 { mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE) }
+    if gp_first_edge(nd, 1) >= 0 { mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE) }
     if kind == PART_MAP || kind == PART_FILTER || gp_fold(kind) == 1 || kind == PART_SPLIT || kind == PART_ROUTE {
         if code_is_wide(tin) + code_is_wide(tout) > 0 { mut p = 1 }
     }
@@ -339,7 +339,7 @@ fn gp_part_closure(i: i64) (r: i64)
     // passes on what it reads
     if kind == PART_DELAY {
         mut c = emit_stmtlist(a0, 0)
-        mut c = gp_write_first(gp_first_edge(nd, 1), tout, c, __mem_load(nd + 16))
+        mut c = gp_write_first(gp_first_edge(nd, 1), tout, c, __mem_load(nd + GN_LINE))
         mut a0 = 0
     }
     if kind >= PART_ZIP {
@@ -358,16 +358,16 @@ fn gp_part_closure(i: i64) (r: i64)
         } else {
             if tout == TY_F64 || tout == TY_F32 {
                 mut a1 = emit_call("f64", gp_args(a1, 0, 0))
-                __mem_store(g_ast_line + a1 * 8, __mem_load(nd + 16))
+                __mem_store(g_ast_line + a1 * 8, __mem_load(nd + GN_LINE))
                 mut a1 = emit_call("__f64_bits", gp_args(a1, 0, 0))
             }
             if tout == TY_MSG { mut a1 = emit_call("i64", gp_args(a1, 0, 0)) }
-            __mem_store(g_ast_line + a1 * 8, __mem_load(nd + 16))
+            __mem_store(g_ast_line + a1 * 8, __mem_load(nd + GN_LINE))
         }
         mut c = emit_stmtlist(emit_int(kind), gp_args(emit_ident(nv), a0, a1))
         mut c = emit_call("graph_part", c)
         if ast_kind(a0) == ND_CLOSURE {
-            mut p = gp_pck_add(c, a0, kind, tin, tout, __mem_load(nd + 16))
+            mut p = gp_pck_add(c, a0, kind, tin, tout, __mem_load(nd + GN_LINE))
         }
     }
     mut r = gp_closure_of(nd, c, fr)
@@ -444,12 +444,12 @@ fn gp_new_closure(i: i64) (r: i64)
     let extra: i64 = 0
     let list: i64 = 0
     mut nd = g_gp_node + i * 96
-    mut kind = __mem_load(nd + 80)
-    mut line = __mem_load(nd + 16)
-    mut args = __mem_load(nd + 32)
-    if gp_first_edge(nd, 0) >= 0 { mut t0 = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8) }
-    if gp_second_edge(nd) >= 0 { mut t1 = __mem_load(g_gp_edge + gp_second_edge(nd) * 48 + 8) }
-    if gp_first_edge(nd, 1) >= 0 { mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8) }
+    mut kind = __mem_load(nd + GN_PART)
+    mut line = __mem_load(nd + GN_LINE)
+    mut args = __mem_load(nd + GN_ARGS)
+    if gp_first_edge(nd, 0) >= 0 { mut t0 = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE) }
+    if gp_second_edge(nd) >= 0 { mut t1 = __mem_load(g_gp_edge + gp_second_edge(nd) * 48 + GE_TYPE) }
+    if gp_first_edge(nd, 1) >= 0 { mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE) }
     mut w0 = code_is_wide(t0)
     mut w1 = code_is_wide(t1)
     mut wo = code_is_wide(tout)
@@ -556,7 +556,7 @@ fn gp_new_closure(i: i64) (r: i64)
     // the closure also takes over what the arguments use
     mut extra = ast_c(r)
     mut list = ast_b(extra)
-    mut q = __mem_load(nd + 64)
+    mut q = __mem_load(nd + GN_NAMES)
     while q > 0 {
         mut list = gp_free_add(list, ast_val(ast_a(q)))
         mut q = ast_b(q)
@@ -629,7 +629,7 @@ fn gp_result_closure(i: i64) (r: i64)
     let n0: i64 = 0
     let c: i64 = 0
     mut nd = g_gp_node + i * 96
-    mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
+    mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE)
     mut res = gp_type_1(ast_b(gp_function(__mem_load(nd))))
     mut c = gp_result_types(res)
     mut t = "|| (graph__r: i64) { mut graph__r = graph_part(23, "
@@ -659,7 +659,7 @@ fn gp_result_closure(i: i64) (r: i64)
     }
     mut t = str_join(t, "} }, 0) }")
     mut n0 = g_ast_count
-    mut r = gp_text(t, __mem_load(nd + 16))
+    mut r = gp_text(t, __mem_load(nd + GN_LINE))
     if code_is_wide(tin) > 0 { mut c = gp_ty_put(n0, "graph.v", gp_ptr_type(tin)) } else { mut c = gp_ty_put(n0, "graph.v", tin) }
     mut c = gp_ty_put(n0, "graph.x", res)
     if code_is_wide(g_gp_rok) > 0 { mut c = gp_ty_put(n0, "graph.c", gp_ptr_type(g_gp_rok)) }
@@ -679,18 +679,18 @@ fn gp_fn_closure(i: i64) (r: i64)
     let tin: i64 = 0
     let tout: i64 = 0
     mut nd = g_gp_node + i * 96
-    mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
-    mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8)
-    if gp_port_count(__mem_load(nd + 48)) == 2 {
+    mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE)
+    mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE)
+    if gp_port_count(__mem_load(nd + GN_WRITES)) == 2 {
         mut r = gp_result_closure(i)
     } else if code_is_wide(tin) + code_is_wide(tout) > 0 {
         mut r = gp_wide_closure(i, PART_MAP, __mem_load(nd), 0, 0, tin, tout)
     } else {
         mut nv = gp_node_var(i)
-        mut fr = gp_free_add(__mem_load(nd + 64), nv)
+        mut fr = gp_free_add(__mem_load(nd + GN_NAMES), nv)
         mut c = emit_stmtlist(emit_int(3), gp_args(emit_ident(nv), emit_ident(__mem_load(nd)), emit_int(0)))
         mut c = emit_call("graph_part", c)
-        __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+        __mem_store(g_ast_line + c * 8, __mem_load(nd + GN_LINE))
         mut r = gp_closure_of(nd, c, fr)
     }
 }
@@ -968,10 +968,10 @@ fn gp_write_use(i: i64) (r: i64)
     let xv: string = 0
     mut nd = g_gp_node + i * 96
     mut name = __mem_load(nd)
-    mut host = __mem_load(nd + 8)
+    mut host = __mem_load(nd + GN_HOST)
     if host == 0 { mut host = "" }
     while way < 2 {
-        mut p = __mem_load(nd + 40 + way * 8)
+        mut p = __mem_load(nd + GN_READS + way * 8)
         while p > 0 {
             mut w = emit_stmtlist(emit_ident(gp_edge_var(__mem_load(g_gp_port + p * 16))), 0)
             if head == 0 {
@@ -984,24 +984,24 @@ fn gp_write_use(i: i64) (r: i64)
         }
         mut way = way + 1
     }
-    mut w = __mem_load(nd + 32)
+    mut w = __mem_load(nd + GN_ARGS)
     if head == 0 {
         mut head = w
     } else {
         put_b(last, w)
     }
     mut c = emit_call(gp_fn_name(name), head)
-    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + GN_LINE))
     mut cv = str_join("graph.c", int_text(i))
     mut mv = str_join("graph.m", int_text(i))
     mut xv = str_join("graph.x", int_text(i))
     mut r = gp_stmt(emit_let(xv, TY_I64, emit_int(0)))
-    if __mem_load(nd + 24) == 0 {
+    if __mem_load(nd + GN_COPIES) == 0 {
         mut r = gp_stmt(emit_call("graph_enter", emit_stmtlist(emit_str(name), gp_args(emit_str(host), emit_int(0), emit_int(i)))))
         mut r = gp_stmt(gp_set(xv, c))
         mut r = gp_stmt(emit_call("graph_leave", 0))
     } else {
-        mut r = gp_stmt(emit_let(mv, TY_I64, emit_call("graph_uses", gp_args(__mem_load(nd + 24), 0, 0))))
+        mut r = gp_stmt(emit_let(mv, TY_I64, emit_call("graph_uses", gp_args(__mem_load(nd + GN_COPIES), 0, 0))))
         mut r = gp_stmt(emit_let(cv, TY_I64, emit_int(0)))
         mut body = emit_stmtlist(gp_set(cv, emit_binop('+', emit_ident(cv), emit_int(1))), 0)
         mut body = emit_stmtlist(emit_call("graph_leave", 0), body)
@@ -1043,23 +1043,23 @@ fn gp_write_spawn(i: i64) (r: i64)
     let line: i64 = 0
     mut nd = g_gp_node + i * 96
     mut name = __mem_load(nd)
-    mut line = __mem_load(nd + 16)
-    mut host = __mem_load(nd + 8)
+    mut line = __mem_load(nd + GN_LINE)
+    mut host = __mem_load(nd + GN_HOST)
     if host == 0 { mut host = "" }
     mut w = emit_call("graph_node", emit_stmtlist(emit_str(name), gp_args(emit_str(host), emit_int(1), emit_int(i))))
     mut r = gp_stmt(emit_let(gp_node_var(i), TY_I64, w))
-    if (__mem_load(nd + 56) & 1) == 1 {
+    if (__mem_load(nd + GN_FLAGS) & 1) == 1 {
         mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
     }
-    mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
-    mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
-    if __mem_load(nd + 88) > 0 { mut kind = 1 }
-    mut fr = __mem_load(nd + 64)
+    mut r = gp_port_calls("graph_in", i, __mem_load(nd + GN_READS))
+    mut r = gp_port_calls("graph_out", i, __mem_load(nd + GN_WRITES))
+    if __mem_load(nd + GN_EXTRA) > 0 { mut kind = 1 }
+    mut fr = __mem_load(nd + GN_NAMES)
     if kind == 0 {
         mut head = emit_stmtlist(emit_ident(name), 0)
         mut last = head
     }
-    mut p = __mem_load(nd + 48)
+    mut p = __mem_load(nd + GN_WRITES)
     while p > 0 {
         mut ev = gp_edge_var(__mem_load(g_gp_port + p * 16))
         mut fr = gp_free_add(fr, ev)
@@ -1078,7 +1078,7 @@ fn gp_write_spawn(i: i64) (r: i64)
     }
     // the arguments, as new cells of a list: the list of the node stays
     // as it is, for --emit-graph
-    mut p = __mem_load(nd + 32)
+    mut p = __mem_load(nd + GN_ARGS)
     while p > 0 {
         mut w = emit_stmtlist(ast_a(p), 0)
         if head == 0 {
@@ -1089,7 +1089,7 @@ fn gp_write_spawn(i: i64) (r: i64)
         mut last = w
         mut p = ast_b(p)
     }
-    mut tv = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
+    mut tv = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE)
     if code_is_wide(tv) > 0 {
         mut v = gp_text("*graph__v", line)
         mut tv = gp_ptr_type(tv)
@@ -1111,7 +1111,7 @@ fn gp_write_spawn(i: i64) (r: i64)
     mut w = emit_node(ND_CLOSURE, 1, emit_stmtlist(emit_param("graph.v", tv), 0), c, emit_node(ND_CLOSURE_INFO, 0, 0, fr, 0))
     __mem_store(g_ast_line + w * 8, line)
     mut r = gp_stmt(emit_call("graph_made", gp_args(emit_ident(gp_node_var(i)), w, 0)))
-    mut w = __mem_load(nd + 24)
+    mut w = __mem_load(nd + GN_COPIES)
     if w == 0 { mut w = emit_int(0) }
     mut r = gp_stmt(emit_call("graph_spawns", gp_args(emit_ident(gp_node_var(i)), emit_int(kind), w)))
     mut r = 0
@@ -1145,10 +1145,10 @@ fn gp_write() (r: i64)
     mut r = gp_fuse_plan()
     while i < g_gp_nodes {
         mut nd = g_gp_node + i * 96
-        if (__mem_load(nd + 56) & 2) == 2 {
+        if (__mem_load(nd + GN_FLAGS) & 2) == 2 {
             mut r = gp_write_spawn(i)
         }
-        if __mem_load(nd + 72) != 0 {
+        if __mem_load(nd + GN_GRAPH) != 0 {
             mut r = gp_write_use(i)
         }
         if gp_fuse_first(i) == 1 {
@@ -1157,26 +1157,26 @@ fn gp_write() (r: i64)
         } else if gp_fuse_prev(i) >= 0 {
             // inside a run: gp_write_chain wrote it
             mut r = 0
-        } else if __mem_load(nd + 72) == 0 && (__mem_load(nd + 56) & 2) == 0 {
-            mut host = __mem_load(nd + 8)
+        } else if __mem_load(nd + GN_GRAPH) == 0 && (__mem_load(nd + GN_FLAGS) & 2) == 0 {
+            mut host = __mem_load(nd + GN_HOST)
             if host == 0 { mut host = "" }
-            mut copies = __mem_load(nd + 24)
+            mut copies = __mem_load(nd + GN_COPIES)
             if copies == 0 { mut copies = emit_int(1) }
             mut f = emit_call("graph_node", emit_stmtlist(emit_str(__mem_load(nd)), gp_args(emit_str(host), copies, emit_int(i))))
             mut r = gp_stmt(emit_let(gp_node_var(i), TY_I64, f))
-            if __mem_load(nd + 56) == 1 {
+            if __mem_load(nd + GN_FLAGS) == 1 {
                 mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
             }
             if __mem_load(g_gp_nopt + i * 64) != 0 { mut r = gp_write_order(i) }
             if __mem_load(g_gp_nopt + i * 64 + 16) > FAIL_STOP { mut r = gp_write_policy(i) }
             if __mem_load(g_gp_nopt + i * 64 + 48) == 1 { mut r = gp_write_state(i) }
-            mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
-            mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
+            mut r = gp_port_calls("graph_in", i, __mem_load(nd + GN_READS))
+            mut r = gp_port_calls("graph_out", i, __mem_load(nd + GN_WRITES))
             mut f = gp_function(__mem_load(nd))
-            if __mem_load(nd + 80) == 0 {
+            if __mem_load(nd + GN_PART) == 0 {
                 mut w = 0
                 if ast_kind(f) == ND_CORO { mut w = 1 }
-                if w == 0 && __mem_load(nd + 48) != 0 {
+                if w == 0 && __mem_load(nd + GN_WRITES) != 0 {
                     // a function that gives a value is map(F)
                     mut f = gp_fn_closure(i)
                 } else {
@@ -1184,21 +1184,21 @@ fn gp_write() (r: i64)
                     if w == 0 {
                         // a function at the end of a chain: what it takes,
                         // and what it gives, which nobody wants
-                        mut ty = code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8))
+                        mut ty = code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE))
                         mut ty = ty + code_is_wide(gp_type_1(ast_b(f)))
                     }
                     if ty > 0 {
-                        mut f = gp_wide_closure(i, PART_EACH, __mem_load(nd), 0, 0, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8), TY_I64)
-                    } else if w == 1 && __mem_load(nd + 88) > 0 {
+                        mut f = gp_wide_closure(i, PART_EACH, __mem_load(nd), 0, 0, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE), TY_I64)
+                    } else if w == 1 && __mem_load(nd + GN_EXTRA) > 0 {
                         mut f = gp_yield_closure(i)
                     } else {
                         mut f = gp_closure(nd, __mem_load(nd), w)
                     }
                 }
-            } else if __mem_load(nd + 80) == PART_PROGRAM_ROUTE {
+            } else if __mem_load(nd + GN_PART) == PART_PROGRAM_ROUTE {
                 mut w = 0
-                if gp_port_count(__mem_load(nd + 48)) != 1 { mut w = 1 }
-                mut f = gp_closure(nd, gp_route_coro(__mem_load(nd + 88), w), 1)
+                if gp_port_count(__mem_load(nd + GN_WRITES)) != 1 { mut w = 1 }
+                mut f = gp_closure(nd, gp_route_coro(__mem_load(nd + GN_EXTRA), w), 1)
             } else {
                 mut f = gp_part_closure(i)
             }
@@ -1258,13 +1258,13 @@ fn gp_fusable(i: i64) (r: i64)
     let a: i64 = 0
     mut r = 0
     mut nd = g_gp_node + i * 96
-    mut k = __mem_load(nd + 80)
-    if g_gp_nofuse == 0 && __mem_load(nd + 8) == 0 && __mem_load(nd + 56) == 0 && __mem_load(nd + 72) == 0 {
-        if gp_port_count(__mem_load(nd + 40)) == 1 && gp_port_count(__mem_load(nd + 48)) == 1 {
+    mut k = __mem_load(nd + GN_PART)
+    if g_gp_nofuse == 0 && __mem_load(nd + GN_HOST) == 0 && __mem_load(nd + GN_FLAGS) == 0 && __mem_load(nd + GN_GRAPH) == 0 {
+        if gp_port_count(__mem_load(nd + GN_READS)) == 1 && gp_port_count(__mem_load(nd + GN_WRITES)) == 1 {
             mut r = 1
         }
     }
-    mut c = __mem_load(nd + 24)
+    mut c = __mem_load(nd + GN_COPIES)
     if r == 1 && c != 0 {
         mut r = 0
         if ast_kind(c) == ND_INT && ast_val(c) == 1 { mut r = 1 }
@@ -1277,22 +1277,22 @@ fn gp_fusable(i: i64) (r: i64)
         }
     }
     if r == 1 {
-        if code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)) > 0 { mut r = 0 }
-        if code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8)) > 0 { mut r = 0 }
-        if __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8) == TY_MSG { mut r = 0 }
-        if __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8) == TY_MSG { mut r = 0 }
+        if code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE)) > 0 { mut r = 0 }
+        if code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE)) > 0 { mut r = 0 }
+        if __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE) == TY_MSG { mut r = 0 }
+        if __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE) == TY_MSG { mut r = 0 }
     }
     if r == 1 {
         if k == 0 {
             mut f = gp_function(__mem_load(nd))
             mut r = 0
             if f != 0 {
-                if ast_kind(f) != ND_CORO && __mem_load(nd + 32) == 0 { mut r = 1 }
+                if ast_kind(f) != ND_CORO && __mem_load(nd + GN_ARGS) == 0 { mut r = 1 }
             }
         } else if k == PART_MAP || k == PART_FILTER {
             mut r = 0
-            if __mem_load(nd + 32) != 0 {
-                mut a = ast_a(__mem_load(nd + 32))
+            if __mem_load(nd + GN_ARGS) != 0 {
+                mut a = ast_a(__mem_load(nd + GN_ARGS))
                 if ast_kind(a) == ND_CLOSURE || gp_named_fn(a) != 0 { mut r = 1 }
             }
         } else {
@@ -1312,7 +1312,7 @@ fn gp_fuse_next(i: i64) (r: i64)
     if gp_fusable(i) == 1 {
         mut e = gp_first_edge(g_gp_node + i * 96, 1)
         mut ed = g_gp_edge + e * 48
-        if __mem_load(ed + 24) == 1 && __mem_load(ed + 32) == 1 && __mem_load(ed + 40) != 0 {
+        if __mem_load(ed + GE_WRITERS) == 1 && __mem_load(ed + GE_READERS) == 1 && __mem_load(ed + GE_SIZE) != 0 {
             if __mem_load(g_gp_efirst + e * 8) == 0 && __mem_load(g_gp_efull + e * 8) == 0 {
                 while j < g_gp_nodes {
                     if j != i && gp_first_edge(g_gp_node + j * 96, 0) == e && gp_fusable(j) == 1 { mut r = j }
@@ -1390,18 +1390,18 @@ fn gp_write_chain(i: i64) (r: i64)
         } else {
             mut name = str_join(str_join(name, "+"), __mem_load(nd))
         }
-        if __mem_load(nd + 80) == 0 {
+        if __mem_load(nd + GN_PART) == 0 {
             mut f = emit_ident(__mem_load(nd))
             mut c = emit_stmtlist(emit_ident(cv), gp_args(emit_int(k), emit_int(PART_MAP), f))
         } else {
-            mut f = ast_a(__mem_load(nd + 32))
-            mut c = emit_stmtlist(emit_ident(cv), gp_args(emit_int(k), emit_int(__mem_load(nd + 80)), f))
+            mut f = ast_a(__mem_load(nd + GN_ARGS))
+            mut c = emit_stmtlist(emit_ident(cv), gp_args(emit_int(k), emit_int(__mem_load(nd + GN_PART)), f))
         }
         mut c = emit_call("graph_chain_put", c)
-        __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+        __mem_store(g_ast_line + c * 8, __mem_load(nd + GN_LINE))
         // what a closure of map or filter gives is checked (gp_ck_part)
-        if __mem_load(nd + 80) != 0 && ast_kind(f) == ND_CLOSURE {
-            mut q = gp_pck_add(c, f, __mem_load(nd + 80), __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8), __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8), __mem_load(nd + 16))
+        if __mem_load(nd + GN_PART) != 0 && ast_kind(f) == ND_CLOSURE {
+            mut q = gp_pck_add(c, f, __mem_load(nd + GN_PART), __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + GE_TYPE), __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + GE_TYPE), __mem_load(nd + GN_LINE))
         }
         mut r = gp_stmt(c)
         mut k = k + 1
@@ -1415,8 +1415,8 @@ fn gp_write_chain(i: i64) (r: i64)
     mut c = emit_stmtlist(emit_int(PART_CHAIN), gp_args(emit_ident(gp_node_var(i)), emit_ident(cv), emit_int(n)))
     put_b(ast_b(ast_b(ast_b(c))), gp_args(emit_int(0), emit_int(0), 0))
     mut c = emit_call("graph_part3", c)
-    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
-    mut fr = gp_free_add(__mem_load(nd + 64), gp_node_var(i))
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + GN_LINE))
+    mut fr = gp_free_add(__mem_load(nd + GN_NAMES), gp_node_var(i))
     mut fr = gp_free_add(fr, cv)
     mut r = gp_stmt(emit_call("graph_made", gp_args(emit_ident(gp_node_var(i)), gp_closure_of(nd, c, fr), 0)))
 }
@@ -1439,7 +1439,7 @@ fn gp_write_order(i: i64) (r: i64)
     mut f = emit_int(0)
     if __mem_load(o) == ORDER_BY {
         mut f = ast_a(__mem_load(o + 8))
-        mut t = __mem_load(g_gp_edge + gp_first_edge(g_gp_node + i * 96, 0) * 48 + 8)
+        mut t = __mem_load(g_gp_edge + gp_first_edge(g_gp_node + i * 96, 0) * 48 + GE_TYPE)
         if code_is_wide(t) > 0 {
             mut v = gp_fn_text(f, str_join("graph__by", int_text(i)))
             if gp_named_fn(f) == 0 {
@@ -1447,17 +1447,17 @@ fn gp_write_order(i: i64) (r: i64)
             }
             mut tx = str_join(str_join("|graph__p| ", v), "(*graph__p)")
             mut n0 = g_ast_count
-            mut f = gp_text(tx, __mem_load(g_gp_node + i * 96 + 16))
+            mut f = gp_text(tx, __mem_load(g_gp_node + i * 96 + GN_LINE))
             mut c = gp_ty_put(n0, "graph.p", gp_ptr_type(t))
         }
     }
     mut c = emit_call("graph_order", gp_args(emit_ident(gp_node_var(i)), emit_int(__mem_load(o)), f))
-    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + 16))
+    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + GN_LINE))
     mut r = gp_stmt(c)
     // what a closure F gives is checked: a whole number (gp_ck_part)
     if __mem_load(o) == ORDER_BY {
         mut f = ast_a(__mem_load(o + 8))
-        if ast_kind(f) == ND_CLOSURE { mut r = gp_pck_add(c, f, -1, t, 0, __mem_load(g_gp_node + i * 96 + 16)) }
+        if ast_kind(f) == ND_CLOSURE { mut r = gp_pck_add(c, f, -1, t, 0, __mem_load(g_gp_node + i * 96 + GN_LINE)) }
     }
 }
 
@@ -1482,7 +1482,7 @@ fn gp_write_policy(i: i64) (r: i64)
     if __mem_load(o + 16) == FAIL_EDGE { mut e = emit_ident(gp_edge_var(__mem_load(o + 40))) }
     mut c = emit_stmtlist(emit_ident(gp_node_var(i)), emit_stmtlist(emit_int(__mem_load(o + 16)), gp_args(k, ms, e)))
     mut c = emit_call("graph_policy", c)
-    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + 16))
+    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + GN_LINE))
     mut r = gp_stmt(c)
 }
 
