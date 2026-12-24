@@ -3,7 +3,12 @@
 //   dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
 //         [--silence N] [--wait N] [--record MIB] [--read N]
-//         [--connections N] [--per-address N]
+//         [--connections N] [--per-address N] [--net]
+//   dfvmd join CODE [--dir DIR]
+//
+// With --net the daemon is a node of an overlay network that join has
+// joined (net.al): other nodes come with their certificates, and the
+// policy of the network says what they may do.
 //
 // A client sends a program as DFVM assembly, the text that the compiler
 // writes.  The DFVM assembler makes an executable of it for this machine,
@@ -42,11 +47,13 @@ import "lib/secure.al"
 import "lib/sha256.al"
 import "lib/spawn.al"
 import "lib/ws.al"
+import "lib/overlay.al"
 import "dfvm/daemon/link.al"
 import "dfvm/daemon/graph.al"
 import "dfvm/daemon/again.al"
 import "dfvm/daemon/standby.al"
 import "dfvm/daemon/direct.al"
+import "dfvm/daemon/net.al"
 
 let g_hosts: [Host]         // the listening addresses (64 places)
 let g_nhosts: i64 = 0       // how many there are
@@ -1078,6 +1085,9 @@ fn request(c: *Http, id: i64) (r: i64) {
         }
     } else if allowed(c) == 0 {
         mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
+    } else if ovd_refuses(c, what) == 1 {
+        // a node of the network that the policy does not let do it
+        mut r = DO_NOTHING
     } else if what == AT_NONE {
         mut e = refuse(c, 404, "no such address")
     } else if what == AT_ABOUT && get == 1 {
@@ -1614,7 +1624,22 @@ fn host_add(t: [u8]) (r: i64) {
 }
 
 // The options, two words each.
+// The options; --net takes no value (net.al).
 fn options(args: [string]) (r: i64) {
+    let list: [string] = make([string], args.len)
+    let n: i64 = 0
+    for a in args {
+        if same(cs(a), "--net") == 1 {
+            mut g_ovd_on = 1
+        } else {
+            mut list[n] = a
+            mut n = n + 1
+        }
+    }
+    mut r = options_of(list[..n])
+}
+
+fn options_of(args: [string]) (r: i64) {
     let i: i64 = 1
     let e: i64 = 0
     mut r = 0
@@ -1649,6 +1674,10 @@ fn options(args: [string]) (r: i64) {
             mut e = say("  --connections  how many connections may be open at once (128)\n")
             mut e = say("  --per-address  how many of them one address may have that have not shown\n")
             mut e = say("              the token, once half are taken (16)\n")
+            mut e = say("  --net       be a node of the overlay network that dfvmd join has joined:\n")
+            mut e = say("              nodes of the network come with their certificates, not the token\n")
+            mut e = say("dfvmd join CODE [--dir DIR] joins an overlay network with an invite of\n")
+            mut e = say("dfvm-control (or --control HOST:PORT --root FINGERPRINT --network NAME --name NAME).\n")
             mut e = say("Whoever has the token can do on this machine what its user can do.\n")
             __os_exit(2)
         }
@@ -1861,6 +1890,12 @@ fn say_url(h: *Host) (r: i64) {
 
 fn main(args: [string]) (r: i64) {
     let i: i64 = 0
+    if args.len > 1 {
+        if same(cs(args[1]), "join") == 1 {
+            // join an overlay network (net.al)
+            __os_exit(ovd_join(args))
+        }
+    }
     mut r = options(args)
     if g_dir == 0 {
         mut g_dir = default_dir(args)
@@ -1893,6 +1928,10 @@ fn main(args: [string]) (r: i64) {
         mut i = i + 1
     }
     mut g_q = __sched_create()
+    if g_ovd_on == 1 {
+        mut r = ovd_load()
+        mut r = ovd_start(g_q)
+    }
     mut i = 0
     while i < g_nhosts {
         mut r = say("dfvmd: ")

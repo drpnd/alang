@@ -253,60 +253,28 @@ fn ov_hello_check(me: *OvSelf, s: *Secure, connects: i64, h: [u8], now: i64, p: 
     mut p.node = make(Cert)
     mut p.issuer = make(Cert)
     let raw: [u8] = buf_view(p.raw)
-    let at: i64 = 12
-    let last: i64 = 0
-    let body: i64 = 0
-    let side: i64 = 0
-    let node: [u8] = raw[0..0]
-    let issuer: [u8] = raw[0..0]
-    let sig_ed: [u8] = raw[0..0]
-    let sig_ml: [u8] = raw[0..0]
-    let bad: bool = ov_hello_len(raw) != raw.len
-    while at < raw.len && !bad {
-        let (tag, len, start) = cert_next(raw, at, last)
-        if tag < 0 {
-            mut bad = true
-        } else {
-            let v: [u8] = raw[start..start + len]
-            if tag == 1 {
-                mut node = v
-            } else if tag == 2 {
-                mut issuer = v
-            } else if tag == 3 && len == 1 {
-                mut side = v[0]
-            } else if tag == 4 && len == 8 {
-                mut p.deny_seq = cert_u64(v)
-            } else if tag == CT_SIG_ED && len == CERT_SIG_ED_LEN {
-                mut body = at
-                mut sig_ed = v
-            } else if tag == CT_SIG_ML && len == CERT_SIG_ML_LEN {
-                mut sig_ml = v
-            } else {
-                mut bad = true
-            }
-            mut last = tag
-            mut at = start + len
-        }
-    }
+    let f: *OvHelloFields = make(OvHelloFields)
     let want: i64 = OV_SIDE_CONNECTS
     if connects == 1 { mut want = OV_SIDE_ANSWERS }
-    if bad || at != raw.len || sig_ml.len == 0 || body == 0 {
+    if !ov_hello_fields(raw, f) {
         mut r = ov_why("a hello that is not right")
-    } else if side != want {
+    } else if f.side != want {
         mut r = ov_why("a hello of the wrong side")
-    } else if !cert_parse(node, p.node) || !cert_parse(issuer, p.issuer) {
+    } else if !cert_parse(f.node, p.node) || !cert_parse(f.issuer, p.issuer) {
         mut r = ov_why(g_cert_why)
     } else if !cert_check(p.node, p.issuer, me.root, me.network, now) {
         mut r = ov_why(g_cert_why)
     } else if ov_denied(me, p.node, now) || ov_denied(me, p.issuer, now) {
         mut r = ov_why("a node on the deny list")
     } else {
-        let m: *Buf = ov_signed(s, raw[0..body])
-        mut r = cert_sigs_hold(buf_view(m), "dfvm-n2/hello", sig_ed, sig_ml, p.node.ed, p.node.ml)
+        let m: *Buf = ov_signed(s, raw[0..f.body])
+        mut r = cert_sigs_hold(buf_view(m), "dfvm-n2/hello", f.sig_ed, f.sig_ml, p.node.ed, p.node.ml)
         cert_buf_free(m)
         if !r { mut r = ov_why("the hello is not signed by the key of its certificate") }
     }
+    mut p.deny_seq = f.deny_seq
     mut p.until = p.node.not_after
+    free(f)
 }
 
 fn ov_peer_free(p: *OvPeer) {
@@ -527,4 +495,335 @@ fn ov_still(me: *OvSelf, p: *OvPeer, now: i64) (r: bool) {
     if r && ov_denied(me, p.node, now) {
         mut r = false
     }
+}
+
+// === The control plane ===
+//
+// The control plane shows its own certificate (an issuer's, with the role
+// control) and the root's in its hello.  A node checks it with
+// ov_control_check, a node that joins with the fingerprint of the root
+// alone.
+
+// The hello h of a control plane on the connection s, which this side
+// connected: true when its certificate has the roles ca and control, the
+// root with the id root_id signed it, both of the network and holding at
+// the time now, and its key signed the hello; the two certificates in p
+// (p.node the control plane's, p.issuer the root's).
+fn ov_control_check(network: [u8], root_id: [u8], s: *Secure, h: [u8], now: i64, p: *OvPeer) (r: bool) {
+    mut *p = OvPeer { deny_seq: 0 }
+    mut p.raw = cert_buf(h.len)
+    let e: i64 = buf_add(p.raw, h)
+    mut p.node = make(Cert)
+    mut p.issuer = make(Cert)
+    let raw: [u8] = buf_view(p.raw)
+    let f: *OvHelloFields = make(OvHelloFields)
+    if !ov_hello_fields(raw, f) {
+        mut r = ov_why("a hello that is not right")
+    } else if f.side != OV_SIDE_ANSWERS {
+        mut r = ov_why("a hello of the wrong side")
+    } else if !cert_parse(f.node, p.node) || !cert_parse(f.issuer, p.issuer) {
+        mut r = ov_why(g_cert_why)
+    } else if !cert_same(cert_id_view(&p.issuer.id), root_id) {
+        mut r = ov_why("the root of the control plane is not the one this node trusts")
+    } else if !cert_issuer_ok(p.node, p.issuer, network, now) {
+        mut r = ov_why(g_cert_why)
+    } else if (p.node.roles & ROLE_CONTROL) == 0 {
+        mut r = ov_why("the other side is no control plane")
+    } else {
+        let m: *Buf = ov_signed(s, raw[0..f.body])
+        mut r = cert_sigs_hold(buf_view(m), "dfvm-n2/hello", f.sig_ed, f.sig_ml, p.node.ed, p.node.ml)
+        cert_buf_free(m)
+        if !r { mut r = ov_why("the hello is not signed by the key of its certificate") }
+    }
+    mut p.deny_seq = f.deny_seq
+    mut p.until = p.node.not_after
+    free(f)
+}
+
+// The fields of a hello.
+struct OvHelloFields {
+    node: [u8],
+    issuer: [u8],
+    side: i64,
+    deny_seq: i64,
+    body: i64,          // where the signatures begin
+    sig_ed: [u8],
+    sig_ml: [u8]
+}
+
+fn ov_hello_fields(raw: [u8], f: *OvHelloFields) (r: bool) {
+    let at: i64 = 12
+    let last: i64 = 0
+    let bad: bool = ov_hello_len(raw) != raw.len
+    mut f.body = 0
+    mut f.sig_ml = raw[0..0]
+    while at < raw.len && !bad {
+        let (tag, len, start) = cert_next(raw, at, last)
+        if tag < 0 {
+            mut bad = true
+        } else {
+            let v: [u8] = raw[start..start + len]
+            if tag == 1 {
+                mut f.node = v
+            } else if tag == 2 {
+                mut f.issuer = v
+            } else if tag == 3 && len == 1 {
+                mut f.side = v[0]
+            } else if tag == 4 && len == 8 {
+                mut f.deny_seq = cert_u64(v)
+            } else if tag == CT_SIG_ED && len == CERT_SIG_ED_LEN {
+                mut f.body = at
+                mut f.sig_ed = v
+            } else if tag == CT_SIG_ML && len == CERT_SIG_ML_LEN {
+                mut f.sig_ml = v
+            } else {
+                mut bad = true
+            }
+            mut last = tag
+            mut at = start + len
+        }
+    }
+    mut r = !bad && at == raw.len && f.sig_ml.len > 0 && f.body > 0
+}
+
+// === Messages ===
+//
+// After the hellos, the two sides of a connection to the control plane
+// send messages: the length of the rest (4 bytes, the higher first), a
+// type (1 byte), and fields, each a tag (1 byte), a length (4 bytes) and
+// the bytes.
+
+const OV_MSG_MAX = 4194304
+
+const OM_JOIN = 1           // a node joins: 1 the secret of its invite (or
+                            // none: it waits for an approval), 2 its name,
+                            // 3 and 4 its keys, 5 and 6 its signatures over
+                            // the digest of the handshake and 2 to 4
+const OM_WATCH = 2          // a node: send me the documents and their changes
+const OM_RENEW = 3          // a node: a new certificate, please
+const OM_REPORT = 4         // a node: 1 its addresses, 2 its port, 3 what
+                            // it has (cpus), 4 what runs
+const OM_EVENT = 5          // a node: 1 a line for the audit log
+const OM_ADMIN = 6          // an admin: 1 the command, 2 to 7 its words
+const OM_CERT = 16          // the control plane: 1 the node's certificate,
+                            // 2 its issuer's, 3 the root's
+const OM_DOC = 17           // the control plane: 1 a document
+const OM_PENDING = 18       // the control plane: 1 why the node waits
+const OM_ERROR = 19         // the control plane: 1 why not
+const OM_ANSWER = 20        // the control plane: 1 the answer, for an admin
+
+// A message of the type at the end of b: where it begins, for ov_msg_end.
+fn ov_msg_begin(b: *Buf, kind: i64) (start: i64) {
+    mut start = b.len
+    let e: i64 = buf_str(b, "....")
+    mut e = buf_byte(b, kind)
+}
+
+fn ov_msg_field(b: *Buf, tag: i64, v: [u8]) (r: i64) {
+    mut r = buf_byte(b, tag)
+    for i in 0..4 {
+        if buf_byte(b, (v.len >> (24 - 8 * i)) & 255) == 0 { mut r = 0 }
+    }
+    if buf_add(b, v) == 0 { mut r = 0 }
+}
+
+fn ov_msg_text(b: *Buf, tag: i64, s: string) (r: i64) {
+    mut r = ov_msg_field(b, tag, cert_lit(s))
+}
+
+fn ov_msg_end(b: *Buf, start: i64) (r: i64) {
+    mut r = ov_put_u32(b, start, b.len - start - 4)
+}
+
+// How long the message at the start of b is: 0 when it is not whole yet,
+// -1 when it is too long.
+fn ov_msg_len(b: [u8]) (r: i64) {
+    mut r = 0
+    if b.len >= 5 {
+        let n: i64 = (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]
+        if n > OV_MSG_MAX || n < 1 {
+            mut r = 0 - 1
+        } else if b.len >= 4 + n {
+            mut r = 4 + n
+        }
+    }
+}
+
+// The type of the whole message m.
+fn ov_msg_kind(m: [u8]) (r: i64) {
+    mut r = m[4]
+}
+
+// The bytes of the first field of m with the tag, and whether there is one.
+fn ov_msg_get(m: [u8], tag: i64) (v: [u8], there: bool) {
+    let at: i64 = 5
+    mut v = m[0..0]
+    mut there = false
+    while at + 5 <= m.len && !there {
+        let n: i64 = (m[at + 1] << 24) | (m[at + 2] << 16) | (m[at + 3] << 8) | m[at + 4]
+        if n < 0 || at + 5 + n > m.len {
+            mut at = m.len
+        } else {
+            if m[at] == tag {
+                mut v = m[at + 5..at + 5 + n]
+                mut there = true
+            }
+            mut at = at + 5 + n
+        }
+    }
+    return
+}
+
+// The field of m with the tag, empty when there is none.
+fn ov_msg_at(m: [u8], tag: i64) (r: [u8]) {
+    let (v, there) = ov_msg_get(m, tag)
+    mut r = v
+}
+
+// The message of a node that joins with the key k under the name, on the
+// connection s; secret is the secret of its invite, empty for none.
+fn ov_join(k: *CertKey, s: *Secure, name: [u8], secret: [u8], out: *Buf) (r: i64) {
+    let start: i64 = ov_msg_begin(out, OM_JOIN)
+    mut r = 1
+    if secret.len > 0 { mut r = ov_msg_field(out, 1, public(secret)) }
+    mut r = r & ov_msg_field(out, 2, name)
+    mut r = r & ov_msg_field(out, 3, k.ed_pk)
+    mut r = r & ov_msg_field(out, 4, k.ml_pk)
+    let m: *Buf = ov_join_signed(s, name, k.ed_pk, k.ml_pk)
+    let sig: *Buf = cert_buf(4096)
+    mut r = r & cert_sign_fields(sig, buf_view(m), "dfvm-n2/join", k)
+    // the two fields of cert_sign_fields: tag, 2 bytes of length, bytes
+    let v: [u8] = buf_view(sig)
+    mut r = r & ov_msg_field(out, 5, v[3..3 + CERT_SIG_ED_LEN])
+    mut r = r & ov_msg_field(out, 6, v[6 + CERT_SIG_ED_LEN..6 + CERT_SIG_ED_LEN + CERT_SIG_ML_LEN])
+    cert_buf_free(sig)
+    cert_buf_free(m)
+    let e: i64 = ov_msg_end(out, start)
+}
+
+fn ov_join_signed(s: *Secure, name: [u8], ed: [u8], ml: [u8]) (r: *Buf) {
+    mut r = cert_buf(32 + name.len + ed.len + ml.len + 2)
+    let e: i64 = buf_add(r, secure_hash(s))
+    mut e = buf_byte(r, name.len)
+    mut e = buf_add(r, name)
+    mut e = buf_add(r, ed)
+    mut e = buf_add(r, ml)
+}
+
+// true when the join message m on the connection s was signed by the keys
+// in it, which hold a name; else g_ov_why.
+fn ov_join_check(s: *Secure, m: [u8]) (r: bool) {
+    let name: [u8] = ov_msg_at(m, 2)
+    let ed: [u8] = ov_msg_at(m, 3)
+    let ml: [u8] = ov_msg_at(m, 4)
+    let sig_ed: [u8] = ov_msg_at(m, 5)
+    let sig_ml: [u8] = ov_msg_at(m, 6)
+    if !cert_name_ok(name) {
+        mut r = ov_why("a name that is no name")
+    } else if ed.len != CERT_ED_LEN || ml.len != CERT_ML_LEN || sig_ed.len != CERT_SIG_ED_LEN || sig_ml.len != CERT_SIG_ML_LEN {
+        mut r = ov_why("a join that is not right")
+    } else {
+        let b: *Buf = ov_join_signed(s, name, ed, ml)
+        mut r = cert_sigs_hold(buf_view(b), "dfvm-n2/join", sig_ed, sig_ml, ed, ml)
+        cert_buf_free(b)
+        if !r { mut r = ov_why("the join is not signed by its keys") }
+    }
+}
+
+// === Invites ===
+//
+// An invite is the text "dfvm1-" and the hex of: the network (a byte of
+// length and the name), the name of the node, the address of the control
+// plane (each likewise), the id of the root (32 bytes) and a secret (32
+// bytes).
+
+struct OvInvite {
+    network: [u8],
+    name: [u8],
+    address: [u8],
+    root_id: [u8],
+    secret: [u8]
+}
+
+fn ov_invite_text(b: *Buf, network: [u8], name: [u8], address: [u8], root_id: [u8], secret: [u8]) (r: i64) {
+    let raw: *Buf = cert_buf(128)
+    mut r = buf_byte(raw, network.len)
+    mut r = buf_add(raw, network)
+    mut r = buf_byte(raw, name.len)
+    mut r = buf_add(raw, name)
+    mut r = buf_byte(raw, address.len)
+    mut r = buf_add(raw, address)
+    mut r = buf_add(raw, root_id)
+    mut r = buf_add(raw, public(secret))
+    mut r = buf_str(b, "dfvm1-")
+    mut r = cert_hex(b, buf_view(raw))
+    cert_buf_free(raw)
+}
+
+// The invite in the text t into v (views into memory of its own): true
+// when it is one.
+fn ov_invite_read(t: [u8], v: *OvInvite) (r: bool) {
+    mut r = t.len > 6 && cert_is(t[0..6], "dfvm1-") && (t.len - 6) % 2 == 0
+    if r {
+        let raw: [u8] = view([u8], __malloc((t.len - 6) / 2 + 1), (t.len - 6) / 2)
+        mut r = cert_unhex(t[6..], raw)
+        // three texts, each with a byte of length in front
+        let at: i64 = 0
+        let words: [[u8]] = view([[u8]], __alloca(48), 3)
+        for i in 0..3 {
+            if r && at < raw.len && at + 1 + raw[at] <= raw.len {
+                mut words[i] = raw[at + 1..at + 1 + raw[at]]
+                mut at = at + 1 + raw[at]
+            } else {
+                mut r = false
+            }
+        }
+        if r && at + 64 == raw.len {
+            mut v.network = words[0]
+            mut v.name = words[1]
+            mut v.address = words[2]
+            mut v.root_id = raw[at..at + 32]
+            mut v.secret = raw[at + 32..]
+        } else {
+            mut r = false
+        }
+        if r { mut r = cert_name_ok(v.network) && cert_name_ok(v.name) }
+    }
+}
+
+// === Addresses ===
+
+// "HOST:PORT", "[IPv6]:PORT" into a: the port, or -1 when it is none.
+fn ov_addr_parse(t: [u8], a: *NetIp) (port: i64) {
+    mut port = 0 - 1
+    let i: i64 = t.len - 1
+    while i > 0 && t[i] != ':' { mut i = i - 1 }
+    if i > 0 && i < t.len - 1 {
+        let host: [u8] = t[0..i]
+        if host.len > 2 && host[0] == '[' && host[host.len - 1] == ']' {
+            mut host = host[1..host.len - 1]
+        }
+        let p: i64 = 0
+        let ok: bool = t.len - i - 1 <= 5
+        for j in i + 1..t.len {
+            if t[j] < '0' || t[j] > '9' { mut ok = false }
+            mut p = p * 10 + t[j] - '0'
+        }
+        if ok && p > 0 && p < 65536 && net_ip_parse(host, a) > 0 {
+            mut port = p
+        }
+    }
+}
+
+// The address a and the port as "HOST:PORT" at the end of b.
+fn ov_addr_text(b: *Buf, a: *NetIp, port: i64) (r: i64) {
+    let t: [u8] = view([u8], __alloca(64), 64)
+    let n: i64 = net_ip_text(a, t)
+    let v6: bool = net_ip_is4(a) == 0
+    mut r = 1
+    if v6 { mut r = buf_byte(b, '[') }
+    mut r = buf_add(b, t[0..n])
+    if v6 { mut r = buf_byte(b, ']') }
+    mut r = buf_byte(b, ':')
+    mut r = buf_num(b, port)
 }

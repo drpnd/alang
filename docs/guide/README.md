@@ -16,7 +16,8 @@ program in it is compiled and run by `check_samples.py`.
 2. [Quick reference](quickref.md): the language and the tools on one
    page. An agent loads this first.
 3. [Install and configure](install.md): the toolchain into `~/.alang`, and
-   `dfvmd` (tokens, listening, other daemons and groups, TLS for pages,
+   `dfvmd` (tokens, listening, other daemons and groups, an overlay
+   network with certificates and its control plane, TLS for pages,
    launchd, systemd and rc.d).
 4. [Build and run](build-and-run.md): the compiler and the assembler,
    every target, the layout of a project, arguments and input.

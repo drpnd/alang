@@ -616,6 +616,136 @@ from the other daemon`), also when both daemons still answer the hub. When
 the graph is over, each side sends what is left and ends its half; a
 daemon that does not answer then is given up after `--silence` seconds.
 
+### The overlay network
+
+Daemons can also be nodes of an overlay network of their own, in which
+each shows who it is with a certificate instead of the token. A **control
+plane**, `dfvm-control`, keeps the list of nodes, signs their
+certificates for a day at a time, and tells every node the policy of the
+network, a map of the nodes it may deal with, and a deny list. A node
+that is removed is not renewed and drops out when its certificate ends; a
+node on the deny list is shut out within seconds. No daemon keeps a list
+of keys or tokens of others.
+
+```sh
+# once, on a machine that then goes offline: the root of the network
+dfvm-control root init --dir ROOT --network lab        # prints its fingerprint
+# the control plane: its key, signed by the root for a year
+dfvm-control init --dir CTL --network lab
+dfvm-control root sign --dir ROOT --to CTL
+dfvm-control serve --dir CTL --host 0.0.0.0:3387 --public 192.0.2.10:3387
+
+# on the machine of the control plane, for each node
+dfvm-control invite gpu1 worker gpu,lab        # prints a code, for 15 minutes
+# on the node
+dfvmd join dfvm1-0362...                        # makes its key, gets its certificate
+dfvmd --net --host 0.0.0.0
+```
+
+`dfvm-control` is built with dfvmd (`build.sh`). Its folder (`CTL`,
+`~/.dfvm-control` without `--dir`) has its key (`control.key`, readable by
+its user only), `issuer.crt` and `root.crt`, `state` (the nodes),
+`policy` and every version of it (`policy.N`), and `audit.log`. The root's
+folder has `root.key`, which never needs to be on a machine that is
+online; `root sign` makes a new control plane certificate when the old one
+is lost or ends. `--public` is the address that invites give the nodes
+(the first `--host` without it).
+
+| Command (on the machine of the control plane) | |
+|---|---|
+| `invite NAME ROLES GROUPS [MINUTES]` | a code for `dfvmd join` (15 minutes); ROLES of `hub`, `worker`, `relay`, `admin`, with `,`; `-` for no groups |
+| `pending`, `approve NAME [ROLES GROUPS]` | nodes that asked to join without an invite, with the fingerprints of their keys |
+| `nodes`, `status` | every node: its state, roles, groups, the end of its certificate, its last sign of life, its addresses; what each reports |
+| `set NAME ROLES GROUPS` | other roles or groups, with the next certificate |
+| `remove NAME` | no more certificates: the node drops out when its certificate ends, and leaves the maps at once |
+| `deny NAME` | on the deny list until its certificate ends: connections to it end, and nobody takes new ones |
+| `policy [FILE]` | the policy, or a new one in force at once |
+| `audit [N]` | the last lines of the audit log: joins, changes, and every program and graph that a node started on another |
+
+These commands reach the control plane over an encrypted connection with
+the token in `CTL/token`, on its machine; from any other machine, `--as
+DIR` makes them a node's, with the key and certificate of the dfvmd
+folder `DIR`, which must have the role `admin`: no password, and the
+audit log names the node. A node joins either with an invite or, without
+one, with `dfvmd join --control HOST:PORT --root FINGERPRINT --network
+NAME --name NAME`, which waits (status 3) until an admin approves it; the
+node prints the fingerprint of its key for the admin to compare. A join
+checks that the other side is the control plane of that root; its key
+never leaves the node (`DIR/net/node.key`).
+
+With `--net`, the daemon keeps a connection to the control plane: it gets
+the policy, the map and the deny list as they change, and a new
+certificate when a third of the life of its own is left; it says where it
+listens and what it does. Its files are in `DIR/net/`: `node.key`,
+`node.crt`, `issuer.crt`, `root.crt`, `root.id` (the fingerprint of the
+root it trusts), `network`, `control`, and the last documents
+(`policy.doc`, `map.doc`, `deny.doc`), which it keeps using while the
+control plane is away.
+
+In a request, a host may then be a node of the network:
+
+| A host is | |
+|---|---|
+| `"net:gpu1"`, or `"gpu1"` when `DIR/hosts` has no such name | the node `gpu1`, at the address that the map has for it |
+| `"net:group:gpu"` | for a group: every node of the group `gpu` in the map |
+
+```sh
+curl -N -H "$T" http://127.0.0.1:3386/v1/programs/ID/graph -d '{
+    "hosts": {"left": "net:gpu1", "workers": "net:group:gpu"},
+    "args": ["480"], "seconds": 60 }'
+```
+
+The hub connects with `dfvm-n2`: the key exchange of "Between daemons"
+with the name of the network in the place of the token, then each side
+sends its certificate and its issuer's, signed with Ed25519 and ML-DSA-65
+over the digest of this handshake (`lib/overlay.al`). Each checks the
+chain up to the root it trusts, the deny list, and the signature; the hub
+also that the node is the one it asked for and has the role `worker`. The
+daemon that is called then asks the policy for every request: `run` for
+programs and parts, `standby`, `status` for `GET /v1` and the runs.
+
+```
+run      from role:hub group:lab   on group:gpu
+standby  from role:hub
+status   from role:admin
+```
+
+A line lets a node that meets every condition after `from` do the action
+on a node that meets every one after `on` (any node without `on`); a
+condition is `any`, `role:NAME`, `group:NAME` or `name:NAME`. Without a
+line for an action the defaults hold: `run`, `standby` and `status` from
+`role:hub`, and `status` from `role:admin`. A daemon may also have
+`DIR/net/policy` of the same form, which only narrows: when it has lines
+for an action, one of them must hold as well. A request that the policy
+does not let through gets 403, and the hub's graph ends with "the policy
+of the network does not let this node do that here".
+
+The map of a node has the nodes it may deal with: those that it may act on
+or that may act on it, and those that share a group with it. A connection
+lasts as long as the certificate of the other side, or as long as a newer
+certificate of the same key in the map, and ends at once when the deny
+list has the other side.
+
+Certificates and documents are `lib/cert.al` (dfvm-c1 and dfvm-d1: a
+small format of their own, both signatures needed). The design and its
+reasons are in the design document of the overlay; what it does not have
+yet:
+
+- **No relays.** A node must reach the address that the map has for the
+  other one: the control plane, the hub, and for direct edges the other
+  daemon. Behind NAT that needs a port forward or a tunnel until relays
+  come.
+- A node whose certificate has ended (its daemon was off for more than a
+  day) joins again with a new invite.
+- One control plane: the nodes go on with their certificates and
+  documents while it is away, for up to 8 hours with the default life
+  of a day.
+- A standby (`"standby"`) is still a daemon with a token, and pages join
+  with their keys as before.
+- The deny list comes from the control plane alone: the number of a
+  node's list is in its hello, but nodes do not pass newer lists on to
+  each other yet.
+
 ### How it works
 
 `dfvmd.al` is an alang program on the libraries of `lib/`. One thread
@@ -631,6 +761,9 @@ the same machine is connected by a socket pair, another daemon by an
 encrypted connection (`lib/secure.al`) with an HTTP request that both use as
 a plain one after its first answer, a page by a WebSocket (`lib/ws.al`).
 `direct.al` has the links of edges between two daemons (`DLink`).
+`net.al` makes the daemon a node of an overlay network: `join`, the
+connection to the control plane (`ovd_link`), the hellos of other nodes
+and the policy (`dfvm/control/control.al` is the control plane).
 `link.al` says and hears the signs of life. With a standby, `standby.al`
 makes every frame from a part, every loss and the end an event with a
 number, which the standby gets and does the same steps with; `again.al`

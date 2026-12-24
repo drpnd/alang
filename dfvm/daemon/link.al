@@ -51,8 +51,13 @@ struct Link {
     ended: i64,         // 1 when link_ticks has ended it
     heard: i64,         // a page: when something came
     stopped: i64,       // when reading has stopped
-    bye: i64            // a page: when it was told that it is over
+    bye: i64,           // a page: when it was told that it is over
                         // (page_bye), 0: not yet
+    ov: i64,            // a node of an overlay network (net.al): 1 its
+                        // hello is to come, 2 it has shown who it is, 3
+                        // it has not; 0 no such node
+    hello_sent: i64,    // 1 when this daemon has sent its hello
+    peer: *OvPeer       // with 2: the node
 }
 
 fn link_new(kind: i64, fd: i64, s: i64) (r: *Link) {
@@ -84,6 +89,10 @@ fn link_new(kind: i64, fd: i64, s: i64) (r: *Link) {
 fn link_drop(l: *Link) (r: i64) {
     mut r = 0
     if l != 0 {
+        if l.peer != 0 {
+            ov_peer_free(l.peer)
+            mut l.peer = 0
+        }
         if g_links == l {
             mut g_links = l.next
         } else {
@@ -196,6 +205,11 @@ fn link_tick(l: *Link, now: i64) (r: i64) {
             // a little less than the time between two ticks
             mut r = secure_alive(s, fd, 900000000)
             if l.reads == 1 && secure_silent(s) > silence {
+                mut lost = 1
+            }
+            // a node of the network whose certificate has ended, and that
+            // the map does not renew, or that is denied
+            if l.ov == 2 && ov_still(g_ov, l.peer, now_s()) == false {
                 mut lost = 1
             }
         } else if now > l.due {
@@ -326,6 +340,25 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
                 }
             }
         }
+        // a node of an overlay network (net.al): its hello comes after
+        // the handshake
+        if is == 0 && secure_greeting2(buf_ptr(b), 8) == 1 {
+            if may == 0 || g_ov == 0 {
+                mut r = -403
+            } else {
+                mut s = i64(secure_new2(0, g_ov.psk))
+                if s != 0 {
+                    mut c.mine = s
+                    let l: *Link = link_new(1, http_fd(c), s)
+                    mut l.ov = 1
+                    mut c.mine2 = i64(l)
+                    mut e = buf_add(s + 296, buf_view(b))
+                    mut e = buf_clear(b)
+                    mut c.looked = 0
+                    mut e = secure_read(s, http_fd(c), b)
+                }
+            }
+        }
         if is == 1 && may == 1 {
             mut s = i64(secure_new(0, g_token))
             if s != 0 {
@@ -346,8 +379,35 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
             mut r = -401
         }
     }
+    if s != 0 && r == 0 {
+        let l: *Link = conn_link(c)
+        if l != 0 && l.ov == 1 {
+            let k: i64 = ovd_hellos(c, l, s)
+            if k <= 0 {
+                mut wait = 1
+                mut r = k
+            }
+        }
+    }
     if r == 0 && wait == 0 {
         mut r = http_ready(c)
+    }
+}
+
+// Cut the connections of the nodes that the deny list has now.
+fn link_cut_denied() (r: i64) {
+    let l = g_links
+    let now: i64 = now_s()
+    mut r = 0
+    while l != 0 {
+        if l.ov == 2 && l.peer != 0 && l.ended == 0 {
+            if ov_denied(g_ov, l.peer.node, now) {
+                mut l.ended = 1
+                mut r = proc_shutdown(l.fd)
+                mut r = say("dfvmd: a connection of a node on the deny list ends\n")
+            }
+        }
+        mut l = l.next
     }
 }
 

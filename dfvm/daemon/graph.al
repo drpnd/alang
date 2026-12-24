@@ -365,7 +365,8 @@ struct Part {
     none_since: i64,    // the first part of a group: since when no
                         // host of it is ready; a part that starts
                         // again (again.al): since when it is not
-    spare1: i64,
+    ov_name: i64,       // a node of an overlay network (net.al): its
+                        // name, a string; 0 for a daemon with a token
     again: i64,         // again.al: 1 there is a record; 2 it was too
                         // long; 3 a page that can go on where it was
                         // (standby.al); 0 none of this
@@ -2347,7 +2348,13 @@ coro part_far(p: *Part) {
         mut go = 0
     }
     if go == 1 {
-        mut s = i64(secure_new(1, view([u8], p.token, p.token_len)))
+        if p.ov_name != 0 {
+            // a node of the overlay network (net.al): its hello shows who
+            // it is
+            mut s = i64(secure_new2(1, g_ov.psk))
+        } else {
+            mut s = i64(secure_new(1, view([u8], p.token, p.token_len)))
+        }
         if s == 0 {
             mut e = hub_fail(p, 1, "no random numbers for an encrypted connection", 0, 0)
             mut go = 0
@@ -2364,9 +2371,40 @@ coro part_far(p: *Part) {
         mut e = link_reads(l, 1)
         mut e = __io_wait(fd, 1)
         mut e = secure_recv(s, fd, b)
-        if step < 0 && secure_ready(s) == 1 {
-            mut step = 0
-            mut k = far_request(p, 0)
+        if step == -1 && secure_ready(s) == 1 {
+            if p.ov_name != 0 {
+                let hello: *Buf = cert_buf(16384)
+                mut k = ov_hello(g_ov, s, 1, hello)
+                let at2: i64 = 0
+                mut k = 1
+                while at2 < hello.len && k > 0 {
+                    mut k = secure_send(s, fd, hello.ptr + at2, hello.len - at2)
+                    if k > 0 {
+                        mut at2 = at2 + k
+                    }
+                }
+                cert_buf_free(hello)
+                mut step = -2
+            } else {
+                mut step = 0
+                mut k = far_request(p, 0)
+            }
+        }
+        if step == -2 && e > 0 {
+            mut k = ovd_far_hello(p, s)
+            if k == 1 {
+                mut step = 0
+                mut k = far_request(p, 0)
+                mut e = -1
+            }
+            if k < 0 {
+                mut go = 0
+                mut e = -1
+            }
+        }
+        if e > 0 && step < 0 {
+            // what comes after a hello comes with the answer
+            mut e = -1
         }
         if e > 0 {
             if step < 3 {
@@ -2989,10 +3027,22 @@ fn hub_places(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64) (r: 
     let list: i64 = 0
     let b: i64 = __alloca(32)
     let e: i64 = 0
+    let members: *Buf = 0   // the nodes of a group of the overlay network
     if v >= 0 {
         if json_kind(tape, v) == 6 {
             mut list = 1
             mut n = json_count(tape, v)
+        }
+        if json_kind(tape, v) == 5 && g_ov != 0 {
+            let w: i64 = hub_string(s, tape, v)
+            let wv: [u8] = cs(w)
+            if wv.len > 10 && same(wv[..10], "net:group:") == 1 {
+                // every node of the group that the map has
+                mut members = cert_buf(256)
+                mut n = ov_map_group(g_ov, wv[10..], members)
+                mut e = buf_byte(members, ',')
+            }
+            mut e = cat_free(w)
         }
     }
     mut r = 1
@@ -3000,12 +3050,23 @@ fn hub_places(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64) (r: 
         mut r = 0
         mut e = hub_refuse(c, 400, "hosts: the list of places is empty: ", name)
     }
+    let from: i64 = 0
     while i < n && r == 1 {
         let o: i64 = v
         if list == 1 {
             mut o = json_item(tape, v, i)
         }
-        mut r = hub_place(g, c, name, s, tape, o, first)
+        if members != 0 {
+            let mv: [u8] = buf_view(members)
+            let to: i64 = from
+            while to < mv.len && mv[to] != ',' {
+                mut to = to + 1
+            }
+            mut r = hub_place_node(g, c, name, mv[from..to], first)
+            mut from = to + 1
+        } else {
+            mut r = hub_place(g, c, name, s, tape, o, first)
+        }
         if r == 1 {
             let p: *Part = hub_part(g, first - 1 + i)
             mut e = buf_init(b, 64)
@@ -3019,6 +3080,9 @@ fn hub_places(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64) (r: 
         }
         mut i = i + 1
     }
+    if members != 0 {
+        cert_buf_free(members)
+    }
 }
 
 // The host named name runs where the node v of the request s says (-1:
@@ -3029,6 +3093,7 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
     let kind: i64 = 0
     let url: i64 = 0
     let token: i64 = 0
+    let ov: i64 = 0         // a node of the overlay network: its name
     let e: i64 = 0
     if v < 0 {
         mut kind = 1
@@ -3040,10 +3105,29 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
                 mut kind = 3
             } else {
                 let w: i64 = hub_string(s, tape, v)
-                if hosts_file(cs(w)) == 1 {
+                let wv: [u8] = cs(w)
+                if wv.len > 4 && same(wv[..4], "net:") == 1 {
+                    // a node of the overlay network (net.al), at the
+                    // address that the map has for it
+                    mut kind = -1
+                    mut ov = hub_copy(wv[4..])
+                    mut url = ovd_url(wv[4..])
+                    if url != 0 {
+                        mut kind = 2
+                        mut token = cat("", 0, 0)
+                    }
+                } else if hosts_file(wv) == 1 {
                     mut kind = 2
                     mut url = g_host_url
                     mut token = g_host_token
+                } else if g_ov != 0 {
+                    // a name that the map has
+                    mut url = ovd_url(wv)
+                    if url != 0 {
+                        mut kind = 2
+                        mut ov = hub_copy(wv)
+                        mut token = cat("", 0, 0)
+                    }
                 }
                 mut e = cat_free(w)
             }
@@ -3058,9 +3142,39 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
             }
         }
     }
+    mut r = hub_place_make(g, c, name, kind, url, token, ov, group)
+}
+
+// The node of the overlay network named node (net.al) as a place of the
+// group (the number of its first part).  1, or 0 after the answer for c:
+// an error.
+fn hub_place_node(g: *Graph, c: *Http, name: i64, node: [u8], group: i64) (r: i64) {
+    let url: i64 = ovd_url(node)
+    let kind: i64 = -1
+    let token: i64 = 0
+    if url != 0 {
+        mut kind = 2
+        mut token = cat("", 0, 0)
+    }
+    mut r = hub_place_make(g, c, name, kind, url, token, hub_copy(node), group)
+}
+
+// The part of the host named name: kind 1 here, 2 another daemon at url
+// with the token (or the node ov of the overlay network), 3 a page; -1 a
+// node that the map does not have, 0 nothing that is known.  It frees url,
+// token and ov.  1, or 0 after the answer for c: an error.
+fn hub_place_make(g: *Graph, c: *Http, name: i64, kind: i64, url: i64, token: i64, ov: i64, group: i64) (r: i64) {
+    let p: *Part = 0
+    let e: i64 = 0
     mut r = 0
-    if kind == 0 {
-        mut e = hub_refuse(c, 400, "hosts: a host is \"here\", \"join\", the name of a daemon in the file hosts, or {\"url\":...,\"token\":...}, and for a group a list of them: ", name)
+    if kind == -1 {
+        if g_ov == 0 {
+            mut e = hub_refuse(c, 400, "hosts: this daemon is no node of an overlay network (--net): ", name)
+        } else {
+            mut e = hub_refuse(c, 400, "hosts: the map of the network has no address for the node of ", name)
+        }
+    } else if kind == 0 {
+        mut e = hub_refuse(c, 400, "hosts: a host is \"here\", \"join\", the name of a daemon in the file hosts, a node \"net:NAME\" of the overlay network, or {\"url\":...,\"token\":...}, and for a group a list of them (or \"net:group:NAME\"): ", name)
     } else {
         if kind != 3 && group == 0 {
             mut p = hub_find_kind(g, kind, url)
@@ -3079,6 +3193,9 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
                     mut p.url = cat(url, 0, 0)
                     mut p.token = cat(token, 0, 0)
                     mut p.token_len = buf_cstr_len(token)
+                    if ov != 0 {
+                        mut p.ov_name = cat(ov, 0, 0)
+                    }
                     if far_url(p, url) == 0 {
                         mut r = 0
                         mut e = hub_refuse(c, 400, "hosts: not an address like http://192.0.2.1:3386: ", url)
@@ -3093,6 +3210,9 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
             mut e = cat_free(url)
             mut e = cat_free(token)
         }
+    }
+    if ov != 0 {
+        mut e = cat_free(ov)
     }
 }
 

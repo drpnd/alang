@@ -1,6 +1,6 @@
 # Installing and configuring the toolchain and dfvmd
 
-This chapter installs the three programs that every alang project uses,
+This chapter installs the programs that every alang project uses,
 and sets up `dfvmd`, the daemon that runs DFVM programs sent to it over
 HTTP and runs graphs over several machines.
 
@@ -9,9 +9,10 @@ HTTP and runs graphs over several machines.
 | `parser` | `selfhost/parser.al` | the compiler: alang to DFVM assembly (`.dfasm`) |
 | `dfvm-as` | `selfhost/dfvm_as.al` | the assembler: DFVM assembly to an executable, an object file, WebAssembly, or a run from memory |
 | `dfvmd` | `dfvm/daemon/dfvmd.al` | the daemon: takes DFVM assembly over HTTP, assembles it and runs it |
+| `dfvm-control` | `dfvm/control/control.al` | the control plane of an overlay network of daemons: certificates, policy, map, deny list |
 | `alang-verify` | `tools/verify/alang-verify` | proves the contracts of a program with the solver Z3, which it needs ([contracts](language.md#proving-contracts)) |
 
-The first three are alang programs. They are built from the source of the
+The first four are alang programs. They are built from the source of the
 repository, so the tools always match the libraries in `lib/` next to them;
 `alang-verify` is a shell script that runs `parser --emit-vc` and Z3.
 
@@ -24,6 +25,7 @@ Contents: [Requirements](#requirements) ·
 [dfvmd: options and the folder](#dfvmd-options-and-the-folder) ·
 [dfvmd: who may use it](#dfvmd-who-may-use-it) ·
 [dfvmd: other daemons and groups](#dfvmd-other-daemons-and-groups) ·
+[dfvmd: an overlay network with certificates](#dfvmd-an-overlay-network-with-certificates) ·
 [dfvmd: a standby](#dfvmd-a-standby) ·
 [dfvmd: pages and TLS](#dfvmd-pages-and-tls) ·
 [dfvmd as a service](#dfvmd-as-a-service) ·
@@ -59,7 +61,7 @@ bash docs/guide/install.sh            # into ~/.alang; about a minute
 
 `install.sh` checks the self-hosting fixed point with
 `selfhost/tests/run_fixed_point.sh`, which builds the compiler and the
-assembler with the seed, and builds the three programs again with the
+assembler with the seed, and builds the four programs again with the
 self-hosting tools. The seed (`selfhost/seed.sh`) is the compiler and
 the assembler of the commit at the tag that `selfhost/SEED` names. The
 first time, it is built from the C bootstrap at the tag `c-bootstrap`,
@@ -379,6 +381,66 @@ Checked for this guide: two daemons on one Mac, a group of both (`"here"`
 and a name of `hosts`), a wrong token in `hosts`, a host name and an
 `https://` address (both refused), and `--allow 10.0.0.0/8` refusing
 `127.0.0.1`.
+
+## dfvmd: an overlay network with certificates
+
+Instead of tokens in `DIR/hosts`, daemons can be nodes of an overlay
+network: each has a key that never leaves it and a certificate for a day,
+which a control plane of yours signs and renews. What a node may do is
+in its certificate (roles and groups) and in the policy of the network,
+so taking a node out is one command, and no daemon keeps a list of keys
+or tokens of the others. `dfvm/daemon/DAEMON.md`, "The overlay network",
+has the details.
+
+Set up the root and the control plane once. The root's folder needs to be
+on a machine only when it signs, so keep it offline:
+
+```bash
+dfvm-control root init --dir ~/lab-root --network lab
+dfvm-control init --dir ~/.dfvm-control --network lab
+dfvm-control root sign --dir ~/lab-root --to ~/.dfvm-control
+dfvm-control serve --host 0.0.0.0:3387 --public 192.0.2.10:3387
+```
+
+`dfvm-control` is built with dfvmd (`bash dfvm/daemon/build.sh OUT` puts
+it in `OUT`). `--public` is the address that the nodes dial. For each
+machine, make an invite on the control plane, and join with it on the
+machine:
+
+```bash
+dfvm-control invite laptop hub lab          # a hub of the group lab
+dfvm-control invite gpu1 worker gpu,lab     # a worker of gpu and lab
+dfvmd join dfvm1-0362...                    # on gpu1, with its code
+dfvmd --net --host 0.0.0.0                  # and from now on
+```
+
+An invite holds for 15 minutes and once. A request on the hub then names
+nodes of the network as hosts, with no token:
+
+```bash
+curl -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
+     -d '{"hosts":{"left":"net:gpu1","workers":"net:group:gpu"},"args":["480"],"seconds":60}'
+```
+
+- `dfvm-control nodes`, `status` and `audit` show the nodes, what they
+  report, and who started what where. On another machine,
+  `dfvm-control nodes --as ~/.dfvmd` asks as that node, which needs the
+  role `admin` (`invite laptop hub,admin lab`).
+- `dfvm-control policy FILE` puts a new policy in force, for example
+  `run from role:hub group:lab on group:gpu`; without one, hubs may run
+  on every node. A node may narrow it with `~/.dfvmd/net/policy`.
+- `dfvm-control remove gpu1` ends its renewals and takes it out of the
+  maps; `dfvm-control deny gpu1` shuts it out within seconds.
+- Nodes renew their certificates by themselves. A node whose daemon was
+  off for longer than its certificate lives joins again with a new invite.
+- There are no relays yet: the nodes must reach the addresses they
+  listen on (`--host`) from each other, as with tokens.
+
+Checked for this guide: a control plane and three daemons on one Mac
+(`dfvm/daemon/tests/overlay_check.py`): graphs without tokens, a group of
+the network, the policy and a local one, renewed certificates, a node
+denied and one removed, a join with an approval, and connections that are
+refused.
 
 ## dfvmd: a standby
 

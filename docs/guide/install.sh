@@ -5,7 +5,8 @@
 #   bash docs/guide/install.sh PREFIX --target=linux --x86-64
 #
 # PREFIX/bin gets the compiler (parser), the DFVM assembler (dfvm-as),
-# the daemon (dfvmd) and the prover of contracts (alang-verify, a script
+# the daemon (dfvmd), the control plane of an overlay network of daemons
+# (dfvm-control) and the prover of contracts (alang-verify, a script
 # that needs Z3), and PREFIX/env.sh the variables that the guide, the
 # scripts of the repository and a new project use:
 #
@@ -61,13 +62,13 @@ fail() {
 cd "$ROOT" || exit 1
 
 # build_with COMPILER ASSEMBLER DIR [TARGET...]
-# Compile parser.al, dfvm_as.al and dfvmd.al with COMPILER and assemble
+# Compile parser.al, dfvm_as.al, dfvmd.al and control.al with COMPILER and assemble
 # them with ASSEMBLER into DIR.
 build_with() {
     local c="$1" a="$2" dir="$3"
     shift 3
     mkdir -p "$dir" || return 1
-    for part in selfhost/parser.al:parser selfhost/dfvm_as.al:dfvm-as dfvm/daemon/dfvmd.al:dfvmd; do
+    for part in selfhost/parser.al:parser selfhost/dfvm_as.al:dfvm-as dfvm/daemon/dfvmd.al:dfvmd dfvm/control/control.al:dfvm-control; do
         local src="${part%:*}" name="${part#*:}"
         "$c" "$src" "$dir/$name.dfasm" > "$dir/$name.log" 2>&1 \
             || { cat "$dir/$name.log" >&2; return 1; }
@@ -97,10 +98,10 @@ if [ ${#TARGET[@]} -gt 0 ]; then
         A="$BUILD/fp/g1/dfvm-as"
     fi
     build_with "$C" "$A" "$BUILD/cross" "${TARGET[@]}" || fail "the build failed"
-    for p in parser dfvm-as dfvmd; do
+    for p in parser dfvm-as dfvmd dfvm-control; do
         cp "$BUILD/cross/$p" "$PREFIX/bin/$p" || exit 1
     done
-    echo "$PREFIX/bin: parser, dfvm-as and dfvmd for ${TARGET[*]}"
+    echo "$PREFIX/bin: parser, dfvm-as, dfvmd and dfvm-control for ${TARGET[*]}"
     exit 0
 fi
 
@@ -117,7 +118,7 @@ else
     OUT="$BUILD/r2"
 fi
 
-for p in parser dfvm-as dfvmd; do
+for p in parser dfvm-as dfvmd dfvm-control; do
     rm -f "$PREFIX/bin/$p"
     cp "$OUT/$p" "$PREFIX/bin/$p" || exit 1
 done
@@ -155,5 +156,5 @@ else
 fi
 
 cp "$ROOT/tools/verify/alang-verify" "$PREFIX/bin/alang-verify" || exit 1
-echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd, alang-verify ($(cat "$PREFIX/VERSION"))"
+echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd, dfvm-control, alang-verify ($(cat "$PREFIX/VERSION"))"
 echo "use it with:  . \"$PREFIX/env.sh\""

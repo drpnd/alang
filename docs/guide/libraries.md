@@ -40,6 +40,8 @@ that before you use one.
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
 | `lib/p256.al` | the curve P-256: ECDSA with SHA-256, ECDH | buf, sha256 |
 | `lib/mldsa.al` | ML-DSA-65 signatures (post-quantum) | sha3 |
+| `lib/cert.al` | the certificates of an overlay network (a root, an issuer, nodes with roles and groups), signed with Ed25519 and ML-DSA-65 both; documents that a key signs; the deny list | sha256, ed25519, mldsa |
+| `lib/overlay.al` | a node of an overlay network: the hellos that show who each side of a connection is, the policy, the map, invites and the messages of the control plane | cert, secure |
 | `lib/bigint.al`, `lib/rsa.al`, `lib/p384.al` | numbers of any size; the checks of RSA signatures (PKCS #1 v1.5, PSS) and of ECDSA on P-384; RSA signatures (PKCS #1 v1.5) made with a private key of PKCS #8 or PKCS #1 in a time that does not depend on it | sha256, sha512 |
 | `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
@@ -1766,6 +1768,15 @@ bytes, of the output and of the key), `argon2_check.py` against RFC
 9106, a second implementation in Python (`argon2_ref.py`, on
 `hashlib.blake2b`; 1 to 7 lanes, tags of 4 to 200 bytes, memories that
 are no multiple of 4 `p`) and openssl, all also as WebAssembly.
+
+`lib/cert.al` and `lib/overlay.al` are the overlay network of the daemons
+([install](install.md#dfvmd-an-overlay-network-with-certificates)):
+`cert_check(node, issuer, root, network, now)` checks a chain,
+`ov_hello` and `ov_hello_check` show and check who each side of a
+connection of `secure_new2` is, `ov_permits(me, "run", peer)` asks the
+policy. Their tests (`cert_check.py`, `overlay_check.py`) read the
+certificates a second time in Python, check the signatures with OpenSSL
+and a second Ed25519, and change bytes.
 
 `lib/secure.al` is what connects daemons ([install](install.md#dfvmd-other-daemons-and-groups));
 its tests compare it with a second implementation in Python. Nobody

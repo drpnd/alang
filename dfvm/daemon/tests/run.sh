@@ -5,8 +5,9 @@
 # link_check.py for the encrypted connections
 # between daemons, direct_check.py for edges that go directly from one
 # daemon to another, move_check.py for hosts that are lost while a graph runs,
-# standby_check.py for graphs that outlive the daemon that started them;
-# daemons.py is what they share) and, with deno, of web/dfvm.js, which runs
+# standby_check.py for graphs that outlive the daemon that started them,
+# overlay_check.py for daemons on an overlay network with its control
+# plane, dfvm/control; daemons.py is what they share) and, with deno, of web/dfvm.js, which runs
 # the same programs in this process as WebAssembly and on the daemon as
 # machine code (hosts_test.js), and of web/graph.js (graph_test.js, and
 # standby_test.js for graphs with a standby).
@@ -60,6 +61,8 @@ python3 dfvm/daemon/tests/move_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/group_test.dfasm" "$WORK/prog.dfasm" "$PORT" "$WORK/spawns.dfasm" || fails=1
 python3 dfvm/daemon/tests/standby_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/keep.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/spawns.dfasm" || fails=1
+python3 dfvm/daemon/tests/overlay_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
+    "$WORK/graph.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/bin/dfvm-control" || fails=1
 
 if command -v deno > /dev/null; then
     mkdir "$WORK/web"
