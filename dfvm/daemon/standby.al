@@ -190,7 +190,7 @@ fn event_seen(g: *Graph, n: i64) (r: i64) {
 
 // A line that is not part of another event: the text in the buffer b.
 fn hub_say(g: *Graph, b: *Buf) (r: i64) {
-    let top: i64 = event_begin(g, 84, 0, 0, buf_view(b))
+    let top: i64 = event_begin(g, 'T', 0, 0, buf_view(b))
     mut r = hub_line(g, b)
     mut r = event_end(g, top)
 }
@@ -442,7 +442,7 @@ fn page_hello(g: *Graph, p: *Part, kind: i64, s: [u8]) (r: i64) {
     let w: *Writer = p.writer
     let ok: i64 = 0
     mut r = 0
-    if kind == 65 && s.len == 16 {
+    if kind == 'A' && s.len == 16 {
         if __mem_load(s.ptr + 8) >= p.came {
             mut ok = page_has(p, __mem_load(s.ptr))
         }
@@ -450,7 +450,7 @@ fn page_hello(g: *Graph, p: *Part, kind: i64, s: [u8]) (r: i64) {
     if ok == 1 {
         mut p.agreed = 1
         if g.follows == 0 && w != 0 {
-            mut r = hub_head(&w.buf, 65, 0, 0, 8)
+            mut r = hub_head(&w.buf, 'A', 0, 0, 8)
             mut r = writer_add(w, i64(&p.came), 8)
             mut p.frames_sent = __mem_load(s.ptr)
             if p.frames_may < p.frames_sent {
@@ -482,7 +482,7 @@ fn page_count(p: *Part, n: i64) (r: i64) {
     mut p.came = all
     if all - p.came_known >= 65536 {
         mut p.came_known = all
-        mut r = hub_head(&p.frames, 65, 0, 0, 8)
+        mut r = hub_head(&p.frames, 'A', 0, 0, 8)
         mut r = buf_bytes(&p.frames, i64(&p.came), 8)
     }
 }
@@ -490,7 +490,7 @@ fn page_count(p: *Part, n: i64) (r: i64) {
 // The page of the part p is there.
 fn page_enter(p: *Part) (r: i64) {
     let g: *Graph = p.gr
-    let top: i64 = event_begin(g, 74, p, 0, view([u8], "", 0))
+    let top: i64 = event_begin(g, 'J', p, 0, view([u8], "", 0))
     mut p.bits = p.bits | 16
     mut p.away = 0
     mut p.agreed = 0
@@ -503,7 +503,7 @@ fn page_enter(p: *Part) (r: i64) {
 // Tell the page where the standby is: an address, or no bytes.
 fn page_standby(p: *Part, url: [u8]) (r: i64) {
     let o = part_out(p)
-    mut r = hub_head(o, 72, 0, 0, url.len)
+    mut r = hub_head(o, 'H', 0, 0, url.len)
     mut r = buf_add(o, url)
     mut r = part_wake(p)
 }
@@ -511,7 +511,7 @@ fn page_standby(p: *Part, url: [u8]) (r: i64) {
 // Its connection is gone, but it may come back.
 fn page_away(p: *Part) (r: i64) {
     let g: *Graph = p.gr
-    let top: i64 = event_begin(g, 87, p, 0, view([u8], "", 0))
+    let top: i64 = event_begin(g, 'W', p, 0, view([u8], "", 0))
     mut p.bits = p.bits & (-17)
     mut p.away = 1
     mut p.away_since = __clock_ns()
@@ -764,7 +764,7 @@ fn stand_begin(q: *Part) (r: i64) {
             mut n = 4194304
             mut more = 1
         }
-        mut r = hub_head(&w.buf, 78, 0, more, n)
+        mut r = hub_head(&w.buf, 'N', 0, more, n)
         mut r = buf_bytes(&w.buf, buf_ptr(b) + at, n)
         mut at = at + n
     }
@@ -782,7 +782,7 @@ fn stand_frame(q: *Part, kind: i64, n: i64) (r: i64) {
     mut r = 0
     // what still comes from a link that was given up is not about the
     // standby of now
-    if kind == 65 && g.standby_state >= 2 && (q.bits & 40) == 0 {
+    if kind == 'A' && g.standby_state >= 2 && (q.bits & 40) == 0 {
         if g.standby_state == 2 {
             // it has the state and follows.  What goes out from now on
             // waits for it, this line first: who knows of the standby has
@@ -800,7 +800,7 @@ fn stand_frame(q: *Part, kind: i64, n: i64) (r: i64) {
         }
         mut r = event_seen(g, n)
     }
-    if kind == 84 {
+    if kind == 'T' {
         mut r = stand_taken(g, "the standby runs it now")
     }
 }
@@ -808,7 +808,7 @@ fn stand_frame(q: *Part, kind: i64, n: i64) (r: i64) {
 // The line for the client and the frame for pages about the standby: its
 // address, or no bytes when there is none, for the reason why.
 fn stand_tell(g: *Graph, url: [u8], why: string) (r: i64) {
-    let top: i64 = event_begin(g, 72, 0, 0, url)
+    let top: i64 = event_begin(g, 'H', 0, 0, url)
     let b = hub_scratch(g)
     let i: i64 = 0
     if g.standby_url != 0 {
@@ -935,7 +935,7 @@ fn stand_close(g: *Graph) (r: i64) {
     }
     if there == 1 {
         // the end of the writer ends the connection
-        mut r = hub_head(&w.buf, 81, 0, 0, 0)
+        mut r = hub_head(&w.buf, 'Q', 0, 0, 0)
         mut r = writer_end(w, 1)
     } else {
         if w != 0 {
@@ -1065,7 +1065,7 @@ fn stand_drop(f: *Follow, how: i64) (r: i64) {
             // the hub, when it is there, stops
             let c: *Http = f.conn
             if c != 0 {
-                mut r = hub_head(&c.out, 84, 0, 0, 0)
+                mut r = hub_head(&c.out, 'T', 0, 0, 0)
                 mut r = conn_send(c)
             }
         }
@@ -1104,7 +1104,7 @@ fn stand_frames(f: *Follow, c: *Http) (r: i64) {
         mut e = buf_drop(b, at)
     }
     if some == 1 && f.gr != 0 && r == 1 {
-        mut e = hub_head(&c.out, 65, 0, f.gr.event, 0)
+        mut e = hub_head(&c.out, 'A', 0, f.gr.event, 0)
     }
 }
 
@@ -1114,7 +1114,7 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
     let p: *Part = 0
     let e: i64 = 0
     mut r = 1
-    if kind == 78 {
+    if kind == 'N' {
         mut e = buf_add(&f.state, s)
         if n == 0 {
             mut g = stand_get(f, buf_view(&f.state))
@@ -1151,16 +1151,16 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
         if i < g.nparts {
             mut p = hub_part(g, i)
         }
-        if p == 0 && (kind == 70 || kind == 76 || kind == 66 || kind == 74 || kind == 87) {
+        if p == 0 && (kind == 'F' || kind == 'L' || kind == 'B' || kind == 'J' || kind == 'W') {
             mut r = 0
             mut kind = 0
         }
-        if kind == 70 { mut e = hub_frame(p, s.ptr, s.len) }
-        if kind == 76 { mut e = part_lost(p, s.ptr, n) }
-        if kind == 66 { mut e = part_reset(p) }
-        if kind == 74 { mut e = page_enter(p) }
-        if kind == 87 { mut e = page_away(p) }
-        if kind == 79 {
+        if kind == 'F' { mut e = hub_frame(p, s.ptr, s.len) }
+        if kind == 'L' { mut e = part_lost(p, s.ptr, n) }
+        if kind == 'B' { mut e = part_reset(p) }
+        if kind == 'J' { mut e = page_enter(p) }
+        if kind == 'W' { mut e = page_away(p) }
+        if kind == 'O' {
             // the reason and the host, each with a zero byte behind it
             let why: i64 = s.ptr
             let host: i64 = why + buf_cstr_len(why) + 1
@@ -1171,15 +1171,15 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
             }
             mut e = hub_over_at(g, why, host)
         }
-        if kind == 84 {
+        if kind == 'T' {
             let b = hub_scratch(g)
             mut e = buf_clear(b)
             mut e = buf_add(b, s)
             mut e = hub_say(g, b)
         }
-        if kind == 72 { mut e = stand_tell(g, s, 0) }
-        if kind == 90 { mut e = lines_last(g) }
-        if kind == 81 {
+        if kind == 'H' { mut e = stand_tell(g, s, 0) }
+        if kind == 'Z' { mut e = lines_last(g) }
+        if kind == 'Q' {
             mut f.mode = 2
             mut r = 0
         }
@@ -1188,7 +1188,7 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
 
 // The last line is there.
 fn lines_last(g: *Graph) (r: i64) {
-    let top: i64 = event_begin(g, 90, 0, 0, view([u8], "", 0))
+    let top: i64 = event_begin(g, 'Z', 0, 0, view([u8], "", 0))
     mut g.last_line = 1
     mut r = event_end(g, top)
 }

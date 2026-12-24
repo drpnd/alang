@@ -313,11 +313,11 @@ fn direct_from_part(g: *Graph, f: i64, n: i64) (r: i64) {
     let role: i64 = direct_role(g, e)
     mut r = 0
     // D and E of the writer, C and K of the reader; B and F nobody wants
-    if (role == 1 && (kind == 68 || kind == 69)) || (role == 2 && (kind == 67 || kind == 75)) {
+    if (role == 1 && (kind == 'D' || kind == 'E')) || (role == 2 && (kind == 'C' || kind == 'K')) {
         mut r = direct_out(direct_link(g, e), f, n)
         mut r = 1
     }
-    if role == 2 && (kind == 66 || kind == 70) { mut r = 1 }
+    if role == 2 && (kind == 'B' || kind == 'F') { mut r = 1 }
 }
 
 // Frames from the hub for the part, the bytes at p: the whole ones go to
@@ -357,11 +357,11 @@ fn direct_hub_frame(g: *Graph, w: *Writer, f: i64, n: i64) (r: i64) {
     let e: i64 = (__mem_load(f) >> 48) & 65535
     let role: i64 = direct_role(g, e)
     mut r = 0
-    if role != 0 && (kind == 66 || kind == 67 || kind == 68 || kind == 69 || kind == 75) {
+    if role != 0 && (kind == 'B' || kind == 'C' || kind == 'D' || kind == 'E' || kind == 'K') {
         // the hub's part of an edge that goes directly
         mut r = 0
     } else {
-        if kind == 83 {
+        if kind == 'S' {
             // S: every part is ready; the links that this daemon dials
             mut r = direct_dials(g)
             // how many values the reader of each edge may have
@@ -369,7 +369,7 @@ fn direct_hub_frame(g: *Graph, w: *Writer, f: i64, n: i64) (r: i64) {
             while k < 1024 && 16 + k * 8 + 8 <= n {
                 if direct_role(g, k) == 2 {
                     let c: i64 = __alloca(16)
-                    __mem_store(c, (67 << 32) | (k << 48))
+                    __mem_store(c, ('C' << 32) | (k << 48))
                     __mem_store(c + 8, __mem_load(f + 16 + k * 8))
                     mut r = direct_out(direct_link(g, k), c, 16)
                 }
@@ -426,7 +426,7 @@ fn direct_broken(l: *DLink, why: string) (r: i64) {
         if g.state < 2 && g.writer != 0 {
             // the hub hears why, as from a part that ends with status 1
             let n: i64 = __str_len(why)
-            mut r = hub_head(&g.writer.buf, 81, 0, 1, n)
+            mut r = hub_head(&g.writer.buf, 'Q', 0, 1, n)
             mut r = buf_bytes(&g.writer.buf, why + 0, n)
             mut r = writer_wake(g.writer)
         }

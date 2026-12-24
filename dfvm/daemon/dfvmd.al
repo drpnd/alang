@@ -979,60 +979,81 @@ fn id_at(p: [u8], i: i64) (r: i64) {
     }
 }
 
-// Answer the request of c.  0 when the answer is ready; 1 when a program
-// is to be translated, 2 when one is to be run, 3 when its graph is to be
-// run and 4 when one part of that, with the id of the program in the 64
-// bytes at id (for 1 it is not known yet); 5 when a page takes part in a
-// graph, 6 when this daemon is to follow a graph of another one, and 7 when
-// the client of a graph comes back.
+// The addresses of the requests (request).
+const AT_NONE = 0           // any other address
+const AT_ABOUT = 1          // /v1
+const AT_PROGRAMS = 2       // /v1/programs
+const AT_PROGRAM = 3        // /v1/programs/ID
+const AT_RUN = 4            // /v1/programs/ID/run
+const AT_RUNS = 5           // /v1/runs
+const AT_RUN_N = 6          // /v1/runs/N
+const AT_GRAPH = 7          // /v1/programs/ID/graph
+const AT_PART = 8           // /v1/programs/ID/part
+const AT_GRAPH_KEY = 9      // /v1/graphs/KEY
+const AT_STANDBY = 10       // /v1/programs/ID/standby
+const AT_LINES = 11         // /v1/graphs/KEY/lines
+const AT_LINK = 12          // /v1/links/ID, on the connection of that link
+
+// What is left to do for a request when request has looked at it: the
+// work that takes time is done by serve, the coroutine of the connection.
+const DO_NOTHING = 0        // the answer is ready
+const DO_TRANSLATE = 1      // a program is to be translated
+const DO_RUN = 2            // a program is to be run
+const DO_GRAPH = 3          // the graph of a program is to be run
+const DO_PART = 4           // one part of a graph, for another daemon
+const DO_PAGE = 5           // a page takes part in a graph
+const DO_FOLLOW = 6         // this daemon is to follow a graph of another
+const DO_COME_BACK = 7      // the client of a graph comes back
+const DO_LINK = 8           // the link of an edge between two daemons
+
+// Answer the request of c: DO_NOTHING when the answer is ready, else what
+// serve is to do (DO_...), with the id of the program in the 64 bytes at
+// id (for DO_TRANSLATE it is not known yet).
 fn request(c: *Http, id: i64) (r: i64) {
     let p: [u8] = http_path(c)
     let get: i64 = http_method_is(c, "GET")
     let post: i64 = http_method_is(c, "POST")
     let del: i64 = http_method_is(c, "DELETE")
-    let what: i64 = 0       // 1 /v1, 2 /v1/programs, 3 .../ID, 4 .../ID/run,
-                            // 5 /v1/runs, 6 /v1/runs/N, 7 .../ID/graph,
-                            // 8 .../ID/part, 9 /v1/graphs/KEY,
-                            // 10 .../ID/standby, 11 /v1/graphs/KEY/lines
+    let what: i64 = AT_NONE     // the address, AT_...
     let e: i64 = 0
-    mut r = 0
-    if same(p, "/v1") == 1 { mut what = 1 }
-    if same(p, "/v1/programs") == 1 { mut what = 2 }
-    if same(p, "/v1/runs") == 1 { mut what = 5 }
+    mut r = DO_NOTHING
+    if same(p, "/v1") == 1 { mut what = AT_ABOUT }
+    if same(p, "/v1/programs") == 1 { mut what = AT_PROGRAMS }
+    if same(p, "/v1/runs") == 1 { mut what = AT_RUNS }
     if p.len >= 77 {
         if same(p[..13], "/v1/programs/") == 1 && id_at(p, 13) == 1 {
             mut e = buf_copy(id, p.ptr + 13, 64)
-            if p.len == 77 { mut what = 3 }
-            if same(p[77..], "/run") == 1 { mut what = 4 }
-            if same(p[77..], "/graph") == 1 { mut what = 7 }
-            if same(p[77..], "/part") == 1 { mut what = 8 }
-            if same(p[77..], "/standby") == 1 { mut what = 10 }
+            if p.len == 77 { mut what = AT_PROGRAM }
+            if same(p[77..], "/run") == 1 { mut what = AT_RUN }
+            if same(p[77..], "/graph") == 1 { mut what = AT_GRAPH }
+            if same(p[77..], "/part") == 1 { mut what = AT_PART }
+            if same(p[77..], "/standby") == 1 { mut what = AT_STANDBY }
         }
     }
     if p.len > 11 {
-        if same(p[..11], "/v1/graphs/") == 1 { mut what = 9 }
-        if p.len == 49 && what == 9 {
-            if same(p[43..], "/lines") == 1 { mut what = 11 }
+        if same(p[..11], "/v1/graphs/") == 1 { mut what = AT_GRAPH_KEY }
+        if p.len == 49 && what == AT_GRAPH_KEY {
+            if same(p[43..], "/lines") == 1 { mut what = AT_LINES }
         }
     }
     if p.len > 9 {
-        if same(p[..9], "/v1/runs/") == 1 && number(p[9..]) > 0 { mut what = 6 }
+        if same(p[..9], "/v1/runs/") == 1 && number(p[9..]) > 0 { mut what = AT_RUN_N }
     }
     // the link of an edge between two daemons (direct.al)
     let dl: *DLink = direct_conn(http_fd(c))
     if dl != 0 && p.len == 42 && post == 1 && http_header_has(c, "upgrade", "dfvm-edge") == 1 {
-        if same(p[..10], "/v1/links/") == 1 && same(p[10..], i64(&dl.id)) == 1 { mut what = 12 }
+        if same(p[..10], "/v1/links/") == 1 && same(p[10..], i64(&dl.id)) == 1 { mut what = AT_LINK }
     }
     if http_method_is(c, "OPTIONS") == 1 {
         // a page asks before it sends a request with a token
         mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
-    } else if what == 12 {
-        mut r = 8
+    } else if what == AT_LINK {
+        mut r = DO_LINK
     } else if dl != 0 {
         mut e = refuse(c, 403, "a connection for a link of two daemons takes that link only")
-    } else if what == 11 && get == 1 {
-        mut r = 7
-    } else if what == 9 && del == 1 && p.len == 43 {
+    } else if what == AT_LINES && get == 1 {
+        mut r = DO_COME_BACK
+    } else if what == AT_GRAPH_KEY && del == 1 && p.len == 43 {
         let g: *Graph = graph_find(p)
         if g == 0 {
             mut e = refuse(c, 404, "no such graph: it has ended, or this daemon does not follow it")
@@ -1043,7 +1064,7 @@ fn request(c: *Http, id: i64) (r: i64) {
             mut e = buf_str(b, "{\"stopped\":true}")
             mut e = answer(c, 200, b)
         }
-    } else if what == 9 || what == 11 {
+    } else if what == AT_GRAPH_KEY || what == AT_LINES {
         // the key in the address is enough
         let part: i64 = page_part(p)
         if part == 0 || get == 0 {
@@ -1051,19 +1072,19 @@ fn request(c: *Http, id: i64) (r: i64) {
         } else if part == 1 {
             mut e = refuse(c, 409, "a page has taken this part of the graph already, or this daemon only follows the graph")
         } else if ws_asked(c) == 1 && p.len == 43 {
-            mut r = 5
+            mut r = DO_PAGE
         } else {
             mut e = page_about(c, part)
         }
     } else if allowed(c) == 0 {
         mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
-    } else if what == 0 {
+    } else if what == AT_NONE {
         mut e = refuse(c, 404, "no such address")
-    } else if what == 1 && get == 1 {
+    } else if what == AT_ABOUT && get == 1 {
         mut e = about(c)
-    } else if what == 2 && post == 1 {
-        mut r = 1
-    } else if what == 3 && get + del == 1 {
+    } else if what == AT_PROGRAMS && post == 1 {
+        mut r = DO_TRANSLATE
+    } else if what == AT_PROGRAM && get + del == 1 {
         let path: i64 = program_path(id)
         if file_there(path) == 0 {
             mut e = refuse(c, 404, "no such program")
@@ -1077,17 +1098,17 @@ fn request(c: *Http, id: i64) (r: i64) {
             mut e = load_answer(c, id, 200)
         }
         mut e = cat_free(path)
-    } else if what == 4 && post == 1 {
-        mut r = 2
-    } else if what == 7 && post == 1 {
-        mut r = 3
-    } else if what == 8 && post == 1 {
-        mut r = 4
-    } else if what == 10 && post == 1 {
-        mut r = 6
-    } else if what == 5 && get == 1 {
+    } else if what == AT_RUN && post == 1 {
+        mut r = DO_RUN
+    } else if what == AT_GRAPH && post == 1 {
+        mut r = DO_GRAPH
+    } else if what == AT_PART && post == 1 {
+        mut r = DO_PART
+    } else if what == AT_STANDBY && post == 1 {
+        mut r = DO_FOLLOW
+    } else if what == AT_RUNS && get == 1 {
         mut e = list_runs(c)
-    } else if what == 6 && del == 1 {
+    } else if what == AT_RUN_N && del == 1 {
         let j: *Run = run_find(number(p[9..]))
         if j == 0 {
             mut e = refuse(c, 404, "no such run")
@@ -1216,7 +1237,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
         if k == -1 {
             mut go = 0
         } else {
-            let todo: i64 = 0
+            let todo: i64 = DO_NOTHING
             if p.may == 0 {
                 mut e = http_last(c)
                 mut e = refuse(c, 403, "this client address may not come in")
@@ -1232,14 +1253,14 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 mut e = refuse(c, 0 - k, why)
             } else {
                 mut todo = request(c, id)
-                if conn_secure(c) != 0 && (todo == 2 || todo == 3 || todo == 5 || todo == 7) {
+                if conn_secure(c) != 0 && (todo == DO_RUN || todo == DO_GRAPH || todo == DO_PAGE || todo == DO_COME_BACK) {
                     // they look at the connection itself, not at what
                     // comes over it
-                    mut todo = 0
+                    mut todo = DO_NOTHING
                     mut e = refuse(c, 400, "an encrypted connection takes programs and parts of graphs only")
                 }
             }
-            if todo == 1 {
+            if todo == DO_TRANSLATE {
                 let t: *Load = load_start(c, id)
                 if t != 0 {
                     let done: i64 = 0
@@ -1250,7 +1271,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = load_end(c, t, id, p)
                 }
             }
-            if todo == 2 {
+            if todo == DO_RUN {
                 let j: *Run = run_start(c, id)
                 if j != 0 {
                     let streams: i64 = 3
@@ -1279,7 +1300,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = run_free(j)
                 }
             }
-            if todo == 3 {
+            if todo == DO_GRAPH {
                 // a graph: first the program describes it
                 let t: *Load = hub_ask(c, id)
                 if t != 0 {
@@ -1294,7 +1315,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                             // it may go on without this connection
                             mut g_from = 0
                             mut g_kept = g
-                            mut todo = 7
+                            mut todo = DO_COME_BACK
                             mut g = 0
                         }
                     }
@@ -1317,7 +1338,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     }
                 }
             }
-            if todo == 7 {
+            if todo == DO_COME_BACK {
                 // the answer about a graph with a standby: all of it, or
                 // what a client that comes back does not have
                 let g: *Graph = g_kept
@@ -1341,7 +1362,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = client_free(a)
                 }
             }
-            if todo == 6 {
+            if todo == DO_FOLLOW {
                 // follow a graph of another daemon
                 let f: *Follow = stand_request(c, id)
                 if f != 0 {
@@ -1382,7 +1403,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = stand_end(f)
                 }
             }
-            if todo == 8 {
+            if todo == DO_LINK {
                 // the link of an edge between two daemons (direct.al): it
                 // takes the connection until the link ends
                 let dl: *DLink = direct_conn(fd)
@@ -1393,7 +1414,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 mut e = direct_conn_drop(fd)
                 mut go = 0
             }
-            if todo == 4 {
+            if todo == DO_PART {
                 // a part of a graph for another daemon
                 let g: *Graph = part_request(c, id)
                 if g != 0 {
@@ -1418,7 +1439,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = hub_free(g)
                 }
             }
-            if todo == 5 {
+            if todo == DO_PAGE {
                 // a page takes part in a graph
                 let pg: *Part = page_join(c)
                 let g: *Graph = pg.gr

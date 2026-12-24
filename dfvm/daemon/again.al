@@ -378,8 +378,8 @@ fn again_trim(g: *Graph) (r: i64) {
         if most != 0 {
             if again_there(g, most) == 1 && (most.bits & 8) == 0 {
                 mut r = again_more(g, most, 0 - most.record_bytes)
-                mut r = again_tail(g, most, 79, 1)
-                mut r = again_tail(g, most, 88, 1)
+                mut r = again_tail(g, most, 'O', 1)
+                mut r = again_tail(g, most, 'X', 1)
                 mut r = again_free(g, most)
                 mut most.again = 2
                 let b = hub_host(g, most)
@@ -556,7 +556,7 @@ fn again_credit(g: *Graph, p: *Part, e: i64) (r: i64) {
     if p.running == 1 && (cell.bits & 1) == 0 && more > 0 {
         if told - came < edge_of(g, e).size {
             mut cell.told_may = told + more
-            mut r = hub_head(part_out(p), 67, e, more, 0)
+            mut r = hub_head(part_out(p), 'C', e, more, 0)
             mut r = part_wake(p)
         }
     }
@@ -572,7 +572,7 @@ fn again_closed(g: *Graph, p: *Part, e: i64) (r: i64) {
     if cell.k > 0 && (bits & 1) == 0 && p.running == 1 {
         if cell.echo_sent.came >= cell.k - 1 {
             mut cell.bits = bits | 1
-            mut r = hub_head(part_out(p), 75, e, 0, 0)
+            mut r = hub_head(part_out(p), 'K', e, 0, 0)
             mut r = part_wake(p)
         }
     }
@@ -600,7 +600,7 @@ fn again_feed(g: *Graph, p: *Part, e: i64) (r: i64) {
                     mut at = at + again_size(msg, buf_ptr(&cell.got) + at)
                     mut k = k + 1
                 }
-                mut r = hub_head(b, 68, e, k, at - from)
+                mut r = hub_head(b, 'D', e, k, at - from)
                 mut r = buf_bytes(b, buf_ptr(&cell.got) + from, at - from)
                 mut r = part_wake(p)
                 mut can = can - k
@@ -624,7 +624,7 @@ fn again_feed(g: *Graph, p: *Part, e: i64) (r: i64) {
         let early: i64 = cell.bits & 4
         if cell.got_values == n && (reads == 4 || (reads != 1 && early != 0)) && (cell.bits & 2) == 0 {
             mut cell.bits = cell.bits | 2
-            mut r = hub_head(part_out(p), 69, e, 0, 0)
+            mut r = hub_head(part_out(p), 'E', e, 0, 0)
             mut r = part_wake(p)
         }
     }
@@ -634,15 +634,15 @@ fn again_feed(g: *Graph, p: *Part, e: i64) (r: i64) {
 fn again_send(g: *Graph, p: *Part, kind: i64, e: i64, count: i64) (r: i64) {
     let cell: *Cell = hub_cell(g, e, p.no)
     mut r = 0
-    if kind == 67 {
+    if kind == 'C' {
         mut cell.send_all = cell.send_all + count
         mut r = again_credit(g, p, e)
     }
-    if kind == 75 {
+    if kind == 'K' {
         mut cell.k = cell.echo_sent.known + 1
         mut r = again_closed(g, p, e)
     }
-    if kind == 69 {
+    if kind == 'E' {
         mut r = again_feed(g, p, e)
     }
 }
@@ -656,24 +656,24 @@ fn again_about(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (r: 
     let reads: i64 = cell.reads
     let v: i64 = 0
     mut r = 0
-    if kind == 68 && writes > 0 {
+    if kind == 'D' && writes > 0 {
         mut r = again_values(g, p, e, s, count)
     }
-    if kind == 69 && writes > 0 {
+    if kind == 'E' && writes > 0 {
         mut r = 1
         if echo_left(cell.echo_sent) > 0 && x.unread == 0 {
             mut v = hub_over(g, again_why(), p)
         }
         mut cell.writes = 2
     }
-    if kind == 67 && reads > 0 {
+    if kind == 'C' && reads > 0 {
         mut cell.can_take = cell.can_take + count
         if cell.can_take <= cell.untaken {
             mut r = 1
         }
         mut v = again_feed(g, p, e)
     }
-    if kind == 75 && reads > 0 {
+    if kind == 'K' && reads > 0 {
         mut r = 1
         mut cell.bits = cell.bits | 4
         if reads == 1 {
@@ -681,13 +681,13 @@ fn again_about(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (r: 
         }
         mut v = again_feed(g, p, e)
     }
-    if kind == 66 && reads > 0 {
+    if kind == 'B' && reads > 0 {
         mut r = 1
         if reads <= 2 {
             mut r = again_back(g, p, e, s, count)
         }
     }
-    if kind == 70 && reads > 0 {
+    if kind == 'F' && reads > 0 {
         mut r = 1
         if reads == 2 {
             mut cell.reads = 3
@@ -719,7 +719,7 @@ fn again_unit(s: [u8], i: i64) (r: i64) {
 // The output s of the part p: which is 79 or 88.
 fn again_text(g: *Graph, p: *Part, which: i64, s: [u8]) (r: i64) {
     let k: *Echo = p.echo_out
-    if which == 88 {
+    if which == 'X' {
         mut k = p.echo_err
     }
     mut r = again_buf(&k.line)
@@ -786,7 +786,7 @@ fn again_line(g: *Graph, p: *Part, which: i64, k: *Echo, t: [u8]) (r: i64) {
 // 1) all known lines must have come.
 fn again_tail(g: *Graph, p: *Part, which: i64, good: i64) (r: i64) {
     let k: *Echo = p.echo_out
-    if which == 88 {
+    if which == 'X' {
         mut k = p.echo_err
     }
     let t: [u8] = buf_view(&k.line)

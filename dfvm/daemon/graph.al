@@ -567,7 +567,7 @@ fn hub_text(g: *Graph, p: *Part, which: i64, s: [u8]) (r: i64) {
     let b = hub_host(g, p)
     let whole: i64 = utf8_whole(s)
     let name: string = "out"
-    if which == 88 {
+    if which == 'X' {
         mut name = "err"
     }
     mut r = buf_str(b, ",\"")
@@ -669,7 +669,7 @@ fn over_begin(g: *Graph, why: string, host: i64) (r: i64) {
         mut e = buf_byte(b, 0)
         if host != 0 { mut e = buf_str(b, host) }
         mut e = buf_byte(b, 0)
-        mut r = event_begin(g, 79, 0, g.time_over, buf_view(b))
+        mut r = event_begin(g, 'O', 0, g.time_over, buf_view(b))
         mut e = buf_free(b)
     }
 }
@@ -708,7 +708,7 @@ fn part_lost(p: *Part, why: string, forever: i64) (r: i64) {
     if p.kind == 4 {
         mut r = stand_lost(p, why)
     } else {
-        mut top = event_begin(g, 76, p, forever, view([u8], why, buf_cstr_len(why) + 1))
+        mut top = event_begin(g, 'L', p, forever, view([u8], why, buf_cstr_len(why) + 1))
         if g.state < 2 && (bits & 40) == 0 {
             if p.group == 0 {
                 if keeps == 1 && g.state + g.taken_over > 0 && forever == 0 {
@@ -834,7 +834,7 @@ fn part_gone(p: *Part, why: string) (r: i64) {
 // The lost part p starts from its beginning.
 fn part_reset(p: *Part) (r: i64) {
     let g: *Graph = p.gr
-    let top: i64 = event_begin(g, 66, p, 0, view([u8], "", 0))
+    let top: i64 = event_begin(g, 'B', p, 0, view([u8], "", 0))
     mut p.bits = 0
     mut r = event_end(g, top)
 }
@@ -855,8 +855,8 @@ fn hub_ended(g: *Graph, p: *Part, k: i64, text: [u8]) (r: i64) {
             if k == 0 && (bits & 4) != 0 {
                 mut good = 1
             }
-            mut r = again_tail(g, p, 79, good)
-            mut r = again_tail(g, p, 88, good)
+            mut r = again_tail(g, p, 'O', good)
+            mut r = again_tail(g, p, 'X', good)
         }
     }
     if (bits & 8) == 0 && g.state < 2 {
@@ -1019,7 +1019,7 @@ fn hub_pass(g: *Graph, e: i64, i: i64, n: i64) (r: i64) {
     }
     let from: i64 = buf_len(b)
     if again == 0 {
-        mut r = hub_head(b, 68, e, 0, 0)
+        mut r = hub_head(b, 'D', e, 0, 0)
     }
     while k < n && buf_len(b) - from < 262144 {
         if group != 0 {
@@ -1032,7 +1032,7 @@ fn hub_pass(g: *Graph, e: i64, i: i64, n: i64) (r: i64) {
     mut x.last = i
     if again == 0 {
         let h: i64 = buf_ptr(b) + from
-        __mem_store(h, (buf_len(b) - from - 16) | (68 << 32) | (e << 48))
+        __mem_store(h, (buf_len(b) - from - 16) | ('D' << 32) | (e << 48))
         __mem_store(h + 8, k)
         mut r = part_wake(p)
     } else {
@@ -1395,7 +1395,7 @@ fn hub_edge_now(g: *Graph, e: i64) (r: i64) {
         mut i = 0
         while i < parts {
             if hub_cell(g, e, i).writes == 1 {
-                mut r = hub_send(g, i, 75, e, 0)
+                mut r = hub_send(g, i, 'K', e, 0)
             }
             mut i = i + 1
         }
@@ -1417,7 +1417,7 @@ fn hub_edge_now(g: *Graph, e: i64) (r: i64) {
             mut cell = hub_cell(g, e, i)
             if cell.reads == 1 {
                 mut cell.reads = 4
-                mut r = hub_send(g, i, 69, e, 0)
+                mut r = hub_send(g, i, 'E', e, 0)
             }
             mut i = i + 1
         }
@@ -1431,7 +1431,7 @@ fn hub_edge_now(g: *Graph, e: i64) (r: i64) {
             mut cell.unsaid = 0
             if cell.writes == 1 && readers > 0 {
                 mut cell.may_send = cell.may_send + owed
-                mut r = hub_send(g, i, 67, e, owed)
+                mut r = hub_send(g, i, 'C', e, owed)
             }
         }
         mut i = i + 1
@@ -1585,7 +1585,7 @@ fn part_go(g: *Graph, i: i64) (r: i64) {
     let b = part_out(p)
     let group: i64 = p.group
     let e: i64 = 0
-    mut r = hub_head(b, 83, 0, 0, edges * 8)
+    mut r = hub_head(b, 'S', 0, 0, edges * 8)
     while e < edges {
         mut r = buf_bytes(b, i64(&hub_cell(g, e, i).untaken), 8)
         mut e = e + 1
@@ -1600,20 +1600,20 @@ fn part_go(g: *Graph, i: i64) (r: i64) {
         let cell: *Cell = hub_cell(g, e, i)
         if x.hub == 1 && cell.writes == 1 && group == 0 {
             mut cell.may_send = x.size
-            mut r = hub_head(b, 67, e, x.size, 0)
+            mut r = hub_head(b, 'C', e, x.size, 0)
         }
         if group != 0 {
             if cell.writes == 3 {
                 mut cell.writes = 1
                 if x.unread == 1 {
-                    mut r = hub_head(b, 75, e, 0, 0)
+                    mut r = hub_head(b, 'K', e, 0, 0)
                 }
             }
             if cell.reads == 5 {
                 mut cell.reads = 1
                 if x.unread + x.ended > 0 {
                     mut cell.reads = 4
-                    mut r = hub_head(b, 69, e, 0, 0)
+                    mut r = hub_head(b, 'E', e, 0, 0)
                 }
             }
         }
@@ -1662,14 +1662,14 @@ fn hub_about_edge(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (
         let reads: i64 = cell.reads
         let group: i64 = p.group
         if group != 0 {
-            if kind == 86 && reads == 1 {
+            if kind == 'V' && reads == 1 {
                 mut r = hub_commit(g, p, e, s, count)
             }
-            if kind == 69 && writes == 1 {
+            if kind == 'E' && writes == 1 {
                 mut cell.writes = 2
                 mut r = 1
             }
-            if kind == 75 && reads > 0 {
+            if kind == 'K' && reads > 0 {
                 mut r = 1
                 if reads == 1 {
                     // it has finished early; what it did not do is for
@@ -1689,7 +1689,7 @@ fn hub_about_edge(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (
             }
         }
         if x.hub == 1 && group == 0 && p.again != 1 {
-            if kind == 68 && writes == 1 {
+            if kind == 'D' && writes == 1 {
                 mut r = 1
                 // nobody reads: the part does not know it yet
                 if x.unread == 0 {
@@ -1701,25 +1701,25 @@ fn hub_about_edge(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (
                     }
                 }
             }
-            if kind == 69 && writes == 1 {
+            if kind == 'E' && writes == 1 {
                 mut cell.writes = 2
                 mut r = 1
             }
-            if kind == 67 && reads > 0 {
+            if kind == 'C' && reads > 0 {
                 mut cell.can_take = cell.can_take + count
                 if cell.can_take <= cell.untaken {
                     mut r = 1
                 }
             }
-            if kind == 75 && reads > 0 {
+            if kind == 'K' && reads > 0 {
                 if reads == 1 {
                     // no more for this part: it sends back what it has
                     mut cell.reads = 2
-                    let b: i64 = hub_send(g, i, 69, e, 0)
+                    let b: i64 = hub_send(g, i, 'E', e, 0)
                 }
                 mut r = 1
             }
-            if kind == 66 && reads > 0 {
+            if kind == 'B' && reads > 0 {
                 // also a little before the K: the part sends from several
                 // threads.  After the end of the edge nobody wants them.
                 mut r = 1
@@ -1727,7 +1727,7 @@ fn hub_about_edge(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (
                     mut r = hub_values(g, e, 255, s, count)
                 }
             }
-            if kind == 70 && reads > 0 {
+            if kind == 'F' && reads > 0 {
                 if reads == 2 {
                     mut cell.reads = 3
                 }
@@ -1795,11 +1795,11 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
                 mut r = writer_add(g.writer, f, n)
             }
         }
-        if kind == 81 {
+        if kind == 'Q' {
             mut r = hub_over(g, 0, 0)
         }
     } else {
-        mut top = event_begin(g, 70, p, 0, view([u8], f, n))
+        mut top = event_begin(g, 'F', p, 0, view([u8], f, n))
         if p.again != 3 || g.state == 2 {
             mut r = hub_step(g, p, f, n)
         } else {
@@ -1807,7 +1807,7 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
             if p.agreed == 0 {
                 mut r = page_hello(g, p, kind, s)
             } else {
-                if kind == 65 {
+                if kind == 'A' {
                     if s.len == 8 {
                         mut r = page_has(p, __mem_load(s.ptr))
                     }
@@ -1831,7 +1831,7 @@ fn hub_step(g: *Graph, p: *Part, f: i64, n: i64) (r: i64) {
     let ok: i64 = 0
     mut r = 0
     if g.state < 2 && (bits & 40) == 0 {
-        if kind == 79 || kind == 88 {
+        if kind == 'O' || kind == 'X' {
             if p.again == 1 {
                 mut r = again_text(g, p, kind, s)
             } else {
@@ -1839,18 +1839,18 @@ fn hub_step(g: *Graph, p: *Part, f: i64, n: i64) (r: i64) {
             }
             mut ok = 1
         }
-        if kind == 81 {
+        if kind == 'Q' {
             mut r = hub_ended(g, p, count, s)
             mut ok = 1
         }
-        if kind == 71 && bits == bits & 16 {
+        if kind == 'G' && bits == bits & 16 {
             mut ok = 1
             mut p.bits = bits | 1
             if hub_same(s, buf_view(&g.desc)) == 0 {
                 mut r = hub_over(g, "this host has another graph than the others (do its arguments depend on the machine?)", p)
             }
         }
-        if kind == 82 && (bits & 3) == 1 && s.len == g.nedges * 8 {
+        if kind == 'R' && (bits & 3) == 1 && s.len == g.nedges * 8 {
             mut ok = 1
             mut r = hub_nodes(g, p, s)
             mut p.bits = bits | 2
@@ -1862,7 +1862,7 @@ fn hub_step(g: *Graph, p: *Part, f: i64, n: i64) (r: i64) {
                 mut r = hub_go(g)
             }
         }
-        if kind == 90 && (bits & 6) == 2 && hub_done(g, p) == 1 {
+        if kind == 'Z' && (bits & 6) == 2 && hub_done(g, p) == 1 {
             mut ok = 1
             mut p.bits = bits | 4
             if p.kind == 3 {
@@ -2044,7 +2044,7 @@ fn part_less(p: *Part) (r: i64) {
     mut p.streams = p.streams - 1
     if p.streams == 0 {
         let f: i64 = __alloca(16)
-        __mem_store(f, 81 << 32)
+        __mem_store(f, 'Q' << 32)
         __mem_store(f + 8, p.how)
         mut r = hub_frame(p, f, 16)
         mut r = writer_end(p.writer, 2)
@@ -2111,8 +2111,8 @@ fn part_start(p: *Part) (r: i64) {
         mut p.streams = 4
         mut p.writer = writer_new(g, p, proc_pair_fd(pairs, 0), 0, 0)
         mut e = part_spawn(g, p, __coro_create(part_link, p))
-        mut e = part_spawn(g, p, __coro_create(part_text, p, proc_pair_fd(pairs + 8, 0), 79))
-        mut e = part_spawn(g, p, __coro_create(part_text, p, proc_pair_fd(pairs + 16, 0), 88))
+        mut e = part_spawn(g, p, __coro_create(part_text, p, proc_pair_fd(pairs + 8, 0), 'O'))
+        mut e = part_spawn(g, p, __coro_create(part_text, p, proc_pair_fd(pairs + 16, 0), 'X'))
         mut e = part_spawn(g, p, __coro_create(part_exit, p))
     }
     mut e = cat_free(name)
@@ -3739,7 +3739,7 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
         let part: *Part = hub_part_new(r, hosts, 1)
         if part_start(part) == 0 {
             // as an end of the part
-            mut e = hub_head(&r.writer.buf, 81, 0, 127, 0)
+            mut e = hub_head(&r.writer.buf, 'Q', 0, 127, 0)
             mut e = hub_over(r, 0, 0)
         } else if r.ndlinks > 0 { mut e = direct_start(r) }
     }
