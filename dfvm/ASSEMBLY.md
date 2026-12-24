@@ -446,7 +446,7 @@ and the names without `__` that the compiler turns into builtins
 | 175 | `random` | 176 | `mem_peak` | 177 | `os_fork` |
 | 178 | `os_exec` | 179 | `os_wait` | 180 | `os_dup2` |
 | 181 | `socket_sendto` | 182 | `socket_recvfrom` | 183 | `io_wait_until` |
-| 184 | `hash_str` | | | | |
+| 184 | `hash_str` | 185 | `catch_set` | 186 | `catch_jump` |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name; 169 to 173 and 177 to 182 are system calls
@@ -511,6 +511,27 @@ times 0x9e3779b97f4a7c15, with its high 32 bits xored into the low ones;
 whole number or a `bool` is no builtin: the compiler writes `x` times
 0x9e3779b97f4a7c15, with the same xor, so that two equal values have the
 same hash whatever their type.
+
+`catch_set(buf)` keeps in the 176 bytes at `buf` the registers that a
+function keeps for its caller (`x19` to `x30` and `d8` to `d15` on aarch64;
+`rbx`, `rbp`, `r12` to `r15` on x86-64), the stack pointer and the place
+behind it, and gives 0. `catch_jump(buf, code)` puts them back and goes on
+behind that `catch_set`, which gives `code` then (not 0): it leaves every
+function that was called since, as `setjmp` and `longjmp` of C do, so the
+function of the `catch_set` must not have returned. Values of that
+function that it changed since may be those of the time of `catch_set`. A
+WebAssembly module cannot come back: `catch_set` gives 0, and
+`catch_jump` stops it. The runtime comes back with them from a failure
+(`bounds_fail`): a guard is 208 bytes, the registers, the address of the
+text of the failure (+176, pages of `os_alloc`), its length (+184), the
+status the program would stop with (+192) and the guard around it (+200);
+the guard of a coroutine of a scheduler of workers is at +48 of the record
+of its worker while it runs. `bounds_fail` writes its text and stops the
+program only when there is none; with one, it goes back to it with 1. A
+scheduler whose +2296 a program sets to 1 runs every coroutine under a
+guard: a coroutine that fails has ended then, with 6 at +32 of its frame,
+the address of the text at +24, and its length plus 2^32 times the status
+at +40 (`lib/graph.al`, a graph whose nodes say what a failure does).
 
 `fprint` prints the whole part of a
 float and a line end. `make_f64` builds the float of a literal from
@@ -931,7 +952,8 @@ coroutine written in alang waits for room (1 at +32) or for a value (2)
 around `chan_send_n` and `chan_recv_n`, which do not wait. A
 scheduler tells a program which coroutines have finished: their addresses
 go into the channel at +2288 of the scheduler, if a program has stored one
-there, as `lib/graph.al` does. A program that stores 1 at +88 of a
+there, as `lib/graph.al` does; one that fails under the guard of +2296
+(see `catch_set`) has finished too. A program that stores 1 at +88 of a
 scheduler gets its run ended when every coroutine waits for a channel and
 no worker can let one go on (no coroutine runs, none waits for a
 descriptor, all queues are empty, three times a millisecond apart):
@@ -1646,16 +1668,22 @@ scheduler are functions written in alang, in `selfhost/dfvm_rt.al`:
 | `bounds_fail` | `@rt.bounds_fail` | Writes the message for an index outside a slice (or a division by zero, a `make` without memory, a contract that does not hold) and stops the program with status 101 (with the helpers `@rt.bounds_put` and `@rt.bounds_num`). |
 
 A channel is a ring of 8-byte values in memory from `alloc` (a piece of
-the heap up to 4,086 values): the
+the heap up to 4,083 values): the
 capacity, the place of the next value to write, the place of the next
 value to read, the number of values waiting (+0 to +24), a lock (+32), 1
 once it is closed (+40), a word that threads waiting for a value sleep on
 (+48), the number of such threads (+56), the coroutines that wait for a
 value (+64) and for room (+72), from offset 80 one slot for every
-value, and behind the slots (at +80 + 8 × capacity) how many values have
-ever gone into the channel, which `chan_send` and `chan_send_n` count
-under the lock: the live view of a graph counts the values of its edges
-so (`lib/graph.al`).
+value, and behind the slots three words: how many values have ever gone
+into the channel (at +80 + 8 × capacity), which `chan_send` and
+`chan_send_n` count under the lock, so that the live view of a graph
+counts the values of its edges (`lib/graph.al`); what a send to the full
+channel does (+88 + 8 × capacity): 0 it fails, and the sender waits, 1 the
+new value is dropped, 2 the oldest one is, plus 256 times the bytes of the
+piece of the heap that a value is the address of and that a dropped value
+gives back (an edge with `full:` of a graph); and how many values were
+dropped (+96 + 8 × capacity). A channel that drops takes every value of a
+send: `chan_send` gives 1 and `chan_send_n` n.
 
 A region is memory from `alloc` that starts with 24 bytes: the address
 of the first piece, the address of the next piece to hand out, and the

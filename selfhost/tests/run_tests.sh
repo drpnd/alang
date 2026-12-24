@@ -5553,7 +5553,7 @@ test fn stages() {
     assert(graph_eval(square(1), make([i64], 0)).len == 0)
 }
 test fn wrong() { assert(graph_eval(stage(3), [1, 2, 3]).len == 3) }' 'test stages ... ok
-FILE:20: assert does not hold
+FILE:21: assert does not hold
 test wrong ... FAILED (status 101)
 2 tests: 1 passed, 1 failed' 1
 # a crash in a test ends that test only; the crash report names the

@@ -1044,9 +1044,11 @@ graph main {
 
 A graph gives the same output in every run, on any number of threads,
 when each edge has one node that writes it and one that reads it, it has
-no `merge`, no node has copies or runs on a group of hosts, and no node
-reads the clock or a random number: then the order in which the nodes
-run cannot change what they send. `parser --emit-graph` says for each
+no `merge`, `combine_latest` or `join`, no node has copies (but copies
+that keep the order, `[N, ordered]`) or runs on a group of hosts, no edge
+drops values, no part waits for time, and no node reads the clock or a
+random number: then the order in which the nodes run cannot change what
+they send. `parser --emit-graph` says for each
 graph whether it does, and if not why (`checks`, "repeat", in
 `tools/graphview/FORMAT.md`); the viewer says so in the details of the
 graph and marks the node. A graph that a standby runs again
@@ -1228,6 +1230,14 @@ only its own steps:
 | `route(F)` | 1 | 1 or more | each value to edge number `F(v)`, from 0; -1 drops it |
 | `delay(V)` | 1 | 1 | `V` first, then the values of its edge ([loops](#loops-edges-that-start-with-values)) |
 | `scan(F, FIRST)` | 1 | 1 | `r = F(v, r)` for every value, from `FIRST`, and each `r` goes on |
+| `zip(F)` | 2 | 1 | `F(a, b)` of one value of each edge, as long as the shorter edge |
+| `combine_latest(F)` | 2 | 1 | `F(a, b)` of the newest value of each edge, whenever one comes |
+| `join(KA, KB, N, F)` | 2 | 1 | `F(a, b)` for the pairs with one key among the last `N` values of each edge |
+| `window(N)` | 1 | 1 | slices `[T]` of `N` values |
+| `ticks(MS)` | | 1 | 0, 1, 2, ... every `MS` ms |
+| `window_ms(MS)` | 1 | 1 | a slice `[T]` of the values of every `MS` ms |
+| `timeout(MS, V)` | 1 | 1 | the values, and `V` when `MS` ms pass without one |
+| `debounce(MS)` | 1 | 1 | a value when `MS` ms pass without a newer one |
 
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
@@ -1271,7 +1281,11 @@ graph main {
   values. `reduce` does not run on a group of hosts.
 - Parts hand values on in batches of up to 64, so a chain of small steps
   is fast: 10 million numbers from a file through two `map`s and a
-  `reduce` take about half a second on a laptop.
+  `reduce` take about half a second on a laptop. A run of functions,
+  `map`s and `filter`s of numbers, each with one copy and no options, is
+  one node: each step goes over a whole batch, with no hop between them
+  (`inc+map+filter` in `--graph-stats`; `parser --fuse=0` keeps them
+  apart).
 - Your own names come first: a program with a coroutine `merge` gets that
   one in its graphs.
 
@@ -1303,12 +1317,265 @@ graph main {
 A GRAPH OF PARTS
 ```
 
+On an edge of `string` a source gives the lines, without their ends,
+each a string that `str_free` gives back. `"udp:PORT"` is a source of the
+datagrams that come to that port of this machine and a sink that sends a
+datagram for each value; `"listen:PORT"` gives the descriptor of every
+connection to the port, for a node `spawn NAME` that serves it and closes
+it, as a server does:
+
+<!-- check: compile -->
+```alang
+import "lib/http.al"
+import "lib/str.al"
+
+coro serve(fd: i64) {
+    let c: *Http = http_open(fd, 65536)
+    let e: i64 = 0
+    while http_ready(c) == 0 && http_broken(c) == 0 {
+        mut e = io_wait_read(fd)
+        mut e = http_recv(c)
+    }
+    if http_broken(c) == 0 {
+        mut e = http_respond(c, 200, "text/plain", str_bytes("hello\n"), "")
+        while http_pending(c) > 0 && http_broken(c) == 0 {
+            mut e = io_wait_write(fd)
+            mut e = http_send(c)
+        }
+    }
+    mut e = http_close(c)
+}
+
+graph main {
+    source("listen:8080") |> spawn serve
+}
+```
+
 The place may be any expression that gives a string, such as
 `graph_arg(0)`; one written as a string is checked by the compiler. A
 part that cannot go on stops the graph with a message, for example
 `graph main: source: cannot open the file numbers.bin`. A page has the
 files and the input that it was given and no sockets, so a source or a
 sink with `tcp:` or `tcp-listen:` stops the graph there.
+
+### Joins, windows and time
+
+`zip`, `combine_latest` and `join` read two edges, and their function takes
+a value of each. `window(N)` gives the values in slices of `N`; each slice
+is the reader's, which `free` gives back:
+
+```alang
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+fn pair(a: i64, b: i64) (r: i64) { mut r = a * 100 + b }
+
+fn total(xs: [i64]) (r: i64) {
+    mut r = 0
+    for v in xs { mut r = r + v }
+    free(xs)
+}
+
+graph main {
+    a = chan<i64>(4)
+    b = chan<i64>(4)
+    pairs = chan<i64>(4)
+    totals = chan<i64>(4)
+    count(3) |> a
+    count(5) |> map(|v| v * 2) |> b
+    (a, b) |> zip(pair) |> pairs
+    count(10) |> window(4) |> total |> totals
+    (pairs, totals) |> concat |> sink("stdout")
+}
+```
+
+```output
+0
+102
+204
+6
+22
+17
+```
+
+`ticks(MS)` gives 0, 1, 2, ... every `MS` milliseconds and ends when
+nobody reads it; `window_ms(MS)` gives a slice of what came in each `MS`
+ms; `timeout(MS, V)` passes the values on and sends `V` when `MS` ms pass
+without one; `debounce(MS)` sends a value only when `MS` ms pass without a
+newer one, the last of each burst, as a search box does with the keys:
+
+```alang
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+graph main {
+    t = chan<i64>(1)
+    c = chan<i64>(1)
+    ticks(20) |> t
+    count(10) |> c
+    // 0, 1 and 2 every 20 ms, then a pause, then 8 and 9
+    (t, c) |> zip(|k, v| v) |> filter(|v| v < 3 || v > 7) |> debounce(50) |> sink("stdout")
+}
+```
+
+```output
+2
+9
+```
+
+These parts wait for time as well as for values: a graph with them gives
+its output when the time comes, so it is not repeatable, and its waits are
+not searched for a graph that cannot go on.
+
+### Edges that drop values
+
+An edge whose writers must never wait, as one of events from a user or a
+sensor, says what it drops when it is full: `full: drop_new` drops the new
+value, `full: drop_oldest` the oldest one in the edge, and `full: latest`
+keeps one value, the newest:
+
+```alang
+import "lib/time.al"
+
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+fn slow(v: i64) (r: i64) {
+    let until: i64 = time_clock_ns() + 1000000
+    while time_clock_ns() < until { mut r = 0 }
+    mut r = v
+}
+
+graph main {
+    newest = chan<i64>(full: latest)
+    count(1000) |> newest
+    newest |> slow |> reduce(|v, last| v, 0) |> sink("stdout")
+}
+```
+
+```output
+999
+```
+
+The reader got a few of the values and the last one; `--graph-stats` says
+how many the edge dropped. A struct that is dropped goes back to the
+heap. An edge of messages cannot drop them.
+
+### Copies in order and by key
+
+The brackets of a node take options behind its number of copies. With
+`ordered` the results of the copies leave in the order of the values, as
+one node would give them:
+
+```alang
+import "lib/time.al"
+
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+fn work(v: i64) (r: i64) {
+    // the copies take different times for their values
+    let until: i64 = time_clock_ns() + (v % 3) * 200000
+    while time_clock_ns() < until { mut r = 0 }
+    mut r = v * v
+}
+
+graph main {
+    count(6) |> work[4, ordered] |> sink("stdout")
+}
+```
+
+```output
+0
+1
+4
+9
+16
+25
+```
+
+With `by F` each value goes to the copy of its key, `F(v)` a whole number:
+a copy sees all values of its keys, in their order, and may keep what it
+knows of them, as a node that counts the packets of each flow does
+(`flows |> count[8, by flow_of] |> totals`).
+
+### When a node fails
+
+A failure in a node (an index outside a slice, a division by zero, a
+contract, `graph_fail`) stops the whole graph. A node may say otherwise:
+`fail: skip` loses only the value whose call failed (a coroutine starts
+again), `fail: restart(K, MS)` does so at most `K` times in `MS` ms, and
+`fail: EDGE` sends the text of each failure to an edge of strings:
+
+```alang
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+fn pick(v: i64) (r: i64) {
+    let xs: [i64] = [10, 20, 30]
+    mut r = xs[v]
+}
+
+fn inverse(v: i64) (r: i64) { mut r = 60 / v }
+
+graph main {
+    errors = chan<string>(4)
+    count(5) |> pick[fail: skip] |> inverse[fail: errors] |> sink("stdout")
+    errors |> sink("stdout")
+}
+```
+
+```output
+6
+3
+2
+```
+
+`pick` fails for 3 and 4, which are lost; nothing fails in `inverse`, so
+`errors` gets nothing. `--graph-stats` counts the failures of each node.
+
+A function that gives a `Result` may write two edges: the payloads of `Ok`
+go to the first, those of `Err` to the second:
+
+```alang
+import "lib/str.al"
+
+coro words(n: i64) (r: stream<string>) {
+    let all: [string] = ["12", "x", "7", "", "40"]
+    for i in 0..n { yield all[i] }
+}
+
+fn number(s: string) (r: Result<i64, string>) {
+    if str_len(s) == 0 { return Err("empty") }
+    let v: i64 = 0
+    for i in 0..str_len(s) {
+        let c: i64 = str_at(s, i)
+        if c < 48 || c > 57 { return Err(str_cat("not a number: ", s)) }
+        mut v = v * 10 + c - 48
+    }
+    mut r = Ok(v)
+}
+
+graph main {
+    good = chan<i64>(4)
+    bad = chan<string>(4)
+    sum = chan<string>(1)
+    words(5) |> number |> (good, bad)
+    good |> reduce(|v, s| v + s, 0) |> map(|v| (t: string) { mut t = str_of_int(v) }) |> sum
+    (bad, sum) |> concat |> sink("stdout")
+}
+```
+
+```output
+not a number: x
+empty
+59
+```
 
 ### A route as a node
 

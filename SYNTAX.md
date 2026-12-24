@@ -364,10 +364,16 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     graphedge =
             identifier "=" "chan" "<" type ">"
-            [ "(" ( expression [ "," firstvalues ] | firstvalues ) ")" ]
+            [ "(" ( expression { "," edgeoption } | edgeoption { "," edgeoption } ) ")" ]
+
+    edgeoption =
+            firstvalues | full
 
     firstvalues =                        (* what the edge holds at the start *)
             "first" ":" "[" expression ( "," expression )* "]"
+
+    full =                               (* what a full edge does *)
+            "full" ":" ( "drop_new" | "drop_oldest" | "latest" )
 
     graphchain =
             graphitem ( "|>" graphitem )+
@@ -376,7 +382,8 @@ They are marked `(* planned *)`, and the compiler rejects them.
             identifier                                      (* an edge *)
             | "(" port ( "," port )* ")"                    (* several edges *)
             | [ "@" identifier [ "[" "]" ] "/" ] [ "spawn" ] ( identifier | "route" )
-              [ "[" expression "]" ] [ "(" [ expression ( "," expression )* ] ")" ]
+              [ "[" ( expression { "," nodeoption } | nodeoption { "," nodeoption } ) "]" ]
+              [ "(" [ expression ( "," expression )* ] ")" ]
               (* a node: a coroutine, a function, a route, a graph or a
                  part of lib/graph.al, of which route(F) is one; with
                  spawn, a new coroutine or graph for every value of the
@@ -385,6 +392,11 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     port =
             [ identifier ":" ] identifier   (* the port of the node, the edge *)
+
+    nodeoption =                        (* how its copies take values, and
+                                           what a failure in it does *)
+            "ordered" | "by" expression
+            | "fail" ":" ( "stop" | "skip" | "restart" "(" expression "," expression ")" | identifier )
 
     (* FUNCTION / COROUTINE *)
 
@@ -1057,8 +1069,9 @@ starts are in the model ("Edges that start with values"), and so are the
 sends of a coroutine that yields (a plain `yield` of one with several
 results goes to the port it used last, which the model does not follow).
 Not checked are `spawn`, a group of hosts, copies or sizes that are no
-constants, channels that go into calls or variables, `graph_keep()`, and
-a graph with more than 200,000 states.
+constants, channels that go into calls or variables, `graph_keep()`, the
+parts of time (`ticks`, `window_ms`, `timeout`, `debounce`), edges that
+drop values (`full:`), and a graph with more than 200,000 states.
 
     coro send(out: chan<msg>, text: string) {
         let m: msg = msg_of(view([u8], text, __str_len(text)))
@@ -1355,11 +1368,15 @@ value, from `r = FIRST`, and each `r` goes on (`examples/graph_loop.al`).
 
 A graph gives the same output in every run, on any number of threads,
 when each of its edges has one node that writes it and one that reads it,
-it has no `merge`, no node has copies, starts copies with `spawn` or runs
-on a group of hosts, and no node uses time or chance (`__clock_ns`,
-`__time_ns`, `__os_time`, `__random`, `chan_len`, `chan_try_recv`, also in
-a function that it calls): the order in which its nodes run cannot change
-what they send (Kahn). `parser --emit-graph` says for every graph whether
+it has no `merge`, `combine_latest` or `join`, no node has copies (but
+copies that keep the order, `[N, ordered]`), starts copies with `spawn` or
+runs on a group of hosts, no edge drops values (`full:`), no part waits
+for time (`ticks`, `window_ms`, `timeout`, `debounce`), no node starts
+again after a failure only so many times in a time (`fail: restart(K,
+MS)`), and no node uses time or chance (`__clock_ns`, `__time_ns`,
+`__os_time`, `__random`, `chan_len`, `chan_try_recv`, also in a function
+that it calls): the order in which its nodes run cannot change what they
+send (Kahn). `parser --emit-graph` says for every graph whether
 it does, why not, and which node (`tools/graphview/FORMAT.md`, "checks"),
 and the viewer marks that node. A host that a standby starts again must
 send the same as before (`dfvm/daemon/DAEMON.md`).
@@ -1371,6 +1388,107 @@ globals: a daemon runs the nodes of each host in a process of its own, and
 a page on one thread, but started as a program the graph runs them all on
 several threads. The globals of the libraries (files in `lib/`) are
 theirs.
+
+#### Edges that drop values
+
+An edge whose writers must not wait, as one of the events of a user or
+of a sensor, says what it does when it is full:
+
+    clicks = chan<Click>(16, full: drop_oldest)
+    level = chan<i64>(full: latest)
+
+- `full: drop_new`: a value sent to the full edge is dropped.
+- `full: drop_oldest`: the oldest value in the edge is dropped, and the
+  new one goes in.
+- `full: latest`: the edge holds one value, the newest (size 1, which may
+  be left out).
+
+A writer never waits for room in such an edge. A struct that is dropped
+goes back to the heap; an edge of `msg` cannot drop (the owner of a
+message gives it back), and both ends of such an edge are on one host.
+The edge counts what it drops (`--graph-stats`, the live view). A graph
+with one is not repeatable, and the search for a graph that waits for ever
+leaves it out.
+
+#### Copies in order and by key
+
+The brackets of a node hold its number of copies and its options, `NAME[N,
+OPTION, ...]` (without a number, one copy):
+
+    numbers(1000) |> square[4, ordered] |> show      // in the order of the values
+    flows |> track[8, by flow_of] |> totals          // each key to one copy
+
+- `ordered`: the results of the copies leave in the order in which their
+  values came. A copy gets one value at a time; what it sends before it
+  asks for the next is the result of that value, which waits until the
+  results of the values before it have gone. At most `2 N + 16` values are
+  in work or wait at once. A graph whose copies are ordered can be
+  repeatable ("Graphs that repeat").
+- `by F`: every value goes to the copy `F(v)` picks: `F` gives a whole
+  number, and each one goes to the same copy every time, so a copy may
+  keep what it knows of its keys (Flink's `keyBy`). The order of the
+  values of one key is kept.
+- The node reads one edge. A node on a group of hosts, `spawn` and a graph
+  in a graph take neither.
+
+#### When a node fails
+
+A failure in a node stops the whole graph: an index outside a slice, a
+division by zero, `make` without memory, a contract that does not hold
+(status 101), or `graph_fail(text)` (status 1). A node may say otherwise in
+its brackets:
+
+    numbers(100) |> parse[fail: skip] |> sink("stdout")
+    lines |> parse[4, fail: errors] |> rows
+    errors |> sink("stdout")
+    events |> session[fail: restart(3, 60000)] |> totals
+
+- `fail: skip`: a function or a part of the library (`map`, `filter`,
+  `split`, `route`, `scan`) loses only the value whose call failed; a
+  coroutine starts again, a new one with the same arguments and edges,
+  which takes the next values.
+- `fail: restart(K, MS)`: the same, at most `K` times in `MS`
+  milliseconds; one more failure stops the graph.
+- `fail: EDGE`: the same, and the text of each failure, `NODE: FILE:LINE:
+  ...`, goes to `EDGE`, an edge of strings that the node writes as well.
+- `fail: stop` is what a node without the option does.
+
+The scheduler of such a graph runs every coroutine under a guard
+(`catch_set` and `catch_jump`, `dfvm/ASSEMBLY.md`), and a part calls `F`
+under one of its own: a failure ends the coroutine or the call instead of
+the program. What the coroutine held is not given back. A failure in a node
+without the option stops the graph as before, with its message. A page has
+no guards, and its failures stop the graph. `ordered`, `spawn`, a group of
+hosts and a graph in a graph take no `fail:`; a failure in a copy that
+`spawn` started stops the graph.
+
+#### A function that gives a Result
+
+A function that gives `Result<T, E>` may write two edges: the payloads of
+`Ok` go to the first, those of `Err` to the second:
+
+    fn parse(line: string) (r: Result<i64, string>) { ... }
+
+    graph main {
+        good = chan<i64>(8)
+        bad = chan<string>(8)
+        source("stdin") |> parse |> (good, bad)
+        good |> reduce(add, 0) |> sink("stdout")
+        bad |> sink("stdout")
+    }
+
+With one edge, the edge carries the `Result`s.
+
+#### Record and replay
+
+`PROGRAM --graph-record=FILE ARGUMENTS` keeps in `FILE` what the sources
+of the graph gave, the nodes that read no edge, on each edge that only
+sources write. `PROGRAM --graph-replay=FILE ARGUMENTS` starts none of them
+and sends those values again, in their order. A graph that is repeatable
+gives the output of the recorded run, also when its files, its clock or
+its connections give other values now. Numbers, `bool`, strings, messages
+and structs of numbers go into a record; an edge of slices or addresses is
+refused. Both are for a graph that runs as one program.
 
 #### A graph for every value (spawn)
 
@@ -1459,8 +1577,12 @@ that go into every channel (`dfvm/ASSEMBLY.md`).
 Started as `PROGRAM --graph-stats ARGUMENTS`, it writes a table of the
 whole run to the error output when the graph has ended: the same shares
 for every node, the values of every edge, how many a second and how often
-it was full, and the node that limits the graph. Both options stand in
-front of the arguments of the graph, and both may.
+it was full, and the node that limits the graph. An edge that drops values
+(`full:`) says how many it dropped, and a node with `fail:` how many
+failures it had, in both. With `--graph-tap` as well, each line of the
+live view has the last 4 values that went into each edge of numbers or
+`bool`, which the editor writes on the edge while the program runs. The
+options stand in front of the arguments of the graph, and all may.
 `WHERE` is a descriptor, a number, or a file. A thread of the program
 writes the lines; on a page there is none. The format is in
 `tools/graphview/FORMAT.md`, "The live view": `tools/graphview` runs a
@@ -1491,6 +1613,14 @@ writes only its own steps:
 | `route(F)` | 1 | 1 or more | every value to the edge with the number `F(v)`, counted from 0; -1 drops it |
 | `delay(V)` | 1 | 1 | `V` first, which its edge holds when the graph starts, then the values of the edge it reads |
 | `scan(F, FIRST)` | 1 | 1 | `r = F(v, r)` for every value, from `r = FIRST`, and each `r` goes on |
+| `zip(F)` | 2 | 1 | `F(a, b)` of one value of each edge, as long as the shorter edge |
+| `combine_latest(F)` | 2 | 1 | `F(a, b)` of the newest value of each edge whenever one comes, once both have given one |
+| `join(KA, KB, N, F)` | 2 | 1 | `F(a, b)` for every `a` and `b` whose keys `KA(a)` and `KB(b)` are the same, among the last `N` values of each edge, when the later of the two comes |
+| `window(N)` | 1 | 1 | the values in slices `[T]` of `N`, the last one shorter |
+| `ticks(MS)` | | 1 | 0, 1, 2, ... every `MS` milliseconds, until nobody reads them |
+| `window_ms(MS)` | 1 | 1 | a slice `[T]` of the values of every `MS` milliseconds |
+| `timeout(MS, V)` | 1 | 1 | the values, and `V` whenever `MS` milliseconds pass without one |
+| `debounce(MS)` | 1 | 1 | a value when `MS` milliseconds pass without a newer one: the last of each burst |
 
     graph main {
         let least: i64 = graph_num(0, 4)
@@ -1518,19 +1648,36 @@ writes only its own steps:
   f64(x) * 0.5 })`.
 - `PLACE` is a string. For a source it is `"file:PATH"`, `"stdin"`,
   `"tcp-listen:PORT"`, which waits on that port of this machine
-  (127.0.0.1) for one connection, or `"tcp:PORT"`, which connects to it.
-  For a sink it is `"stdout"`, `"file:PATH"`, which replaces the file, or
-  `"tcp:PORT"`. The compiler checks a place that is written as a string;
+  (127.0.0.1) for one connection, `"tcp:PORT"`, which connects to it,
+  `"udp:PORT"`, the datagrams that come to that port, or
+  `"listen:PORT"`, the descriptor of every connection to that port, for a
+  `spawn` node that serves it and closes it (an edge of `i64`). For a sink
+  it is `"stdout"`, `"file:PATH"`, which replaces the file, `"tcp:PORT"`,
+  or `"udp:PORT"`, a datagram for every value. The compiler checks a place that is written as a string;
   any other expression, such as `graph_arg(0)`, is checked when the graph
   starts.
 - `scan` takes `F` and `FIRST` as `reduce` does; `delay` takes a value of
   the type of its edges.
+- `zip`, `combine_latest` and `join` read two edges, `(a, b) |> zip(F)`,
+  and `F` takes a value of each: `F(a, b)` gives the value of the edge
+  they write. `KA` and `KB` of `join` give the keys, whole numbers (`hash`
+  of a string is one).
+- `window` and `window_ms` write an edge of `[T]` of the `T` that they
+  read. Each slice is the reader's, as `make([T], n)` gives one: `free(xs)`
+  gives it back. `window_ms` sends a slice every `MS` ms, also an empty one,
+  and at the end of its edge what it has.
+- `ticks`, `window_ms`, `timeout` and `debounce` wait for time as well as
+  for values; a page has no clock for them, and they stop the graph there.
+  `ticks` writes `i64`s, and ends when nobody reads them: `(ticks(20), c)
+  |> zip(|t, v| v)` gives the values of `c` every 20 ms.
 - A source takes 8 bytes for each number, as the value lies in memory (an
   `f64` is its 8 bytes), for a struct the bytes of its fields ("Types on
   the edges"), and drops bytes at the end that are no whole value. On an
   edge of `msg` it gives the bytes as they come, in messages of up to
-  64 KiB that end anywhere. Strings, slices, addresses and enums do not
-  come from a source.
+  64 KiB that end anywhere (from `"udp:PORT"`, a message is a datagram).
+  On an edge of `string` it gives each line, without its end (`\n` or
+  `\r\n`), as a new string that `str_free` gives back. Slices, addresses
+  and enums do not come from a source.
 - A sink to `"stdout"` prints each number and each string on a line of
   its own, as `println` does, and the bytes of a message as they are. A
   struct does not print: a function at the end of the chain prints its
@@ -1550,7 +1697,15 @@ writes only its own steps:
   `reduce` and `scan` keep what they have from one value to the next and
   do not.
 - The parts hand the values on in batches of up to 64, so a chain of parts
-  is fast even when each step is small.
+  is fast even when each step is small. A run of functions of one value,
+  `map` and `filter`, each with one copy, no host and no options, whose
+  values are numbers, `bool` or strings, and whose edges between them have
+  one writer and one reader, runs as one node: each step goes over a whole
+  batch, and the values make no hop between the steps (10 million numbers
+  through a function, `map` and `filter`: 0.46 s instead of 0.73 s).
+  `--emit-graph` keeps every node and says which run it is in ("fused");
+  the run is called `inc+map+filter` in the live view. `parser --fuse=0`
+  leaves the nodes as they are.
 - A page has the files and the input that it was given (`web/alang.js`),
   and no sockets: a source or a sink with `tcp:` or `tcp-listen:` stops
   the graph there. In a graph that a daemon runs on several hosts,
@@ -2813,6 +2968,20 @@ types are not checked. `parser --test prog.al` runs the tests of
     test wrong ... FAILED (status 101)
     2 tests: 1 passed, 1 failed
 
+- `graph_eval(NODE(ARGUMENTS), VALUES)` runs a graph, a coroutine or a
+  function that reads one edge and writes one on the values of the slice
+  `VALUES`, and gives what it wrote as a slice, which `free` gives back:
+
+      graph stage(from: stream<i64>, k: i64) (to: stream<i64>) { ... }
+
+      test fn stage() {
+          let r: [i64] = graph_eval(stage(3), [1, 2, 3])
+          assert(r.len == 2 && r[0] == 19)
+      }
+
+  The compiler writes a graph of three nodes around `NODE` and a function
+  that runs it (a file of its own, `graph_eval`). A repeatable graph gives
+  the same slice every time.
 - A test passes when it returns. One that fails, as an `assert` that
   does not hold (status 101), a crash (`FAILED (signal 11)` after the
   crash report) or `os_exit` with another status, ends its own process,

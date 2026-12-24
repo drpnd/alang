@@ -291,7 +291,28 @@ graph main: 169 ms on 6 threads, 76 looks
   the node that limits the graph: slow, which runs 97% of the time while others wait
 ```
 
-The two options go together, and before the arguments of the graph.
+The options go together, and before the arguments of the graph. An edge
+that drops values (`full:`) has `dropped N` behind its line, a node that
+may fail (`fail:`) `failed N`.
+
+`--graph-tap` (with `--graph-live`) puts in each line the last 4 values
+that went into each edge of numbers or `bool`; the editor runs a program
+so in its Run mode, and writes them on the edges while it runs.
+
+To find out why a graph gave what it gave, keep what its sources gave and
+give it to the graph again:
+
+```sh
+./prog --graph-record=run.rec input.txt    # keeps what the sources read
+./prog --graph-replay=run.rec input.txt    # the sources do not run: the record does
+```
+
+The sources are the nodes that read no edge: a file, a connection, the
+clock, a coroutine that makes values. A graph that gives the same output
+every run ([concurrency](concurrency.md#graphs-that-give-the-same-output-every-run))
+gives the output of the recorded run, also when the input has changed
+since; then a change of a node can be tried on the very values that went
+wrong.
 
 Run `graphview.sh` from the folder that the imports of the program are
 relative to.
@@ -392,6 +413,25 @@ test mean_of_none ... FAILED (status 101)
   check that fails (an index, a division, a contract) and a crash end its
   process with the place, and the next test runs. `parser --test` ends
   with 1 when a test failed, else 0, so a script or CI can run it.
+- `graph_eval(NODE(ARGUMENTS), VALUES)` runs a graph, a coroutine or a
+  function that reads one edge and writes one on the values of a slice
+  and gives what it wrote, as a slice: a test of a graph on given values.
+
+<!-- check: lib -->
+```alang
+fn twice(v: i64) (r: i64) { mut r = v * 2 }
+
+graph evens(from: stream<i64>, least: i64) (to: stream<i64>) {
+    from |> twice |> filter(|v| v >= least) |> to
+}
+
+test fn evens() {
+    let r: [i64] = graph_eval(evens(4), [1, 2, 3])
+    assert(r.len == 2 && r[0] == 4 && r[1] == 6)
+    free(r)
+}
+```
+
 - The tests are those of the file named; a library keeps its tests in its
   own file and is tested by itself (`parser --test src/util.al`). The
   program's `main` is left out, so a test calls the functions.

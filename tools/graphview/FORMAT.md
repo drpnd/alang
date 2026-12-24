@@ -145,6 +145,8 @@ coroutines included.
 - `first`: on an edge of a graph block that holds values when the graph
   starts, their texts: those of `first: [...]` of its declaration, then
   the value of every `delay(V)` that writes it (`"first": ["0"]`).
+- `full`: on an edge that drops values when it is full, what it drops:
+  `drop_new`, `drop_oldest` or `latest`.
 
 The sends and receives of a coroutine that is a node have the edges of
 its graph as their channels, in every graph of the program.
@@ -187,8 +189,13 @@ of the source:
 - `edges` are channels (`via` `edge`), those that are parameters first;
   a node `reads` and `writes` them.
 - A node: `host` is its `@HOST`, `group` 1 for `@HOST[]`, `copies` the
-  text of its count, `args` the text of its other arguments. `kind`
-  says what `fn` names:
+  text of its count, `args` the text of its other arguments. `ordered`
+  is 1 when its copies keep the order of the values, `by` the text of F
+  when each value goes to the copy of its key, `fail` what a failure in
+  it does (`stop`, `skip`, `restart`, or the name of the edge that gets
+  the texts). `fused` is the number of the first node of the run of
+  functions that runs as one node with it (`SYNTAX.md`, "Parts of the
+  library"). `kind` says what `fn` names:
 
 | `kind` | `fn` |
 |---|---|
@@ -196,7 +203,7 @@ of the source:
 | `fn` | a function of one value |
 | `graph` | another graph of the program, with parameters: its edges that are parameters are the `reads` and `writes` of the node, in their order |
 | `route` | a route of the program (`routes` below) |
-| `part` | a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`, `scan`, `delay`, `broadcast`, `merge`, `concat`, `split`, `route`); its `args` are its place, its function or its value |
+| `part` | a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`, `scan`, `delay`, `broadcast`, `merge`, `concat`, `split`, `route`, `zip`, `combine_latest`, `join`, `window`, `ticks`, `window_ms`, `timeout`, `debounce`); its `args` are its place, its functions or its values |
 
 A node `spawn NAME` has `"spawn": 1`, and its `kind` is that of what it
 starts: `coro` or `graph`. It `reads` one edge, whose values it starts
@@ -345,11 +352,17 @@ values went through:
   a fifth of it, while another node waited for a third or more.
 - `sent`: how many values have gone into the edge (the runtime counts them
   in the channel); `rate`: how many a second since the line before;
-  `full`: the share in percent of the looks that found it full.
+  `full`: the share in percent of the looks that found it full;
+  `dropped`: on an edge with `full:`, how many values it dropped.
+- `failed`: on a node with `fail:`, how many failures it had.
+- `last`: with `--graph-tap` too, on an edge of numbers or `bool`, the last
+  values that went into it, up to 4, the newest last (a float as its
+  digits, `null` for one that JSON cannot write). The editor writes them on
+  the edge while the program runs.
 
 `PROGRAM --graph-stats ARGUMENTS` writes the same for the whole run as a
-table to the error output when the graph has ended; both options may
-stand in front of the arguments.
+table to the error output when the graph has ended; the options may
+stand in front of the arguments in any order.
 
 ## Checks
 

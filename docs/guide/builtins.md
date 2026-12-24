@@ -331,6 +331,7 @@ true
 | `__sched_run(q)` | runs until all coroutines have ended; gives 0 |
 | `__io_wait(fd, events)` | in a coroutine: waits until `fd` is ready (1 read, 4 write); the events that came |
 | `__io_wait_until(fd, events, t)` | the same until the time `t` of `__clock_ns()` at most; 0 when `t` came first |
+| `__catch_set(buf)`, `__catch_jump(buf, code)` | `setjmp` and `longjmp`: `__catch_set` keeps the registers in the 176 bytes at `buf` and gives 0; `__catch_jump` goes back there from any depth of calls, and `__catch_set` gives `code` (machine code only; `lib/graph.al` and the scheduler come back from a failure in a node with them, `dfvm/ASSEMBLY.md`) |
 
 ## Threads and atomic memory
 

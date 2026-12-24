@@ -203,7 +203,15 @@ each is an error with its line:
   compile; on one thread (`graph_threads(1)`) it does. Pass the value
   over an edge instead, or keep it in memory that a node owns.
 - A source of numbers reads 8 bytes for each, not text: `echo 5 |
-  ./program` gives it no number. Text comes over an edge of `msg`.
+  ./program` gives it no number. Text comes over an edge of `msg`, or
+  line by line over an edge of `string`.
+- `window` and `window_ms` give a new slice for each window: the node
+  that gets it calls `free(xs)`, or the heap grows.
+- An edge with `full:` loses values by design, and so does `fail: skip`:
+  `--graph-stats` says how many were dropped and how many failed. A
+  failure in a node without `fail:` still stops the whole graph.
+- `ticks` never ends by itself: a chain that reads it ends when its other
+  end does, for example through `zip` with a stream that ends.
 - A struct on an edge is a copy and costs nothing to give back. A slice
   on an edge is an address: a node that makes one for every value with
   `make([T], n)` takes heap memory each time, which stays. Put the
