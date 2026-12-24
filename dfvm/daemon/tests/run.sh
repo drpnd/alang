@@ -12,7 +12,7 @@
 # machine code (hosts_test.js), and of web/graph.js (graph_test.js, and
 # standby_test.js for graphs with a standby).
 #
-#   bash dfvm/daemon/tests/run.sh [PORT]        (PORT to PORT + 3: 18486)
+#   bash dfvm/daemon/tests/run.sh [PORT]        (PORT to PORT + 5: 18486)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with

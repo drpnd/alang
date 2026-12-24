@@ -571,13 +571,14 @@ fn share_group(a: *Node, b: *Node) (r: bool) {
 }
 
 // The text of the map of the node n: a line for each active node that it
-// may deal with (either may act on the other, or they share a group).
+// may deal with (either may act on the other, or they share a group), and
+// for every relay.
 fn map_text(n: *Node, b: *Buf) (r: i64) {
     mut r = 0
     let now: i64 = now_s()
     for i in 0..g_nnodes {
         let m: *Node = node_at(i)
-        if m != n && m.state == NODE_ACTIVE && m.not_after > now && (may_act(n, m) || may_act(m, n) || share_group(n, m)) {
+        if m != n && m.state == NODE_ACTIVE && m.not_after > now && ((m.roles & ROLE_RELAY) != 0 || may_act(n, m) || may_act(m, n) || share_group(n, m)) {
             mut r = buf_str(b, "node")
             mut r = put_word(b, m.name)
             mut r = put_word(b, m.key_id)

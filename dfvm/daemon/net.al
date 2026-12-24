@@ -28,6 +28,7 @@ let g_ovd_control: [u8]         // the address of the control plane
 let g_ovd_events: *Buf = 0      // lines for the audit log, to send
 let g_ovd_up: i64 = 0           // 1 while the link to the control plane is up
 let g_ovd_renew_at: i64 = 0     // when a new certificate was asked for last
+let g_ovd_sleeper: i64 = -1     // a socket that nothing comes to, to wait on
 
 // === Files ===
 
@@ -109,6 +110,9 @@ fn ovd_load() (r: i64) {
     // a local policy, which only narrows that of the network
     let e: i64 = buf_add(g_ov.local, ovd_read("policy"))
     mut g_ovd_events = cert_buf(1024)
+    if g_ovd_relay == 1 && (g_ov.node.roles & ROLE_RELAY) == 0 {
+        mut r = die("--relay: the certificate of this node has no role relay", 0, 0)
+    }
     mut r = say("dfvmd: the node ")
     mut r = __os_write(2, g_ov.node.name.ptr, g_ov.node.name.len)
     mut r = say(" of the network ")
@@ -343,10 +347,12 @@ fn ovd_report(out: *Buf) (r: i64) {
     let t: *Buf = cert_buf(256)
     for i in 0..g_nhosts {
         let h: *Host = &g_hosts[i]
-        if i > 0 {
-            mut r = buf_byte(a, ',')
+        if g_ovd_hidden == 0 {
+            if i > 0 {
+                mut r = buf_byte(a, ',')
+            }
+            mut r = ov_addr_text(a, &h.ip, h.port)
         }
-        mut r = ov_addr_text(a, &h.ip, h.port)
     }
     mut r = ov_msg_field(out, 1, buf_view(a))
     mut r = buf_num(t, g_port)
@@ -386,6 +392,9 @@ fn ovd_take(m: [u8]) (r: i64) {
             }
             if g_ov.deny_seq != before {
                 mut r = link_cut_denied()
+            }
+            if k == DOC_MAP {
+                mut r = ovd_relays_sync()
             }
         }
     } else if kind == OM_CERT {
@@ -578,12 +587,25 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
     yield 0
 }
 
-// Start the link to the control plane.
+// Start the link to the control plane, and those to the relays of the
+// map it had.
 fn ovd_start(q: i64) (r: i64) {
     let pair: i64 = __malloc(16)
     mut r = proc_pair(pair)
     if r >= 0 {
+        mut g_ovd_sleeper = proc_pair_fd(pair, 0)
         mut r = spawn(q, __coro_create(ovd_link, proc_pair_fd(pair, 0)))
+    }
+    mut r = ovd_relays_sync()
+}
+
+// The node at the other end of the connection c, when it is one of the
+// network that has shown who it is, else 0.
+fn ovd_peer(c: *Http) (r: *OvPeer) {
+    let l: *Link = conn_link(c)
+    mut r = 0
+    if l != 0 && l.ov == 2 {
+        mut r = l.peer
     }
 }
 
@@ -606,7 +628,7 @@ fn ovd_action(what: i64) (r: string) {
 fn ovd_refuses(c: *Http, what: i64) (r: i64) {
     let l: *Link = conn_link(c)
     mut r = 0
-    if l != 0 && l.ov != 0 {
+    if l != 0 && l.ov != 0 && what != AT_RELAY {
         let p: *OvPeer = l.peer
         if l.ov != 2 || p == 0 {
             mut r = 1
@@ -699,11 +721,22 @@ fn ovd_far_hello(p: *Part, s: *Secure) (r: i64) {
 
 // The URL of the node named name for the hub: "http://" and the first
 // address that the map has for it, as a string (cat_free); 0 when it has
-// none.
-fn ovd_url(name: [u8]) (r: i64) {
+// none.  A node without an address but in the map is reached through a
+// relay that this node is attached to: its address, and relayed 1.
+fn ovd_url(name: [u8]) (r: i64, relayed: i64) {
     mut r = 0
+    mut relayed = 0
     if g_ov != 0 {
         let a: [u8] = ov_map_addrs(g_ov, name)
+        let w: [[u8]] = view([[u8]], __malloc(8 * 16), 8)
+        if a.len == 0 && ov_map_line(g_ov, name, w) == 8 {
+            let ra: *NAttach = ovd_relay_any()
+            if ra != 0 {
+                mut a = ra.addr
+                mut relayed = 1
+            }
+        }
+        __release(w.ptr, 8 * 16)
         if a.len > 0 {
             let to: i64 = 0
             while to < a.len && a[to] != ',' {
@@ -717,4 +750,5 @@ fn ovd_url(name: [u8]) (r: i64) {
             cert_buf_free(b)
         }
     }
+    return
 }

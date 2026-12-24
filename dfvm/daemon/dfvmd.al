@@ -3,12 +3,14 @@
 //   dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
 //         [--silence N] [--wait N] [--record MIB] [--read N]
-//         [--connections N] [--per-address N] [--net]
+//         [--connections N] [--per-address N] [--net | --relay] [--hidden]
 //   dfvmd join CODE [--dir DIR]
 //
 // With --net the daemon is a node of an overlay network that join has
 // joined (net.al): other nodes come with their certificates, and the
-// policy of the network says what they may do.
+// policy of the network says what they may do.  --relay also makes it a
+// relay of the network, --hidden a node that is reached through one
+// (relay.al).
 //
 // A client sends a program as DFVM assembly, the text that the compiler
 // writes.  The DFVM assembler makes an executable of it for this machine,
@@ -54,6 +56,7 @@ import "dfvm/daemon/again.al"
 import "dfvm/daemon/standby.al"
 import "dfvm/daemon/direct.al"
 import "dfvm/daemon/net.al"
+import "dfvm/daemon/relay.al"
 
 let g_hosts: [Host]         // the listening addresses (64 places)
 let g_nhosts: i64 = 0       // how many there are
@@ -1000,6 +1003,8 @@ const AT_GRAPH_KEY = 9      // /v1/graphs/KEY
 const AT_STANDBY = 10       // /v1/programs/ID/standby
 const AT_LINES = 11         // /v1/graphs/KEY/lines
 const AT_LINK = 12          // /v1/links/ID, on the connection of that link
+const AT_RELAY = 13         // /v1/relay/attach, a node of the network on a
+                            // relay (relay.al)
 
 // What is left to do for a request when request has looked at it: the
 // work that takes time is done by serve, the coroutine of the connection.
@@ -1012,6 +1017,7 @@ const DO_PAGE = 5           // a page takes part in a graph
 const DO_FOLLOW = 6         // this daemon is to follow a graph of another
 const DO_COME_BACK = 7      // the client of a graph comes back
 const DO_LINK = 8           // the link of an edge between two daemons
+const DO_ATTACH = 9         // a node keeps a connection to this relay
 
 // Answer the request of c: DO_NOTHING when the answer is ready, else what
 // serve is to do (DO_...), with the id of the program in the 64 bytes at
@@ -1046,6 +1052,9 @@ fn request(c: *Http, id: i64) (r: i64) {
     if p.len > 9 {
         if same(p[..9], "/v1/runs/") == 1 && number(p[9..]) > 0 { mut what = AT_RUN_N }
     }
+    if same(p, "/v1/relay/attach") == 1 && g_ovd_relay == 1 && get == 1 && http_header_has(c, "upgrade", "dfvm-relay") == 1 {
+        mut what = AT_RELAY
+    }
     // the link of an edge between two daemons (direct.al)
     let dl: *DLink = direct_conn(http_fd(c))
     if dl != 0 && p.len == 42 && post == 1 && http_header_has(c, "upgrade", "dfvm-edge") == 1 {
@@ -1056,6 +1065,8 @@ fn request(c: *Http, id: i64) (r: i64) {
         mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
     } else if what == AT_LINK {
         mut r = DO_LINK
+    } else if what == AT_RELAY && ovd_peer(c) != 0 {
+        mut r = DO_ATTACH
     } else if dl != 0 {
         mut e = refuse(c, 403, "a connection for a link of two daemons takes that link only")
     } else if what == AT_LINES && get == 1 {
@@ -1244,6 +1255,16 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
             }
         }
         mut e = link_wait(rl, 0)
+        if k == -1001 {
+            // the first side of a session of this relay: it waits for the
+            // other, and then a process of its own has the socket
+            let t: *RTicket = g_relay_wait
+            while t.paired == 0 && __clock_ns() - t.made <= RELAY_TICKET_LIFE {
+                mut e = __io_wait_until(g_ovd_sleeper, 1, __clock_ns() + 20000000)
+            }
+            mut t.fd = -1
+            mut k = -1
+        }
         if k == -1 {
             mut go = 0
         } else {
@@ -1413,6 +1434,33 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut e = stand_end(f)
                 }
             }
+            if todo == DO_ATTACH {
+                // a node of the network keeps this connection to the relay
+                let l: *Link = conn_link(c)
+                let a: *RAttach = relay_attach_add(c, ovd_peer(c).node.name)
+                let head: string = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-relay\r\n\r\n"
+                mut e = http_next(c)
+                mut e = secure_send(conn_secure(c), fd, head + 0, __str_len(head))
+                mut e = link_reads(l, 1)
+                while a.gone == 0 {
+                    if buf_len(&c.got) > 0 {
+                        mut e = relay_lines(a)
+                    }
+                    if a.gone == 0 {
+                        mut e = __io_wait_until(fd, 1, __clock_ns() + 5000000000)
+                        if e > 0 {
+                            mut e = conn_recv(c)
+                            if e == 0 || e < -1 {
+                                mut a.gone = 1
+                            }
+                        }
+                        mut e = relay_expire()
+                    }
+                }
+                mut e = link_reads(l, 0)
+                mut e = relay_attach_drop(a)
+                mut go = 0
+            }
             if todo == DO_LINK {
                 // the link of an edge between two daemons (direct.al): it
                 // takes the connection until the link ends
@@ -1510,6 +1558,27 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
     free(p)
     mut g_conns = g_conns - 1
     yield 0
+}
+
+// A connection to a relay that has become one that came to this daemon
+// (relay.al): served as such, from the address ip.
+fn ovd_inbound(fd: i64, ip: *NetIp) (r: i64) {
+    mut r = 0
+    if g_conns < g_max_conns {
+        let c: *Http = http_open(fd, g_max_bytes)
+        if c != 0 {
+            let p = make(Peer)
+            mut p.ip = *ip
+            mut p.may = 1
+            mut p.counted = 0
+            mut g_conns = g_conns + 1
+            mut r = spawn(g_q, __coro_create(serve, c, p))
+        } else {
+            mut r = net_close(fd)
+        }
+    } else {
+        mut r = net_close(fd)
+    }
 }
 
 // The connections that come to the listening socket sfd.
@@ -1631,6 +1700,11 @@ fn options(args: [string]) (r: i64) {
     for a in args {
         if same(cs(a), "--net") == 1 {
             mut g_ovd_on = 1
+        } else if same(cs(a), "--relay") == 1 {
+            mut g_ovd_on = 1
+            mut g_ovd_relay = 1
+        } else if same(cs(a), "--hidden") == 1 {
+            mut g_ovd_hidden = 1
         } else {
             mut list[n] = a
             mut n = n + 1
@@ -1676,6 +1750,8 @@ fn options_of(args: [string]) (r: i64) {
             mut e = say("              the token, once half are taken (16)\n")
             mut e = say("  --net       be a node of the overlay network that dfvmd join has joined:\n")
             mut e = say("              nodes of the network come with their certificates, not the token\n")
+            mut e = say("  --relay     with --net: also a relay of the network (its role must be relay)\n")
+            mut e = say("  --hidden    with --net: give the map no address; other nodes come through a relay\n")
             mut e = say("dfvmd join CODE [--dir DIR] joins an overlay network with an invite of\n")
             mut e = say("dfvm-control (or --control HOST:PORT --root FINGERPRINT --network NAME --name NAME).\n")
             mut e = say("Whoever has the token can do on this machine what its user can do.\n")

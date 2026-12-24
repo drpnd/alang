@@ -388,7 +388,8 @@ struct Part {
     same_order: i64,    // 1 when everything comes again in the same
                         // order
     record_bytes: i64,  // how many bytes the record takes, about
-    spare2: i64,
+    ov_relay: i64,      // 1 when its node of the overlay network is
+                        // reached through the relay at url (relay.al)
     pos_at_event: i64,  // a page: the position at the last event
     known_when_lost: i64, // how many values and lines were known when it
                         // was lost
@@ -2347,6 +2348,31 @@ coro part_far(p: *Part) {
     if part_stays(p) == 0 {
         mut go = 0
     }
+    if go == 1 && p.ov_relay == 1 {
+        // through a relay (relay.al): a ticket for a session with the
+        // node, and the ticket on this connection to the relay
+        let ask: *NAsk = ovd_relay_ask(cs(p.url)[7..], cs(p.ov_name))
+        if ask == 0 {
+            mut e = hub_fail(p, 0, "no connection to the relay at ", p.url, 0)
+            mut go = 0
+        } else {
+            mut e = __chan_recv_b(ask.wake)
+            if ask.state != 1 {
+                mut e = hub_fail(p, 0, "the relay at ", p.url, " has no connection of the node")
+                mut go = 0
+            } else {
+                let head: i64 = __malloc(40)
+                mut e = buf_copy(head, "dfvm-r1\n", 8)
+                mut e = buf_copy(head + 8, ask.ticket.ptr, 32)
+                if net_send(fd, head, 40) != 40 {
+                    mut e = hub_fail(p, 0, "the connection to the relay at ", p.url, " is gone")
+                    mut go = 0
+                }
+                mut e = __release(head, 40)
+            }
+            mut e = ovd_ask_free(ask)
+        }
+    }
     if go == 1 {
         if p.ov_name != 0 {
             // a node of the overlay network (net.al): its hello shows who
@@ -3094,6 +3120,7 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
     let url: i64 = 0
     let token: i64 = 0
     let ov: i64 = 0         // a node of the overlay network: its name
+    let relayed: i64 = 0    // 1: reached through a relay
     let e: i64 = 0
     if v < 0 {
         mut kind = 1
@@ -3111,7 +3138,7 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
                     // address that the map has for it
                     mut kind = -1
                     mut ov = hub_copy(wv[4..])
-                    mut url = ovd_url(wv[4..])
+                    mut (url, relayed) = ovd_url(wv[4..])
                     if url != 0 {
                         mut kind = 2
                         mut token = cat("", 0, 0)
@@ -3122,7 +3149,7 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
                     mut token = g_host_token
                 } else if g_ov != 0 {
                     // a name that the map has
-                    mut url = ovd_url(wv)
+                    mut (url, relayed) = ovd_url(wv)
                     if url != 0 {
                         mut kind = 2
                         mut ov = hub_copy(wv)
@@ -3142,28 +3169,28 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
             }
         }
     }
-    mut r = hub_place_make(g, c, name, kind, url, token, ov, group)
+    mut r = hub_place_make(g, c, name, kind, url, token, ov, group, relayed)
 }
 
 // The node of the overlay network named node (net.al) as a place of the
 // group (the number of its first part).  1, or 0 after the answer for c:
 // an error.
 fn hub_place_node(g: *Graph, c: *Http, name: i64, node: [u8], group: i64) (r: i64) {
-    let url: i64 = ovd_url(node)
+    let (url, relayed) = ovd_url(node)
     let kind: i64 = -1
     let token: i64 = 0
     if url != 0 {
         mut kind = 2
         mut token = cat("", 0, 0)
     }
-    mut r = hub_place_make(g, c, name, kind, url, token, hub_copy(node), group)
+    mut r = hub_place_make(g, c, name, kind, url, token, hub_copy(node), group, relayed)
 }
 
 // The part of the host named name: kind 1 here, 2 another daemon at url
 // with the token (or the node ov of the overlay network), 3 a page; -1 a
 // node that the map does not have, 0 nothing that is known.  It frees url,
 // token and ov.  1, or 0 after the answer for c: an error.
-fn hub_place_make(g: *Graph, c: *Http, name: i64, kind: i64, url: i64, token: i64, ov: i64, group: i64) (r: i64) {
+fn hub_place_make(g: *Graph, c: *Http, name: i64, kind: i64, url: i64, token: i64, ov: i64, group: i64, relayed: i64) (r: i64) {
     let p: *Part = 0
     let e: i64 = 0
     mut r = 0
@@ -3171,7 +3198,7 @@ fn hub_place_make(g: *Graph, c: *Http, name: i64, kind: i64, url: i64, token: i6
         if g_ov == 0 {
             mut e = hub_refuse(c, 400, "hosts: this daemon is no node of an overlay network (--net): ", name)
         } else {
-            mut e = hub_refuse(c, 400, "hosts: the map of the network has no address for the node of ", name)
+            mut e = hub_refuse(c, 400, "hosts: the map of the network has no address for the node of this host, and no relay that this daemon is attached to has it: ", name)
         }
     } else if kind == 0 {
         mut e = hub_refuse(c, 400, "hosts: a host is \"here\", \"join\", the name of a daemon in the file hosts, a node \"net:NAME\" of the overlay network, or {\"url\":...,\"token\":...}, and for a group a list of them (or \"net:group:NAME\"): ", name)
@@ -3195,6 +3222,7 @@ fn hub_place_make(g: *Graph, c: *Http, name: i64, kind: i64, url: i64, token: i6
                     mut p.token_len = buf_cstr_len(token)
                     if ov != 0 {
                         mut p.ov_name = cat(ov, 0, 0)
+                        mut p.ov_relay = relayed
                     }
                     if far_url(p, url) == 0 {
                         mut r = 0

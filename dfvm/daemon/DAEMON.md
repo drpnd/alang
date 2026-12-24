@@ -33,7 +33,8 @@ where its token is, and a line for every program and run.
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
       [--silence N] [--wait N] [--record MIB] [--read N]
-      [--connections N] [--per-address N]
+      [--connections N] [--per-address N] [--net | --relay] [--hidden]
+dfvmd join CODE [--dir DIR]
 ```
 
 | Option | Default | |
@@ -51,6 +52,9 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--read` | 10 | in how many seconds a request must come (1 to 3600), see "Limits" |
 | `--connections` | 128 | how many connections may be open at once (2 to 4096) |
 | `--per-address` | 16 | how many of them one address may have that have not shown the token, once half of them are open (1 to 4096) |
+| `--net` | | be a node of the overlay network that `dfvmd join` has joined (see "The overlay network") |
+| `--relay` | | `--net`, and a relay of the network too (its certificate needs the role `relay`) |
+| `--hidden` | | give the map of the network no address: other nodes come through a relay |
 
 ### Who may use it
 
@@ -642,7 +646,8 @@ dfvmd join dfvm1-0362...                        # makes its key, gets its certif
 dfvmd --net --host 0.0.0.0
 ```
 
-`dfvm-control` is built with dfvmd (`build.sh`). Its folder (`CTL`,
+A node behind NAT starts with `--hidden` and is reached through a relay
+("Relays" below). `dfvm-control` is built with dfvmd (`build.sh`). Its folder (`CTL`,
 `~/.dfvm-control` without `--dir`) has its key (`control.key`, readable by
 its user only), `issuer.crt` and `root.crt`, `state` (the nodes),
 `policy` and every version of it (`policy.N`), and `audit.log`. The root's
@@ -721,20 +726,50 @@ does not let through gets 403, and the hub's graph ends with "the policy
 of the network does not let this node do that here".
 
 The map of a node has the nodes it may deal with: those that it may act on
-or that may act on it, and those that share a group with it. A connection
-lasts as long as the certificate of the other side, or as long as a newer
-certificate of the same key in the map, and ends at once when the deny
-list has the other side.
+or that may act on it, those that share a group with it, and the relays.
+A connection lasts as long as the certificate of the other side, or as
+long as a newer certificate of the same key in the map, and ends at once
+when the deny list has the other side.
+
+#### Relays
+
+A node that nobody can reach, behind NAT or a firewall, starts with
+`--hidden`: the map gets no address for it, and other nodes reach it
+through a relay. A relay is a daemon with `--relay` (in place of `--net`)
+whose certificate has the role `relay`, at an address that every node
+reaches:
+
+```sh
+dfvm-control invite relay1 relay -          # on the control plane
+dfvmd join dfvm1-...                        # on the relay's machine
+dfvmd --relay --host 0.0.0.0:443            # (a port that firewalls let out)
+dfvmd --net --hidden                        # on a node behind NAT
+```
+
+Every node keeps a connection to each relay of its map, with its hello
+and `GET /v1/relay/attach` (`Upgrade: dfvm-relay`); over it a hub asks for
+a session with a node (`to NAME`), the relay tells that node (`call`) and
+gives both a ticket of 32 random bytes that holds for 10 seconds, once.
+Both open a new connection to the relay with `dfvm-r1\n` and the ticket,
+and the relay joins the two in a process of its own that copies the bytes
+both ways without reading them. Over it the hub and the node make their
+own `dfvm-n2` connection and show each other who they are, as directly:
+the relay can drop what they send, but neither read nor change it, nor
+take the place of either. A node with no address, a hub that is attached
+to a relay, and a request that names it (`net:gpu3`, or in
+`net:group:gpu`) are all it needs. On one Mac, 2000 messages of 8 KiB
+went to a node in 0.05 s directly and 0.06 s through a relay
+(`overlay_check.py`).
 
 Certificates and documents are `lib/cert.al` (dfvm-c1 and dfvm-d1: a
 small format of their own, both signatures needed). The design and its
 reasons are in the design document of the overlay; what it does not have
 yet:
 
-- **No relays.** A node must reach the address that the map has for the
-  other one: the control plane, the hub, and for direct edges the other
-  daemon. Behind NAT that needs a port forward or a tunnel until relays
-  come.
+- No hole punching: two nodes that both have no address talk through a
+  relay all the time. The control plane needs an address that every node
+  reaches, and direct edges (`"direct": true`) need the address of the
+  other daemon in the map.
 - A node whose certificate has ended (its daemon was off for more than a
   day) joins again with a new invite.
 - One control plane: the nodes go on with their certificates and

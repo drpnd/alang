@@ -7,7 +7,9 @@
 A root, a control plane on PORT + 3 whose certificates live 30 seconds,
 and three daemons on PORT to PORT + 2 that join with invites: laptop (a
 hub and admin of the group lab), gpu1 (a worker of gpu and lab) and gpu2
-(a worker of gpu).  Graphs run between them with no token; the policy, a local
+(a worker of gpu); a relay on PORT + 4, and gpu3 on PORT + 5, a worker
+of gpu that gives the map no address (--hidden) and is reached through
+the relay.  Graphs run between them with no token; the policy, a local
 policy, the deny list and the removal of a node take effect; the
 certificates are renewed before they end; a node joins with the approval
 of an admin; what is not right is refused.
@@ -50,14 +52,18 @@ cp = subprocess.Popen([control, 'serve', '--dir', ctl, '--port', str(cport), '--
 daemons = []
 try:
     check('the control plane listens', wait_for(lambda: os.path.exists(os.path.join(ctl, 'port')), 5))
-    for name, roles, groups in (('laptop', 'hub,admin', 'lab'), ('gpu1', 'worker', 'gpu,lab'), ('gpu2', 'worker', 'gpu')):
+    for name, roles, groups in (('laptop', 'hub,admin', 'lab'), ('gpu1', 'worker', 'gpu,lab'), ('gpu2', 'worker', 'gpu'),
+                                ('relay1', 'relay', '-'), ('gpu3', 'worker', 'gpu')):
         st, err = join(name, roles, groups)
         check(f'join {name}', st == 0 and 'joined the network lab as ' + name in err, err)
     a = Daemon('laptop', port, '--net')
     b = Daemon('gpu1', port + 1, '--net')
     c = Daemon('gpu2', port + 2, '--net')
-    daemons = [a, b, c]
-    check('the nodes report to the control plane', wait_for(lambda: reported('laptop', 'gpu1', 'gpu2'), 10), nodes())
+    rl = Daemon('relay1', port + 4, '--relay')
+    h = Daemon('gpu3', port + 5, '--net', '--hidden')
+    daemons = [a, b, c, rl, h]
+    check('the nodes report to the control plane', wait_for(lambda: reported('laptop', 'gpu1', 'gpu2', 'relay1')
+          and nodes().get('gpu3', ['-'])[-1] == '-' and nodes()['gpu3'][1] == 'active', 10), nodes())
     st, out = admin('invite', 'gpu1', 'worker', 'gpu')
     check('an invite for a name that is taken', st == 1 and 'is there' in out, out)
     st, out = admin('invite', 'Bad', 'worker', 'gpu')
@@ -81,8 +87,38 @@ try:
           and {l['host'] for l in g.lines if l.get('ready')} >= {'workers[0]', 'workers[1]'}, g.lines[1:])
     g = Graph(a, sq, {'left': b.place}, ['100']).all()
     check('a daemon with its token, as before', g.out == want(100) and g.end.get('status') == 0, g.lines[1:])
+
+    # a node without an address, through the relay
+    def relayed(n=300):
+        g = Graph(a, sq, {'left': 'net:gpu3'}, [str(n)])
+        if g.status != 200:
+            g.out, g.end, g.lines = '', {'error': g.error}, [{}, {'error': g.error}]
+            return g
+        return g.all()
+    check('the nodes attach to the relay', wait_for(lambda: relayed(10).out == want(10), 10), relayed(10).lines[1:])
+    g = relayed(300)
+    check('a graph through the relay', g.out == want(300) and g.end.get('status') == 0, g.lines[1:])
+    g = Graph(a, moving, {'workers': 'net:group:gpu'}, ['300', '2', '2', '1']).all()
+    check('a group with a node behind the relay', g.out == right(300) and g.end.get('status') == 0
+          and {l['host'] for l in g.lines if l.get('ready')} >= {'workers[0]', 'workers[1]', 'workers[2]'}, g.lines[1:])
+    # how fast: 2000 messages of 8 KiB, directly and through the relay
+    big = ['2000', '64', '2', '1', '0', '0', '1000']
+    t0 = time.time()
+    g1 = Graph(a, sq, {'left': 'net:gpu1'}, big, 60).all()
+    t1 = time.time()
+    g2 = Graph(a, sq, {'left': 'net:gpu3'}, big, 60).all()
+    t2 = time.time()
+    check('much through the relay', g1.out == want(2000) and g2.out == want(2000), (g1.lines[-1:], g2.lines[-1:]))
+    print(f'overlay: 2000 messages of 8 KiB directly in {t1 - t0:.2f} s, through the relay in {t2 - t1:.2f} s')
+    check('the relay copies, in a process of each session', 'the relay joins a session' in open(os.path.join(work, 'log')).read())
+    # without the relay, then with it again
+    rl.stop()
+    g = relayed(10)
+    check('no relay', g.out != want(10) and 'relay' in g.end.get('error', ''), g.lines[1:])
+    rl.start()
+    check('the relay is back', wait_for(lambda: relayed(10).out == want(10), 45), relayed(10).lines[1:])
     g = Graph(a, sq, {'left': 'net:nobody'})
-    check('a node that the map does not have', g.status == 400 and 'no address for the node' in g.error, (g.status, getattr(g, 'error', '')))
+    check('a node that the map does not have', g.status == 400 and 'has no address for the node' in g.error, (g.status, getattr(g, 'error', '')))
     # a worker is no hub: it cannot start parts on others
     g = Graph(b, b.load(graph), {'left': 'net:gpu2'}, ['10']).all()
     check('a worker may not run on another worker', 'policy of the network does not let' in g.end.get('error', ''), g.lines[1:])
@@ -151,7 +187,7 @@ try:
     check('remove', st == 0 and 'removed' in out, out)
     time.sleep(1)
     g = Graph(a, sq, {'left': 'net:gpu1'})
-    check('a node that was removed', g.status == 400 and 'no address for the node' in g.error, (g.status, getattr(g, 'error', '')))
+    check('a node that was removed', g.status == 400 and 'has no address for the node' in g.error, (g.status, getattr(g, 'error', '')))
 
     # a node that waits for an approval
     fp = open(os.path.join(ctl, 'root.crt'), 'rb').read()

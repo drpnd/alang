@@ -359,6 +359,15 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
                 }
             }
         }
+        // a side of a session of this relay (relay.al): "dfvm-r1\n" and
+        // its ticket
+        if is == 0 && secure_same(buf_ptr(b), "dfvm-r1\n", 8) == 1 {
+            mut wait = 1
+            if buf_len(b) >= 40 {
+                mut c.broken = 1
+                mut r = relay_take(c)
+            }
+        }
         if is == 1 && may == 1 {
             mut s = i64(secure_new(0, g_token))
             if s != 0 {

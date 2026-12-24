@@ -433,13 +433,18 @@ curl -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
   maps; `dfvm-control deny gpu1` shuts it out within seconds.
 - Nodes renew their certificates by themselves. A node whose daemon was
   off for longer than its certificate lives joins again with a new invite.
-- There are no relays yet: the nodes must reach the addresses they
-  listen on (`--host`) from each other, as with tokens.
+- A machine behind NAT or a firewall starts with `dfvmd --net --hidden`:
+  the hub reaches it through a relay, a daemon of the network with a
+  public address, the role `relay` (`invite relay1 relay -`) and
+  `dfvmd --relay --host 0.0.0.0`. The relay only passes encrypted bytes
+  on; the two nodes check each other as they do directly. The control
+  plane and the relay need addresses that every node reaches.
 
 Checked for this guide: a control plane and three daemons on one Mac
 (`dfvm/daemon/tests/overlay_check.py`): graphs without tokens, a group of
 the network, the policy and a local one, renewed certificates, a node
-denied and one removed, a join with an approval, and connections that are
+denied and one removed, a join with an approval, a hidden node through a
+relay, the relay stopped and started again, and connections that are
 refused.
 
 ## dfvmd: a standby
