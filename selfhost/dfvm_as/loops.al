@@ -56,18 +56,38 @@ fn pl_no(why: string) (r: i64)
     mut r = 0
 }
 
-// The fields of instruction i (a row of g_pln): 0 the opcode (1 a vector
-// local at the start of a turn, 2 f32x8.splat, 3 i32x8.splat), 1 and 2
-// its operands (instructions, -1 for none), 3 the local, the form, the
-// stream or the bits of rotl, 4 the offset in the stream, 5 the number of
-// stores before it, 6 1 when it is the same in every turn, 7 its cycle,
-// 8 its place (stage times instructions plus place in the kernel), 9 and
-// 10 the first and the last moment of its result (a read at place p is
-// moment 2p, a write 2p + 1), 11 the registers it takes in turn, 12 its
-// register when field 6 is 1, 13 its stage, 14 1 when it has a cycle, 15
-// the local plus 1 that has its result of the turn before at the start of
-// the loop, 16 1 when that value gets its register in the prologue only,
-// 17 1 when the result is needed behind the loop.
+// The fields of an instruction (a row of g_pln; pl_nd reads one, pl_nds
+// writes it).
+const PN_OP = 0         // its opcode: INS_..., or one of PLN_...
+const PN_A = 1          // its operands: instructions, -1 for none
+const PN_B = 2
+const PN_IMM = 3        // the local, the form, the stream or the bits of
+                        //   rotl
+const PN_OFF = 4        // the offset in the stream
+const PN_VER = 5        // the number of stores before it
+const PN_SAME = 6       // 1 when it is the same in every turn
+const PN_CYCLE = 7      // its cycle
+const PN_PLACE = 8      // its place: stage times instructions plus place
+                        //   in the kernel
+const PN_FROM = 9       // the first and the last moment of its result (a
+const PN_TO = 10        //   read at place p is moment 2p, a write 2p + 1)
+const PN_REGS = 11      // the registers it takes in turn
+const PN_REG = 12       // its register when PN_SAME is 1
+const PN_STAGE = 13     // its stage
+const PN_PLACED = 14    // 1 when it has a cycle
+const PN_CARRY = 15     // the local plus 1 that has its result of the turn
+                        //   before at the start of the loop
+const PN_PROLOGUE = 16  // 1 when that value gets its register in the
+                        //   prologue only
+const PN_AFTER = 17     // 1 when the result is needed behind the loop
+
+// The opcodes of the instructions that are not those of the text.  An
+// opcode above PLN_LAST is an instruction of DFVM on vectors.
+const PLN_LOCAL = 1     // a vector local at the start of a turn
+const PLN_F32_SPLAT = 2 // f32x8.splat
+const PLN_I32_SPLAT = 3 // i32x8.splat
+const PLN_LAST = 3
+
 fn pl_nd(i: i64, f: i64) (r: i64)
 {
     mut r = __mem_load(g_pln + i * 160 + f * 8)
@@ -80,10 +100,15 @@ fn pl_nds(i: i64, f: i64, v: i64) (r: i64)
 }
 
 // The fields of the local in slot k while the loop is read (a row of
-// g_pls): 0 the form or the instruction plus 1 that it is now (0: not
-// changed yet), 1 its uses, 2 the instruction plus 1 of its value at the
-// start of a turn, 3 its step, 4 1 when a turn reads it before it
-// changes it.
+// g_pls; pl_sl and pl_sls).
+const PS_NOW = 0        // the form or the instruction plus 1 that it is
+                        //   now (0: not changed yet)
+const PS_USES = 1       // its uses
+const PS_START = 2      // the instruction plus 1 of its value at the start
+                        //   of a turn
+const PS_STEP = 3       // its step
+const PS_READ_FIRST = 4 // 1 when a turn reads it before it changes it
+
 fn pl_sl(k: i64, f: i64) (r: i64)
 {
     mut r = __mem_load(g_pls + k * 40 + f * 8)
@@ -95,10 +120,16 @@ fn pl_sls(k: i64, f: i64, v: i64) (r: i64)
     mut r = 0
 }
 
-// The fields of stream t (a row of g_plt): 0 its form, 1 the distance
-// from turn to turn, 2 what its pointer is ahead of the turn it stands
-// for, 3 and 4 the first and the last byte plus 1 of a turn, 5 1 when it
-// is stored to, 6 1 for a load of bf16.
+// The fields of stream t (a row of g_plt; pl_st and pl_sts).
+const PT_FORM = 0       // its form
+const PT_STEP = 1       // the distance from turn to turn
+const PT_AHEAD = 2      // what its pointer is ahead of the turn it stands
+                        //   for
+const PT_LOW = 3        // the first and the last byte plus 1 of a turn
+const PT_HIGH = 4
+const PT_STORED = 5     // 1 when it is stored to
+const PT_BF16 = 6       // 1 for a load of bf16
+
 fn pl_st(t: i64, f: i64) (r: i64)
 {
     mut r = __mem_load(g_plt + t * 64 + f * 8)
@@ -110,8 +141,13 @@ fn pl_sts(t: i64, f: i64, v: i64) (r: i64)
     mut r = 0
 }
 
-// The fields of bound i (a row of g_plb): 0 the local, 1 the constant, 2
-// 1 for lt, 3 the local that is the limit, 4 1 when it is done.
+// The fields of bound i (a row of g_plb; pl_bd).
+const PB_LOCAL = 0      // the local
+const PB_CONST = 1      // the constant
+const PB_LT = 2         // 1 for lt
+const PB_LIMIT = 3      // the local that is the limit
+const PB_DONE = 4       // 1 when it is done
+
 fn pl_bd(i: i64, f: i64) (r: i64)
 {
     mut r = __mem_load(g_plb + i * 40 + f * 8)
@@ -119,8 +155,13 @@ fn pl_bd(i: i64, f: i64) (r: i64)
 
 // --- Forms: a constant plus up to 4 locals times a constant ---
 //
-// A row of g_plf: 0 the constant, 1 the number of locals, then the slot
-// and the factor of each, by slot.
+// A row of g_plf (pl_f reads a field): the constant, the number of
+// locals, then the slot and the factor of each, by slot.
+const PF_CONST = 0      // the constant
+const PF_COUNT = 1      // the number of locals
+const PF_SLOT = 2       // the slot and the factor of the first local;
+const PF_FACTOR = 3     //   those of local i are 2 * i fields further
+
 fn pl_f(i: i64, f: i64) (r: i64)
 {
     mut r = __mem_load(g_plf + i * 96 + f * 8)
@@ -144,7 +185,7 @@ fn pl_form(c: i64) (r: i64)
 fn pl_form_put(f: i64, slot: i64, k: i64) (r: i64)
 {
     let n: i64 = 0
-    mut n = pl_f(f, 1)
+    mut n = pl_f(f, PF_COUNT)
     if k != 0 {
         if n >= 4 {
             mut r = pl_no("an address with too many locals")
@@ -166,21 +207,21 @@ fn pl_form_add(a: i64, b: i64, k: i64) (r: i64)
     let sa: i64 = 0
     let sb: i64 = 0
     let c: i64 = 0
-    mut f = pl_form(pl_f(a, 0) + k * pl_f(b, 0))
+    mut f = pl_form(pl_f(a, PF_CONST) + k * pl_f(b, PF_CONST))
     mut i = 0
     mut j = 0
-    while i < pl_f(a, 1) || j < pl_f(b, 1) {
+    while i < pl_f(a, PF_COUNT) || j < pl_f(b, PF_COUNT) {
         mut sa = 1 << 40
         mut sb = 1 << 40
-        if i < pl_f(a, 1) { mut sa = pl_f(a, 2 + 2 * i) }
-        if j < pl_f(b, 1) { mut sb = pl_f(b, 2 + 2 * j) }
+        if i < pl_f(a, PF_COUNT) { mut sa = pl_f(a, PF_SLOT + 2 * i) }
+        if j < pl_f(b, PF_COUNT) { mut sb = pl_f(b, PF_SLOT + 2 * j) }
         mut c = 0
         if sa <= sb {
-            mut c = pl_f(a, 3 + 2 * i)
+            mut c = pl_f(a, PF_FACTOR + 2 * i)
             mut i = i + 1
         }
         if sb <= sa {
-            mut c = c + k * pl_f(b, 3 + 2 * j)
+            mut c = c + k * pl_f(b, PF_FACTOR + 2 * j)
             mut j = j + 1
         }
         if sb < sa { mut sa = sb }
@@ -194,12 +235,12 @@ fn pl_form_same(a: i64, b: i64) (r: i64)
 {
     let i: i64 = 0
     mut r = 1
-    if pl_f(a, 1) != pl_f(b, 1) {
+    if pl_f(a, PF_COUNT) != pl_f(b, PF_COUNT) {
         mut r = 0
     } else {
         mut i = 0
-        while i < 2 * pl_f(a, 1) {
-            if pl_f(a, 2 + i) != pl_f(b, 2 + i) { mut r = 0 }
+        while i < 2 * pl_f(a, PF_COUNT) {
+            if pl_f(a, PF_SLOT + i) != pl_f(b, PF_SLOT + i) { mut r = 0 }
             mut i = i + 1
         }
     }
@@ -233,7 +274,7 @@ fn pl_local(count: i64) (r: i64)
     if r < 0 {
         mut r = pl_no("a local")
         mut r = -1
-    } else if count == 1 { __mem_store(g_pls + r * 40 + 8, pl_sl(r, 1) + 1) }
+    } else if count == 1 { __mem_store(g_pls + r * 40 + 8, pl_sl(r, PS_USES) + 1) }
 }
 
 // ".bound V C le LIMIT" or ".bound V C lt LIMIT", its first word read.
@@ -311,26 +352,27 @@ fn pl_vpop() (r: i64)
     }
 }
 
-// The instruction op with operands a and b, and fields 3, 4 and 5: the
-// one that is there already, or a new one (always for a store).
+// The instruction op with operands a and b, and the fields PN_IMM, PN_OFF
+// and PN_VER: the one that is there already, or a new one (always for a
+// store).
 fn pl_node(op: i64, a: i64, b: i64, imm: i64, off: i64, ver: i64) (r: i64)
 {
     let i: i64 = 0
     let same: i64 = 0
     mut r = -1
-    if op != 403 {
+    if op != INS_F32X8_STORE {
         mut i = 0
         while i < g_pln_n {
-            if pl_nd(i, 0) == op {
+            if pl_nd(i, PN_OP) == op {
                 mut same = 1
-                if pl_nd(i, 1) != a { mut same = 0 }
-                if pl_nd(i, 2) != b { mut same = 0 }
-                if pl_nd(i, 4) != off { mut same = 0 }
-                if pl_nd(i, 5) != ver { mut same = 0 }
-                if op == 2 || op == 3 {
-                    if pl_form_same(pl_nd(i, 3), imm) == 0 { mut same = 0 }
-                    if pl_f(pl_nd(i, 3), 0) != pl_f(imm, 0) { mut same = 0 }
-                } else if pl_nd(i, 3) != imm { mut same = 0 }
+                if pl_nd(i, PN_A) != a { mut same = 0 }
+                if pl_nd(i, PN_B) != b { mut same = 0 }
+                if pl_nd(i, PN_OFF) != off { mut same = 0 }
+                if pl_nd(i, PN_VER) != ver { mut same = 0 }
+                if op == PLN_F32_SPLAT || op == PLN_I32_SPLAT {
+                    if pl_form_same(pl_nd(i, PN_IMM), imm) == 0 { mut same = 0 }
+                    if pl_f(pl_nd(i, PN_IMM), PF_CONST) != pl_f(imm, PF_CONST) { mut same = 0 }
+                } else if pl_nd(i, PN_IMM) != imm { mut same = 0 }
                 if same == 1 {
                     mut r = i
                     mut i = g_pln_n
@@ -351,12 +393,12 @@ fn pl_node(op: i64, a: i64, b: i64, imm: i64, off: i64, ver: i64) (r: i64)
             mut same = pl_nds(r, i, 0)
             mut i = i + 1
         }
-        mut same = pl_nds(r, 0, op)
-        mut same = pl_nds(r, 1, a)
-        mut same = pl_nds(r, 2, b)
-        mut same = pl_nds(r, 3, imm)
-        mut same = pl_nds(r, 4, off)
-        mut same = pl_nds(r, 5, ver)
+        mut same = pl_nds(r, PN_OP, op)
+        mut same = pl_nds(r, PN_A, a)
+        mut same = pl_nds(r, PN_B, b)
+        mut same = pl_nds(r, PN_IMM, imm)
+        mut same = pl_nds(r, PN_OFF, off)
+        mut same = pl_nds(r, PN_VER, ver)
     }
 }
 
@@ -368,7 +410,7 @@ fn pl_stream(f: i64) (r: i64)
     mut i = 0
     while i < g_plt_n {
         if r < 0 {
-            if pl_form_same(pl_st(i, 0), f) == 1 { mut r = i }
+            if pl_form_same(pl_st(i, PT_FORM), f) == 1 { mut r = i }
         }
         mut i = i + 1
     }
@@ -404,99 +446,99 @@ fn pl_body(op: i64) (r: i64)
     let k: i64 = 0
     let done: i64 = 0
     mut done = 0
-    if op == 64 {
+    if op == INS_PUSH_LOCAL {
         mut done = 1
         mut k = pl_local(1)
         if k >= 0 {
-            mut a = pl_sl(k, 0) - 1
+            mut a = pl_sl(k, PS_NOW) - 1
             if __mem_load(g_kw_vec + k * 8) == 1 {
                 if a < 0 {
-                    mut a = pl_node(1, -1, -1, k, 0, 0)
-                    mut r = pl_sls(k, 2, a + 1)
+                    mut a = pl_node(PLN_LOCAL, -1, -1, k, 0, 0)
+                    mut r = pl_sls(k, PS_START, a + 1)
                 }
                 mut r = pl_vpush(a)
             } else {
                 if a < 0 {
                     mut a = pl_form(0)
                     mut r = pl_form_put(a, k, 1)
-                    mut r = pl_sls(k, 4, 1)
+                    mut r = pl_sls(k, PS_READ_FIRST, 1)
                 }
                 mut r = pl_push(a)
             }
         }
     }
-    if op == 65 {
+    if op == INS_POP_LOCAL {
         mut done = 1
         mut k = pl_local(1)
         if k >= 0 {
             if __mem_load(g_kw_vec + k * 8) == 1 {
-                mut r = pl_sls(k, 0, pl_vpop() + 1)
+                mut r = pl_sls(k, PS_NOW, pl_vpop() + 1)
             } else {
-                mut r = pl_sls(k, 0, pl_pop() + 1)
+                mut r = pl_sls(k, PS_NOW, pl_pop() + 1)
             }
         }
     }
-    if op == 1 {
+    if op == INS_PUSH_I64 {
         mut done = 1
         mut r = pl_push(pl_form(scan_int()))
     }
-    if op == 16 || op == 17 {
+    if op == INS_I64_ADD || op == INS_I64_SUB {
         mut done = 1
         mut b = pl_pop()
         mut a = pl_pop()
         mut k = 1
-        if op == 17 { mut k = -1 }
+        if op == INS_I64_SUB { mut k = -1 }
         mut r = pl_push(pl_form_add(a, b, k))
     }
-    if op == 18 || op == 52 {
+    if op == INS_I64_MUL || op == INS_I64_SHL {
         // by a constant only
         mut done = 1
         mut b = pl_pop()
         mut a = pl_pop()
-        if op == 18 {
-            if pl_f(b, 1) != 0 {
+        if op == INS_I64_MUL {
+            if pl_f(b, PF_COUNT) != 0 {
                 mut k = a
                 mut a = b
                 mut b = k
             }
         }
-        mut k = pl_f(b, 0)
-        if pl_f(b, 1) != 0 { mut r = pl_no("a product of two locals") }
-        if op == 52 { mut k = 1 << (k & 63) }
+        mut k = pl_f(b, PF_CONST)
+        if pl_f(b, PF_COUNT) != 0 { mut r = pl_no("a product of two locals") }
+        if op == INS_I64_SHL { mut k = 1 << (k & 63) }
         mut r = pl_push(pl_form_add(pl_form(0), a, k))
     }
-    if op == 400 || op == 418 {
+    if op == INS_F32X8_SPLAT || op == INS_I32X8_SPLAT {
         mut done = 1
-        mut k = 2
-        if op == 418 { mut k = 3 }
+        mut k = PLN_F32_SPLAT
+        if op == INS_I32X8_SPLAT { mut k = PLN_I32_SPLAT }
         mut r = pl_vpush(pl_node(k, -1, -1, pl_pop(), 0, 0))
     }
-    if op == 401 || op == 402 || op == 413 {
+    if op == INS_F32X8_LOAD || op == INS_F32X8_LOAD_BF16 || op == INS_I8X32_LOAD {
         mut done = 1
         mut k = op
-        if op == 413 { mut k = 401 }
+        if op == INS_I8X32_LOAD { mut k = INS_F32X8_LOAD }
         mut a = pl_pop()
-        mut b = pl_f(a, 0) + pl_offset()
+        mut b = pl_f(a, PF_CONST) + pl_offset()
         mut r = pl_vpush(pl_node(k, -1, -1, pl_stream(a), b, g_pl_ver))
     }
-    if op == 403 {
+    if op == INS_F32X8_STORE {
         mut done = 1
         mut k = pl_vpop()
         mut a = pl_pop()
-        mut b = pl_f(a, 0) + pl_offset()
-        mut r = pl_node(403, k, -1, pl_stream(a), b, g_pl_ver)
+        mut b = pl_f(a, PF_CONST) + pl_offset()
+        mut r = pl_node(INS_F32X8_STORE, k, -1, pl_stream(a), b, g_pl_ver)
         mut g_pl_ver = g_pl_ver + 1
     }
-    if (op >= 404 && op <= 409) || (op >= 414 && op <= 417) || op == 422 {
+    if (op >= INS_F32X8_ADD && op <= INS_F32X8_MAX) || (op >= INS_I8X32_DOT4 && op <= INS_I32X8_SUB) || op == INS_I32X8_XOR {
         mut done = 1
         mut b = pl_vpop()
         mut a = pl_vpop()
         mut r = pl_vpush(pl_node(op, a, b, 0, 0, 0))
     }
-    if op == 410 || op == 420 || op == 421 || op == 423 {
+    if op == INS_F32X8_SQRT || op == INS_I32X8_TO_F32 || op == INS_F32X8_TO_I32 || op == INS_I32X8_ROTL {
         mut done = 1
         mut k = 0
-        if op == 423 { mut k = scan_int() }
+        if op == INS_I32X8_ROTL { mut k = scan_int() }
         mut a = pl_vpop()
         mut r = pl_vpush(pl_node(op, a, -1, k, 0, 0))
     }
@@ -555,19 +597,19 @@ fn pl_read() (r: i64)
                 if op < 0 { mut op = vec_mnemonic() }
                 if part == 1 {
                     // the bounds say what it does; it changes nothing
-                    if op == 64 {
+                    if op == INS_PUSH_LOCAL {
                         mut r = pl_local(1)
-                    } else if op == 82 {
+                    } else if op == INS_BR_IFZ {
                         mut part = 2
                     } else {
-                        if op < 32 {
-                            if op != 1 && op != 16 && op != 17 && op != 18 { mut r = pl_no("the condition") }
+                        if op < INS_I64_EQ {
+                            if op != INS_PUSH_I64 && op != INS_I64_ADD && op != INS_I64_SUB && op != INS_I64_MUL { mut r = pl_no("the condition") }
                         }
-                        if op > 39 {
-                            if op != 48 { mut r = pl_no("the condition") }
+                        if op > INS_I64_LE_U {
+                            if op != INS_I64_AND { mut r = pl_no("the condition") }
                         }
                     }
-                } else if op == 80 {
+                } else if op == INS_BR {
                     mut r = scan_word()
                     if pl_is_label() == 0 { mut r = pl_no("the form of the loop") }
                     mut part = 3
@@ -600,8 +642,8 @@ fn pl_log2(v: i64) (r: i64)
 fn pl_changed(k: i64) (r: i64)
 {
     mut r = 0
-    if pl_sl(k, 0) != 0 {
-        if pl_sl(k, 0) != pl_sl(k, 2) { mut r = 1 }
+    if pl_sl(k, PS_NOW) != 0 {
+        if pl_sl(k, PS_NOW) != pl_sl(k, PS_START) { mut r = 1 }
     }
 }
 
@@ -611,8 +653,8 @@ fn pl_stride(f: i64) (r: i64)
     let i: i64 = 0
     mut r = 0
     mut i = 0
-    while i < pl_f(f, 1) {
-        mut r = r + pl_f(f, 3 + 2 * i) * pl_sl(pl_f(f, 2 + 2 * i), 3)
+    while i < pl_f(f, PF_COUNT) {
+        mut r = r + pl_f(f, PF_FACTOR + 2 * i) * pl_sl(pl_f(f, PF_SLOT + 2 * i), PS_STEP)
         mut i = i + 1
     }
 }
@@ -631,44 +673,44 @@ fn pl_check() (r: i64)
     // the locals: a whole number grows by a constant, or no one sees it
     mut k = 0
     while k < g_kw_n {
-        mut f = pl_sl(k, 0) - 1
+        mut f = pl_sl(k, PS_NOW) - 1
         mut out = 0
-        if __mem_load(g_kw_use + k * 8) != pl_sl(k, 1) { mut out = 1 }
+        if __mem_load(g_kw_use + k * 8) != pl_sl(k, PS_USES) { mut out = 1 }
         if f >= 0 && __mem_load(g_kw_vec + k * 8) == 0 {
             mut a = 0
-            if pl_f(f, 1) == 1 {
-                if pl_f(f, 2) == k {
-                    if pl_f(f, 3) == 1 { mut a = 1 }
+            if pl_f(f, PF_COUNT) == 1 {
+                if pl_f(f, PF_SLOT) == k {
+                    if pl_f(f, PF_FACTOR) == 1 { mut a = 1 }
                 }
             }
             if a == 1 {
-                mut r = pl_sls(k, 3, pl_f(f, 0))
-                if pl_f(f, 0) > 1 << 30 || pl_f(f, 0) < 0 - (1 << 30) { mut r = pl_no("a step") }
-            } else if out + pl_sl(k, 4) > 0 { mut r = pl_no("a local that does not grow by a constant") }
+                mut r = pl_sls(k, PS_STEP, pl_f(f, PF_CONST))
+                if pl_f(f, PF_CONST) > 1 << 30 || pl_f(f, PF_CONST) < 0 - (1 << 30) { mut r = pl_no("a step") }
+            } else if out + pl_sl(k, PS_READ_FIRST) > 0 { mut r = pl_no("a local that does not grow by a constant") }
         }
         mut k = k + 1
     }
     // the bounds
     mut i = 0
     while i < g_plb_n {
-        if pl_log2(pl_sl(pl_bd(i, 0), 3)) < 0 { mut r = pl_no("the locals of a bound") }
-        if pl_sl(pl_bd(i, 3), 0) != 0 { mut r = pl_no("the locals of a bound") }
-        if __mem_load(g_kw_vec + pl_bd(i, 0) * 8) + __mem_load(g_kw_vec + pl_bd(i, 3) * 8) != 0 { mut r = pl_no("the locals of a bound") }
+        if pl_log2(pl_sl(pl_bd(i, PB_LOCAL), PS_STEP)) < 0 { mut r = pl_no("the locals of a bound") }
+        if pl_sl(pl_bd(i, PB_LIMIT), PS_NOW) != 0 { mut r = pl_no("the locals of a bound") }
+        if __mem_load(g_kw_vec + pl_bd(i, PB_LOCAL) * 8) + __mem_load(g_kw_vec + pl_bd(i, PB_LIMIT) * 8) != 0 { mut r = pl_no("the locals of a bound") }
         mut i = i + 1
     }
     // the streams
     mut i = 0
     while i < g_plt_n {
-        mut f = pl_st(i, 0)
-        mut r = pl_sts(i, 1, pl_stride(f))
-        if pl_st(i, 1) < 0 { mut r = pl_no("an address") }
-        if pl_st(i, 1) > 65536 { mut r = pl_no("an address") }
-        mut r = pl_sts(i, 3, 1 << 40)
-        mut r = pl_sts(i, 4, 0 - (1 << 40))
-        if pl_f(f, 1) == 0 { mut r = pl_no("an address") }
+        mut f = pl_st(i, PT_FORM)
+        mut r = pl_sts(i, PT_STEP, pl_stride(f))
+        if pl_st(i, PT_STEP) < 0 { mut r = pl_no("an address") }
+        if pl_st(i, PT_STEP) > 65536 { mut r = pl_no("an address") }
+        mut r = pl_sts(i, PT_LOW, 1 << 40)
+        mut r = pl_sts(i, PT_HIGH, 0 - (1 << 40))
+        if pl_f(f, PF_COUNT) == 0 { mut r = pl_no("an address") }
         mut k = 0
-        while k < pl_f(f, 1) {
-            mut a = pl_log2(pl_f(f, 3 + 2 * k))
+        while k < pl_f(f, PF_COUNT) {
+            mut a = pl_log2(pl_f(f, PF_FACTOR + 2 * k))
             if a < 0 { mut r = pl_no("an address") }
             if a > 20 { mut r = pl_no("an address") }
             mut k = k + 1
@@ -679,43 +721,43 @@ fn pl_check() (r: i64)
     mut g_pl_n = 0
     mut i = 0
     while i < g_pln_n {
-        mut op = pl_nd(i, 0)
+        mut op = pl_nd(i, PN_OP)
         mut inv = 0
-        if op == 1 {
-            if pl_changed(pl_nd(i, 3)) == 0 { mut inv = 1 }
+        if op == PLN_LOCAL {
+            if pl_changed(pl_nd(i, PN_IMM)) == 0 { mut inv = 1 }
         }
-        if op == 2 || op == 3 {
+        if op == PLN_F32_SPLAT || op == PLN_I32_SPLAT {
             mut inv = 1
-            mut f = pl_nd(i, 3)
-            if pl_f(f, 1) > 1 { mut r = pl_no("a number that is not the same in every turn") }
-            if pl_f(f, 1) == 1 {
-                if pl_f(f, 3) != 1 { mut r = pl_no("a number that is not the same in every turn") }
-                if pl_f(f, 0) != 0 { mut r = pl_no("a number that is not the same in every turn") }
-                if pl_sl(pl_f(f, 2), 0) != 0 { mut r = pl_no("a number that is not the same in every turn") }
+            mut f = pl_nd(i, PN_IMM)
+            if pl_f(f, PF_COUNT) > 1 { mut r = pl_no("a number that is not the same in every turn") }
+            if pl_f(f, PF_COUNT) == 1 {
+                if pl_f(f, PF_FACTOR) != 1 { mut r = pl_no("a number that is not the same in every turn") }
+                if pl_f(f, PF_CONST) != 0 { mut r = pl_no("a number that is not the same in every turn") }
+                if pl_sl(pl_f(f, PF_SLOT), PS_NOW) != 0 { mut r = pl_no("a number that is not the same in every turn") }
             }
         }
-        if op >= 401 && op <= 403 {
-            mut k = pl_nd(i, 3)
-            mut a = pl_nd(i, 4)
+        if op >= INS_F32X8_LOAD && op <= INS_F32X8_STORE {
+            mut k = pl_nd(i, PN_IMM)
+            mut a = pl_nd(i, PN_OFF)
             mut f = 32
-            if op == 402 {
+            if op == INS_F32X8_LOAD_BF16 {
                 mut f = 16
-                mut r = pl_sts(k, 6, 1)
+                mut r = pl_sts(k, PT_BF16, 1)
             }
-            if op == 403 { mut r = pl_sts(k, 5, 1) }
-            if a < pl_st(k, 3) { mut r = pl_sts(k, 3, a) }
-            if a + f > pl_st(k, 4) { mut r = pl_sts(k, 4, a + f) }
+            if op == INS_F32X8_STORE { mut r = pl_sts(k, PT_STORED, 1) }
+            if a < pl_st(k, PT_LOW) { mut r = pl_sts(k, PT_LOW, a) }
+            if a + f > pl_st(k, PT_HIGH) { mut r = pl_sts(k, PT_HIGH, a + f) }
             if a > 65536 { mut r = pl_no("an address") }
             if a < -65536 { mut r = pl_no("an address") }
         }
-        if op >= 404 {
-            mut inv = pl_nd(pl_nd(i, 1), 6)
-            if pl_nd(i, 2) >= 0 {
-                if pl_nd(pl_nd(i, 2), 6) == 0 { mut inv = 0 }
+        if op >= INS_F32X8_ADD {
+            mut inv = pl_nd(pl_nd(i, PN_A), PN_SAME)
+            if pl_nd(i, PN_B) >= 0 {
+                if pl_nd(pl_nd(i, PN_B), PN_SAME) == 0 { mut inv = 0 }
             }
         }
-        mut r = pl_nds(i, 6, inv)
-        if op > 3 && inv == 0 { mut g_pl_n = g_pl_n + 1 }
+        mut r = pl_nds(i, PN_SAME, inv)
+        if op > PLN_LAST && inv == 0 { mut g_pl_n = g_pl_n + 1 }
         mut i = i + 1
     }
     if g_pl_n == 0 { mut r = pl_no("nothing to do") }
@@ -724,19 +766,19 @@ fn pl_check() (r: i64)
     mut k = 0
     while k < g_kw_n {
         if __mem_load(g_kw_vec + k * 8) == 1 && pl_changed(k) == 1 {
-            mut f = pl_sl(k, 0) - 1
+            mut f = pl_sl(k, PS_NOW) - 1
             mut out = 0
-            if __mem_load(g_kw_use + k * 8) != pl_sl(k, 1) { mut out = 1 }
-            if pl_sl(k, 2) != 0 { mut out = 1 }
+            if __mem_load(g_kw_use + k * 8) != pl_sl(k, PS_USES) { mut out = 1 }
+            if pl_sl(k, PS_START) != 0 { mut out = 1 }
             if out == 1 {
-                if pl_nd(f, 0) <= 3 { mut r = pl_no("a vector local that gets the value of another one") }
-                if pl_nd(f, 6) == 1 { mut r = pl_no("a vector local that gets the value of another one") }
-                mut r = pl_nds(f, 17, 1)
+                if pl_nd(f, PN_OP) <= PLN_LAST { mut r = pl_no("a vector local that gets the value of another one") }
+                if pl_nd(f, PN_SAME) == 1 { mut r = pl_no("a vector local that gets the value of another one") }
+                mut r = pl_nds(f, PN_AFTER, 1)
             }
-            if pl_sl(k, 2) != 0 {
+            if pl_sl(k, PS_START) != 0 {
                 // two locals with one value here may have had two before
-                if pl_nd(f, 15) != 0 { mut r = pl_no("a vector local that gets the value of another one") }
-                mut r = pl_nds(f, 15, k + 1)
+                if pl_nd(f, PN_CARRY) != 0 { mut r = pl_no("a vector local that gets the value of another one") }
+                mut r = pl_nds(f, PN_CARRY, k + 1)
             }
         }
         mut k = k + 1
@@ -767,31 +809,31 @@ fn pl_cost(op: i64, k: i64, u: i64) (r: i64)
     if g_isa == ISA_AARCH64 {
         mut v = 2
         mut lat = 3
-        if op == 401 {
+        if op == INS_F32X8_LOAD {
             mut l = 2
             mut v = 0
             mut n = 1
             mut lat = 4
         }
-        if op == 402 {
+        if op == INS_F32X8_LOAD_BF16 {
             mut l = 1
             mut n = 3
             mut lat = 7
         }
-        if op == 403 {
+        if op == INS_F32X8_STORE {
             mut s = 2
             mut v = 0
             mut n = 1
             mut lat = 1
         }
-        if op == 406 { mut lat = 4 }
-        if op == 407 { mut lat = 10 }
-        if op == 408 || op == 409 {
+        if op == INS_F32X8_MUL { mut lat = 4 }
+        if op == INS_F32X8_DIV { mut lat = 10 }
+        if op == INS_F32X8_MIN || op == INS_F32X8_MAX {
             mut v = 4
             mut lat = 4
         }
-        if op == 410 { mut lat = 13 }
-        if op == 414 {
+        if op == INS_F32X8_SQRT { mut lat = 13 }
+        if op == INS_I8X32_DOT4 {
             mut n = 4
             if g_os != OS_MACOS {
                 mut v = 10
@@ -799,49 +841,49 @@ fn pl_cost(op: i64, k: i64, u: i64) (r: i64)
                 mut lat = 8
             }
         }
-        if op == 416 || op == 417 || op == 422 { mut lat = 2 }
-        if op == 423 && k != 16 {
+        if op == INS_I32X8_ADD || op == INS_I32X8_SUB || op == INS_I32X8_XOR { mut lat = 2 }
+        if op == INS_I32X8_ROTL && k != 16 {
             mut v = 4
             mut lat = 4
         }
     } else {
         mut v = 1
         mut lat = 4
-        if op == 401 {
+        if op == INS_F32X8_LOAD {
             mut l = 1
             mut v = 0
             mut n = 1
             mut lat = 7
         }
-        if op == 402 {
+        if op == INS_F32X8_LOAD_BF16 {
             mut l = 1
             mut v = 2
             mut lat = 9
         }
-        if op == 403 {
+        if op == INS_F32X8_STORE {
             mut s = 1
             mut v = 0
             mut n = 1
             mut lat = 1
         }
-        if op == 407 {
+        if op == INS_F32X8_DIV {
             mut v = 4
             mut lat = 11
         }
-        if op == 410 {
+        if op == INS_F32X8_SQRT {
             mut v = 4
             mut lat = 13
         }
-        if op == 414 {
+        if op == INS_I8X32_DOT4 {
             mut v = 9
             mut lat = 8
         }
-        if op == 415 {
+        if op == INS_I32X8_HADD {
             mut v = 4
             mut lat = 6
         }
-        if op == 416 || op == 417 || op == 422 { mut lat = 1 }
-        if op == 423 {
+        if op == INS_I32X8_ADD || op == INS_I32X8_SUB || op == INS_I32X8_XOR { mut lat = 1 }
+        if op == INS_I32X8_ROTL {
             mut v = 3
             mut lat = 2
         }
@@ -874,16 +916,24 @@ fn pl_unit(u: i64) (r: i64)
 fn pl_in(i: i64) (r: i64)
 {
     mut r = 0
-    if pl_nd(i, 0) > 3 {
-        if pl_nd(i, 6) == 0 { mut r = 1 }
+    if pl_nd(i, PN_OP) > PLN_LAST {
+        if pl_nd(i, PN_SAME) == 0 { mut r = 1 }
     }
 }
 
 // --- The graph ---
 
+// The fields of a dependence (a row of g_ple; pl_e): instruction PE_TO of
+// the turn PE_TURNS turns after that of PE_FROM must come PE_LAT cycles
+// after it or later.
+const PE_FROM = 0
+const PE_TO = 1
+const PE_LAT = 2
+const PE_TURNS = 3
+const PE_VALUE = 4      // 1 when it reads the result of PE_FROM
+
 // Instruction v of the turn d turns after that of u must come lat cycles
-// after u or later; val is 1 when it reads the result of u.  (A row of
-// g_ple: u, v, lat, d, val.)
+// after u or later; val is 1 when it reads the result of u.
 fn pl_edge(u: i64, v: i64, lat: i64, d: i64, val: i64) (r: i64)
 {
     if g_ple_n >= 6000 {
@@ -912,13 +962,13 @@ fn pl_edge_arg(i: i64, x: i64) (r: i64)
     mut d = 0
     mut u = x
     if x >= 0 {
-        if pl_nd(x, 6) == 0 {
-            if pl_nd(x, 0) == 1 {
+        if pl_nd(x, PN_SAME) == 0 {
+            if pl_nd(x, PN_OP) == PLN_LOCAL {
                 // the value a local has from the turn before
-                mut u = pl_sl(pl_nd(x, 3), 0) - 1
+                mut u = pl_sl(pl_nd(x, PN_IMM), PS_NOW) - 1
                 mut d = 1
             }
-            mut r = pl_edge(u, i, pl_cost(pl_nd(u, 0), pl_nd(u, 3), 4), d, 1)
+            mut r = pl_edge(u, i, pl_cost(pl_nd(u, PN_OP), pl_nd(u, PN_IMM), 4), d, 1)
         }
     }
     mut r = 0
@@ -942,8 +992,8 @@ fn pl_edges() (r: i64)
     mut i = 0
     while i < g_pln_n {
         if pl_in(i) == 1 {
-            mut r = pl_edge_arg(i, pl_nd(i, 1))
-            mut r = pl_edge_arg(i, pl_nd(i, 2))
+            mut r = pl_edge_arg(i, pl_nd(i, PN_A))
+            mut r = pl_edge_arg(i, pl_nd(i, PN_B))
         }
         mut i = i + 1
     }
@@ -952,23 +1002,23 @@ fn pl_edges() (r: i64)
         mut j = 0
         while j < g_pln_n {
             mut on = 0
-            if pl_nd(i, 0) == 403 || pl_nd(j, 0) == 403 { mut on = 1 }
-            if pl_nd(i, 0) < 401 || pl_nd(i, 0) > 403 { mut on = 0 }
-            if pl_nd(j, 0) < 401 || pl_nd(j, 0) > 403 { mut on = 0 }
+            if pl_nd(i, PN_OP) == INS_F32X8_STORE || pl_nd(j, PN_OP) == INS_F32X8_STORE { mut on = 1 }
+            if pl_nd(i, PN_OP) < INS_F32X8_LOAD || pl_nd(i, PN_OP) > INS_F32X8_STORE { mut on = 0 }
+            if pl_nd(j, PN_OP) < INS_F32X8_LOAD || pl_nd(j, PN_OP) > INS_F32X8_STORE { mut on = 0 }
             if on == 1 {
-                mut st = pl_st(pl_nd(i, 3), 1)
-                if pl_st(pl_nd(j, 3), 1) != st { mut on = 0 }
+                mut st = pl_st(pl_nd(i, PN_IMM), PT_STEP)
+                if pl_st(pl_nd(j, PN_IMM), PT_STEP) != st { mut on = 0 }
             }
             if on == 1 {
                 mut si = 32
                 mut sj = 32
-                if pl_nd(i, 0) == 402 { mut si = 16 }
-                if pl_nd(j, 0) == 402 { mut sj = 16 }
+                if pl_nd(i, PN_OP) == INS_F32X8_LOAD_BF16 { mut si = 16 }
+                if pl_nd(j, PN_OP) == INS_F32X8_LOAD_BF16 { mut sj = 16 }
                 mut d = 0
                 if j <= i { mut d = 1 }
                 while d < 8 {
-                    mut a = pl_nd(i, 4)
-                    mut b = pl_nd(j, 4) + st * d
+                    mut a = pl_nd(i, PN_OFF)
+                    mut b = pl_nd(j, PN_OFF) + st * d
                     if a < b + sj && b < a + si {
                         mut r = pl_edge(i, j, 1, d, 0)
                     }
@@ -997,7 +1047,7 @@ fn pl_mii() (r: i64)
         mut n = 0
         mut i = 0
         while i < g_pln_n {
-            if pl_in(i) == 1 { mut n = n + pl_cost(pl_nd(i, 0), pl_nd(i, 3), u) }
+            if pl_in(i) == 1 { mut n = n + pl_cost(pl_nd(i, PN_OP), pl_nd(i, PN_IMM), u) }
             mut i = i + 1
         }
         mut t = (n + pl_unit(u) - 1) / pl_unit(u)
@@ -1006,8 +1056,8 @@ fn pl_mii() (r: i64)
     }
     mut i = 0
     while i < g_ple_n {
-        if pl_e(i, 0) == pl_e(i, 1) {
-            mut t = (pl_e(i, 2) + pl_e(i, 3) - 1) / pl_e(i, 3)
+        if pl_e(i, PE_FROM) == pl_e(i, PE_TO) {
+            mut t = (pl_e(i, PE_LAT) + pl_e(i, PE_TURNS) - 1) / pl_e(i, PE_TURNS)
             if t > best { mut best = t }
         }
         mut i = i + 1
@@ -1029,7 +1079,7 @@ fn pl_place(i: i64, t: i64, ii: i64, put: i64) (r: i64)
     mut r = 1
     mut u = 0
     while u < 4 {
-        mut c = pl_cost(pl_nd(i, 0), pl_nd(i, 3), u)
+        mut c = pl_cost(pl_nd(i, PN_OP), pl_nd(i, PN_IMM), u)
         mut k = 0
         while c > 0 && r == 1 {
             mut at = g_plm + (u * 1024 + ((t + k) % ii + ii) % ii) * 8
@@ -1091,7 +1141,7 @@ fn pl_sched(ii: i64, scale: i64) (r: i64)
     }
     mut i = 0
     while i < g_pln_n {
-        mut r = pl_nds(i, 14, 0)
+        mut r = pl_nds(i, PN_PLACED, 0)
         mut i = i + 1
     }
     mut first = big
@@ -1104,18 +1154,18 @@ fn pl_sched(ii: i64, scale: i64) (r: i64)
             mut lo = 0 - big
             mut j = 0
             while j < g_ple_n {
-                mut u = pl_e(j, 0)
-                mut v = pl_e(j, 1)
+                mut u = pl_e(j, PE_FROM)
+                mut v = pl_e(j, PE_TO)
                 if u == i || v == i {
-                    mut lat = pl_lat(pl_e(j, 2), scale) - pl_e(j, 3) * ii
+                    mut lat = pl_lat(pl_e(j, PE_LAT), scale) - pl_e(j, PE_TURNS) * ii
                     if u == v {
                         if lat > 0 { mut ok = 0 }
                     } else if u == i {
-                        if pl_nd(v, 14) == 1 {
-                            if pl_nd(v, 7) - lat < hi { mut hi = pl_nd(v, 7) - lat }
+                        if pl_nd(v, PN_PLACED) == 1 {
+                            if pl_nd(v, PN_CYCLE) - lat < hi { mut hi = pl_nd(v, PN_CYCLE) - lat }
                         }
-                    } else if pl_nd(u, 14) == 1 {
-                        if pl_nd(u, 7) + lat > lo { mut lo = pl_nd(u, 7) + lat }
+                    } else if pl_nd(u, PN_PLACED) == 1 {
+                        if pl_nd(u, PN_CYCLE) + lat > lo { mut lo = pl_nd(u, PN_CYCLE) + lat }
                     }
                 }
                 mut j = j + 1
@@ -1146,8 +1196,8 @@ fn pl_sched(ii: i64, scale: i64) (r: i64)
                 mut ok = 0
             } else {
                 mut r = pl_place(i, t, ii, 1)
-                mut r = pl_nds(i, 7, t)
-                mut r = pl_nds(i, 14, 1)
+                mut r = pl_nds(i, PN_CYCLE, t)
+                mut r = pl_nds(i, PN_PLACED, 1)
                 if t < first { mut first = t }
                 if t > last { mut last = t }
             }
@@ -1157,7 +1207,7 @@ fn pl_sched(ii: i64, scale: i64) (r: i64)
     if ok == 1 {
         mut i = 0
         while i < g_pln_n {
-            if pl_in(i) == 1 { mut r = pl_nds(i, 7, pl_nd(i, 7) - first) }
+            if pl_in(i) == 1 { mut r = pl_nds(i, PN_CYCLE, pl_nd(i, PN_CYCLE) - first) }
             mut i = i + 1
         }
         mut r = (last - first) / ii + 1
@@ -1185,10 +1235,10 @@ fn pl_order(ii: i64, stages: i64) (r: i64)
             mut i = 0
             while i < g_pln_n {
                 if pl_in(i) == 1 {
-                    if pl_nd(i, 7) == s * ii + c {
+                    if pl_nd(i, PN_CYCLE) == s * ii + c {
                         __mem_store(g_plq + n * 8, i)
-                        mut r = pl_nds(i, 8, s * g_pl_n + n)
-                        mut r = pl_nds(i, 13, s)
+                        mut r = pl_nds(i, PN_PLACE, s * g_pl_n + n)
+                        mut r = pl_nds(i, PN_STAGE, s)
                         mut n = n + 1
                     }
                 }
@@ -1201,9 +1251,9 @@ fn pl_order(ii: i64, stages: i64) (r: i64)
     mut r = 1
     mut i = 0
     while i < g_ple_n {
-        mut u = pl_e(i, 0)
-        mut v = pl_e(i, 1)
-        if pl_nd(v, 8) + pl_e(i, 3) * g_pl_n <= pl_nd(u, 8) { mut r = 0 }
+        mut u = pl_e(i, PE_FROM)
+        mut v = pl_e(i, PE_TO)
+        if pl_nd(v, PN_PLACE) + pl_e(i, PE_TURNS) * g_pl_n <= pl_nd(u, PN_PLACE) { mut r = 0 }
         mut i = i + 1
     }
 }
@@ -1216,10 +1266,10 @@ fn pl_early(i: i64) (r: i64)
 {
     mut r = 0
     if g_isa == ISA_AARCH64 {
-        if pl_nd(i, 0) == 414 { mut r = 1 }
-        if pl_nd(i, 0) == 423 { mut r = 1 }
-        if pl_nd(i, 0) == 415 {
-            if pl_nd(i, 1) == pl_nd(i, 2) { mut r = 1 }
+        if pl_nd(i, PN_OP) == INS_I8X32_DOT4 { mut r = 1 }
+        if pl_nd(i, PN_OP) == INS_I32X8_ROTL { mut r = 1 }
+        if pl_nd(i, PN_OP) == INS_I32X8_HADD {
+            if pl_nd(i, PN_A) == pl_nd(i, PN_B) { mut r = 1 }
         }
     }
 }
@@ -1277,9 +1327,9 @@ fn pl_hoist() (r: i64)
     let home: i64 = 0
     mut i = 0
     while i < g_pln_n {
-        if pl_nd(i, 6) == 1 {
+        if pl_nd(i, PN_SAME) == 1 {
             mut reg = -1
-            if pl_nd(i, 0) == 1 { mut reg = pl_home(pl_nd(i, 3)) }
+            if pl_nd(i, PN_OP) == PLN_LOCAL { mut reg = pl_home(pl_nd(i, PN_IMM)) }
             if reg < 0 {
                 mut at = -1
                 mut j = 0
@@ -1310,7 +1360,7 @@ fn pl_hoist() (r: i64)
                     }
                 }
             }
-            mut r = pl_nds(i, 12, reg)
+            mut r = pl_nds(i, PN_REG, reg)
         }
         mut i = i + 1
     }
@@ -1330,7 +1380,7 @@ fn pl_take(i: i64, j: i64, at: i64) (r: i64)
     let row: i64 = 0
     let put: i64 = 0
     mut mom = 2 * g_pl_n * g_pl_k
-    mut n = pl_nd(i, 10) - pl_nd(i, 9) + 1
+    mut n = pl_nd(i, PN_TO) - pl_nd(i, PN_FROM) + 1
     mut row = g_plo + __mem_load(g_plp + at * 8) * 4096
     mut r = 1
     mut put = 0
@@ -1339,7 +1389,7 @@ fn pl_take(i: i64, j: i64, at: i64) (r: i64)
         while c < g_pl_k {
             mut p = 0
             while p < n {
-                mut g_pl_at = (pl_nd(i, 9) + c * 2 * g_pl_n + p) % mom
+                mut g_pl_at = (pl_nd(i, PN_FROM) + c * 2 * g_pl_n + p) % mom
                 if put == 0 {
                     if __byte_load(row, g_pl_at) != 0 {
                         mut r = 0
@@ -1351,7 +1401,7 @@ fn pl_take(i: i64, j: i64, at: i64) (r: i64)
                 }
                 mut p = p + 1
             }
-            mut c = c + pl_nd(i, 11)
+            mut c = c + pl_nd(i, PN_REGS)
         }
         mut put = put + 1
     }
@@ -1384,12 +1434,12 @@ fn pl_home_of(i: i64) (r: i64)
 {
     let k: i64 = 0
     mut r = -1
-    if pl_nd(i, 17) == 1 {
+    if pl_nd(i, PN_AFTER) == 1 {
         mut k = 0
         while k < g_kw_n {
             if __mem_load(g_kw_vec + k * 8) == 1 {
-                if pl_sl(k, 0) == i + 1 {
-                    if r < 0 || pl_nd(i, 15) == k + 1 { mut r = pl_home(k) }
+                if pl_sl(k, PS_NOW) == i + 1 {
+                    if r < 0 || pl_nd(i, PN_CARRY) == k + 1 { mut r = pl_home(k) }
                 }
             }
             mut k = k + 1
@@ -1418,33 +1468,33 @@ fn pl_alloc(stages: i64, way: i64) (r: i64)
     mut g_pl_k = 1
     mut i = 0
     while i < g_pln_n {
-        if pl_in(i) == 1 && pl_nd(i, 0) != 403 {
+        if pl_in(i) == 1 && pl_nd(i, PN_OP) != INS_F32X8_STORE {
             // the moments from its write to its last read, and to the
             // end of the epilogue when the code behind the loop needs it
-            mut x = 2 * pl_nd(i, 8) + 1 - pl_early(i)
-            mut r = pl_nds(i, 9, x)
+            mut x = 2 * pl_nd(i, PN_PLACE) + 1 - pl_early(i)
+            mut r = pl_nds(i, PN_FROM, x)
             mut j = 0
             while j < g_ple_n {
-                if pl_e(j, 0) == i && pl_e(j, 4) == 1 {
-                    mut e = 2 * pl_nd(pl_e(j, 1), 8) + n2 * pl_e(j, 3)
+                if pl_e(j, PE_FROM) == i && pl_e(j, PE_VALUE) == 1 {
+                    mut e = 2 * pl_nd(pl_e(j, PE_TO), PN_PLACE) + n2 * pl_e(j, PE_TURNS)
                     if e > x { mut x = e }
                 }
                 mut j = j + 1
             }
-            if pl_nd(i, 17) == 1 {
+            if pl_nd(i, PN_AFTER) == 1 {
                 if n2 * stages - 1 > x { mut x = n2 * stages - 1 }
             }
-            mut r = pl_nds(i, 10, x)
-            mut x = x - pl_nd(i, 9) + 1
+            mut r = pl_nds(i, PN_TO, x)
+            mut x = x - pl_nd(i, PN_FROM) + 1
             mut q = 1
             while n2 * q < x { mut q = q * 2 }
-            mut r = pl_nds(i, 11, q)
+            mut r = pl_nds(i, PN_REGS, q)
             if q > g_pl_k { mut g_pl_k = q }
             // the value from before the loop can wait in its register
             // when no turn writes another one there meanwhile
-            mut r = pl_nds(i, 16, 0)
-            if pl_nd(i, 13) > 0 {
-                if n2 * q != x { mut r = pl_nds(i, 16, 1) }
+            mut r = pl_nds(i, PN_PROLOGUE, 0)
+            if pl_nd(i, PN_STAGE) > 0 {
+                if n2 * q != x { mut r = pl_nds(i, PN_PROLOGUE, 1) }
             }
         }
         mut i = i + 1
@@ -1470,15 +1520,15 @@ fn pl_alloc(stages: i64, way: i64) (r: i64)
             mut i = 0
             while i < g_pl_n && ok == 1 {
                 mut x = __mem_load(g_plq + i * 8)
-                if pl_nd(x, 0) != 403 {
-                    mut q = pl_nd(x, 11)
-                    mut j = (c - pl_nd(x, 13) + 8 * g_pl_k) % g_pl_k
+                if pl_nd(x, PN_OP) != INS_F32X8_STORE {
+                    mut q = pl_nd(x, PN_REGS)
+                    mut j = (c - pl_nd(x, PN_STAGE) + 8 * g_pl_k) % g_pl_k
                     mut home = pl_home_of(x)
                     mut e = 1
                     if j >= q { mut e = 0 }
                     if way == 0 {
-                        if part == 0 && pl_nd(x, 17) == 0 { mut e = 0 }
-                        if part == 1 && pl_nd(x, 17) == 1 { mut e = 0 }
+                        if part == 0 && pl_nd(x, PN_AFTER) == 0 { mut e = 0 }
+                        if part == 1 && pl_nd(x, PN_AFTER) == 1 { mut e = 0 }
                     }
                     if e == 1 { mut ok = pl_give(x, j, home) }
                 }
@@ -1536,7 +1586,7 @@ fn pl_search() (r: i64)
         mut i = 0
         while i < g_pln_n {
             if pl_in(i) == 1 {
-                mut r = pl_nds(i, 7, n)
+                mut r = pl_nds(i, PN_CYCLE, n)
                 mut n = n + 1
             }
             mut i = i + 1
@@ -1762,10 +1812,10 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
     let o: i64 = 0
     let n: i64 = 0
     let m: i64 = 0
-    if op == 401 || op == 403 {
+    if op == INS_F32X8_LOAD || op == INS_F32X8_STORE {
         mut h = 1
         mut n = d
-        if op == 403 {
+        if op == INS_F32X8_STORE {
             mut h = 0
             mut n = a
         }
@@ -1775,7 +1825,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
             mut r = x64_kv_mem(h, n, p, off)
         }
     }
-    if op == 402 {
+    if op == INS_F32X8_LOAD_BF16 {
         if g_isa == ISA_AARCH64 {
             // ldr q30, [x<p>, #off] ; shll v<d>.4s, v30.4h, #16 ;
             // shll2 v<d+1>.4s, v30.8h, #16
@@ -1797,7 +1847,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
             mut r = code8(16)
         }
     }
-    if op == 408 || op == 409 {
+    if op == INS_F32X8_MIN || op == INS_F32X8_MAX {
         // a < b ? a : b (a > b ? a : b)
         if g_isa == ISA_AARCH64 {
             mut h = 0
@@ -1806,7 +1856,7 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
                 // true: bif (d is a), bit (d is b) or bsl (d is m)
                 mut m = 28
                 if d != a && d != b { mut m = d + h }
-                if op == 408 {
+                if op == INS_F32X8_MIN {
                     mut r = a64(0x6EA0E400 | ((a + h) << 16) | ((b + h) << 5) | m)
                 } else {
                     mut r = a64(0x6EA0E400 | ((b + h) << 16) | ((a + h) << 5) | m)
@@ -1822,11 +1872,11 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
             }
         } else {
             mut o = 0x5D
-            if op == 409 { mut o = 0x5F }
+            if op == INS_F32X8_MAX { mut o = 0x5F }
             mut r = x64_k_vrr(1, 0, 0, 1, o, d, a, b)
         }
     }
-    if op == 410 {
+    if op == INS_F32X8_SQRT {
         if g_isa == ISA_AARCH64 {
             mut r = a64(0x6EA1F800 | (a << 5) | d)
             mut r = a64(0x6EA1F800 | ((a + 1) << 5) | (d + 1))
@@ -1836,23 +1886,23 @@ fn pe_vector(op: i64, d: i64, a: i64, b: i64, k: i64, p: i64, off: i64) (r: i64)
     }
     mut h = 0
     if g_isa == ISA_X86_64 {
-        if op == 414 {
+        if op == INS_I8X32_DOT4 {
             mut r = x64_kv_dot4v(d, a, b)
             mut h = 1
         }
-        if op == 415 {
+        if op == INS_I32X8_HADD {
             mut r = x64_kv_haddv(d, a, b)
             mut h = 1
         }
-        if op == 420 || op == 421 {
+        if op == INS_I32X8_TO_F32 || op == INS_F32X8_TO_I32 {
             mut o = 0
-            if op == 421 { mut o = 2 }
+            if op == INS_F32X8_TO_I32 { mut o = 2 }
             mut r = x64_k_vrr(1, o, 0, 1, 0x5B, d, -1, a)
             mut h = 1
         }
     }
     if h == 0 {
-        if (op >= 404 && op <= 407) || (op >= 414 && op != 418 && op != 419) {
+        if (op >= INS_F32X8_ADD && op <= INS_F32X8_DIV) || (op >= INS_I8X32_DOT4 && op != INS_I32X8_SPLAT && op != INS_I32X8_SUM) {
             mut g_kvpo_op = op
             mut g_kvpo_a = a
             mut g_kvpo_b = b
@@ -1875,16 +1925,16 @@ fn pl_reg(x: i64, t: i64) (r: i64)
     let n: i64 = 0
     mut r = 0
     if x >= 0 {
-        if pl_nd(x, 6) == 1 {
-            mut r = pl_nd(x, 12)
+        if pl_nd(x, PN_SAME) == 1 {
+            mut r = pl_nd(x, PN_REG)
         } else {
             mut f = x
             mut n = t
-            if pl_nd(x, 0) == 1 {
-                mut f = pl_sl(pl_nd(x, 3), 0) - 1
+            if pl_nd(x, PN_OP) == PLN_LOCAL {
+                mut f = pl_sl(pl_nd(x, PN_IMM), PS_NOW) - 1
                 mut n = t - 1
             }
-            mut r = __mem_load(g_plc + (f * 8 + (n + 64) % pl_nd(f, 11)) * 8)
+            mut r = __mem_load(g_plc + (f * 8 + (n + 64) % pl_nd(f, PN_REGS)) * 8)
         }
     }
 }
@@ -1908,14 +1958,14 @@ fn pl_ins(i: i64, t: i64, ahead: i64) (r: i64)
     let p: i64 = 0
     let off: i64 = 0
     let s: i64 = 0
-    mut op = pl_nd(i, 0)
-    if op != 403 { mut d = pl_reg(i, t) }
-    if op <= 403 {
-        mut s = pl_nd(i, 3)
+    mut op = pl_nd(i, PN_OP)
+    if op != INS_F32X8_STORE { mut d = pl_reg(i, t) }
+    if op <= INS_F32X8_STORE {
+        mut s = pl_nd(i, PN_IMM)
         mut p = pl_ptr(s)
-        mut off = pl_nd(i, 4) + ahead * pl_st(s, 1) - pl_st(s, 2)
+        mut off = pl_nd(i, PN_OFF) + ahead * pl_st(s, PT_STEP) - pl_st(s, PT_AHEAD)
     }
-    mut r = pe_vector(op, d, pl_reg(pl_nd(i, 1), t), pl_reg(pl_nd(i, 2), t), pl_nd(i, 3), p, off)
+    mut r = pe_vector(op, d, pl_reg(pl_nd(i, PN_A), t), pl_reg(pl_nd(i, PN_B), t), pl_nd(i, PN_IMM), p, off)
     mut r = 0
 }
 
@@ -1929,15 +1979,15 @@ fn pl_bias() (r: i64)
     let b: i64 = 0
     mut i = 0
     while i < g_plt_n {
-        mut lo = pl_st(i, 3) - (g_pl_s - 1) * pl_st(i, 1)
-        mut hi = pl_st(i, 4) + (g_pl_k - 1) * pl_st(i, 1)
+        mut lo = pl_st(i, PT_LOW) - (g_pl_s - 1) * pl_st(i, PT_STEP)
+        mut hi = pl_st(i, PT_HIGH) + (g_pl_k - 1) * pl_st(i, PT_STEP)
         mut b = 0
         if g_isa == ISA_AARCH64 {
-            if pl_st(i, 6) == 1 {
+            if pl_st(i, PT_BF16) == 1 {
                 mut b = lo
             } else if lo < -1024 || hi > 1040 || (lo & 15) != 0 { mut b = lo + 1024 }
         } else if lo >= 0 && hi > 160 { mut b = lo + 128 }
-        mut r = pl_sts(i, 2, b)
+        mut r = pl_sts(i, PT_AHEAD, b)
         mut i = i + 1
     }
     mut r = 0
@@ -1956,25 +2006,25 @@ fn pl_turns(orig: i64, rn: i64, ra: i64, rb: i64, rc: i64) (r: i64)
     mut first = 1
     mut i = 0
     while i < g_plb_n {
-        if pl_bd(i, 4) == 0 {
+        if pl_bd(i, PB_DONE) == 0 {
             mut a = ra
             if first == 1 { mut a = rn }
-            mut lt = pl_bd(i, 2)
-            mut r = pe_mov(a, pe_slot(pl_bd(i, 3), a))
+            mut lt = pl_bd(i, PB_LT)
+            mut r = pe_mov(a, pe_slot(pl_bd(i, PB_LIMIT), a))
             // the least limit of the bounds with the same left side
             mut j = i + 1
             while j < g_plb_n {
-                if pl_bd(j, 0) == pl_bd(i, 0) && pl_bd(j, 1) == pl_bd(i, 1) && pl_bd(j, 2) == lt {
-                    mut r = pe_min(a, pe_slot(pl_bd(j, 3), rc), 0)
+                if pl_bd(j, PB_LOCAL) == pl_bd(i, PB_LOCAL) && pl_bd(j, PB_CONST) == pl_bd(i, PB_CONST) && pl_bd(j, PB_LT) == lt {
+                    mut r = pe_min(a, pe_slot(pl_bd(j, PB_LIMIT), rc), 0)
                     __mem_store(g_plb + j * 40 + 32, 1)
                 }
                 mut j = j + 1
             }
             // limit - (local + constant), without the sign: the distance
             // to go, which fits when the bound holds
-            mut v = pe_slot(pl_bd(i, 0), rb)
-            if pl_bd(i, 1) != 0 {
-                mut r = pe_addi(rb, v, pl_bd(i, 1))
+            mut v = pe_slot(pl_bd(i, PB_LOCAL), rb)
+            if pl_bd(i, PB_CONST) != 0 {
+                mut r = pe_addi(rb, v, pl_bd(i, PB_CONST))
                 mut v = rb
             }
             mut r = pe_sub(a, v)
@@ -1984,7 +2034,7 @@ fn pl_turns(orig: i64, rn: i64, ra: i64, rb: i64, rc: i64) (r: i64)
             } else {
                 mut r = pe_branch(11, orig)
             }
-            mut r = pe_shift(a, a, 0 - pl_log2(pl_sl(pl_bd(i, 0), 3)))
+            mut r = pe_shift(a, a, 0 - pl_log2(pl_sl(pl_bd(i, PB_LOCAL), PS_STEP)))
             if first == 0 { mut r = pe_min(rn, a, 1) }
             mut first = 0
         }
@@ -2036,15 +2086,15 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
         mut t = 0
         while t < g_plt_n {
             mut d = 0
-            if pl_st(s, 5) == 1 {
+            if pl_st(s, PT_STORED) == 1 {
                 if t > s { mut d = 1 }
-                if t < s && pl_st(t, 5) == 0 { mut d = 1 }
+                if t < s && pl_st(t, PT_STORED) == 0 { mut d = 1 }
             }
             if d == 1 {
                 // x = the address of t less that of s
-                mut ss = pl_st(s, 1)
-                mut st = pl_st(t, 1)
-                mut d = ((g_pl_s - 1) * st + pl_st(t, 2)) - ((g_pl_s - 1) * ss + pl_st(s, 2))
+                mut ss = pl_st(s, PT_STEP)
+                mut st = pl_st(t, PT_STEP)
+                mut d = ((g_pl_s - 1) * st + pl_st(t, PT_AHEAD)) - ((g_pl_s - 1) * ss + pl_st(s, PT_AHEAD))
                 mut r = pe_mov(x, pl_ptr(t))
                 mut r = pe_sub(x, pl_ptr(s))
                 mut r = pe_addi(x, x, 0 - d)
@@ -2059,7 +2109,7 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
                 }
                 // t begins behind the last byte of s
                 mut r = pl_times(y, ss, at)
-                mut r = pe_addi(y, y, pl_st(s, 4) - pl_st(t, 3) - ss)
+                mut r = pe_addi(y, y, pl_st(s, PT_HIGH) - pl_st(t, PT_LOW) - ss)
                 if g_isa == ISA_AARCH64 {
                     mut r = a64_k_cmp(x, y, 0)
                 } else {
@@ -2068,7 +2118,7 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
                 mut j1 = pe_ahead(10)
                 // s begins behind the last byte of t
                 mut r = pl_times(y, st, at)
-                mut r = pe_addi(y, y, pl_st(t, 4) - pl_st(s, 3) - st)
+                mut r = pe_addi(y, y, pl_st(t, PT_HIGH) - pl_st(s, PT_LOW) - st)
                 mut r = pe_add(x, x, y, 0)
                 if g_isa == ISA_AARCH64 {
                     mut r = a64_k_cmp(x, 0, 1)
@@ -2101,13 +2151,13 @@ fn pl_pointers() (r: i64)
     if g_isa == ISA_X86_64 { mut t = 11 }
     mut i = 0
     while i < g_plt_n {
-        mut f = pl_st(i, 0)
+        mut f = pl_st(i, PT_FORM)
         mut p = pl_ptr(i)
         mut first = 1
         mut j = 0
-        while j < pl_f(f, 1) {
-            mut k = pl_log2(pl_f(f, 3 + 2 * j))
-            mut v = pe_slot(pl_f(f, 2 + 2 * j), t)
+        while j < pl_f(f, PF_COUNT) {
+            mut k = pl_log2(pl_f(f, PF_FACTOR + 2 * j))
+            mut v = pe_slot(pl_f(f, PF_SLOT + 2 * j), t)
             if first == 1 {
                 mut r = pe_shift(p, v, k)
             } else {
@@ -2121,7 +2171,7 @@ fn pl_pointers() (r: i64)
             mut first = 0
             mut j = j + 1
         }
-        mut r = pe_addi(p, p, (g_pl_s - 1) * pl_st(i, 1) + pl_st(i, 2))
+        mut r = pe_addi(p, p, (g_pl_s - 1) * pl_st(i, PT_STEP) + pl_st(i, PT_AHEAD))
         mut i = i + 1
     }
     mut r = 0
@@ -2136,7 +2186,7 @@ fn pl_steps(at: i64) (r: i64)
     let v: i64 = 0
     mut k = 0
     while k < g_kw_n {
-        mut c = pl_sl(k, 3)
+        mut c = pl_sl(k, PS_STEP)
         if c != 0 {
             mut reg = kern_sreg(__mem_load(g_kw_rank + k * 8))
             if g_isa == ISA_AARCH64 {
@@ -2174,8 +2224,8 @@ fn pl_kept(k: i64) (r: i64)
 {
     mut r = 0
     if __mem_load(g_kw_vec + k * 8) == 1 && pl_changed(k) == 1 {
-        if pl_sl(k, 2) != 0 { mut r = 1 }
-        if __mem_load(g_kw_use + k * 8) != pl_sl(k, 1) { mut r = 1 }
+        if pl_sl(k, PS_START) != 0 { mut r = 1 }
+        if __mem_load(g_kw_use + k * 8) != pl_sl(k, PS_USES) { mut r = 1 }
     }
 }
 
@@ -2205,12 +2255,12 @@ fn pl_locals(into: i64) (r: i64)
         while k < g_kw_n {
             mut on = 0
             if pl_kept(k) == 1 { mut on = 1 }
-            if into == 1 && pl_sl(k, 2) == 0 { mut on = 0 }
+            if into == 1 && pl_sl(k, PS_START) == 0 { mut on = 0 }
             if on == 1 {
-                mut f = pl_sl(k, 0) - 1
+                mut f = pl_sl(k, PS_NOW) - 1
                 mut reg = pl_reg(f, t)
                 mut home = pl_home(k)
-                if into == 1 && pl_nd(f, 16) == 1 {
+                if into == 1 && pl_nd(f, PN_PROLOGUE) == 1 {
                     // into its register in the prologue
                     if pass == 1 && home >= 0 { mut r = pe_vslot(0, home, k) }
                     mut on = 0
@@ -2222,7 +2272,7 @@ fn pl_locals(into: i64) (r: i64)
                     mut j = 0
                     while j < g_kw_n {
                         if j != k && pl_kept(j) == 1 {
-                            mut f = pl_reg(pl_sl(j, 0) - 1, t)
+                            mut f = pl_reg(pl_sl(j, PS_NOW) - 1, t)
                             if into == 1 {
                                 if pl_home(j) == reg { mut via = 1 }
                             } else if f == home { mut via = 1 }
@@ -2269,25 +2319,25 @@ fn pl_invariants() (r: i64)
     let f: i64 = 0
     mut i = 0
     while i < g_pln_n {
-        if pl_nd(i, 6) == 1 {
-            mut op = pl_nd(i, 0)
-            mut reg = pl_nd(i, 12)
-            if op == 1 {
-                if pl_home(pl_nd(i, 3)) < 0 { mut r = pe_vslot(1, reg, pl_nd(i, 3)) }
+        if pl_nd(i, PN_SAME) == 1 {
+            mut op = pl_nd(i, PN_OP)
+            mut reg = pl_nd(i, PN_REG)
+            if op == PLN_LOCAL {
+                if pl_home(pl_nd(i, PN_IMM)) < 0 { mut r = pe_vslot(1, reg, pl_nd(i, PN_IMM)) }
             }
-            if op == 2 || op == 3 {
+            if op == PLN_F32_SPLAT || op == PLN_I32_SPLAT {
                 mut t = 8
                 if g_isa == ISA_X86_64 { mut t = 11 }
-                mut f = pl_nd(i, 3)
-                if pl_f(f, 1) == 0 {
-                    mut r = pe_imm(t, pl_f(f, 0))
+                mut f = pl_nd(i, PN_IMM)
+                if pl_f(f, PF_COUNT) == 0 {
+                    mut r = pe_imm(t, pl_f(f, PF_CONST))
                 } else {
-                    mut t = pe_slot(pl_f(f, 2), t)
+                    mut t = pe_slot(pl_f(f, PF_SLOT), t)
                 }
                 mut r = pe_splat(op, reg, t)
             }
-            if op > 3 {
-                mut r = pe_vector(op, reg, pl_reg(pl_nd(i, 1), 0), pl_reg(pl_nd(i, 2), 0), pl_nd(i, 3), 0, 0)
+            if op > PLN_LAST {
+                mut r = pe_vector(op, reg, pl_reg(pl_nd(i, PN_A), 0), pl_reg(pl_nd(i, PN_B), 0), pl_nd(i, PN_IMM), 0, 0)
             }
         }
         mut i = i + 1
@@ -2296,11 +2346,11 @@ fn pl_invariants() (r: i64)
 }
 
 // The number in register t in every lane of the vector at register d, as
-// f32x8.splat (op 2) or i32x8.splat (op 3) does it.
+// f32x8.splat (PLN_F32_SPLAT) or i32x8.splat (PLN_I32_SPLAT) does it.
 fn pe_splat(op: i64, d: i64, t: i64) (r: i64)
 {
     if g_isa == ISA_AARCH64 {
-        if op == 2 {
+        if op == PLN_F32_SPLAT {
             // fmov d30, x<t> ; fcvt s30, d30 ; dup v<d>.4s, v30.s[0]
             mut r = a64(0x9E67001E | (t << 5))
             mut r = a64(0x1E6243DE)
@@ -2310,7 +2360,7 @@ fn pe_splat(op: i64, d: i64, t: i64) (r: i64)
             mut r = a64(0x4E040C00 | (t << 5) | d)
         }
         mut r = a64_vmov(d + 1, d)
-    } else if op == 2 {
+    } else if op == PLN_F32_SPLAT {
         mut r = x64_k_movq_to(d, t)
         mut r = x64_k_sse(0xF2, 0, 0x5A, d, d, d)
         mut r = x64_k_vrr(2, 1, 0, 1, 0x18, d, -1, d)
@@ -2330,7 +2380,7 @@ fn pl_fits() (r: i64)
     mut s = 0
     mut k = 0
     while k < g_plt_n {
-        if pl_st(k, 5) == 1 { mut s = 1 }
+        if pl_st(k, PT_STORED) == 1 { mut s = 1 }
         mut k = k + 1
     }
     if s == 1 && g_pl_ord == 0 && g_plt_n > 1 {
@@ -2341,8 +2391,8 @@ fn pl_fits() (r: i64)
     if g_isa == ISA_AARCH64 {
         mut k = 0
         while k < g_kw_n {
-            if pl_sl(k, 3) != 0 {
-                if pl_log2(pl_sl(k, 3)) < 0 && kern_sreg(__mem_load(g_kw_rank + k * 8)) < 0 { mut r = pl_no("a step") }
+            if pl_sl(k, PS_STEP) != 0 {
+                if pl_log2(pl_sl(k, PS_STEP)) < 0 && kern_sreg(__mem_load(g_kw_rank + k * 8)) < 0 { mut r = pl_no("a step") }
             }
             mut k = k + 1
         }
@@ -2375,7 +2425,7 @@ fn pl_emit(orig: i64) (r: i64)
         mut r = pe_shift(16, 17, k)
         mut r = pe_addi(16, 16, g_pl_s - 1)
     } else {
-        mut at = x64_kslot_off(pl_bd(0, 0)) + 16
+        mut at = x64_kslot_off(pl_bd(0, PB_LOCAL)) + 16
         mut r = pl_turns(orig, 11, 0, 1, 2)
         if g_pl_s + g_pl_k > 2 {
             mut r = x64_k_cmp(11, g_pl_s + g_pl_k - 2, 1)
@@ -2406,12 +2456,12 @@ fn pl_emit(orig: i64) (r: i64)
         mut i = 0
         while i < g_pl_n {
             mut x = __mem_load(g_plq + i * 8)
-            mut s = pl_nd(x, 13)
+            mut s = pl_nd(x, PN_STAGE)
             if s <= c {
                 mut r = pl_ins(x, c - s, c - s - (g_pl_s - 1))
             }
-            if s == c + 1 && pl_nd(x, 15) != 0 && pl_nd(x, 16) == 1 {
-                mut r = pe_vslot(1, pl_reg(x, -1), pl_nd(x, 15) - 1)
+            if s == c + 1 && pl_nd(x, PN_CARRY) != 0 && pl_nd(x, PN_PROLOGUE) == 1 {
+                mut r = pe_vslot(1, pl_reg(x, -1), pl_nd(x, PN_CARRY) - 1)
             }
             mut i = i + 1
         }
@@ -2424,7 +2474,7 @@ fn pl_emit(orig: i64) (r: i64)
         mut i = 0
         while i < g_pl_n {
             mut x = __mem_load(g_plq + i * 8)
-            mut s = pl_nd(x, 13)
+            mut s = pl_nd(x, PN_STAGE)
             mut r = pl_ins(x, g_pl_s - 1 + c - s, c - s)
             mut i = i + 1
         }
@@ -2432,7 +2482,7 @@ fn pl_emit(orig: i64) (r: i64)
     }
     mut i = 0
     while i < g_plt_n {
-        mut r = pe_addi(pl_ptr(i), pl_ptr(i), pl_st(i, 1) * g_pl_k)
+        mut r = pe_addi(pl_ptr(i), pl_ptr(i), pl_st(i, PT_STEP) * g_pl_k)
         mut i = i + 1
     }
     if g_isa == ISA_AARCH64 {
@@ -2451,7 +2501,7 @@ fn pl_emit(orig: i64) (r: i64)
         mut i = 0
         while i < g_pl_n {
             mut x = __mem_load(g_plq + i * 8)
-            mut s = pl_nd(x, 13)
+            mut s = pl_nd(x, PN_STAGE)
             if s > c { mut r = pl_ins(x, g_pl_s - 1 + c - s, c - s) }
             mut i = i + 1
         }
