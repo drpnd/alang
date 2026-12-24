@@ -161,8 +161,16 @@ struct GraphNode {
     done: i64,          //   (GraphOrder), a channel that the copies wait
     room: i64,          //   on until all is sent, and tokens for the
                         //   values that may be in work at once
-    own: i64            // by F: a channel for each copy; ordered: a
+    own: i64,           // by F: a channel for each copy; ordered: a
                         // channel that is closed when all is sent
+    fail: i64,          // what a failure in a copy does (NAME[N, fail:
+                        // ...]): 0 or 1 the graph stops, 2 skip, 3
+                        // restart(K, MS), 4 its text goes to an edge
+    flimit: i64,        // K and MS of restart(K, MS)
+    fms: i64,
+    fedge: i64,         // the edge of fail: EDGE, or -1
+    fails: i64,         // how many failures it had, and when the first
+    fsince: i64         //   of those that count for restart(K, MS) was
 }
 
 // The results of one value of a node whose copies keep the order: its
@@ -370,8 +378,216 @@ fn graph_fail(text: string) (r: i64) {
     mut e = buf_str(b, ": ")
     mut e = buf_str(b, text)
     mut e = buf_byte(b, 10)
+    // in a node of a graph whose failures may not stop it, the copy that
+    // runs ends here (graph_failed)
+    let g: i64 = graph_guard()
+    if g != 0 {
+        // the text without "graph NAME: ", which graph_failed puts in
+        // front when it stops the graph (status 1)
+        let t: i64 = __os_alloc(4096)
+        let n: i64 = __str_len(text) + 1
+        if n > 4096 { mut n = 4096 }
+        mut e = msg_move(t, text + 0, n - 1)
+        __byte_store(t, n - 1, 10)
+        mut e = buf_free(b)
+        __mem_store(g + 176, t)
+        __mem_store(g + 184, n)
+        __mem_store(g + 192, 1)
+        __catch_jump(g, 1)
+    }
     mut e = __os_write(2, buf_ptr(b), buf_len(b))
     mut r = __os_exit(1)
+}
+
+// --- failures ----------------------------------------------------------------
+//
+// A node may say what a failure in it does (SYNTAX.md, "When a node
+// fails"): a checked failure (an index, a division, make, a contract) or
+// graph_fail.  Then the scheduler runs every coroutine under a guard
+// (+2296 of the scheduler; rt_sched_guard in dfvm_rt.al): a failure ends
+// that coroutine, with its text, instead of the program, and graph_ended
+// sees it (graph_failed).  A part of the library and a function as a node
+// call F for each value under a guard of their own (graph_try), so that a
+// failure loses that value only.  A failure in a node that says nothing,
+// or fail: stop, stops the graph as before.
+
+let g_gr_guards: i64 = 0    // 1 when a node of the graph has a fail: option
+let g_gr_texts: i64 = 0     // the texts of failures for edges (fail: EDGE)
+let g_gr_texts_end: i64 = 0 //   that wait to be sent, 24 bytes each: the
+                            //   edge, the string and the next; taken
+                            //   under the lock g_gr_tlock
+let g_gr_tlock: i64 = 0     // a word of the heap
+
+// The texts of failures that wait, as a list for the caller, which sends
+// them; 0 when there are none.
+fn graph_texts() (r: i64) {
+    mut r = 0
+    if g_gr_texts != 0 {
+        while __atomic_swap(g_gr_tlock, 1) != 0 { }
+        mut r = g_gr_texts
+        mut g_gr_texts = 0
+        mut g_gr_texts_end = 0
+        __atomic_store(g_gr_tlock, 0)
+    }
+}
+
+// The guard that the running coroutine runs under, or 0 (rt_bounds_guard
+// of dfvm_rt.al).
+fn graph_guard() (r: i64) {
+    let c: i64 = __coro_self()
+    mut r = 0
+    if c != 0 && g_gr_guards == 1 {
+        let w: i64 = __mem_load(c + 56) - __mem_load(c + 48)
+        if w >= 4096 && w < 12288 { mut r = __mem_load(__mem_load(c + 56) + 48) }
+    }
+}
+
+// The node i says what a failure in it does: how (2 skip, 3 restart(K,
+// MS), 4 to the edge e), K, MS.
+fn graph_policy(i: i64, how: i64, k: i64, ms: i64, e: i64) (r: i64) {
+    let n = graph_n(i)
+    mut n.fail = how
+    mut n.flimit = k
+    mut n.fms = ms
+    mut n.fedge = e
+    if how > 1 { mut g_gr_guards = 1 }
+    if how == 4 && g_gr_tlock == 0 {
+        mut g_gr_tlock = __malloc(8)
+        __mem_store(g_gr_tlock, 0)
+    }
+    mut r = 0
+}
+
+// F(v), or F(v, w) with two 1, under a guard of its own for the part p: a
+// failure in it is the failure of this value, which graph_failed counts;
+// then 0, with p.failed 1.
+fn graph_try(p: *GraphPart, f: i64, v: i64, w: i64, two: i64) (r: i64) {
+    let c: i64 = __coro_self()
+    let rec: i64 = __mem_load(c + 56)
+    let g: i64 = __alloca(208)
+    mut r = 0
+    mut p.failed = 0
+    __mem_store(g + 200, __mem_load(rec + 48))
+    if __catch_set(g) == 0 {
+        __mem_store(rec + 48, g)
+        if two == 1 { mut r = __call_fn(f, v, w) } else { mut r = __call_fn(f, v) }
+        __mem_store(rec + 48, __mem_load(g + 200))
+    } else {
+        __mem_store(rec + 48, __mem_load(g + 200))
+        mut p.failed = 1
+        let n = graph_n(p.node)
+        let s: i64 = graph_failed(n, __mem_load(g + 176), __mem_load(g + 184), __mem_load(g + 192), 0)
+        mut r = 0
+    }
+}
+
+// A failure of a copy of node n, with its text (t, len bytes, which
+// __os_release(t, 4096) gives back) and the status it would stop with:
+// counted, and what the node says is done.  1 when the copy is to start
+// again (copy is 1: a coroutine ended; 0: one value of a part failed).
+fn graph_failed(n: *GraphNode, t: i64, len: i64, status: i64, copy: i64) (r: i64) {
+    let now: i64 = __clock_ns()
+    let stop: i64 = 0
+    let e: i64 = 0
+    mut r = 0
+    mut n.fails = n.fails + 1
+    if n.fail <= 1 { mut stop = 1 }
+    if n.fail == 3 {
+        // at most K in MS ms
+        if n.fsince == 0 || now - n.fsince > n.fms * 1000000 {
+            mut n.fsince = now
+            mut n.fails = 1
+        }
+        if n.fails > n.flimit { mut stop = 2 }
+    }
+    if stop >= 1 {
+        mut e = graph_fail_text(t, len, status)
+        if stop == 2 {
+            let b: *Buf = __malloc(24)
+            mut e = buf_init(b, 256)
+            mut e = buf_str(b, "graph ")
+            mut e = buf_str(b, g_gr_name)
+            mut e = buf_str(b, ": ")
+            mut e = buf_str(b, n.name)
+            mut e = buf_str(b, " failed more than ")
+            mut e = buf_num(b, n.flimit)
+            mut e = buf_str(b, " times in ")
+            mut e = buf_num(b, n.fms)
+            mut e = buf_str(b, " ms\n")
+            mut e = __os_write(2, buf_ptr(b), buf_len(b))
+        }
+        mut e = __os_exit(status)
+    }
+    if n.fail == 4 {
+        // the text, without its line end, as a string for the edge
+        let k: i64 = len
+        if k > 0 && __byte_load(t, k - 1) == 10 { mut k = k - 1 }
+        let name: string = n.short
+        if i64(name) == 0 { mut name = n.name }
+        let m: i64 = __str_len(name)
+        let s: i64 = __malloc(m + 2 + k + 1)
+        mut e = msg_move(s, name + 0, m)
+        __byte_store(s, m, 58)
+        __byte_store(s, m + 1, 32)
+        mut e = msg_move(s + m + 2, t, k)
+        __byte_store(s, m + 2 + k, 0)
+        // the coroutine of the part, or graph_ends, sends it when it may
+        // wait (graph_texts)
+        let q: i64 = __malloc(24)
+        __mem_store(q, n.fedge)
+        __mem_store(q + 8, s)
+        __mem_store(q + 16, 0)
+        while __atomic_swap(g_gr_tlock, 1) != 0 { }
+        if g_gr_texts == 0 {
+            mut g_gr_texts = q
+        } else {
+            __mem_store(g_gr_texts_end + 16, q)
+        }
+        mut g_gr_texts_end = q
+        __atomic_store(g_gr_tlock, 0)
+    }
+    mut e = __os_release(t, 4096)
+    if copy == 1 { mut r = 1 }
+}
+
+// A copy of node n has ended: one writer less of its edge of fail: EDGE.
+fn graph_fail_edge_end(n: *GraphNode) (r: i64) {
+    let e = graph_e(n.fedge)
+    mut e.writers = e.writers - 1
+    mut r = 0
+    if e.writers == 0 { mut r = graph_no_writer(e, 0) }
+}
+
+// The text of a failure (graph_failed) to the error output: that of
+// graph_fail (status 1) behind "graph NAME: ", as graph_fail writes it.
+fn graph_fail_text(t: i64, len: i64, status: i64) (r: i64) {
+    mut r = 0
+    if status == 1 {
+        let b: *Buf = __malloc(24)
+        mut r = buf_init(b, 256)
+        mut r = buf_str(b, "graph ")
+        if g_gr_name != 0 { mut r = buf_str(b, g_gr_name) }
+        mut r = buf_str(b, ": ")
+        mut r = __os_write(2, buf_ptr(b), buf_len(b))
+        mut r = buf_free(b)
+    }
+    mut r = __os_write(2, t, len)
+}
+
+// The copy k of a node of the graph, whose coroutine has failed and is to
+// start again: a new coroutine in its place.
+fn graph_restart(k: *GraphCopy) (r: i64) {
+    let n = graph_n(k.node)
+    mut g_gr_copy = 0
+    mut g_gr_made = 0
+    let c: i64 = __call_fn(n.made)
+    if c == 0 { mut r = graph_fail("a node cannot start again: not enough memory") }
+    mut k.co = c
+    mut k.part = g_gr_made
+    mut g_gr_made = 0
+    mut g_gr_left = g_gr_left + 1
+    __sched_spawn(g_gr_q, c)
+    mut r = 0
 }
 
 // Argument i of the graph, counted from 0, or 0 when there is none.
@@ -1098,6 +1314,10 @@ fn graph_link() (r: i64) {
         mut g_gr_left = g_gr_left + copies
         mut r = graph_count(n.writes, copies, 0)
         mut r = graph_count(n.reads, copies, 1)
+        if n.fail == 4 && copies > 0 {
+            let fe = graph_e(n.fedge)
+            mut fe.writers = fe.writers + copies
+        }
         mut i = i + 1
     }
     mut i = 0
@@ -1128,6 +1348,8 @@ fn graph_link() (r: i64) {
     }
     mut r = graph_firsts_in()
     mut g_gr_q = __sched_create()
+    // a failure in a coroutine ends it, not the program (graph_failed)
+    if g_gr_guards == 1 && __target_os() != 3 { __mem_store(g_gr_q + 2296, 1) }
     mut g_gr_room = g_gr_left + 8
     mut g_gr_co = __malloc(g_gr_room * __size_of(GraphCopy))
     if g_gr_part != 0 {
@@ -1713,19 +1935,41 @@ fn graph_ended(c: i64) (r: i64) {
             mut r = graph_free_co(c)
         }
         if l.k == 0 - 2 { mut r = graph_free_co(c) }
+        if __mem_load(c + 32) == 6 {
+            // a failure in a copy that spawn started stops the graph
+            mut r = graph_fail_text(__mem_load(c + 24), __mem_load(c + 40) & 4294967295, __mem_load(c + 40) >> 32)
+            mut r = __os_exit(__mem_load(c + 40) >> 32)
+        }
         mut r = graph_link_drop(c)
         mut t.left = t.left - 1
         if t.left == 0 { mut r = graph_inst_end(t) }
     } else {
+        let failed: i64 = 0
+        if __mem_load(c + 32) == 6 { mut failed = 1 }
         while i < g_gr_cos {
             let k = &g_gr_co[i]
             if k.co == c {
                 let n = &g_gr_node[k.node]
-                mut r = graph_ended_at(n.writes, 0)
-                mut r = graph_ended_at(n.reads, 1)
+                let again: i64 = 0
+                if failed == 1 {
+                    mut again = graph_failed(n, __mem_load(c + 24), __mem_load(c + 40) & 4294967295, __mem_load(c + 40) >> 32, 1)
+                }
+                if again == 1 {
+                    mut r = graph_restart(k)
+                } else {
+                    mut r = graph_ended_at(n.writes, 0)
+                    mut r = graph_ended_at(n.reads, 1)
+                    if n.fail == 4 { mut r = graph_fail_edge_end(n) }
+                }
+                mut failed = 0
                 mut i = g_gr_cos
             }
             mut i = i + 1
+        }
+        if failed == 1 {
+            // a coroutine of this library, or of a copy that spawn started
+            mut r = graph_fail_text(__mem_load(c + 24), __mem_load(c + 40) & 4294967295, __mem_load(c + 40) >> 32)
+            mut r = __os_exit(__mem_load(c + 40) >> 32)
         }
     }
     mut g_gr_left = g_gr_left - 1
@@ -1779,6 +2023,17 @@ coro graph_ends() {
             while e != 0 {
                 mut s = __chan_send_b(g_gr_out, e)
                 mut e = graph_to_tell()
+            }
+            // the texts of failures of coroutines for an edge
+            if g_gr_texts != 0 {
+                let q: i64 = graph_texts()
+                while q != 0 {
+                    let fe = graph_e(__mem_load(q))
+                    if __chan_send_b(fe.wr, __mem_load(q + 8)) != 1 { mut s = __release(__mem_load(q + 8), __str_len(__mem_load(q + 8)) + 1) }
+                    let next: i64 = __mem_load(q + 16)
+                    mut s = __release(q, 24)
+                    mut q = next
+                }
             }
         }
     }
@@ -2378,6 +2633,10 @@ fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
     mut r = buf_num(b, a.io)
     mut r = buf_str(b, ",\"done\":")
     mut r = buf_num(b, a.done)
+    if n.fails > 0 {
+        mut r = buf_str(b, ",\"failed\":")
+        mut r = buf_num(b, n.fails)
+    }
     if of > 0 {
         mut r = buf_str(b, ",\"of\":")
         mut r = buf_num(b, of)
@@ -2648,6 +2907,10 @@ fn graph_stats() (r: i64) {
             mut r = graph_pad(b, n.name, 26)
             mut r = graph_rnum(b, n.here, 8, "")
             for f in 0..4 { mut r = graph_rnum(b, (graph_share(i, f, 1) + 5) / 10, 6, "%") }
+            if n.fails > 0 {
+                mut r = buf_str(b, "  failed ")
+                mut r = buf_num(b, n.fails)
+            }
             mut r = buf_byte(b, 10)
         }
     }
@@ -3264,7 +3527,8 @@ struct GraphPart {
                         // 6 broadcast, 7 merge, 8 concat, 9 split, 10 route,
                         // 13 delay, 14 scan, 15 zip, 16 combine_latest,
                         // 17 join, 18 ticks, 19 window, 20 window_ms,
-                        // 21 timeout, 22 debounce
+                        // 21 timeout, 22 debounce, 23 a function that
+                        // gives a Result to two edges
     node: i64,
     f: i64,             // the function or the closure
     x: i64,             // FIRST of reduce and scan (what scan has so far),
@@ -3290,10 +3554,13 @@ struct GraphPart {
     z: i64,             //   an element of the slice of a window and 1 when
                         //   it is an f32, V of timeout
     in2: i64,           // what a value of the second edge it reads is
-                        //   (graph_box_of)
+                        //   (graph_box_of), and of the second it writes
+    out2: i64,
     win: i64,           // window: the values of the window that it fills,
     wn: i64,            //   how many they are, and how many fit
     wcap: i64,
+    failed: i64,        // 1 when the last call of F failed (graph_try)
+    guard: i64,         // 1 when F runs under a guard (graph_try)
     mid: i64,           // the batches of its helpers (graph_batcher)
     bell: i64,          // a part of time: the socket it waits on for a
     ring: i64           //   batch or the time, and the one its helper
@@ -3345,6 +3612,7 @@ fn graph_part3(kind: i64, i: i64, f: i64, x: i64, y: i64, z: i64) (r: i64) {
     let room: i64 = (nin + nout * 3 + 2) * 8 + (nout + 1) * 512
     let m: i64 = graph_mem(room)
     mut *p = GraphPart { kind: kind, node: i, f: f, x: x, nin: nin, nout: nout, open: nout, type: "i64", name: n.name, y: y, z: z }
+    if n.fail > 1 && __target_os() != 3 { mut p.guard = 1 }
     mut p.ins = m
     mut p.outs = m + (nin + 1) * 8
     mut p.dead = p.outs + nout * 8
@@ -3359,6 +3627,10 @@ fn graph_part3(kind: i64, i: i64, f: i64, x: i64, y: i64, z: i64) (r: i64) {
         mut p.out_msg = e.is_msg
         mut p.out_box = e.box
         mut p.type = e.type
+        if port.next != 0 {
+            let port2 = graph_p(port.next)
+            mut p.out2 = graph_box_of(graph_e(port2.edge))
+        }
     }
     if n.reads != 0 {
         let port = graph_p(n.reads)
@@ -3466,6 +3738,11 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
     let nout: i64 = p.nout
     let k: i64 = 0
     for j in 0..nout { __mem_store(p.count + j * 8, 0) }
+    if p.guard == 1 {
+        // a failure in F loses its value only
+        mut r = graph_step_guarded(p, m)
+        mut kind = 0
+    }
     if kind == 3 {
         for i in 0..m { __mem_store(to + i * 8, __call_fn(f, __mem_load(at + i * 8))) }
         __mem_store(p.count, m)
@@ -3517,6 +3794,11 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
             if __call_fn(f, v) != 0 { mut r = graph_put(p, 0, v) } else { mut r = graph_put(p, 1, v) }
         }
     }
+    if kind == 23 {
+        // a function that gives a Result: Ok to the first edge, Err to the
+        // second
+        for i in 0..m { mut r = graph_which_put(p, __call_fn(f, __mem_load(at + i * 8))) }
+    }
     if kind == 19 {
         // window(N): a slice for every N values
         for i in 0..m {
@@ -3550,6 +3832,93 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
     mut r = 0
 }
 
+// The box of 16 bytes that the F of PART_RESULTS gives for a value: which
+// edge, 0 Ok or 1 Err, and the payload as that edge carries it.
+fn graph_which(k: i64, w: i64) (r: i64) {
+    mut r = __heap_alloc(16)
+    if r == 0 { let f: i64 = graph_fail("not enough memory") }
+    __mem_store(r, k)
+    __mem_store(r + 8, w)
+}
+
+// The box b of graph_which goes to its edge, or is dropped when nobody
+// reads that edge.
+fn graph_which_put(p: *GraphPart, b: i64) (r: i64) {
+    let k: i64 = __mem_load(b)
+    let w: i64 = __mem_load(b + 8)
+    mut r = __heap_free(b, 16)
+    if __mem_load(p.dead + k * 8) == 1 {
+        if k == 0 {
+            mut r = graph_drop_out(p, w)
+        } else {
+            mut r = graph_drop_word(p.out2, w)
+        }
+    } else {
+        mut r = graph_put(p, k, w)
+    }
+}
+
+// graph_step for a part whose node says what a failure does (p.guard):
+// map, filter, split, route and scan call F under a guard, and a value
+// whose call failed is dropped; the others take the values as they do.
+fn graph_step_guarded(p: *GraphPart, m: i64) (r: i64) {
+    let kind: i64 = p.kind
+    let f: i64 = p.f
+    let at: i64 = p.buf
+    let to: i64 = p.buf + 512
+    let k: i64 = 0
+    let w: i64 = 0
+    mut r = 0
+    if kind == 3 || kind == 4 || kind == 9 || kind == 10 || kind == 14 || kind == 23 {
+        for i in 0..m {
+            let v: i64 = __mem_load(at + i * 8)
+            if kind == 23 {
+                mut w = graph_try(p, f, v, 0, 0)
+                if p.failed == 0 { mut r = graph_which_put(p, w) }
+            } else if kind == 14 {
+                mut w = graph_try(p, f, v, p.x, 1)
+                if p.failed == 0 {
+                    mut p.x = w
+                    if p.out_box > 0 && w != 0 { mut w = graph_box(w, p.out_box) }
+                    if p.out_msg == 1 && w != 0 { mut w = i64(msg_of(msg_bytes(w))) }
+                    __mem_store(to + k * 8, w)
+                    mut k = k + 1
+                }
+            } else {
+                mut w = graph_try(p, f, v, 0, 0)
+                if kind == 3 {
+                    if p.failed == 0 {
+                        __mem_store(to + k * 8, w)
+                        mut k = k + 1
+                    }
+                } else if p.failed == 1 {
+                    mut r = graph_drop(p, v)
+                } else if kind == 4 {
+                    if w != 0 {
+                        __mem_store(to + k * 8, v)
+                        mut k = k + 1
+                    } else {
+                        mut r = graph_drop(p, v)
+                    }
+                } else if kind == 9 {
+                    if w != 0 { mut r = graph_put(p, 0, v) } else { mut r = graph_put(p, 1, v) }
+                } else {
+                    if w >= 0 && w < p.nout {
+                        mut r = graph_put(p, w, v)
+                    } else {
+                        mut r = graph_drop(p, v)
+                    }
+                }
+            }
+        }
+        if kind == 3 || kind == 4 || kind == 14 { __mem_store(p.count, k) }
+    } else {
+        mut p.guard = 0
+        mut r = graph_step(p, m)
+        mut p.guard = 1
+    }
+}
+
 // The values from at on, k of them, were not sent: nobody reads the edge
 // j any more.
 fn graph_unsent(p: *GraphPart, j: i64, at: i64, k: i64) (r: i64) {
@@ -3574,6 +3943,17 @@ coro graph_flow(p: *GraphPart) (r: stream<i32>) {
             let m: i64 = __chan_recv_n(from, p.buf, 64)
             if m > 0 {
                 let s: i64 = graph_step(p, m)
+                // the texts of failures for an edge (fail: EDGE)
+                if g_gr_texts != 0 {
+                    let q: i64 = graph_texts()
+                    while q != 0 {
+                        let fe = graph_e(__mem_load(q))
+                        if __chan_send_b(fe.wr, __mem_load(q + 8)) != 1 { mut s = __release(__mem_load(q + 8), __str_len(__mem_load(q + 8)) + 1) }
+                        let next: i64 = __mem_load(q + 16)
+                        mut s = __release(q, 24)
+                        mut q = next
+                    }
+                }
                 for j in 0..nout {
                     let to: i64 = __mem_load(p.outs + j * 8)
                     let n: i64 = __mem_load(p.count + j * 8)

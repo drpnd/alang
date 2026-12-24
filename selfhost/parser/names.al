@@ -185,6 +185,9 @@ const PART_WINDOW = 19      // window(N): the values in slices of N
 const PART_WINDOW_MS = 20   // window_ms(MS): a slice of every MS ms
 const PART_TIMEOUT = 21     // timeout(MS, V): V when MS ms pass without one
 const PART_DEBOUNCE = 22    // debounce(MS): the last value of each burst
+const PART_RESULTS = 23     // a function that gives Result<T, E>, with an
+                            // edge for Ok and one for Err (the library's
+                            // kind; the node's kind is 0)
 
 // What a full edge does with a value sent to it (NAME = chan<T>(N, full:
 // ...)), as the channel says it (dfvm_rt.al, "Channels"); latest is
@@ -423,3 +426,5 @@ const BI_SOCKET_SENDTO = 181
 const BI_SOCKET_RECVFROM = 182
 const BI_IO_WAIT_UNTIL = 183
 const BI_HASH_STR = 184
+const BI_CATCH_SET = 185     // catch_set(buf): 0, or the code of a catch_jump to buf
+const BI_CATCH_JUMP = 186    // catch_jump(buf, code): back to the catch_set of buf

@@ -598,6 +598,19 @@ fn wa_coro_builtin() (r: i64)
         mut r = wa_add(WOP_CORO_RUN, 0, 0)
         mut done = 1
     }
+    // a module cannot come back to a catch_set: catch_set gives 0, and
+    // catch_jump stops it
+    if g_a == BI_CATCH_SET {
+        if g_b != 1 { mut r = fail_count(1) }
+        mut r = wa_add(WOP_DROP_PUSH, 1, 0)
+        mut done = 1
+    }
+    if g_a == BI_CATCH_JUMP {
+        if g_b != 2 { mut r = fail_count(2) }
+        mut r = wa_add(WOP_UNREACHABLE, 0, 0)
+        mut r = wa_add(WOP_DROP_PUSH, 2, 0)
+        mut done = 1
+    }
     if g_a == BI_YIELD_TO {
         if g_b != 2 { mut r = fail_count(2) }
         if is_coro() == 1 {

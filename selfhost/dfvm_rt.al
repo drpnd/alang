@@ -1368,6 +1368,8 @@ fn rt_coro_port(c: i64) (r: i64)
 //   +2288 a channel, or 0: it gets the address of every coroutine that
 //        has finished (a program stores it there; when the channel is
 //        full, the address is dropped)
+//   +2296 set by a program: 1 when a checked failure in a coroutine ends
+//        that coroutine instead of the program (rt_sched_guard)
 //   +4096 a record for every worker (up to 64), 128 bytes each, so that
 //        two workers never write the same line of a cache: +0 the lock
 //        of its queue, +8 first, +16 last, +24 count, +32 a count of
@@ -1423,6 +1425,35 @@ fn rt_sched_create() (r: i64)
     mut q = __os_alloc(40960)
     __mem_store(q + 8, 1)
     mut r = q
+}
+
+// Run the coroutine c, which the worker with the record rec runs, until
+// its next yield or its end, and come back here when a checked failure
+// happens in it (an index, a division, make, a contract, graph_fail of
+// lib/graph.al): it has ended then, with +32 of its frame 6, +24 the
+// address of the text of the failure (4096 bytes of the kernel, which
+// __os_release gives back) and +40 its length plus 2^32 times the status
+// that the program would have stopped with.  The place to come back to
+// (208 bytes: the registers of catch_set, the text, its length, the
+// status, and the place of the guard around it) is at +48 of the record
+// of the worker while the coroutine runs: rt_bounds_fail finds it there.
+fn rt_sched_guard(c: i64, rec: i64) (r: i64)
+{
+    let g: i64 = 0
+    mut g = __alloca(208)
+    __mem_store(g + 200, __mem_load(rec + 48))
+    mut r = 0
+    if __catch_set(g) == 0 {
+        __mem_store(rec + 48, g)
+        __coro_switch(c)
+        __mem_store(rec + 48, __mem_load(g + 200))
+    } else {
+        __mem_store(rec + 48, __mem_load(g + 200))
+        __mem_store(c + 16, 1)
+        __mem_store(c + 32, 6)
+        __mem_store(c + 24, __mem_load(g + 176))
+        __mem_store(c + 40, __mem_load(g + 184) + (__mem_load(g + 192) << 32))
+    }
 }
 
 // How many workers the scheduler q uses: 1 to 64, or 0 for one per
@@ -2113,7 +2144,11 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             __mem_store(rec + 32, __mem_load(rec + 32) + 1)
             if __mem_load(c + 16) == 0 {
                 __mem_store(c + 56, rec)
-                mut res = __coro_switch(c)
+                if __mem_load(q + 2296) != 0 {
+                    mut res = rt_sched_guard(c, rec)
+                } else {
+                    mut res = __coro_switch(c)
+                }
             }
             if __mem_load(c + 16) != 0 {
                 mut res = rt_sched_ended(q, c)
@@ -3552,15 +3587,15 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     let kind: i64 = 0
     mut kind = line >> 32
     mut len = 0
-    while __byte_load(file, len) != 0 {
-        mut len = len + 1
-    }
-    mut res = __os_write(2, file, len)
     // pages of the kernel, not the heap: a kernel fn calls this with its
     // own values in the register that finds the data of the runtime
     mut buf = __os_alloc(4096)
-    // ":" LINE ": "
-    mut pos = rt_bounds_put(buf, 0, 58, 1)
+    // FILE (up to 3000 bytes of it) ":" LINE ": "
+    while __byte_load(file, len) != 0 && len < 3000 {
+        __byte_store(buf, len, __byte_load(file, len))
+        mut len = len + 1
+    }
+    mut pos = rt_bounds_put(buf, len, 58, 1)
     mut pos = rt_bounds_num(buf, pos, line & 4294967295)
     mut pos = rt_bounds_put(buf, pos, 8250, 2)
     if kind == 5 {
@@ -3625,9 +3660,38 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         mut pos = rt_bounds_num(buf, pos, n)
     }
     mut pos = rt_bounds_put(buf, pos, 10, 1)
+    // a coroutine that runs under a guard (rt_sched_guard, graph_try of
+    // lib/graph.al) ends there instead of the program
+    mut res = rt_bounds_guard()
+    if res != 0 {
+        __mem_store(res + 176, buf)
+        __mem_store(res + 184, pos)
+        __mem_store(res + 192, 101)
+        __catch_jump(res, 1)
+    }
     mut res = __os_write(2, buf, pos)
     mut res = __os_exit(101)
     mut r = 0
+}
+
+// The guard that the running coroutine runs under (208 bytes, see
+// rt_sched_guard), or 0: none, or no coroutine of a scheduler of workers
+// runs (the word +56 of its frame is the record of its worker, from
+// +4096 to +12288 of its scheduler).
+fn rt_bounds_guard() (r: i64)
+{
+    let c: i64 = 0
+    let w: i64 = 0
+    mut r = 0
+    mut c = __coro_self()
+    // a kernel fn on x86-64 may have a value of its own in the register
+    // of the coroutine: a frame is a block of the heap
+    if c > 1048576 && (c & 15) == 0 {
+        mut w = __mem_load(c + 56) - __mem_load(c + 48)
+        if w >= 4096 && w < 12288 {
+            mut r = __mem_load(__mem_load(c + 56) + 48)
+        }
+    }
 }
 
 // === The report of a crash ===

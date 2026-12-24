@@ -502,6 +502,9 @@ fn rp_repeat(g: i64) (r: i64)
         } else if gp_timed(__mem_load(nd + 80)) == 1 {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " sends when the time comes")
+        } else if __mem_load(__mem_load(rec + 224) + i * 48 + 16) == FAIL_RESTART {
+            mut r = 0
+            mut g_rp_why = str_join(__mem_load(nd), " starts again after a failure only so many times in a time")
         } else if __mem_load(nd + 72) > 0 && (__mem_load(nd + 56) & 2) == 0 {
             if rp_repeat(__mem_load(nd + 72) - 1) == 0 {
                 mut r = 0

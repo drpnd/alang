@@ -411,6 +411,64 @@ fn a64_coro_builtin() (r: i64)
         mut r = a64(0xF90003FF)
         mut done = 1
     }
+    if g_a == BI_CATCH_SET {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // catch_set(buf): x19 to x30, sp, the place behind this and d8 to
+        // d15 into the 176 bytes at buf; 0, or the code that catch_jump
+        // brings back here.  pop x0 ; stp x19, x20, [x0] ... stp x29,
+        // x30, [x0, #80] ; mov x9, sp ; str x9, [x0, #96] ; adr x9, back ;
+        // str x9, [x0, #104] ; stp d8, d9, [x0, #112] ... ; mov x0, #0 ;
+        // back: push x0
+        mut r = a64_pop(0)
+        mut top = 0
+        while top < 6 {
+            mut r = a64(0xA9000000 | ((top * 2) << 15) | ((20 + top * 2) << 10) | (19 + top * 2))
+            mut top = top + 1
+        }
+        mut r = a64(0x910003E9)
+        mut r = a64(0xF9003009)
+        mut r = a64(0x100000E9)
+        mut r = a64(0xF9003409)
+        mut top = 0
+        while top < 4 {
+            mut r = a64(0x6D000000 | ((14 + top * 2) << 15) | ((9 + top * 2) << 10) | (8 + top * 2))
+            mut top = top + 1
+        }
+        mut r = a64(0xD2800000)
+        mut r = a64_push()
+        mut done = 1
+    }
+    if g_a == BI_CATCH_JUMP {
+        if g_b != 2 {
+            mut r = fail("this builtin takes 2 arguments")
+        }
+        // catch_jump(buf, code): the registers of catch_set(buf) back, and
+        // on behind it with code.  pop x1 ; pop x0 ; ldp x19, x20, [x0]
+        // ... ; ldr x9, [x0, #96] ; mov sp, x9 ; ldp d8, d9, [x0, #112]
+        // ... ; ldr x9, [x0, #104] ; mov x0, x1 ; br x9
+        mut r = a64_pop(1)
+        mut r = a64_pop(0)
+        mut top = 0
+        while top < 6 {
+            mut r = a64(0xA9400000 | ((top * 2) << 15) | ((20 + top * 2) << 10) | (19 + top * 2))
+            mut top = top + 1
+        }
+        mut r = a64(0xF9403009)
+        mut r = a64(0x9100013F)
+        mut top = 0
+        while top < 4 {
+            mut r = a64(0x6D400000 | ((14 + top * 2) << 15) | ((9 + top * 2) << 10) | (8 + top * 2))
+            mut top = top + 1
+        }
+        mut r = a64(0xF9403409)
+        mut r = a64(0xAA0103E0)
+        mut r = a64(0xD61F0120)
+        // never here: the result of the line
+        mut r = a64_push()
+        mut done = 1
+    }
     if g_a == BI_YIELD_TO {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")

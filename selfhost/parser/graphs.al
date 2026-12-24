@@ -1089,6 +1089,11 @@ fn gp_directions() (r: i64)
             __mem_store(e + 24, __mem_load(e + 24) + 1)
             mut p = __mem_load(g_gp_port + p * 16 + 8)
         }
+        // fail: EDGE writes the edge too
+        if __mem_load(g_gp_nopt + i * 48 + 16) == FAIL_EDGE {
+            mut e = g_gp_edge + __mem_load(g_gp_nopt + i * 48 + 40) * 48
+            __mem_store(e + 24, __mem_load(e + 24) + 1)
+        }
         mut i = i + 1
     }
     mut r = 0
@@ -1666,7 +1671,13 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
         // that gives none
         let rets: i64 = 0
         mut rets = __mem_load(g_ast_b + f * 8)
-        if gp_count(params) != 1 || gp_count(rets) > 1 || gp_count(rets) < nout || nin != 1 || nout > 1 || __mem_load(nd + 32) != 0 {
+        // a function that gives Result<T, E> may write two edges: the
+        // payloads of Ok to the first, those of Err to the second
+        mut t = 0
+        if nout == 2 && gp_count(rets) == 1 { mut t = gp_result_types(gp_type_1(rets)) }
+        if t == 0 && nout == 2 && gp_count(params) == 1 && gp_count(rets) == 1 && nin == 1 {
+            mut r = error_at(__mem_load(nd + 16), "a function writes two edges when it gives a Result<T, E>: Ok to the first, Err to the second; this one gives", ty_name(gp_type_1(rets)))
+        } else if gp_count(params) != 1 || gp_count(rets) > 1 || (gp_count(rets) < nout && t == 0) || gp_count(rets) < 1 && nout > 0 || nin != 1 || (nout > 1 && t == 0) || nout > 2 || __mem_load(nd + 32) != 0 {
             mut r = error_at(__mem_load(nd + 16), "a node is a coroutine (coro), or a function that takes one value from an edge and gives one", __mem_load(nd))
         } else {
             mut par = __mem_load(g_ast_a + params * 8)
@@ -1674,6 +1685,12 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
             if nout == 1 {
                 mut par = __mem_load(g_ast_a + rets * 8)
                 mut r = gp_edge_use(nd, __mem_load(g_gp_port + __mem_load(nd + 48) * 16), __mem_load(g_ast_a + par * 8))
+            }
+            if nout == 2 {
+                mut p = __mem_load(nd + 48)
+                mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), g_gp_rok)
+                mut p = __mem_load(g_gp_port + p * 16 + 8)
+                mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), g_gp_rerr)
             }
         }
     }
@@ -3024,6 +3041,28 @@ fn gp_check_opts(i: i64) (r: i64)
             mut r = gp_check_key(nd, __mem_load(g_ast_a + __mem_load(o + 8) * 8), gp_first_edge(nd, 0))
         }
     }
+    if __mem_load(o + 16) > FAIL_STOP {
+        if (__mem_load(nd + 56) & 2) == 2 {
+            mut r = error_at(line, "spawn starts a copy for every value: fail: is for a node that runs its copies itself, and for the nodes of what spawn starts", __mem_load(nd))
+        } else if (__mem_load(nd + 56) & 1) == 1 {
+            mut r = error_at(line, "a node on a group of hosts gives its values to another host when one is lost: fail: is for the nodes of one host", __mem_load(nd))
+        } else if __mem_load(nd + 72) != 0 {
+            mut r = error_at(line, "fail: is for a node: the nodes of the graph in the graph can say it", __mem_load(nd))
+        } else if __mem_load(o) == ORDER_KEEP {
+            mut r = error_at(line, "a node whose copies keep the order of the values stops the graph when it fails: fail: and ordered do not go together", __mem_load(nd))
+        }
+        if __mem_load(o + 16) == FAIL_RESTART {
+            mut r = gp_check_count(nd, __mem_load(o + 24), "K of restart(K, MS)")
+            mut r = gp_check_count(nd, __mem_load(o + 32), "MS of restart(K, MS)")
+        }
+        if __mem_load(o + 16) == FAIL_EDGE {
+            if __mem_load(g_gp_edge + __mem_load(o + 40) * 48 + 8) != 0 && __mem_load(g_gp_edge + __mem_load(o + 40) * 48 + 8) != TY_STR {
+                mut r = error_at(line, "fail: EDGE sends the text of a failure, so the edge carries strings, and this one carries", ty_name(__mem_load(g_gp_edge + __mem_load(o + 40) * 48 + 8)))
+            } else {
+                mut r = gp_edge_use(nd, __mem_load(o + 40), TY_STR)
+            }
+        }
+    }
 }
 
 // KA or KB of join, or F of by F: a function or closure e of a value of
@@ -4022,6 +4061,92 @@ fn gp_new_closure(i: i64) (r: i64)
     mut r = r + 0
 }
 
+// The types of Ok and Err of t when it is a Result<T, E> (the enum of the
+// prelude): 1, with T in g_gp_rok and E in g_gp_rerr (TY_I64 for a variant
+// without a value); 0 for another type.
+let g_gp_rok: i64 = 0
+let g_gp_rerr: i64 = 0
+fn gp_result_types(t: i64) (r: i64)
+{
+    let en: i64 = 0
+    mut r = 0
+    // an enum, or Result<A, B> of the generic enum, which ck_program
+    // copies for its types later
+    mut en = ck_try_enum(t)
+    if en > 0 {
+        if ck_try_shape(en) == 1 {
+            mut r = 1
+            mut g_gp_rok = TY_I64
+            mut g_gp_rerr = TY_I64
+            if __mem_load(g_enum_has_arg + g_try_ok * 8) != 0 { mut g_gp_rok = ck_try_value(en, g_try_ok, g_try_args) }
+            if __mem_load(g_enum_has_arg + g_try_fail * 8) != 0 { mut g_gp_rerr = ck_try_value(en, g_try_fail, g_try_args) }
+        }
+    }
+}
+
+// The closure that makes the coroutine of a copy of node i, a function
+// that gives Result<T, E> and writes two edges: the part with the kind
+// PART_RESULTS of the library, whose F gives a word for the edge and the
+// number of the edge in a box of 16 bytes (graph_which):
+//   || (graph.r: i64) { mut graph.r = graph_part(23, graph.nI,
+//       |graph.v: A| (graph.o: i64) {
+//           let graph.x = NAME(graph.v)
+//           mut graph.o = 0
+//           match graph.x {
+//               Ok(graph.a) => { mut graph.o = graph_which(0, WORD) },
+//               Err(graph.b) => { mut graph.o = graph_which(1, WORD) },
+//           }
+//       }, 0) }
+// where WORD is the payload as its edge carries it: a struct or a slice
+// as the address of a copy on the heap (graph.c and graph.d).
+fn gp_result_closure(i: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let tin: i64 = 0
+    let res: i64 = 0
+    let t: string = 0
+    let w: string = 0
+    let n0: i64 = 0
+    let c: i64 = 0
+    mut nd = g_gp_node + i * 96
+    mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
+    mut res = gp_type_1(__mem_load(g_ast_b + gp_function(__mem_load(nd)) * 8))
+    mut c = gp_result_types(res)
+    mut t = "|| (graph__r: i64) { mut graph__r = graph_part(23, "
+    mut t = str_join(str_join(t, gp_tname(gp_node_var(i))), ", |graph__v| (graph__o: i64) { ")
+    if code_is_wide(tin) > 0 {
+        mut t = str_join(t, "let graph__t = *graph__v free(graph__v) let graph__x = ")
+        mut t = str_join(str_join(t, __mem_load(nd)), "(graph__t) ")
+    } else {
+        mut t = str_join(t, "let graph__x = ")
+        mut t = str_join(str_join(t, __mem_load(nd)), "(graph__v) ")
+    }
+    mut t = str_join(t, "mut graph__o = 0 match graph__x { Ok(graph__a) => { ")
+    if code_is_wide(g_gp_rok) > 0 {
+        mut t = str_join(str_join(t, "let graph__c: i64 = __heap_alloc("), int_text(type_words(g_gp_rok) * 8))
+        mut t = str_join(t, ") mut *graph__c = graph__a mut graph__o = graph_which(0, i64(graph__c)) }, ")
+    } else {
+        mut w = gp_word_text("graph__a", g_gp_rok)
+        mut t = str_join(str_join(str_join(t, "mut graph__o = graph_which(0, "), w), ") }, ")
+    }
+    mut t = str_join(t, "Err(graph__b) => { ")
+    if code_is_wide(g_gp_rerr) > 0 {
+        mut t = str_join(str_join(t, "let graph__d: i64 = __heap_alloc("), int_text(type_words(g_gp_rerr) * 8))
+        mut t = str_join(t, ") mut *graph__d = graph__b mut graph__o = graph_which(1, i64(graph__d)) }, ")
+    } else {
+        mut w = gp_word_text("graph__b", g_gp_rerr)
+        mut t = str_join(str_join(str_join(t, "mut graph__o = graph_which(1, "), w), ") }, ")
+    }
+    mut t = str_join(t, "} }, 0) }")
+    mut n0 = g_ast_count
+    mut r = gp_text(t, __mem_load(nd + 16))
+    if code_is_wide(tin) > 0 { mut c = gp_ty_put(n0, "graph.v", gp_ptr_type(tin)) } else { mut c = gp_ty_put(n0, "graph.v", tin) }
+    mut c = gp_ty_put(n0, "graph.x", res)
+    if code_is_wide(g_gp_rok) > 0 { mut c = gp_ty_put(n0, "graph.c", gp_ptr_type(g_gp_rok)) }
+    if code_is_wide(g_gp_rerr) > 0 { mut c = gp_ty_put(n0, "graph.d", gp_ptr_type(g_gp_rerr)) }
+    mut r = r + 0
+}
+
 // The closure that makes the coroutine of a copy of node i, a function of
 // one value that gives one: the part map with that function,
 // || graph_part(3, graph.nI, NAME, 0).
@@ -4036,7 +4161,9 @@ fn gp_fn_closure(i: i64) (r: i64)
     mut nd = g_gp_node + i * 96
     mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)
     mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8)
-    if code_is_wide(tin) + code_is_wide(tout) > 0 {
+    if gp_port_count(__mem_load(nd + 48)) == 2 {
+        mut r = gp_result_closure(i)
+    } else if code_is_wide(tin) + code_is_wide(tout) > 0 {
         mut r = gp_wide_closure(i, PART_MAP, __mem_load(nd), 0, 0, tin, tout)
     } else {
         mut nv = gp_node_var(i)
@@ -4514,6 +4641,7 @@ fn gp_write() (r: i64)
                 mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
             }
             if __mem_load(g_gp_nopt + i * 48) != 0 { mut r = gp_write_order(i) }
+            if __mem_load(g_gp_nopt + i * 48 + 16) > FAIL_STOP { mut r = gp_write_policy(i) }
             mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
             mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
             mut f = gp_function(__mem_load(nd))
@@ -4611,6 +4739,31 @@ fn gp_write_order(i: i64) (r: i64)
         mut f = __mem_load(g_ast_a + __mem_load(o + 8) * 8)
         if __mem_load(g_ast_kind + f * 8) == ND_CLOSURE { mut r = gp_pck_add(c, f, 0 - 1, t, 0, __mem_load(g_gp_node + i * 96 + 16)) }
     }
+}
+
+// What a failure in node i does (fail: in its brackets):
+//   graph_policy(graph.nI, HOW, K, MS, graph.eE)
+// with 0 for what the option has not, and -1 for no edge.
+fn gp_write_policy(i: i64) (r: i64)
+{
+    let o: i64 = 0
+    let k: i64 = 0
+    let ms: i64 = 0
+    let e: i64 = 0
+    let c: i64 = 0
+    mut o = g_gp_nopt + i * 48
+    mut k = emit_int(0)
+    mut ms = emit_int(0)
+    mut e = emit_int(0 - 1)
+    if __mem_load(o + 16) == FAIL_RESTART {
+        mut k = __mem_load(o + 24)
+        mut ms = __mem_load(o + 32)
+    }
+    if __mem_load(o + 16) == FAIL_EDGE { mut e = emit_ident(gp_edge_var(__mem_load(o + 40))) }
+    mut c = emit_stmtlist(emit_ident(gp_node_var(i)), emit_stmtlist(emit_int(__mem_load(o + 16)), gp_args(k, ms, e)))
+    mut c = emit_call("graph_policy", c)
+    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + 16))
+    mut r = gp_stmt(c)
 }
 
 // A graph whose parameters are all values (none is an edge) is also a

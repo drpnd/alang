@@ -421,3 +421,5 @@ const BI_SOCKET_SENDTO = 181
 const BI_SOCKET_RECVFROM = 182
 const BI_IO_WAIT_UNTIL = 183
 const BI_HASH_STR = 184
+const BI_CATCH_SET = 185     // catch_set(buf): 0, or the code of a catch_jump to buf
+const BI_CATCH_JUMP = 186    // catch_jump(buf, code): back to the catch_set of buf

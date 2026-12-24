@@ -859,6 +859,54 @@ fn x64_coro_builtin() (r: i64)
         mut r = code32(0)
         mut done = 1
     }
+    if g_a == BI_CATCH_SET {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // catch_set(buf): rbx, rbp, r12 to r15, rsp and the place behind
+        // this into the 64 bytes at buf; 0, or the code that catch_jump
+        // brings back here.  pop rax ; mov [rax], rbx ; mov [rax + 8], rbp
+        // ; mov [rax + 16], r12 ... [rax + 40], r15 ; mov [rax + 48], rsp ;
+        // lea rcx, [rip + 6] ; mov [rax + 56], rcx ; xor eax, eax ; back:
+        // push rax
+        mut r = code8(0x58)
+        mut r = xb(3, 0x488918)
+        mut r = xb(4, 0x48896808)
+        mut r = xb(4, 0x4C896010)
+        mut r = xb(4, 0x4C896818)
+        mut r = xb(4, 0x4C897020)
+        mut r = xb(4, 0x4C897828)
+        mut r = xb(4, 0x48896030)
+        mut r = xb(3, 0x488D0D)
+        mut r = code32(6)
+        mut r = xb(4, 0x48894838)
+        mut r = xb(2, 0x31C0)
+        mut r = code8(0x50)
+        mut done = 1
+    }
+    if g_a == BI_CATCH_JUMP {
+        if g_b != 2 {
+            mut r = fail("this builtin takes 2 arguments")
+        }
+        // catch_jump(buf, code): the registers of catch_set(buf) back, and
+        // on behind it with code.  pop rcx ; pop rax ; mov rbx, [rax] ...
+        // mov rsp, [rax + 48] ; mov rdx, [rax + 56] ; mov rax, rcx ; jmp
+        // rdx
+        mut r = xb(2, 0x5958)
+        mut r = xb(3, 0x488B18)
+        mut r = xb(4, 0x488B6808)
+        mut r = xb(4, 0x4C8B6010)
+        mut r = xb(4, 0x4C8B6818)
+        mut r = xb(4, 0x4C8B7020)
+        mut r = xb(4, 0x4C8B7828)
+        mut r = xb(4, 0x488B6030)
+        mut r = xb(4, 0x488B5038)
+        mut r = xb(3, 0x4889C8)
+        mut r = xb(2, 0xFFE2)
+        // never here: the result of the line
+        mut r = code8(0x50)
+        mut done = 1
+    }
     if g_a == BI_YIELD_TO {
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")

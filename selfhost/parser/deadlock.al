@@ -964,9 +964,15 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
                 } else if ast_field(f, g_ast_kind) == ND_CORO {
                     mut r = gw_coro(f, name, ins, nin, outs, nout, __mem_load(nd + 88))
                 } else {
-                    // a function of a value: map, or sink without a result
-                    if nin != 1 || nout > 1 { mut g_gw_on = 0 }
-                    mut r = gw_part(PART_MAP, name, ins, nin, outs, nout)
+                    // a function of a value: map, or sink without a result;
+                    // one that gives a Result to two edges sends to one of
+                    // them, as split does
+                    if nin != 1 || nout > 2 { mut g_gw_on = 0 }
+                    if nout == 2 {
+                        mut r = gw_part(PART_SPLIT, name, ins, nin, outs, nout)
+                    } else {
+                        mut r = gw_part(PART_MAP, name, ins, nin, outs, nout)
+                    }
                 }
             }
             if c == 0 { mut last = g_gw_np }

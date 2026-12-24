@@ -2672,6 +2672,11 @@ fn eg_b_graphs() (r: i64)
                 mut r = eg_field("by")
                 mut r = eg_text(__mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 48 + 8) * 8))
             }
+            mut f = __mem_load(g_gp_nopt + i * 48 + 16)
+            if f == FAIL_STOP { mut r = eg_field_str("fail", "stop") }
+            if f == FAIL_SKIP { mut r = eg_field_str("fail", "skip") }
+            if f == FAIL_RESTART { mut r = eg_field_str("fail", "restart") }
+            if f == FAIL_EDGE { mut r = eg_field_str("fail", __mem_load(g_gp_edge + __mem_load(g_gp_nopt + i * 48 + 40) * 48)) }
             if __mem_load(nd + 32) != 0 {
                 mut r = eg_field("args")
                 mut g_eg_tlen = 0

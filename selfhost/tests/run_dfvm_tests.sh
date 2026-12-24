@@ -2142,6 +2142,108 @@ dfvm_compile_error_test "dfvm_err_graph_scan_closure" \
 graph main { count(3) |> scan(|v| v, 0) |> sink(\"stdout\") }" \
     "error: line 3: the closure of scan takes two parameters, the value and what the calls before gave"
 
+# Joins, windows and time, edges that drop, copies in order and by key,
+# failures, functions that give a Result (dataflow wave 2).
+dfvm_compile_error_test "dfvm_err_graph_zip_edges" \
+    "$PORT_SRC
+graph main { count(3) |> zip(|a, b| a + b) |> sink(\"stdout\") }" \
+    "error: line 3: zip reads two edges and writes one"
+dfvm_compile_error_test "dfvm_err_graph_zip_closure" \
+    "$PORT_SRC
+graph main { a = chan<i64>(4)
+b = chan<i64>(4)
+count(3) |> a
+count(3) |> b
+(a, b) |> zip(|x| x) |> sink(\"stdout\") }" \
+    "error: line 7: the closure of zip takes two parameters, a value of each edge"
+dfvm_compile_error_test "dfvm_err_graph_join_key" \
+    "$PORT_SRC
+graph main { a = chan<i64>(4)
+b = chan<i64>(4)
+count(3) |> a
+count(3) |> b
+(a, b) |> join(|v| 1.5, |v| v, 2, |x, y| x) |> sink(\"stdout\") }" \
+    "error: line 7: the closure of a key gives a whole number, and this one gives: f64"
+dfvm_compile_error_test "dfvm_err_graph_window_count" \
+    "$PORT_SRC
+graph main { count(3) |> window(2.5) |> sink(\"stdout\") }" \
+    "error: line 3: N of window(N) is a whole number"
+dfvm_compile_error_test "dfvm_err_graph_window_type" \
+    "$PORT_SRC
+graph main { count(3) |> window(2) |> map(|xs: [f64]| xs.len) |> sink(\"stdout\") }" \
+    "error: line 3: window gives a slice of the values it reads, [T] of T"
+dfvm_compile_error_test "dfvm_err_graph_timeout_value" \
+    "$PORT_SRC
+graph main { count(3) |> timeout(10, \"x\") |> sink(\"stdout\") }" \
+    "error: line 3: expected i64, and this is string: VALUE of timeout(MS, VALUE)"
+dfvm_compile_error_test "dfvm_err_graph_time_group" \
+    "$PORT_SRC
+graph main { count(3) |> @w[]/debounce(5) |> sink(\"stdout\") }" \
+    "error: line 3: debounce keeps what it has from one value to the next, so it does not run on a group of hosts"
+dfvm_compile_error_test "dfvm_err_graph_listen_type" \
+    "$PORT_SRC
+graph main { source(\"listen:8080\") |> map(|v: f64| v) |> sink(\"stdout\") }" \
+    "error: line 3: source(\"listen:PORT\") gives the descriptors of the connections, whole numbers, and its edge carries: f64"
+dfvm_compile_error_test "dfvm_err_graph_full_word" \
+    "$PORT_SRC
+graph main { a = chan<i64>(4, full: drop_some)
+count(3) |> a |> sink(\"stdout\") }" \
+    "error: line 3: a full edge drops the new value (full: drop_new) or the oldest one (full: drop_oldest), or keeps the latest one (full: latest), not: drop_some"
+dfvm_compile_error_test "dfvm_err_graph_full_latest" \
+    "$PORT_SRC
+graph main { a = chan<i64>(4, full: latest)
+count(3) |> a |> sink(\"stdout\") }" \
+    "error: line 3: full: latest keeps one value, the newest: the size is 1 or left out: a"
+dfvm_compile_error_test "dfvm_err_graph_full_msg" \
+    "$PORT_SRC
+graph main { a = chan<msg>(4, full: drop_new)
+count(3) |> map(|v| (m: msg) { mut m = msg_new(8) }) |> a |> sink(\"stdout\") }" \
+    "error: line 3: an edge of messages cannot drop them (full: ...): their owner gives them back: a"
+dfvm_compile_error_test "dfvm_err_graph_full_hosts" \
+    "$PORT_SRC
+graph main { a = chan<i64>(4, full: drop_new)
+count(3) |> @left/sq |> a |> sink(\"stdout\") }" \
+    "error: line 3: an edge that drops values (full: ...) has its writers and its readers on one host: a"
+dfvm_compile_error_test "dfvm_err_graph_option" \
+    "$PORT_SRC
+graph main { count(3) |> sq[4, sorted] |> sink(\"stdout\") }" \
+    "error: line 3: an option of a node is ordered, by F or fail: stop, skip, restart(K, MS) or an edge, not: sorted"
+dfvm_compile_error_test "dfvm_err_graph_order_both" \
+    "$PORT_SRC
+graph main { count(3) |> sq[4, by sq, ordered] |> sink(\"stdout\") }" \
+    "error: line 3: a node takes its values in order or by a key, not both: sq"
+dfvm_compile_error_test "dfvm_err_graph_by_key" \
+    "$PORT_SRC
+graph main { count(3) |> sq[4, by |v| 1.5] |> sink(\"stdout\") }" \
+    "error: line 3: the closure of a key gives a whole number, and this one gives: f64"
+dfvm_compile_error_test "dfvm_err_graph_order_group" \
+    "$PORT_SRC
+graph main { count(3) |> @w[]/sq[ordered] |> sink(\"stdout\") }" \
+    "error: line 3: a node on a group of hosts takes its values as its hosts come, not in order or by a key: sq"
+dfvm_compile_error_test "dfvm_err_graph_fail_word" \
+    "$PORT_SRC
+graph main { count(3) |> sq[fail: maybe] |> sink(\"stdout\") }" \
+    "error: line 3: fail: is stop, skip, restart(K, MS) or the name of an edge of strings, which gets the text of a failure, not: maybe"
+dfvm_compile_error_test "dfvm_err_graph_fail_ordered" \
+    "$PORT_SRC
+graph main { count(3) |> sq[2, ordered, fail: skip] |> sink(\"stdout\") }" \
+    "error: line 3: a node whose copies keep the order of the values stops the graph when it fails: fail: and ordered do not go together: sq"
+dfvm_compile_error_test "dfvm_err_graph_fail_edge" \
+    "$PORT_SRC
+graph main { e = chan<i64>(2)
+count(3) |> sq[fail: e] |> sink(\"stdout\")
+e |> sink(\"stdout\") }" \
+    "error: line 4: fail: EDGE sends the text of a failure, so the edge carries strings, and this one carries: i64"
+dfvm_compile_error_test "dfvm_err_graph_result_edges" \
+    "$PORT_SRC
+fn twice(v: i64) (r: i64) { mut r = v * 2 }
+graph main { a = chan<i64>(2)
+b = chan<i64>(2)
+count(3) |> twice |> (a, b)
+a |> sink(\"stdout\")
+b |> sink(\"stdout\") }" \
+    "error: line 6: a function writes two edges when it gives a Result<T, E>: Ok to the first, Err to the second; this one gives: i64"
+
 # A global that two nodes use and one of them changes, or that the copies
 # of a node change: the nodes run on several threads at once.
 SHARED='let total: i64 = 0
