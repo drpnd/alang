@@ -18,7 +18,7 @@ that before you use one.
 | `lib/json.al` | JSON read into a tape of nodes, and written into buffers | buf |
 | `lib/net.al` | TCP sockets for coroutines, IPv4 and IPv6, access lists | |
 | `lib/udp.al` | UDP sockets: datagrams to and from any address | net |
-| `lib/dns.al` | names to addresses (A, AAAA) with the name servers of `/etc/resolv.conf` | net |
+| `lib/dns.al` | names to addresses (A, AAAA), and the TXT, MX and PTR records of a name, with the name servers of `/etc/resolv.conf` | net |
 | `lib/httpc.al` | the client side of HTTP: HTTP/2 and HTTP/1.1, over TLS or TCP, with coroutines or without | tls, hpack, dns |
 | `lib/hpack.al` | HPACK, the compression of the headers of HTTP/2 | buf |
 | `lib/http.al` | the server side of HTTP/1.1 | buf, net |
@@ -371,6 +371,55 @@ names of `/etc/hosts` come from there; search domains are not used, and
 nothing is authenticated: TLS checks the server. On iOS, where an app has
 no `/etc/resolv.conf`, `ios_resolve(name)` of `lib/ios.al` asks the
 system.
+
+The same servers give the other records that mail needs.
+`dns_txt(name, out)` puts the TXT records of `name` into the `[[u8]]`
+`out`, each with its strings joined, as new slices that
+`dns_free_all(out, n)` gives back; `dns_mx(name, out)` puts its MX
+records into a `[DnsMx]` (`pref` and `name`, the lowest preference first;
+an empty name is the null MX, "."), given back with `dns_mx_free(out,
+n)`; `dns_ptr(a, out)` gives the names of the address `a` (`*NetIp`),
+which only its owner vouches for. Each answers in three ways that a
+check of mail must tell apart: records (how many, at most as many as
+`out` holds; `g_dns_count` is how many the answer had), none (0 when the
+name has no record of that type, -1 when the name does not exist), and
+no answer now (-2: no server answered, or each one failed); -3 is a
+name that is not one. An answer too long for UDP comes again over TCP,
+and nothing a lookup gives is more than `out` holds and its answer,
+65,535 bytes. `dns_txt_with`, `dns_mx_with` and `dns_ptr_with` take a
+configuration (`dns_conf()`, or `dns_conf_text(text)` of the text of a
+`resolv.conf`) and the name as bytes.
+
+<!-- check: compile -->
+```alang
+import "lib/dns.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    let texts: [[u8]] = make([[u8]], 16)
+    let n: i64 = dns_txt("_dmarc.example.com", texts)
+    if n < 0 {
+        // -1, -2 or -3: g_dns_err says which
+        __print_str(g_dns_err)
+        println("")
+    }
+    for i in 0..n {
+        __print_str(str_from(texts[i]))
+        println("")
+    }
+    if n > 0 { dns_free_all(texts, n) }
+    let mx: [DnsMx] = make([DnsMx], 16)
+    let k: i64 = dns_mx("example.com", mx)
+    for i in 0..k {
+        print(mx[i].pref)
+        print(" ")
+        __print_str(str_from(mx[i].name))
+        println("")
+    }
+    if k > 0 { dns_mx_free(mx, k) }
+    mut r = 0
+}
+```
 
 `lib/udp.al` has sockets for datagrams (UDP), which do not block either.
 `udp_open(a, port)` gives a socket bound to the address `a` (the address

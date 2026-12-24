@@ -6,6 +6,11 @@
 //                               resolv.conf, "|" for the ends of lines
 //   system                      the configuration of the system
 //   lookup KIND NAME            dns_lookup_with of NAME (KIND 0, 4 or 6)
+//   txt MAX NAME                dns_txt_with into MAX places: the result,
+//                               g_dns_count and each record in hex
+//   mx MAX NAME                 dns_mx_with: the result, g_dns_count and
+//                               PREF:NAME of each
+//   ptr ADDRESS                 dns_ptr_with: the result and the names
 //   servers                     the servers and the time-out
 
 import "lib/dns.al"
@@ -48,6 +53,20 @@ fn line(p: [u8]) (r: i64) {
     __print_str_ln(out.ptr)
     free(out)
     mut r = 0
+}
+
+// The bytes p in hex (empty: "-").
+fn hex(p: [u8]) {
+    if p.len == 0 { print("-") }
+    let out: [u8] = make([u8], p.len * 2 + 1)
+    for i in 0..p.len {
+        let v: i64 = p[i]
+        mut out[i * 2] = u8((v >> 4) + 48 + ((v >> 4) / 10) * 39)
+        mut out[i * 2 + 1] = u8((v & 15) + 48 + ((v & 15) / 10) * 39)
+    }
+    mut out[p.len * 2] = 0
+    __print_str(out.ptr)
+    free(out)
 }
 
 fn is(w: [u8], s: string) (r: bool) {
@@ -119,6 +138,55 @@ fn main() (r: i64) {
                 __print_str(str_from(text[0..tn]))
             }
             println("")
+        }
+        if is(w, "txt") {
+            let max: i64 = num()
+            let name: [u8] = word()
+            let texts: [[u8]] = make([[u8]], max)
+            let got: i64 = dns_txt_with(c, name, texts)
+            print(got)
+            print(" ")
+            print(g_dns_count)
+            for i in 0..got {
+                print(" ")
+                hex(texts[i])
+            }
+            println("")
+            if got > 0 { dns_free_all(texts, got) }
+            free(texts)
+        }
+        if is(w, "mx") {
+            let max: i64 = num()
+            let name: [u8] = word()
+            let mx: [DnsMx] = make([DnsMx], max)
+            let got: i64 = dns_mx_with(c, name, mx)
+            print(got)
+            print(" ")
+            print(g_dns_count)
+            for i in 0..got {
+                print(" ")
+                print(mx[i].pref)
+                print(":")
+                __print_str(str_from(mx[i].name))
+            }
+            println("")
+            if got > 0 { dns_mx_free(mx, got) }
+            free(mx)
+        }
+        if is(w, "ptr") {
+            let a: *NetIp = make(NetIp)
+            let parsed: i64 = net_ip_parse(word(), a)
+            let names: [[u8]] = make([[u8]], 8)
+            let got: i64 = dns_ptr_with(c, a, names)
+            print(got)
+            for i in 0..got {
+                print(" ")
+                __print_str(str_from(names[i]))
+            }
+            println("")
+            if got > 0 { dns_free_all(names, got) }
+            free(names)
+            free(a)
         }
         while g_at < g_in.len && g_in[g_at] != 10 {
             mut g_at = g_at + 1

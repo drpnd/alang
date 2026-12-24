@@ -1,6 +1,6 @@
-// lib/dns.al: names to addresses, with the DNS servers of the system
-// (/etc/resolv.conf), over UDP and, for an answer that does not fit,
-// TCP (RFC 1035, 7766).
+// lib/dns.al: names to addresses, and the TXT, MX and PTR records of a
+// name, with the DNS servers of the system (/etc/resolv.conf), over UDP
+// and, for an answer that does not fit, TCP (RFC 1035, 7766).
 //
 //   import "lib/dns.al"
 //
@@ -12,9 +12,26 @@
 //   // answer from any server, -3: the name is not one; g_dns_err says it
 //   // in words.
 //
+//   let texts: [[u8]] = make([[u8]], 16)
+//   let k: i64 = dns_txt("example.com", texts)        // TXT, strings joined
+//   dns_free_all(texts, k)
+//   let mx: [DnsMx] = make([DnsMx], 16)
+//   let j: i64 = dns_mx("example.com", mx)            // mx[0].pref, mx[0].name
+//   dns_mx_free(mx, j)
+//   let names: [[u8]] = make([[u8]], 4)
+//   let p: i64 = dns_ptr(&addrs[0], names)             // the names of an address
+//
+// The lookups of records answer as dns_lookup: how many (at most as many
+// as out holds; g_dns_count says how many the answer had), 0 when the name
+// exists and has none of that type, -1 when the name does not exist, -2
+// when no answer came now (no server answered, or each one failed: try
+// again later), -3 when the name is not one.  What a lookup gives is
+// bounded by out and by its answer, 65,535 bytes at most.
+//
 // The text of an IP address gives that address and asks no server;
 // localhost is 127.0.0.1 and ::1 (RFC 6761); the names of /etc/hosts come
-// from there.  The search domains are not used: a name is a full name.  CNAMEs are followed (8 at most).  The wait is poll
+// from there (for addresses only).  The search domains are not used: a
+// name is a full name.  CNAMEs are followed (8 at most).  The wait is poll
 // with a time-out (options timeout: and attempts: of resolv.conf; 2
 // seconds and 2 tries by default), which holds the thread: for a server
 // of many connections, look names up before or beside its coroutines.
@@ -295,11 +312,22 @@ fn dns_eq(a: [u8], b: [u8]) (r: bool) {
     }
 }
 
-// The answer m to the query q (of the type kind) for name: the addresses
-// into out from at on.  How many it added, -1 for no such name (NXDOMAIN),
-// -4 when the answer is no answer to this query, -5 when the server
-// failed (try another).
-fn dns_answer(m: [u8], q: [u8], name: [u8], kind: i64, out: [NetIp], at: i64) (r: i64) {
+// The kinds of records (RFC 1035, 3596).
+const DNS_A = 1
+const DNS_CNAME = 5
+const DNS_PTR = 12
+const DNS_MX = 15
+const DNS_TXT = 16
+const DNS_AAAA = 28
+
+// The answer m to the query q (of the type kind) for name: the records of
+// that type of name, or of the name its CNAMEs lead to, of the class IN:
+// where the data of each starts and how long it is, into spots (two
+// numbers each, spots.len / 2 records at most).  How many records the
+// answer has (perhaps more than spots holds), -1 for no such name
+// (NXDOMAIN), -4 when the answer is no answer to this query or is broken,
+// -5 when the server failed (try another).
+fn dns_records(m: [u8], q: [u8], name: [u8], kind: i64, spots: [i64]) (r: i64) {
     mut r = 0 - 4
     if m.len < 12 { return }
     // the same id, an answer (QR), the same question
@@ -343,7 +371,7 @@ fn dns_answer(m: [u8], q: [u8], name: [u8], kind: i64, out: [NetIp], at: i64) (r
                     mut p = 0 - 1
                 } else {
                     let mine: bool = cl == 1 && dns_eq(text[0..tn], want[0..wn])
-                    if mine && ty == 5 && !moved {
+                    if mine && ty == DNS_CNAME && !moved && kind != DNS_CNAME {
                         // CNAME: the records of its target count now
                         let t2: [u8] = make([u8], 256)
                         if dns_name(m, rd, t2) >= 0 {
@@ -355,25 +383,12 @@ fn dns_answer(m: [u8], q: [u8], name: [u8], kind: i64, out: [NetIp], at: i64) (r
                         }
                         free(t2)
                     }
-                    if mine && pass == 8 && at + found < out.len {
-                        let a: [u8] = view([u8], &out[at + found], 16)
-                        if ty == 1 && kind == 1 && rl == 4 {
-                            for i in 0..10 {
-                                mut a[i] = 0
-                            }
-                            mut a[10] = 255
-                            mut a[11] = 255
-                            for i in 0..4 {
-                                mut a[12 + i] = m[rd + i]
-                            }
-                            mut found = found + 1
+                    if mine && pass == 8 && ty == kind {
+                        if 2 * found + 1 < spots.len {
+                            mut spots[2 * found] = rd
+                            mut spots[2 * found + 1] = rl
                         }
-                        if ty == 28 && kind == 28 && rl == 16 {
-                            for i in 0..16 {
-                                mut a[i] = m[rd + i]
-                            }
-                            mut found = found + 1
-                        }
+                        mut found = found + 1
                     }
                     mut p = rd + rl
                 }
@@ -390,6 +405,36 @@ fn dns_answer(m: [u8], q: [u8], name: [u8], kind: i64, out: [NetIp], at: i64) (r
     free(text)
     free(want)
     mut r = found
+}
+
+// The addresses of the n records of the type kind (A or AAAA) at spots
+// in the answer m into out from at on: how many it added.
+fn dns_addrs(m: [u8], spots: [i64], n: i64, kind: i64, out: [NetIp], at: i64) (r: i64) {
+    mut r = 0
+    for j in 0..n {
+        if 2 * j + 1 < spots.len && at + r < out.len {
+            let rd: i64 = spots[2 * j]
+            let rl: i64 = spots[2 * j + 1]
+            let a: [u8] = view([u8], &out[at + r], 16)
+            if kind == DNS_A && rl == 4 {
+                for i in 0..10 {
+                    mut a[i] = 0
+                }
+                mut a[10] = 255
+                mut a[11] = 255
+                for i in 0..4 {
+                    mut a[12 + i] = m[rd + i]
+                }
+                mut r = r + 1
+            }
+            if kind == DNS_AAAA && rl == 16 {
+                for i in 0..16 {
+                    mut a[i] = m[rd + i]
+                }
+                mut r = r + 1
+            }
+        }
+    }
 }
 
 // --- the exchange ---
@@ -502,13 +547,14 @@ fn dns_tcp(server: *NetIp, port: i64, q: [u8], m: [u8], ms: i64) (r: i64) {
     let e: i64 = __os_close(fd)
 }
 
-// The addresses of the type (1 A, 28 AAAA) of name with the
-// configuration c into out from at on: how many, or -1 no such name, -2
-// no answer.
-fn dns_ask(c: *DnsConf, name: [u8], kind: i64, out: [NetIp], at: i64) (r: i64) {
+// The query of the type kind for name with the configuration c, to its
+// servers in turn (each c.attempts times): the answer into m (65,535
+// bytes), the records of that type into spots (as dns_records).  How many
+// records there are (perhaps more than spots holds), -1 no such name, -2
+// no answer now (no server answered, or each one failed), -3 not a name.
+fn dns_exchange(c: *DnsConf, name: [u8], kind: i64, m: [u8], spots: [i64]) (r: i64) {
     mut r = 0 - 2
     let q: [u8] = make([u8], 300)
-    let m: [u8] = make([u8], 65535)
     let idb: [u8] = make([u8], 2)
     let e: i64 = __random(idb.ptr, 2)
     let qn: i64 = dns_query(name, kind, idb[0] * 256 + idb[1], q)
@@ -522,7 +568,7 @@ fn dns_ask(c: *DnsConf, name: [u8], kind: i64, out: [NetIp], at: i64) (r: i64) {
                     let n: i64 = dns_udp(&c.servers[s], c.port, q[0..qn], m, c.timeout)
                     if n < 0 { mut n = dns_tcp(&c.servers[s], c.port, q[0..qn], m, c.timeout) }
                     if n > 0 {
-                        let a: i64 = dns_answer(m[0..n], q[0..qn], name, kind, out, at)
+                        let a: i64 = dns_records(m[0..n], q[0..qn], name, kind, spots)
                         if a >= 0 || a == 0 - 1 {
                             mut r = a
                             mut done = true
@@ -533,8 +579,19 @@ fn dns_ask(c: *DnsConf, name: [u8], kind: i64, out: [NetIp], at: i64) (r: i64) {
         }
     }
     free(q)
-    free(m)
     free(idb)
+}
+
+// The addresses of the type (1 A, 28 AAAA) of name with the
+// configuration c into out from at on: how many, or -1 no such name, -2
+// no answer, -3 not a name.
+fn dns_ask(c: *DnsConf, name: [u8], kind: i64, out: [NetIp], at: i64) (r: i64) {
+    let m: [u8] = make([u8], 65535)
+    let spots: [i64] = make([i64], 2 * (out.len - at) + 2)
+    mut r = dns_exchange(c, name, kind, m, spots)
+    if r > 0 { mut r = dns_addrs(m, spots, r, kind, out, at) }
+    free(m)
+    free(spots)
 }
 
 // The addresses of name in the hosts file of c (IPv4 first) into out: how
@@ -657,4 +714,239 @@ fn dns_lookup_with(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
             }
         }
     }
+}
+
+// === Records of other types: TXT, MX, PTR ===
+
+let g_dns_count: i64 = 0    // how many records the answer of the last lookup of TXT, MX or PTR had
+
+// A new slice of n bytes (memory of its own even when n is 0).
+fn dns_new(n: i64) (r: [u8]) {
+    let k: i64 = n
+    if k < 1 { mut k = 1 }
+    let b: [u8] = make([u8], k)
+    mut r = b[0..n]
+}
+
+// The records of the type kind of name with c: the answer into m and
+// their places into spots; as dns_exchange, with g_dns_err and
+// g_dns_count.
+fn dns_some(c: *DnsConf, name: [u8], kind: i64, m: [u8], spots: [i64]) (r: i64) {
+    mut g_dns_count = 0
+    mut r = 0 - 3
+    mut g_dns_err = "not a name"
+    let n: [u8] = name
+    if n.len > 0 && n[n.len - 1] == 46 { mut n = n[0..n.len - 1] }
+    if n.len == 0 { return }
+    mut r = dns_exchange(c, n, kind, m, spots)
+    mut g_dns_err = ""
+    if r > 0 { mut g_dns_count = r }
+    if r == 0 { mut g_dns_err = "the name has no record of this kind" }
+    if r == 0 - 1 { mut g_dns_err = "no such name" }
+    if r == 0 - 2 { mut g_dns_err = "no answer from the name servers" }
+    if r == 0 - 3 { mut g_dns_err = "not a name" }
+}
+
+// The TXT records of name (RFC 1035, 3.3.14), each with its strings
+// joined, as new slices into out: how many (out.len at most;
+// g_dns_count says how many the answer had); 0 when the name has none,
+// -1 no such name, -2 no answer now, -3 not a name.  The system's
+// configuration; dns_free_all(out, n) gives the slices back.
+fn dns_txt(name: string, out: [[u8]]) (r: i64) {
+    let c: *DnsConf = dns_conf()
+    mut r = dns_txt_with(c, dns_text(name), out)
+    dns_conf_free(c)
+}
+
+// The same with the configuration c and the name as bytes.
+fn dns_txt_with(c: *DnsConf, name: [u8], out: [[u8]]) (r: i64) {
+    let m: [u8] = make([u8], 65535)
+    let spots: [i64] = make([i64], 2 * out.len + 2)
+    let n: i64 = dns_some(c, name, DNS_TXT, m, spots)
+    mut r = n
+    if n > 0 {
+        mut r = 0
+        for j in 0..n {
+            if r < out.len && 2 * j + 1 < spots.len {
+                let rd: i64 = spots[2 * j]
+                let rl: i64 = spots[2 * j + 1]
+                // the length of the strings together, then the strings
+                let len: i64 = 0
+                let p: i64 = rd
+                while p < rd + rl {
+                    let k: i64 = m[p]
+                    if p + 1 + k > rd + rl { mut k = rd + rl - p - 1 }
+                    mut len = len + k
+                    mut p = p + 1 + k
+                }
+                let t: [u8] = dns_new(len)
+                let at: i64 = 0
+                mut p = rd
+                while p < rd + rl {
+                    let k: i64 = m[p]
+                    if p + 1 + k > rd + rl { mut k = rd + rl - p - 1 }
+                    for i in 0..k {
+                        mut t[at + i] = m[p + 1 + i]
+                    }
+                    mut at = at + k
+                    mut p = p + 1 + k
+                }
+                mut out[r] = t
+                mut r = r + 1
+            }
+        }
+    }
+    free(m)
+    free(spots)
+}
+
+// Gives back the n slices that dns_txt or dns_ptr put into out.
+fn dns_free_all(out: [[u8]], n: i64) {
+    for i in 0..n {
+        free(out[i])
+    }
+}
+
+// A mail exchanger: its preference (the lower, the sooner) and its name
+// (empty for the null MX of RFC 7505, "."), a slice of its own.
+struct DnsMx {
+    pref: i64,
+    name: [u8]
+}
+
+// The MX records of name (RFC 1035, 3.3.9) into out, the lowest
+// preference first (in the order of the answer among equal ones): how
+// many, as dns_txt.  dns_mx_free(out, n) gives the names back.
+fn dns_mx(name: string, out: [DnsMx]) (r: i64) {
+    let c: *DnsConf = dns_conf()
+    mut r = dns_mx_with(c, dns_text(name), out)
+    dns_conf_free(c)
+}
+
+// The same with the configuration c and the name as bytes.
+fn dns_mx_with(c: *DnsConf, name: [u8], out: [DnsMx]) (r: i64) {
+    let m: [u8] = make([u8], 65535)
+    let spots: [i64] = make([i64], 2 * out.len + 2)
+    let text: [u8] = make([u8], 256)
+    let n: i64 = dns_some(c, name, DNS_MX, m, spots)
+    mut r = n
+    if n > 0 {
+        mut r = 0
+        for j in 0..n {
+            if r < out.len && 2 * j + 1 < spots.len {
+                let rd: i64 = spots[2 * j]
+                let rl: i64 = spots[2 * j + 1]
+                if rl >= 3 && dns_name(m[0..rd + rl], rd + 2, text) == rd + rl {
+                    let t: [u8] = dns_new(g_dns_len)
+                    for i in 0..g_dns_len {
+                        mut t[i] = text[i]
+                    }
+                    let pref: i64 = m[rd] * 256 + m[rd + 1]
+                    // in order of preference: after those not above it
+                    let at: i64 = r
+                    while at > 0 && out[at - 1].pref > pref {
+                        mut out[at] = out[at - 1]
+                        mut at = at - 1
+                    }
+                    mut out[at].pref = pref
+                    mut out[at].name = t
+                    mut r = r + 1
+                }
+            }
+        }
+    }
+    free(m)
+    free(spots)
+    free(text)
+}
+
+// Gives back the names of the n exchangers that dns_mx put into out.
+fn dns_mx_free(out: [DnsMx], n: i64) {
+    for i in 0..n {
+        free(out[i].name)
+    }
+}
+
+// The name that holds the PTR records of the address a: d.c.b.a.in-addr.arpa
+// for IPv4 (RFC 1035, 3.5), the 32 nibbles backwards and ip6.arpa for IPv6
+// (RFC 3596), into out (73 bytes or more): its length.
+fn dns_ptr_name(a: *NetIp, out: [u8]) (r: i64) {
+    let p: [u8] = view([u8], a, 16)
+    let at: i64 = 0
+    let tail: string = "ip6.arpa"
+    if net_ip_is4(a) == 1 {
+        mut tail = "in-addr.arpa"
+        let i: i64 = 15
+        while i >= 12 {
+            let v: i64 = p[i]
+            if v >= 100 {
+                mut out[at] = u8(48 + v / 100)
+                mut at = at + 1
+            }
+            if v >= 10 {
+                mut out[at] = u8(48 + (v / 10) % 10)
+                mut at = at + 1
+            }
+            mut out[at] = u8(48 + v % 10)
+            mut out[at + 1] = 46
+            mut at = at + 2
+            mut i = i - 1
+        }
+    } else {
+        let hex: string = "0123456789abcdef"
+        let i: i64 = 15
+        while i >= 0 {
+            mut out[at] = u8(str_at(hex, p[i] & 15))
+            mut out[at + 1] = 46
+            mut out[at + 2] = u8(str_at(hex, p[i] >> 4))
+            mut out[at + 3] = 46
+            mut at = at + 4
+            mut i = i - 1
+        }
+    }
+    for i in 0..str_len(tail) {
+        mut out[at + i] = u8(str_at(tail, i))
+    }
+    mut r = at + str_len(tail)
+}
+
+// The names of the address a, from its PTR records, as new slices into
+// out: how many, as dns_txt.  The names are what the owner of the address
+// says: before trusting one, look its addresses up and find a among them
+// (as SPF does).
+fn dns_ptr(a: *NetIp, out: [[u8]]) (r: i64) {
+    let c: *DnsConf = dns_conf()
+    mut r = dns_ptr_with(c, a, out)
+    dns_conf_free(c)
+}
+
+// The same with the configuration c.
+fn dns_ptr_with(c: *DnsConf, a: *NetIp, out: [[u8]]) (r: i64) {
+    let m: [u8] = make([u8], 65535)
+    let spots: [i64] = make([i64], 2 * out.len + 2)
+    let text: [u8] = make([u8], 256)
+    let qn: [u8] = make([u8], 80)
+    let n: i64 = dns_some(c, qn[0..dns_ptr_name(a, qn)], DNS_PTR, m, spots)
+    mut r = n
+    if n > 0 {
+        mut r = 0
+        for j in 0..n {
+            if r < out.len && 2 * j + 1 < spots.len {
+                let rd: i64 = spots[2 * j]
+                let rl: i64 = spots[2 * j + 1]
+                if dns_name(m[0..rd + rl], rd, text) == rd + rl {
+                    let t: [u8] = dns_new(g_dns_len)
+                    for i in 0..g_dns_len {
+                        mut t[i] = text[i]
+                    }
+                    mut out[r] = t
+                    mut r = r + 1
+                }
+            }
+        }
+    }
+    free(m)
+    free(spots)
+    free(text)
+    free(qn)
 }
