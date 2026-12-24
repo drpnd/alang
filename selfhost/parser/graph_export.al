@@ -2637,6 +2637,7 @@ fn eg_b_graphs() (r: i64)
         mut r = eg_ch(']')
         mut r = eg_field("nodes")
         mut r = eg_ch('[')
+        mut r = gp_fuse_plan()
         mut i = 0
         while i < g_gp_nodes {
             mut nd = g_gp_node + i * 96
@@ -2672,6 +2673,11 @@ fn eg_b_graphs() (r: i64)
                 mut r = eg_field("by")
                 mut r = eg_text(__mem_load(g_ast_a + __mem_load(g_gp_nopt + i * 48 + 8) * 8))
             }
+            // a run of functions that runs as one node: the number of its
+            // first node
+            mut f = i
+            while gp_fuse_prev(f) >= 0 { mut f = gp_fuse_prev(f) }
+            if f != i || gp_fuse_first(i) == 1 { mut r = eg_field_num("fused", f) }
             mut f = __mem_load(g_gp_nopt + i * 48 + 16)
             if f == FAIL_STOP { mut r = eg_field_str("fail", "stop") }
             if f == FAIL_SKIP { mut r = eg_field_str("fail", "skip") }

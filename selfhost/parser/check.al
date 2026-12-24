@@ -2042,7 +2042,7 @@ fn ck_call(nd: i64) (r: i64)
         }
     }
     if g_gp_pcks > 0 {
-        if my_str_eq(name, "graph_part") == 1 || my_str_eq(name, "graph_part3") == 1 || my_str_eq(name, "graph_order") == 1 { mut s = gp_ck_part(nd) }
+        if my_str_eq(name, "graph_part") == 1 || my_str_eq(name, "graph_part3") == 1 || my_str_eq(name, "graph_order") == 1 || my_str_eq(name, "graph_chain_put") == 1 { mut s = gp_ck_part(nd) }
     }
 }
 

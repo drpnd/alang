@@ -185,6 +185,8 @@ const PART_WINDOW = 19      // window(N): the values in slices of N
 const PART_WINDOW_MS = 20   // window_ms(MS): a slice of every MS ms
 const PART_TIMEOUT = 21     // timeout(MS, V): V when MS ms pass without one
 const PART_DEBOUNCE = 22    // debounce(MS): the last value of each burst
+const PART_CHAIN = 24       // functions, map and filter run as one node
+                            // (gp_fuse; the library's kind)
 const PART_RESULTS = 23     // a function that gives Result<T, E>, with an
                             // edge for Ok and one for Err (the library's
                             // kind; the node's kind is 0)

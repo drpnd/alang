@@ -289,6 +289,11 @@ fn compiler_option(arg: i64) (r: i64)
         mut g_emit_graph = 1
         mut known = 1
     }
+    // runs of functions in a graph as one node, unless --fuse=0
+    if my_str_eq(arg, "--fuse=0") == 1 {
+        mut g_gp_nofuse = 1
+        mut known = 1
+    }
     // Divisors and the indexes of slices are checked unless these are
     // given.
     if my_str_eq(arg, "--no-div-check") == 1 {

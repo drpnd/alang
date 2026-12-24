@@ -1348,6 +1348,8 @@ fn graph_link() (r: i64) {
             if e.readers > 0 { mut e.rd = __chan_create(size + e.readers + e.more) }
         }
         if g_gr_group == 1 { mut size = 0 }
+        // an edge inside a run of functions (gp_fuse) has no node
+        if e.writers + e.readers + e.far_writers + e.far_readers == 0 && e.first == 0 { mut size = 0 }
         if e.far_writers + e.far_readers == 0 && size > 0 {
             mut e.rd = __chan_create(size)
             mut e.wr = e.rd
@@ -3837,7 +3839,8 @@ struct GraphPart {
                         // 13 delay, 14 scan, 15 zip, 16 combine_latest,
                         // 17 join, 18 ticks, 19 window, 20 window_ms,
                         // 21 timeout, 22 debounce, 23 a function that
-                        // gives a Result to two edges
+                        // gives a Result to two edges, 24 a run of map and
+                        // filter
     node: i64,
     f: i64,             // the function or the closure
     x: i64,             // FIRST of reduce and scan (what scan has so far),
@@ -4103,6 +4106,30 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
             if __call_fn(f, v) != 0 { mut r = graph_put(p, 0, v) } else { mut r = graph_put(p, 1, v) }
         }
     }
+    if kind == 24 {
+        // a run of functions, map and filter (the compiler's gp_fuse): each
+        // step over the whole batch, at its place
+        let n: i64 = m
+        for s in 0..p.x {
+            let sk: i64 = __mem_load(f + s * 16)
+            let sf: i64 = __mem_load(f + s * 16 + 8)
+            if sk == 3 {
+                for i in 0..n { __mem_store(at + i * 8, __call_fn(sf, __mem_load(at + i * 8))) }
+            } else {
+                let kept: i64 = 0
+                for i in 0..n {
+                    let v: i64 = __mem_load(at + i * 8)
+                    if __call_fn(sf, v) != 0 {
+                        __mem_store(at + kept * 8, v)
+                        mut kept = kept + 1
+                    }
+                }
+                mut n = kept
+            }
+        }
+        for i in 0..n { __mem_store(to + i * 8, __mem_load(at + i * 8)) }
+        __mem_store(p.count, n)
+    }
     if kind == 23 {
         // a function that gives a Result: Ok to the first edge, Err to the
         // second
@@ -4138,6 +4165,17 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
             }
         }
     }
+    mut r = 0
+}
+
+// A run of k functions, map and filter as one node (PART_CHAIN of the
+// compiler): for each step its kind, 3 map or 4 filter, and its function.
+fn graph_chain(k: i64) (r: i64) {
+    mut r = graph_mem(k * 16 + 16)
+}
+fn graph_chain_put(c: i64, j: i64, kind: i64, f: i64) (r: i64) {
+    __mem_store(c + j * 16, kind)
+    __mem_store(c + j * 16 + 8, f)
     mut r = 0
 }
 

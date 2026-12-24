@@ -4627,6 +4627,7 @@ fn gp_write() (r: i64)
     let par: i64 = 0
     let ty: i64 = 0
     let w: i64 = 0
+    mut r = gp_fuse_plan()
     while i < g_gp_nodes {
         mut nd = g_gp_node + i * 96
         if (__mem_load(nd + 56) & 2) == 2 {
@@ -4635,7 +4636,13 @@ fn gp_write() (r: i64)
         if __mem_load(nd + 72) != 0 {
             mut r = gp_write_use(i)
         }
-        if __mem_load(nd + 72) == 0 && (__mem_load(nd + 56) & 2) == 0 {
+        if gp_fuse_first(i) == 1 {
+            // a run of functions, map and filter as one node
+            mut r = gp_write_chain(i)
+        } else if gp_fuse_prev(i) >= 0 {
+            // inside a run: gp_write_chain wrote it
+            mut r = 0
+        } else if __mem_load(nd + 72) == 0 && (__mem_load(nd + 56) & 2) == 0 {
             mut host = __mem_load(nd + 8)
             if host == 0 { mut host = "" }
             mut copies = __mem_load(nd + 24)
@@ -4704,6 +4711,198 @@ fn gp_write() (r: i64)
     if f < g_ast_cap { __mem_store(g_fn_where + f * 8, g_gp_where) }
     mut g_func_list = emit_stmtlist(f, g_func_list)
     mut r = 0
+}
+
+// --- runs of functions as one node ---
+//
+// A run of nodes that are functions of one value, map(F) or filter(F),
+// each with one copy on the host of the graph, no options, words on its
+// edges (no struct, slice or message), where each edge between two of
+// them has the one as its only writer and the other as its only reader,
+// is one node of the library (PART_CHAIN): it applies the steps in turn to
+// each batch of values, so that the values make no hop between them (R7
+// of the dataflow recommendations).  The graph of --emit-graph keeps every
+// node and says which run it is in ("fused"); the edges between them have
+// no channel.  --fuse=0 leaves the nodes as they are.
+//   let graph.cI = graph_chain(K)
+//   graph_chain_put(graph.cI, 0, KIND, F) ...
+//   let graph.nI = graph_node("inc+map+filter", "", 1, I)
+//   graph_made(graph.nI, || graph_part3(24, graph.nI, graph.cI, K, 0, 0))
+
+let g_gp_nofuse: i64 = 0    // 1 with --fuse=0
+
+// 1 when node i may be in a run: a function that gives one value, map or
+// filter, one copy here, no options, words on its edges.
+fn gp_fusable(i: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let k: i64 = 0
+    let f: i64 = 0
+    let c: i64 = 0
+    let a: i64 = 0
+    mut r = 0
+    mut nd = g_gp_node + i * 96
+    mut k = __mem_load(nd + 80)
+    if g_gp_nofuse == 0 && __mem_load(nd + 8) == 0 && __mem_load(nd + 56) == 0 && __mem_load(nd + 72) == 0 {
+        if gp_port_count(__mem_load(nd + 40)) == 1 && gp_port_count(__mem_load(nd + 48)) == 1 {
+            mut r = 1
+        }
+    }
+    mut c = __mem_load(nd + 24)
+    if r == 1 && c != 0 {
+        mut r = 0
+        if __mem_load(g_ast_kind + c * 8) == ND_INT && __mem_load(g_ast_val + c * 8) == 1 { mut r = 1 }
+    }
+    if r == 1 {
+        mut a = 0
+        while a < 48 {
+            if __mem_load(g_gp_nopt + i * 48 + a) != 0 { mut r = 0 }
+            mut a = a + 8
+        }
+    }
+    if r == 1 {
+        if code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8)) > 0 { mut r = 0 }
+        if code_is_wide(__mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8)) > 0 { mut r = 0 }
+        if __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8) == TY_MSG { mut r = 0 }
+        if __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8) == TY_MSG { mut r = 0 }
+    }
+    if r == 1 {
+        if k == 0 {
+            mut f = gp_function(__mem_load(nd))
+            mut r = 0
+            if f != 0 {
+                if __mem_load(g_ast_kind + f * 8) != ND_CORO && __mem_load(nd + 32) == 0 { mut r = 1 }
+            }
+        } else if k == PART_MAP || k == PART_FILTER {
+            mut r = 0
+            if __mem_load(nd + 32) != 0 {
+                mut a = __mem_load(g_ast_a + __mem_load(nd + 32) * 8)
+                if __mem_load(g_ast_kind + a * 8) == ND_CLOSURE || gp_named_fn(a) != 0 { mut r = 1 }
+            }
+        } else {
+            mut r = 0
+        }
+    }
+}
+
+// The node that reads the edge that node i writes, when the two are in one
+// run; -1 otherwise.
+fn gp_fuse_next(i: i64) (r: i64)
+{
+    let e: i64 = 0
+    let j: i64 = 0
+    let ed: i64 = 0
+    mut r = 0 - 1
+    if gp_fusable(i) == 1 {
+        mut e = gp_first_edge(g_gp_node + i * 96, 1)
+        mut ed = g_gp_edge + e * 48
+        if __mem_load(ed + 24) == 1 && __mem_load(ed + 32) == 1 && __mem_load(ed + 40) != 0 {
+            if __mem_load(g_gp_efirst + e * 8) == 0 && __mem_load(g_gp_efull + e * 8) == 0 {
+                while j < g_gp_nodes {
+                    if j != i && gp_first_edge(g_gp_node + j * 96, 0) == e && gp_fusable(j) == 1 { mut r = j }
+                    mut j = j + 1
+                }
+            }
+        }
+    }
+}
+
+// The runs of the open graph: for each node the next one of its run and
+// the one before it, -1 for none (16 bytes each).
+let g_gp_fplan: i64 = 0
+fn gp_fuse_plan() (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    if g_gp_fplan == 0 { mut g_gp_fplan = malloc(1024 * 16 + 16) }
+    while i < g_gp_nodes {
+        __mem_store(g_gp_fplan + i * 16, 0 - 1)
+        __mem_store(g_gp_fplan + i * 16 + 8, 0 - 1)
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_gp_nodes {
+        mut j = gp_fuse_next(i)
+        __mem_store(g_gp_fplan + i * 16, j)
+        if j >= 0 { __mem_store(g_gp_fplan + j * 16 + 8, i) }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The node before node i in its run, or -1 (gp_fuse_plan).
+fn gp_fuse_prev(i: i64) (r: i64)
+{
+    mut r = __mem_load(g_gp_fplan + i * 16 + 8)
+}
+
+// 1 when node i begins a run of two nodes or more (gp_fuse_plan).
+fn gp_fuse_first(i: i64) (r: i64)
+{
+    mut r = 0
+    if __mem_load(g_gp_fplan + i * 16) >= 0 && __mem_load(g_gp_fplan + i * 16 + 8) < 0 { mut r = 1 }
+}
+
+// The run that begins at node i, as one node of the library.
+fn gp_write_chain(i: i64) (r: i64)
+{
+    let j: i64 = 0
+    let k: i64 = 0
+    let n: i64 = 0
+    let nd: i64 = 0
+    let last: i64 = 0
+    let name: string = 0
+    let cv: string = 0
+    let f: i64 = 0
+    let c: i64 = 0
+    let fr: i64 = 0
+    let q: i64 = 0
+    mut cv = str_join("graph.c", int_text(i))
+    mut j = i
+    while j >= 0 {
+        mut n = n + 1
+        mut last = j
+        mut j = __mem_load(g_gp_fplan + j * 16)
+    }
+    mut c = emit_call("graph_chain", gp_args(emit_int(n), 0, 0))
+    mut r = gp_stmt(emit_let(cv, TY_I64, c))
+    mut j = i
+    while j >= 0 {
+        mut nd = g_gp_node + j * 96
+        if k == 0 {
+            mut name = __mem_load(nd)
+        } else {
+            mut name = str_join(str_join(name, "+"), __mem_load(nd))
+        }
+        if __mem_load(nd + 80) == 0 {
+            mut f = emit_ident(__mem_load(nd))
+            mut c = emit_stmtlist(emit_ident(cv), gp_args(emit_int(k), emit_int(PART_MAP), f))
+        } else {
+            mut f = __mem_load(g_ast_a + __mem_load(nd + 32) * 8)
+            mut c = emit_stmtlist(emit_ident(cv), gp_args(emit_int(k), emit_int(__mem_load(nd + 80)), f))
+        }
+        mut c = emit_call("graph_chain_put", c)
+        __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+        // what a closure of map or filter gives is checked (gp_ck_part)
+        if __mem_load(nd + 80) != 0 && __mem_load(g_ast_kind + f * 8) == ND_CLOSURE {
+            mut q = gp_pck_add(c, f, __mem_load(nd + 80), __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8), __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8), __mem_load(nd + 16))
+        }
+        mut r = gp_stmt(c)
+        mut k = k + 1
+        mut j = __mem_load(g_gp_fplan + j * 16)
+    }
+    mut nd = g_gp_node + i * 96
+    mut f = emit_call("graph_node", emit_stmtlist(emit_str(name), gp_args(emit_str(""), emit_int(1), emit_int(i))))
+    mut r = gp_stmt(emit_let(gp_node_var(i), TY_I64, f))
+    mut r = gp_stmt(emit_call("graph_in", gp_args(emit_ident(gp_node_var(i)), emit_ident(gp_edge_var(gp_first_edge(nd, 0))), 0)))
+    mut r = gp_stmt(emit_call("graph_out", gp_args(emit_ident(gp_node_var(i)), emit_ident(gp_edge_var(gp_first_edge(g_gp_node + last * 96, 1))), 0)))
+    mut c = emit_stmtlist(emit_int(PART_CHAIN), gp_args(emit_ident(gp_node_var(i)), emit_ident(cv), emit_int(n)))
+    __mem_store(g_ast_b + __mem_load(g_ast_b + __mem_load(g_ast_b + __mem_load(g_ast_b + c * 8) * 8) * 8) * 8, gp_args(emit_int(0), emit_int(0), 0))
+    mut c = emit_call("graph_part3", c)
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+    mut fr = gp_free_add(__mem_load(nd + 64), gp_node_var(i))
+    mut fr = gp_free_add(fr, cv)
+    mut r = gp_stmt(emit_call("graph_made", gp_args(emit_ident(gp_node_var(i)), gp_closure_of(nd, c, fr), 0)))
 }
 
 // The copies of node i take its values in order or by a key:
