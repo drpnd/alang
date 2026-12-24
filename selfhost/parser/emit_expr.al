@@ -1899,7 +1899,6 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     let pn: string = 0
     let nn: string = 0
     let iname: string = 0
-    let off: i64 = 0
     let sz: i64 = 0
     let ls: i64 = 0
     let brp: i64 = 0
@@ -2842,8 +2841,6 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
     let d: i64 = 0
     let p: i64 = 0
     let n: i64 = 0
-    let tn: string = 0
-    let sz: i64 = 0
     mut t = dfvm_type(nd)
     mut k = ast_kind(nd)
     mut v = ast_val(nd)

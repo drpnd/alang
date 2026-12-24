@@ -1673,7 +1673,6 @@ fn vc_for(nd: i64) (r: i64)
     let cont: i64 = 0
     let l: i64 = 0
     let i: string = 0
-    let st: i64 = 0
     let code: i64 = 0
     let sets: i64 = 0
     let j: i64 = 0

@@ -2329,46 +2329,6 @@ fn dfvm_vstore(fa: i64) (r: i64)
 
 // === Routes in DFVM output ===
 
-// 1 when name is a coroutine of the program.
-fn dfvm_is_coro(name: i64) (r: i64)
-{
-    let list: i64 = 0
-    let nd: i64 = 0
-    let found: i64 = 0
-    mut found = 0
-    mut list = g_dfvm_funcs
-    while list > 0 {
-        mut nd = ast_a(list)
-        if nd > 0 {
-            if my_str_eq(ast_val(nd), name) == 1 {
-                if ast_kind(nd) == ND_CORO {
-                    mut found = 1
-                }
-            }
-        }
-        mut list = ast_b(list)
-    }
-    mut r = found
-}
-
-// push_local and pop_local of a hidden local, which is declared where it
-// is used first.
-fn dfvm_hl_push(name: string) (r: i64)
-{
-    let t: i64 = 0
-    mut t = dfvm_temp(name)
-    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, t, name)
-    mut r = 0
-}
-
-fn dfvm_hl_pop(name: string) (r: i64)
-{
-    let t: i64 = 0
-    mut t = dfvm_temp(name)
-    mut r = dfvm_ins_slot(INS_POP_LOCAL, t, name)
-    mut r = 0
-}
-
 // 1 when name is the variable of a route arm: a name, and not "_".
 fn dfvm_route_var(name: i64) (r: i64)
 {

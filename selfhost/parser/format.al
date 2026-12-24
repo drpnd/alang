@@ -742,13 +742,6 @@ fn fm_free_names(s: string, list: i64, params: i64, rets: i64) (r: i64)
 // and only when the program formats.
 fn fm_read() (r: i64)
 {
-    let saved_src: i64 = 0
-    let saved_size: i64 = 0
-    let saved_pos: i64 = 0
-    let saved_tok_idx: i64 = 0
-    let saved_line: i64 = 0
-    let saved_start_line: i64 = 0
-    let saved_file: i64 = 0
     let text: string = 0
     let n: i64 = 0
     mut r = 0
@@ -757,31 +750,13 @@ fn fm_read() (r: i64)
         while __byte_load(text, n) != 0 {
             mut n = n + 1
         }
-        mut saved_src = g_src
-        mut saved_size = g_size
-        mut saved_pos = g_pos
-        mut saved_tok_idx = g_tok_idx
-        mut saved_line = g_line
-        mut saved_start_line = g_tok_start_line
-        mut g_src = text + 0
-        mut g_size = n
-        mut g_pos = 0
-        mut g_line = 1
-        mut g_tok_start_line = 1
-        mut saved_file = file_add("format")
+        mut r = text_enter("format", text + 0, n)
         mut g_fm_file = g_cur_file
-        mut g_tok_idx = g_tok_count
         mut r = lex()
         mut g_fm_on = 1
         mut r = parse_program()
         mut g_fm_on = 0
-        mut g_cur_file = saved_file
-        mut g_src = saved_src
-        mut g_size = saved_size
-        mut g_pos = saved_pos
-        mut g_tok_idx = saved_tok_idx
-        mut g_line = saved_line
-        mut g_tok_start_line = saved_start_line
+        mut r = text_leave()
         mut r = 0
     }
 }

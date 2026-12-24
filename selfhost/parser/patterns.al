@@ -51,7 +51,6 @@ let g_pt_seen: i64 = 0      // how many of them an alternative took
 let g_pt_key: i64 = 0       // the key of the constructor of pt_ctor
 let g_pt_count: i64 = 0     // the rows that pt_expand, pt_spec and
                             //   pt_default give
-let g_pt_err: i64 = 0       // 1 after an error in the patterns of a match
 
 // A node of a pattern of the kind PT_..., at the line of the token before.
 fn pt_node(kind: i64, a: i64, b: i64, c: i64) (r: i64)
@@ -680,9 +679,6 @@ fn pt_ck(p: i64, t: i64) (r: i64)
     let name: i64 = 0
     let g: i64 = 0
     let lit: i64 = 0
-    let s: i64 = 0
-    let w: i64 = 0
-    let n: i64 = 0
     let e: i64 = 0
     let lo: i64 = 0
     let hi: i64 = 0
@@ -1239,9 +1235,7 @@ fn pt_finite(t: i64) (r: i64)
 fn pt_complete(rows: i64, n: i64, t: i64) (r: i64)
 {
     let f: i64 = 0
-    let i: i64 = 0
     let v: i64 = 0
-    let seen: i64 = 0
     mut r = 0
     mut f = pt_finite(t)
     if f == 1 {

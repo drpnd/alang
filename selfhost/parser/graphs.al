@@ -1983,7 +1983,6 @@ fn gp_order_list(nd: i64, a: i64, names: i64, n: i64) (r: i64)
 {
     let p: i64 = 0
     let arr: i64 = 0
-    let pos: i64 = 0
     let m: i64 = 0
     let i: i64 = 0
     let j: i64 = 0
@@ -3740,7 +3739,6 @@ fn gp_wide_closure(i: i64, kind: i64, fname: string, fc: i64, first: i64, tin: i
     let list: i64 = 0
     let q: i64 = 0
     let c: i64 = 0
-    let p: i64 = 0
     mut nd = g_gp_node + i * 96
     mut line = __mem_load(nd + 16)
     mut win = code_is_wide(tin)

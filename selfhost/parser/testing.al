@@ -81,13 +81,6 @@ fn test_fn_keep(name: string, params: i64, rets: i64, line: i64) (r: i64)
 // from the text of test_runner_text as from a file named "tests".
 fn test_read_runner() (r: i64)
 {
-    let saved_src: i64 = 0
-    let saved_size: i64 = 0
-    let saved_pos: i64 = 0
-    let saved_tok_idx: i64 = 0
-    let saved_line: i64 = 0
-    let saved_start_line: i64 = 0
-    let saved_file: i64 = 0
     let text: string = 0
     let n: i64 = 0
     let list: i64 = 0
@@ -109,33 +102,15 @@ fn test_read_runner() (r: i64)
     while __byte_load(text, n) != 0 {
         mut n = n + 1
     }
-    mut saved_src = g_src
-    mut saved_size = g_size
-    mut saved_pos = g_pos
-    mut saved_tok_idx = g_tok_idx
-    mut saved_line = g_line
-    mut saved_start_line = g_tok_start_line
-    mut g_src = text + 0
-    mut g_size = n
-    mut g_pos = 0
-    mut g_line = 1
-    mut g_tok_start_line = 1
-    mut saved_file = file_add("tests")
+    mut r = text_enter("tests", text + 0, n)
     mut g_test_file = g_cur_file
-    mut g_tok_idx = g_tok_count
     mut g_lex_dots = 1
     mut r = lex()
     mut g_lex_dots = 0
     mut g_test_runner = 1
     mut r = parse_program()
     mut g_test_runner = 0
-    mut g_cur_file = saved_file
-    mut g_src = saved_src
-    mut g_size = saved_size
-    mut g_pos = saved_pos
-    mut g_tok_idx = saved_tok_idx
-    mut g_line = saved_line
-    mut g_tok_start_line = saved_start_line
+    mut r = text_leave()
     mut r = 0
 }
 
@@ -471,13 +446,6 @@ fn ge_text(t: string, k: i64, name: string) (r: string)
 // graph_eval, read as a file of the program, and the calls go to it.
 fn ge_read() (r: i64)
 {
-    let saved_src: i64 = 0
-    let saved_size: i64 = 0
-    let saved_pos: i64 = 0
-    let saved_tok_idx: i64 = 0
-    let saved_line: i64 = 0
-    let saved_start_line: i64 = 0
-    let saved_file: i64 = 0
     let warned: i64 = 0
     let text: string = ""
     let n: i64 = 0
@@ -527,19 +495,7 @@ fn ge_read() (r: i64)
         mut n = n + 1
     }
     if n > 0 {
-        mut saved_src = g_src
-        mut saved_size = g_size
-        mut saved_pos = g_pos
-        mut saved_tok_idx = g_tok_idx
-        mut saved_line = g_line
-        mut saved_start_line = g_tok_start_line
-        mut g_src = text + 0
-        mut g_size = n
-        mut g_pos = 0
-        mut g_line = 1
-        mut g_tok_start_line = 1
-        mut saved_file = file_add("graph_eval")
-        mut g_tok_idx = g_tok_count
+        mut r = text_enter("graph_eval", text + 0, n)
         mut i = g_tok_count
         mut r = lex()
         // graph__NAME is graph.NAME, a name of the compiler (gp_text)
@@ -555,13 +511,7 @@ fn ge_read() (r: i64)
         mut g_bi_warned = 1
         mut r = parse_program()
         mut g_bi_warned = warned
-        mut g_cur_file = saved_file
-        mut g_src = saved_src
-        mut g_size = saved_size
-        mut g_pos = saved_pos
-        mut g_tok_idx = saved_tok_idx
-        mut g_line = saved_line
-        mut g_tok_start_line = saved_start_line
+        mut r = text_leave()
     }
     mut r = 0
 }

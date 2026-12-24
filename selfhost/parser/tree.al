@@ -222,16 +222,6 @@ fn emit_match(scrutinee: i64, first_case: i64) (r: i64)
     mut r = emit_node(ND_MATCH, 0, scrutinee, first_case, 0)
 }
 
-fn emit_case(pattern: i64, bind_var: i64, body: i64) (r: i64)
-{
-    mut r = emit_node(ND_CASE, pattern + 0, bind_var, body, 0)
-}
-
-fn emit_closure(param_count: i64, params: i64, body: i64) (r: i64)
-{
-    mut r = emit_node(ND_CLOSURE, param_count, params, body, 0)
-}
-
 fn emit_func(name: string, params: i64, rets: i64, body: i64) (r: i64)
 {
     if g_is_coro == 1 {

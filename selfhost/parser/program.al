@@ -193,10 +193,6 @@ fn path_norm(p: string) (r: string)
 // there are; parse_import and do_parse (lib/graph.al for a graph) use it.
 fn import_file(imp_path: i64) (r: i64)
 {
-    let saved_src: i64 = 0
-    let saved_size: i64 = 0
-    let saved_pos: i64 = 0
-    let saved_tok_idx: i64 = 0
     let imp_fp: i64 = 0
     let imp_src: i64 = 0
     let imp_size: i64 = 0
@@ -214,34 +210,10 @@ fn import_file(imp_path: i64) (r: i64)
             mut imp_src = read_whole(imp_fp)
             mut imp_size = g_read_size
             fclose(imp_fp)
-            mut saved_src = g_src
-            mut saved_size = g_size
-            mut saved_pos = g_pos
-            mut saved_tok_idx = g_tok_idx
-            let imp_tok_start: i64 = 0
-            mut imp_tok_start = g_tok_count
-            mut g_src = imp_src
-            mut g_size = imp_size
-            mut g_pos = 0
-            let saved_line: i64 = 0
-            mut saved_line = g_line
-            let saved_start_line: i64 = 0
-            mut saved_start_line = g_tok_start_line
-            mut g_line = 1
-            mut g_tok_start_line = 1
-            let saved_file: i64 = 0
-            mut saved_file = file_add(imp_path)
+            mut r = text_enter(imp_path, imp_src, imp_size)
             mut r = lex()
-            mut g_tok_idx = imp_tok_start
             mut r = parse_program()
-            mut g_cur_file = saved_file
-            mut g_src = saved_src
-            mut g_size = saved_size
-            mut g_pos = saved_pos
-            mut g_tok_idx = saved_tok_idx
-            mut g_line = saved_line
-            mut g_tok_start_line = saved_start_line
-            mut r = 0
+            mut r = text_leave()
         }
     }
 }
@@ -253,11 +225,6 @@ fn parse_mod() (r: i64)
     let mod_fp: i64 = 0
     let mod_src: i64 = 0
     let mod_size: i64 = 0
-    let saved_src: i64 = 0
-    let saved_size: i64 = 0
-    let saved_pos: i64 = 0
-    let saved_tok_idx: i64 = 0
-    let saved_tok_count: i64 = 0
     let path_buf: i64 = 0
     let i: i64 = 0
     let c: i64 = 0
@@ -285,33 +252,10 @@ fn parse_mod() (r: i64)
             mut mod_src = read_whole(mod_fp)
             mut mod_size = g_read_size
             fclose(mod_fp)
-            mut saved_src = g_src
-            mut saved_size = g_size
-            mut saved_pos = g_pos
-            mut saved_tok_idx = g_tok_idx
-            mut saved_tok_count = g_tok_count
-            let saved_mod_line: i64 = 0
-            mut saved_mod_line = g_line
-            let saved_mod_start_line: i64 = 0
-            mut saved_mod_start_line = g_tok_start_line
-            mut g_src = mod_src
-            mut g_size = mod_size
-            mut g_pos = 0
-            mut g_line = 1
-            mut g_tok_start_line = 1
-            let saved_mod_file: i64 = 0
-            mut saved_mod_file = file_add(path_buf)
+            mut r = text_enter(path_buf, mod_src, mod_size)
             mut r = lex()
-            mut g_tok_idx = saved_tok_count
             mut r = parse_program()
-            mut g_cur_file = saved_mod_file
-            mut g_src = saved_src
-            mut g_size = saved_size
-            mut g_pos = saved_pos
-            mut g_tok_idx = saved_tok_idx
-            mut g_line = saved_mod_line
-            mut g_tok_start_line = saved_mod_start_line
-            mut r = 0
+            mut r = text_leave()
         }
     } else {
         mut r = parse_error("mod: expected identifier")
@@ -917,7 +861,6 @@ let g_no_div: i64 = 0
 // closure)
 let g_no_contracts: i64 = 0
 let g_dfvm_ens: i64 = 0
-let g_src_name: string = 0
 // How many calls of a function value are open around the one being
 // written: each level keeps the value in a hidden local of its own.
 let g_dfvm_cv_depth: i64 = 0
@@ -977,7 +920,7 @@ let g_kvlo: i64 = 0
 // the constant C that dfvm_kidx_split found
 let g_kv_off: i64 = 0
 // The list of the program's functions in the order of the source
-// (dfvm_all_funcs), for dfvm_is_coro.
+// (dfvm_all_funcs).
 let g_dfvm_funcs: i64 = 0
 // The functions of g_dfvm_funcs by name (dfvm_fn_table): g_fnt_size
 // places (a power of two, 0 before the table is made), each the name and
@@ -1826,6 +1769,62 @@ fn file_add(path: string) (r: i64)
     }
 }
 
+// The texts that the parser has left to read another one (text_enter),
+// 7 words each: g_src, g_size, g_pos, g_tok_idx, g_line, g_tok_start_line
+// and the file; a text read from a text lies above it.
+let g_text_keep: i64 = 0
+let g_text_depth: i64 = 0
+let g_text_cap: i64 = 0
+
+// The parser leaves the text it reads for the text src of size bytes,
+// which is one more file, name: lex puts its tokens behind those there
+// are, and the parser stands at the first of them.  text_leave brings the
+// parser back to where it was.
+fn text_enter(name: string, src: i64, size: i64) (r: i64)
+{
+    let p: i64 = 0
+    if g_text_depth >= g_text_cap {
+        if g_text_cap == 0 {
+            mut g_text_cap = 64
+            mut g_text_keep = malloc(g_text_cap * 56)
+        } else {
+            mut g_text_keep = grow_table(g_text_keep, g_text_cap * 56)
+            mut g_text_cap = g_text_cap * 2
+        }
+    }
+    mut p = g_text_keep + g_text_depth * 56
+    mut g_text_depth = g_text_depth + 1
+    __mem_store(p, g_src)
+    __mem_store(p + 8, g_size)
+    __mem_store(p + 16, g_pos)
+    __mem_store(p + 24, g_tok_idx)
+    __mem_store(p + 32, g_line)
+    __mem_store(p + 40, g_tok_start_line)
+    mut g_src = src
+    mut g_size = size
+    mut g_pos = 0
+    mut g_line = 1
+    mut g_tok_start_line = 1
+    __mem_store(p + 48, file_add(name))
+    mut g_tok_idx = g_tok_count
+    mut r = 0
+}
+
+fn text_leave() (r: i64)
+{
+    let p: i64 = 0
+    mut g_text_depth = g_text_depth - 1
+    mut p = g_text_keep + g_text_depth * 56
+    mut g_cur_file = __mem_load(p + 48)
+    mut g_src = __mem_load(p)
+    mut g_size = __mem_load(p + 8)
+    mut g_pos = __mem_load(p + 16)
+    mut g_tok_idx = __mem_load(p + 24)
+    mut g_line = __mem_load(p + 32)
+    mut g_tok_start_line = __mem_load(p + 40)
+    mut r = 0
+}
+
 fn route_add(name: string) (r: i64)
 {
     mut g_route_name = name
@@ -1921,7 +1920,6 @@ fn do_parse(arg1_ptr: string) (r: i64)
 {
     let fp: i64 = 0
     let lib: string = "lib/graph.al"
-    mut g_src_name = arg1_ptr
     mut fp = -1
     if arg1_ptr == 0 {
         mut r = compile_error("no input file", 0)

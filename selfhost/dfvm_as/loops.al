@@ -2080,7 +2080,6 @@ fn pl_apart(orig: i64, x: i64, y: i64, at: i64) (r: i64)
     let st: i64 = 0
     let j0: i64 = 0
     let j1: i64 = 0
-    let j2: i64 = 0
     mut s = 0
     while s < g_plt_n {
         mut t = 0

@@ -2417,7 +2417,6 @@ fn ck_stmt_of(nd: i64) (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     let c: i64 = 0
-    let n: i64 = 0
     let t: i64 = 0
     let s: i64 = 0
     let saved: i64 = 0
