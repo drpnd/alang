@@ -879,16 +879,18 @@ kernel fn pplus_lookup6_n(nodes: [u64], tset: [u64], k: i64, keys: [u64], out: [
     }
     let i: i64 = 0
     while i < n {
-        let st: [u32] = frame([u32], 256)
+        let st: [u32] = frame([u32], 64)
         let hi: u64 = keys[2 * i]
         let lo: u64 = keys[2 * i + 1]
         let best: i64 = -1
         let val: u64 = 0
-        let sp: i64 = 1
-        let at: u64 = 0
-        while sp > 0 {
-            mut sp = sp - 1
-            let x: u64 = st[sp] * 6
+        let sp: i64 = 0
+        // the node that is visited, the root first, and the one to visit
+        // next when it does not come from the stack (-1: none)
+        let x: u64 = 0
+        let next: i64 = 0
+        while next >= -1 {
+            mut next = -1
             let w0: u64 = nodes[x]
             let w1: u64 = nodes[x + 1]
             let w2: u64 = nodes[x + 2]
@@ -899,7 +901,7 @@ kernel fn pplus_lookup6_n(nodes: [u64], tset: [u64], k: i64, keys: [u64], out: [
                         mut best = i64(w0) >> 32
                         mut val = w1
                     }
-                } else if sp >= 248 {
+                } else if sp >= 56 {
                     // no room for its branches: not this way
                     mut best = 0x7fffffffffffffff
                     mut val = PPLUS_DEEP
@@ -916,26 +918,42 @@ kernel fn pplus_lookup6_n(nodes: [u64], tset: [u64], k: i64, keys: [u64], out: [
                         mut c = lo << (0 - b)
                     }
                     mut c = c & ((1 << k) - 1)
-                    // The branches in front of a * that are there, the
-                    // one of the fewest bits first: the last one put on
-                    // the stack is the first one taken.  (tset is a
-                    // small table that stays in the caches; asking for
-                    // its memory says that a lookup need not wait here.)
+                    // The branches in front of a * that are there go on
+                    // the stack, the one of the fewest bits first: the
+                    // last one put there is the first one taken.  The
+                    // branch of no bits and a * is the first of its row,
+                    // so it needs no counting (most nodes with such
+                    // branches have only this one, and counting bits is
+                    // slow on some processors).
+                    if (w3 & 1) != 0 {
+                        mut st[sp] = u32(w1 >> 32)
+                        mut sp = sp + 1
+                    }
+                    // (tset is a small table that stays in the caches;
+                    // asking for its memory says that a lookup need not
+                    // wait here.)
                     prefetch(tset.ptr + c * 8)
-                    let set: u64 = tset[c] & w3
+                    let set: u64 = tset[c] & w3 & 0xfffffffffffffffe
                     while set != 0 {
-                        mut at = (w1 >> 32) + u64(popcount(w3 & ((set ^ (set - 1)) >> 1)))
-                        mut st[sp] = u32(at)
+                        mut st[sp] = u32((w1 >> 32) + u64(popcount(w3 & ((set ^ (set - 1)) >> 1))))
                         mut sp = sp + 1
                         mut set = set & (set - 1)
                     }
-                    // and the branch of the chunk itself
+                    // and the branch of the chunk itself, which is taken
+                    // first: it does not go through the stack
                     if ((w2 >> c) & 1) != 0 {
-                        mut at = (w1 & 0xffffffff) + u64(popcount(w2 & ((1 << c) - 1)))
-                        mut st[sp] = u32(at)
-                        mut sp = sp + 1
+                        mut next = i64((w1 & 0xffffffff) + u64(popcount(w2 & ((1 << c) - 1))))
                     }
                 }
+            }
+            if next >= 0 {
+                mut x = u64(next) * 6
+            } else if sp > 0 {
+                mut sp = sp - 1
+                mut x = st[sp] * 6
+            } else {
+                // nothing is left: the end of the loop
+                mut next = -2
             }
         }
         mut out[i] = val
