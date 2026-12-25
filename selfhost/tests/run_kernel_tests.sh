@@ -19,6 +19,9 @@
 #     that fails in a turn ends the program with the same message, and
 #     the loops are interleaved; wrong .turns lines and wrong uses of
 #     frame_new and of locals of bytes are refused;
+#   - divisions, remainders and masks by powers of two, which the code
+#     writers make shifts of, against real divisions (kernel_tests.py
+#     pow2);
 #   - the kernels of lib/kernels.al, written in alang, give the bits
 #     of the assembler's kernels (examples/kernels_check.al);
 #   - with deno, the same programs of vector instructions, random
@@ -90,6 +93,12 @@ if ! compile_asm "$ROOT/selfhost/tests/turns.al" "$TMPDIR/turns.dfasm" "$TMPDIR/
     tail -5 "$TMPDIR/compile.log"
     FAIL=$((FAIL + 1))
 fi
+python3 "$PY" pow2 "$TMPDIR" || exit 1
+if ! compile_asm "$TMPDIR/pow2.al" "$TMPDIR/pow2.dfasm" "$TMPDIR/compile.log"; then
+    echo "FAIL: the divisions by powers of two (kernel_tests.py pow2) were not compiled"
+    tail -5 "$TMPDIR/compile.log"
+    FAIL=$((FAIL + 1))
+fi
 if ! compile_asm "$ROOT/examples/kernels_check.al" "$TMPDIR/kernels_check.dfasm" "$TMPDIR/compile.log"; then
     echo "FAIL: examples/kernels_check.al was not compiled"
     tail -5 "$TMPDIR/compile.log"
@@ -131,6 +140,24 @@ run_all() {
         esac
     done
     run_turns "$1" "$2"
+    run_pow2 "$1" "$2"
+}
+
+# run_pow2 LABEL SIMD_OPTION: divisions, remainders and masks by powers of
+# two, which the code writers make shifts of, give what a real division
+# gives, in kernel functions and in register functions
+run_pow2() {
+    local out="$TMPDIR/pow2.out"
+    if "$DFVM_AS" "$TMPDIR/pow2.dfasm" "$TMPDIR/pow2.x" --exec $TARGET_FLAGS $2 > "$out" 2>&1 \
+        && "$TMPDIR/pow2.x" >> "$out" 2>&1 \
+        && grep -q -x "numbers: 988" "$out" && grep -q -x "wrong: 0" "$out"; then
+        echo "PASS: shifts for divisions by powers of two, $1"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: shifts for divisions by powers of two, $1"
+        tail -3 "$out"
+        FAIL=$((FAIL + 1))
+    fi
 }
 
 # run_turns LABEL SIMD_OPTION: the loops of independent turns print the

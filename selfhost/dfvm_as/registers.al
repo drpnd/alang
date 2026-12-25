@@ -505,10 +505,11 @@ fn kreg_begin() (r: i64)
     mut g_kr_sv = 0
     mut r = ks_forget()
     mut r = kern_weigh()
+    // the registers that the locals use and the locals of the frame, as
+    // their places say (see "Places of the locals")
     mut g_kr_n = g_kw_n
-    mut g_kr_nreg = g_kr_n
-    if g_kr_nreg > kreg_lmax() { mut g_kr_nreg = kreg_lmax() }
-    mut g_kr_nfl = g_kr_n - g_kr_nreg
+    mut g_kr_nreg = g_kw_nreg
+    mut g_kr_nfl = g_kw_nfl
     if g_isa == ISA_AARCH64 {
         mut r = a64_r_begin()
     } else {
@@ -570,14 +571,14 @@ fn a64_r_begin() (r: i64)
             mut r = a64(0x17FFFFFD)
         }
     }
-    // mov x<local>, xzr
-    mut k = g_kr_np
-    while k < g_kr_n {
-        mut i = __mem_load(g_kw_rank + k * 8)
-        if i < kreg_lmax() {
+    // mov x<local>, xzr for the registers of the locals that are read
+    // before they are set
+    mut i = 0
+    while i < g_kr_nreg {
+        if ((g_kw_zero >> i) & 1) == 1 {
             mut r = a64(0xAA1F03E0 | (21 + i))
         }
-        mut k = k + 1
+        mut i = i + 1
     }
     mut r = 0
 }
@@ -678,14 +679,14 @@ fn x64_r_begin() (r: i64)
             mut r = xb(3, 0xF348AB)
         }
     }
-    // xor r<local>d, r<local>d
-    mut k = g_kr_np
-    while k < g_kr_n {
-        mut i = __mem_load(g_kw_rank + k * 8)
-        if i < kreg_lmax() {
+    // xor r<local>d, r<local>d for the registers of the locals that are
+    // read before they are set
+    mut i = 0
+    while i < g_kr_nreg {
+        if ((g_kw_zero >> i) & 1) == 1 {
             mut r = x64_k_rr(0, 0, 1, 0x31, 13 + i, 13 + i)
         }
-        mut k = k + 1
+        mut i = i + 1
     }
     mut r = 0
 }

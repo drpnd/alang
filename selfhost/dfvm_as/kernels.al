@@ -611,6 +611,10 @@ fn kern_weigh() (r: i64)
     mut g_kw_np = 0
     mut g_kwl_n = 0
     mut g_kwp_n = 0
+    mut g_kn_n = 0
+    mut g_kn_bad = 0
+    mut g_kh_n = 0
+    mut g_kh_cur = -1
     mut pass = 0
     while pass < 2 {
         mut g_pos = pos
@@ -648,6 +652,8 @@ fn kern_weigh() (r: i64)
         __mem_store(g_kw_rank + i * 8, k)
         mut i = i + 1
     }
+    // the whole numbers: from their ranks to their places (places.al)
+    mut r = kern_places()
     mut g_pos = pos
     mut g_line = line
     mut g_lp = lp
@@ -658,17 +664,55 @@ fn kern_weigh() (r: i64)
 }
 
 // One line of the kernel for kern_weigh, its first word read: pass 0
-// notes the declarations, the labels and the loops, pass 1 the uses.
+// notes the declarations, the labels and the loops, pass 1 the uses,
+// and the nodes of the function for the places of its locals (see
+// "Places of the locals").
 fn kern_weigh_line(pass: i64) (r: i64)
 {
     let kind: i64 = 0
     let k: i64 = 0
     let w: i64 = 0
     let more: i64 = 0
+    let op: i64 = 0
+    let hint: i64 = 0
     mut r = 0
     mut kind = 0
-    // .loop and .bound use nothing
-    if __byte_load(g_src, g_ws) == '.' { mut kind = 3 }
+    // .loop and .bound count nothing to a weight
+    if __byte_load(g_src, g_ws) == '.' {
+        mut kind = 3
+        if pass == 1 {
+            // the locals of a .bound or a .turns line are read by the
+            // code of the loop that the last .loop line names
+            mut hint = 0
+            if word_is(".bound") == 1 { mut hint = 1 }
+            if word_is(".turns") == 1 { mut hint = 1 }
+            if word_is(".loop") == 1 {
+                mut g_kh_cur = -1
+                if scan_word() > 0 {
+                    mut g_kh_cur = kern_weigh_find(g_kwl_ptr, g_kwl_len, g_kwl_n)
+                }
+                if g_kh_cur < 0 { mut g_kn_bad = 1 }
+            }
+            if hint == 1 {
+                mut more = 1
+                while more == 1 {
+                    if scan_word() == 0 {
+                        if g_lp < g_le {
+                            mut g_lp = g_lp + 1
+                        } else {
+                            mut more = 0
+                        }
+                    } else {
+                        mut k = kern_weigh_find(g_kw_ptr, g_kw_len, g_kw_n)
+                        if k >= 0 {
+                            mut r = kn_add(KN_USE, k)
+                            mut r = kn_hint(g_kh_cur, k)
+                        }
+                    }
+                }
+            }
+        }
+    }
     if g_lp < g_le {
         if __byte_load(g_src, g_lp) == ':' {
             mut kind = 2
@@ -679,13 +723,20 @@ fn kern_weigh_line(pass: i64) (r: i64)
                     __mem_store(g_kwl_line + g_kwl_n * 8, g_line)
                     mut g_kwl_n = g_kwl_n + 1
                 }
+            } else {
+                mut r = kn_add(KN_LABEL, kern_weigh_find(g_kwl_ptr, g_kwl_len, g_kwl_n))
             }
         }
     }
     if kind == 0 {
         if word_is("param") == 1 {
             mut kind = 1
-            if pass == 0 { mut g_kw_np = g_kw_np + 1 }
+            if pass == 0 {
+                mut g_kw_np = g_kw_np + 1
+            } else if scan_word() > 0 {
+                // the argument goes into the local here
+                mut r = kn_add(KN_DEF, kern_weigh_find(g_kw_ptr, g_kw_len, g_kw_n))
+            }
         }
         if word_is("local") == 1 { mut kind = 1 }
         if word_is("ret") == 1 {
@@ -737,6 +788,8 @@ fn kern_weigh_line(pass: i64) (r: i64)
         // an instruction: the words after its name
         if pass == 1 {
             mut w = kern_weigh_depth(g_line)
+            mut op = mnemonic_op()
+            if op < 0 { mut g_kn_bad = 1 }
         }
         mut more = 1
         while more == 1 {
@@ -755,12 +808,35 @@ fn kern_weigh_line(pass: i64) (r: i64)
                         mut g_kwp_n = g_kwp_n + 1
                     }
                 }
+            } else if op >= INS_BR && op <= INS_BR_IFZ {
+                // the label of a branch (its only operand)
+                mut k = kern_weigh_find(g_kwl_ptr, g_kwl_len, g_kwl_n)
+                if op == INS_BR {
+                    mut r = kn_branch(KN_BR, k)
+                } else {
+                    mut r = kn_branch(KN_BRC, k)
+                }
+                mut op = -2
             } else {
                 mut k = kern_weigh_find(g_kw_ptr, g_kw_len, g_kw_n)
                 if k >= 0 {
                     __mem_store(g_kw_w + k * 8, __mem_load(g_kw_w + k * 8) + w)
                     __mem_store(g_kw_use + k * 8, __mem_load(g_kw_use + k * 8) + 1)
+                    if op == INS_PUSH_LOCAL {
+                        mut r = kn_add(KN_USE, k)
+                    } else if op == INS_POP_LOCAL {
+                        mut r = kn_add(KN_DEF, k)
+                    } else {
+                        mut r = kn_add(KN_TOUCH, k)
+                    }
                 }
+            }
+        }
+        if pass == 1 {
+            // a branch without a label is not understood
+            if op >= INS_BR && op <= INS_BR_IFZ { mut g_kn_bad = 1 }
+            if op == INS_RET || op == INS_RET2 || op == INS_RETN {
+                mut r = kn_add(KN_END, 0)
             }
         }
     }

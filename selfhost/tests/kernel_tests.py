@@ -1484,6 +1484,135 @@ fn main() (r: i64) {
         f.write("\n".join(L) + "\n")
 
 
+def pow2(d):
+    """pow2.al in d: divisions, remainders and masks by powers of two,
+    which the code writers make shifts of, in kernel functions and in
+    ordinary ones, against the same with the number in a variable, which
+    is a real division.  The program prints how many it tried and how
+    many were wrong."""
+    ks = [1, 2, 6, 8, 16, 31, 32, 33, 47, 62]
+    out = []
+    for kind, pre in (("kernel fn", "k"), ("fn", "f")):
+        for k in ks:
+            c = 1 << k
+            out.append(f"""{kind} {pre}_div_{k}(x: i64) (r: i64) {{
+    mut r = x / {c}
+}}
+
+{kind} {pre}_rem_{k}(x: i64) (r: i64) {{
+    mut r = x % {c}
+}}
+
+{kind} {pre}_divu_{k}(x: u64) (r: u64) {{
+    mut r = x / {c}
+}}
+
+{kind} {pre}_remu_{k}(x: u64) (r: u64) {{
+    mut r = x % {c}
+}}
+
+{kind} {pre}_low_{k}(x: u64) (r: u64) {{
+    mut r = x & {c - 1}
+}}
+
+// in an expression, with the flags of a comparison around it
+{kind} {pre}_mix_{k}(x: i64, y: i64) (r: i64) {{
+    let a: i64 = 0
+    if x / {c} < y % {c} {{
+        mut a = (x % {c}) * 3 + y / {c}
+    }} else {{
+        mut a = (y / {c}) - (x % {c})
+    }}
+    mut r = a + (x & {c - 1})
+}}
+
+""")
+    out.append("""fn sdiv(x: i64, c: i64) (r: i64) {
+    mut r = x / c
+}
+
+fn srem(x: i64, c: i64) (r: i64) {
+    mut r = x % c
+}
+
+fn udiv(x: u64, c: u64) (r: u64) {
+    mut r = x / c
+}
+
+fn urem(x: u64, c: u64) (r: u64) {
+    mut r = x % c
+}
+
+fn mix(x: i64, y: i64, c: i64) (r: i64) {
+    let a: i64 = 0
+    if sdiv(x, c) < srem(y, c) {
+        mut a = srem(x, c) * 3 + sdiv(y, c)
+    } else {
+        mut a = sdiv(y, c) - srem(x, c)
+    }
+    mut r = a + (x & (c - 1))
+}
+
+fn check(x: i64, y: i64) (bad: i64) {
+    let ux: u64 = u64(x)
+    mut bad = 0
+""")
+    for pre in ("k", "f"):
+        for k in ks:
+            c = 1 << k
+            out.append(f"""    if {pre}_div_{k}(x) != sdiv(x, {c}) {{ mut bad = bad + 1 }}
+    if {pre}_rem_{k}(x) != srem(x, {c}) {{ mut bad = bad + 1 }}
+    if {pre}_divu_{k}(ux) != udiv(ux, {c}) {{ mut bad = bad + 1 }}
+    if {pre}_remu_{k}(ux) != urem(ux, {c}) {{ mut bad = bad + 1 }}
+    if {pre}_low_{k}(ux) != urem(ux, {c}) {{ mut bad = bad + 1 }}
+    if {pre}_mix_{k}(x, y) != mix(x, y, {c}) {{ mut bad = bad + 1 }}
+""")
+    out.append("""}
+
+fn main() (r: i64) {
+    let bad: i64 = 0
+    let n: i64 = 0
+    // around 0, around every power of two with both signs, the ends of
+    // the range, and numbers of a generator
+    let edge: [i64] = make([i64], 10 + 63 * 6 + 600)
+    let m: i64 = 0
+    for d in 0..5 {
+        mut edge[m] = d - 2
+        mut edge[m + 1] = 9223372036854775805 + d
+        mut m = m + 2
+    }
+    for b in 0..63 {
+        for d in 0..3 {
+            mut edge[m] = (1 << b) + d - 1
+            mut edge[m + 1] = -(1 << b) + d - 1
+            mut m = m + 2
+        }
+    }
+    let s: u64 = 88172645463325252
+    for i in 0..300 {
+        mut s = s ^ (s << 13)
+        mut s = s ^ (s >> 7)
+        mut s = s ^ (s << 17)
+        mut edge[m] = i64(s)
+        mut edge[m + 1] = i64(s) >> (i % 60)
+        mut m = m + 2
+    }
+    for i in 0..edge.len {
+        mut bad = bad + check(edge[i], edge[(i * 7 + 3) % edge.len])
+        mut n = n + 1
+    }
+    print("numbers: ")
+    println(n)
+    print("wrong: ")
+    println(bad)
+    mut r = 0
+    if bad != 0 { mut r = 1 }
+}
+""")
+    with open(d + "/pow2.al", "w") as f:
+        f.write("".join(out))
+
+
 def counted(path, level):
     """Enough loops of loops.dfasm must have become counted loops, with
     --pipeline=2 most of them of two stages or more."""
@@ -1523,6 +1652,8 @@ if __name__ == "__main__":
         regs(int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "turns":
         turns(int(sys.argv[2]), sys.argv[3])
+    elif sys.argv[1] == "pow2":
+        pow2(sys.argv[2])
     elif sys.argv[1] == "counted":
         sys.exit(counted(sys.argv[2], sys.argv[3]))
     else:

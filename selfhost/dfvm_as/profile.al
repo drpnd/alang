@@ -73,7 +73,7 @@ let g_pf_out: i64 = 0
 // profiled program ends.  It keeps x0 and x1 (rax, rdi and rsi).
 fn prof_stop_call() (r: i64)
 {
-    if g_prof == 1 {
+    if g_prof != 0 {
         if g_isa == ISA_AARCH64 {
             mut r = a64_branch(0x94000000, g_pf_stop)
         } else {
@@ -88,7 +88,7 @@ fn prof_stop_call() (r: i64)
 // (code_end).
 fn prof_code() (r: i64)
 {
-    if g_prof == 1 {
+    if g_prof != 0 {
         mut r = lt_pseudo("rt.profile", 2)
         if g_isa == ISA_AARCH64 {
             mut r = a64_prof_code()
@@ -266,10 +266,13 @@ fn a64_prof_code() (r: i64)
     // cbz x10, out
     mut r = a64(0xB400000A | ((((g_pf_out - g_code_pos) >> 2) & 524287) << 5))
     mut r = a64(0xF900013F)         // str xzr, [x9]
-    // rt.prof_report(the block at [sp, #32]: the buffer, the table)
+    // rt.prof_report(the block at [sp, #32]: the buffer, the table, and
+    // g_prof, which parts the report has)
     mut r = a64(0xF90013EA)         // str x10, [sp, #32]
     mut r = a64_adr(9, g_lt_off)
     mut r = a64(0xF90017E9)         // str x9, [sp, #40]
+    mut r = a64_imm(9, g_prof)
+    mut r = a64(0xF9001BE9)         // str x9, [sp, #48]
     mut r = a64(0x910083E0)         // add x0, sp, #32
     mut r = a64(0xD2800014)         // mov x20, #0: no coroutine runs
     mut r = a64_push()
@@ -432,11 +435,14 @@ fn x64_prof_code() (r: i64)
     mut r = xb(3, 0x48C781)         // mov qword [rcx + the word], 0
     mut r = code32(g_pf_glob * 8)
     mut r = code32(0)
-    // rt.prof_report(the block at [rsp]: the buffer, the table)
+    // rt.prof_report(the block at [rsp]: the buffer, the table, and
+    // g_prof, which parts the report has)
     mut r = xb(4, 0x48890424)       // mov [rsp], rax
     mut r = xb(3, 0x488D05)         // lea rax, [rip + table]
     mut r = x64_rel32(g_lt_off)
     mut r = xb(5, 0x4889442408)     // mov [rsp + 8], rax
+    mut r = xb(5, 0x48C7442410)     // mov qword [rsp + 16], g_prof
+    mut r = code32(g_prof)
     mut r = xb(3, 0x4889E0)         // mov rax, rsp
     mut r = xb(3, 0x4531E4)         // xor r12d, r12d: no coroutine runs
     mut r = code8(0x50)             // push rax

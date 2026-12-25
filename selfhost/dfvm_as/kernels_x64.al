@@ -432,15 +432,16 @@ fn x64_k_begin() (r: i64)
     mut r = code8(0xB9)
     mut r = code32((x64_k_frame() - 56) / 8)
     mut r = xb(3, 0xF348AB)
-    // xor r8d, r8d ; xor r9d, r9d ; xor r10d, r10d ; xor r12d, r12d ;
-    // xor r13d, r13d ; xor r14d, r14d ; xor r15d, r15d
+    // xor r8d, r8d, and xor r<local>d, r<local>d for the registers of
+    // the locals that are read before they are set (r9, r10, r12 to
+    // r15; see "Places of the locals")
     mut r = xb(3, 0x4531C0)
-    mut r = xb(3, 0x4531C9)
-    mut r = xb(3, 0x4531D2)
-    mut r = xb(3, 0x4531E4)
-    mut r = xb(3, 0x4531ED)
-    mut r = xb(3, 0x4531F6)
-    mut r = xb(3, 0x4531FF)
+    if (g_kw_zero & 1) == 1 { mut r = xb(3, 0x4531C9) }
+    if ((g_kw_zero >> 1) & 1) == 1 { mut r = xb(3, 0x4531D2) }
+    if ((g_kw_zero >> 2) & 1) == 1 { mut r = xb(3, 0x4531E4) }
+    if ((g_kw_zero >> 3) & 1) == 1 { mut r = xb(3, 0x4531ED) }
+    if ((g_kw_zero >> 4) & 1) == 1 { mut r = xb(3, 0x4531F6) }
+    if ((g_kw_zero >> 5) & 1) == 1 { mut r = xb(3, 0x4531FF) }
     mut r = 0
 }
 
@@ -589,14 +590,46 @@ fn x64_k_po_write(dst: i64) (r: i64)
     mut op = g_kpo_op
     mut a = g_kpo_a
     mut b = g_kpo_b
-    if op == 100 {
+    if op == KPO_SHL {
         // mov dst, a ; shl dst, b
         mut r = x64_k_clobber()
         mut r = x64_k_mov(dst, a)
         mut r = x64_k_rr(0, 1, 1, 0xC1, 4, dst)
         mut r = code8(b)
     }
-    if op == 101 {
+    if op == KPO_SHR_U {
+        // mov dst, a ; shr dst, b
+        mut r = x64_k_clobber()
+        mut r = x64_k_mov(dst, a)
+        mut r = x64_k_rr(0, 1, 1, 0xC1, 5, dst)
+        mut r = code8(b)
+    }
+    if op == KPO_LOW {
+        if b == 32 {
+            // mov dst (32 bits), a: the upper half is 0
+            mut r = x64_k_rr(0, 0, 1, 0x8B, dst, a)
+        } else if b < 32 {
+            // mov dst, a ; and dst, 2^b - 1 (in 8 or 32 bits)
+            mut r = x64_k_clobber()
+            mut r = x64_k_mov(dst, a)
+            if b < 8 {
+                mut r = x64_k_rr(0, 1, 1, 0x83, 4, dst)
+                mut r = code8((1 << b) - 1)
+            } else {
+                mut r = x64_k_rr(0, 1, 1, 0x81, 4, dst)
+                mut r = code32((1 << b) - 1)
+            }
+        } else {
+            // mov dst, a ; shl dst, 64 - b ; shr dst, 64 - b
+            mut r = x64_k_clobber()
+            mut r = x64_k_mov(dst, a)
+            mut r = x64_k_rr(0, 1, 1, 0xC1, 4, dst)
+            mut r = code8(64 - b)
+            mut r = x64_k_rr(0, 1, 1, 0xC1, 5, dst)
+            mut r = code8(64 - b)
+        }
+    }
+    if op == KPO_ADD_SHL {
         if g_kpo_s <= 3 {
             // lea dst, [a + b * 2^s]
             mut r = x64_k_lea(dst, a, b, g_kpo_s, 0)
@@ -609,7 +642,7 @@ fn x64_k_po_write(dst: i64) (r: i64)
             mut r = x64_k_lea(dst, a, 11, 0, 0)
         }
     }
-    if op < 100 {
+    if op < KPO_SHL {
         if g_kpo_i == 1 {
             // lea dst, [a + b] (or a - b)
             if op == INS_I64_ADD {
@@ -1196,6 +1229,7 @@ fn x64_k_binary(op: i64) (r: i64)
     let k: i64 = 0
     let dst: i64 = 0
     let done: i64 = 0
+    let p: i64 = 0
     mut r = k_is_binary(op)
     if r == 1 {
         mut d = g_kd - 1
@@ -1222,11 +1256,50 @@ fn x64_k_binary(op: i64) (r: i64)
                     if c == (1 << k) {
                         mut g_kpo_a = ks_reg(d - 1)
                         mut g_kpo_b = k
-                        mut g_kpo_op = 100
+                        mut g_kpo_op = KPO_SHL
                         mut done = 2
                         mut k = 62
                     }
                     mut k = k + 1
+                }
+            }
+            mut p = k_pow2(op, c)
+            if p != 0 {
+                mut t = ks_reg(d - 1)
+                mut k = p & 63
+                if (p >> 6) == KPO_DIV || (p >> 6) == KPO_REM {
+                    // mov r11, t ; sar r11, 63 ; shr r11, 64 - k ;
+                    // add r11, t: t, and 2^k - 1 more when it is
+                    // negative, so that the shift rounds to 0 as the
+                    // division does
+                    mut r = x64_k_clobber()
+                    mut r = x64_k_mov(11, t)
+                    mut r = x64_k_rr(0, 1, 1, 0xC1, 7, 11)
+                    mut r = code8(63)
+                    mut r = x64_k_rr(0, 1, 1, 0xC1, 5, 11)
+                    mut r = code8(64 - k)
+                    mut r = x64_k_rr(0, 1, 1, 0x01, t, 11)
+                    if (p >> 6) == KPO_DIV {
+                        // sar r11, k ; mov dst, r11
+                        mut r = x64_k_rr(0, 1, 1, 0xC1, 7, 11)
+                        mut r = code8(k)
+                        mut r = x64_k_mov(dst, 11)
+                    } else {
+                        // shr r11, k ; shl r11, k (its low k bits are
+                        // 0) ; mov dst, t ; sub dst, r11
+                        mut r = x64_k_rr(0, 1, 1, 0xC1, 5, 11)
+                        mut r = code8(k)
+                        mut r = x64_k_rr(0, 1, 1, 0xC1, 4, 11)
+                        mut r = code8(k)
+                        mut r = x64_k_mov(dst, t)
+                        mut r = x64_k_rr(0, 1, 1, 0x29, 11, dst)
+                    }
+                    mut done = 1
+                } else {
+                    mut g_kpo_a = t
+                    mut g_kpo_b = k
+                    mut g_kpo_op = p >> 6
+                    mut done = 2
                 }
             }
             if op >= INS_I64_SHL {
@@ -1235,7 +1308,7 @@ fn x64_k_binary(op: i64) (r: i64)
                     if op == INS_I64_SHL {
                         mut g_kpo_a = t
                         mut g_kpo_b = c
-                        mut g_kpo_op = 100
+                        mut g_kpo_op = KPO_SHL
                         mut done = 2
                     } else {
                         // mov dst, t ; sar (shr) dst, c

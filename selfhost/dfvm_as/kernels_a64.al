@@ -61,15 +61,14 @@ fn a64_k_begin() (r: i64)
     mut r = a64(0x6D052FEA)
     mut r = a64(0x6D0637EC)
     mut r = a64(0x6D073FEE)
-    // mov x9 .. x15, xzr ; mov x21 .. x28, xzr
-    mut i = 9
-    while i <= 15 {
-        mut r = a64(0xAA1F03E0 | i)
-        mut i = i + 1
-    }
-    mut i = 21
-    while i <= 28 {
-        mut r = a64(0xAA1F03E0 | i)
+    // mov x<local>, xzr for the registers of the locals that are read
+    // before they are set (x9 to x15, x21 to x28; see "Places of the
+    // locals")
+    mut i = 0
+    while i < 15 {
+        if ((g_kw_zero >> i) & 1) == 1 {
+            mut r = a64(0xAA1F03E0 | kern_sreg(i))
+        }
         mut i = i + 1
     }
     mut r = 0
@@ -254,15 +253,23 @@ fn a64_k_po_write(dst: i64) (r: i64)
     mut op = g_kpo_op
     mut a = g_kpo_a
     mut b = g_kpo_b
-    if op == 100 {
+    if op == KPO_SHL {
         // lsl x<dst>, x<a>, #b
         mut r = a64(0xD3400000 | (((64 - b) & 63) << 16) | ((63 - b) << 10) | (a << 5) | dst)
     }
-    if op == 101 {
+    if op == KPO_ADD_SHL {
         // add x<dst>, x<a>, x<b>, lsl #s
         mut r = a64(0x8B000000 | (b << 16) | (g_kpo_s << 10) | (a << 5) | dst)
     }
-    if op < 100 {
+    if op == KPO_SHR_U {
+        // lsr x<dst>, x<a>, #b
+        mut r = a64(0xD340FC00 | (b << 16) | (a << 5) | dst)
+    }
+    if op == KPO_LOW {
+        // and x<dst>, x<a>, #(2^b - 1)
+        mut r = a64(0x92400000 | ((b - 1) << 10) | (a << 5) | dst)
+    }
+    if op < KPO_SHL {
         if g_kpo_i == 1 {
             // add (sub) x<dst>, x<a>, #b
             if op == INS_I64_ADD {
@@ -841,6 +848,7 @@ fn a64_k_binary(op: i64) (r: i64)
     let k: i64 = 0
     let dst: i64 = 0
     let done: i64 = 0
+    let p: i64 = 0
     mut r = k_is_binary(op)
     if r == 1 {
         mut d = g_kd - 1
@@ -869,11 +877,37 @@ fn a64_k_binary(op: i64) (r: i64)
                         // lsl x<dst>, x<t>, #k
                         mut g_kpo_a = ks_reg(d - 1)
                         mut g_kpo_b = k
-                        mut g_kpo_op = 100
+                        mut g_kpo_op = KPO_SHL
                         mut done = 2
                         mut k = 62
                     }
                     mut k = k + 1
+                }
+            }
+            mut p = k_pow2(op, c)
+            if p != 0 {
+                mut t = ks_reg(d - 1)
+                mut k = p & 63
+                if (p >> 6) == KPO_DIV || (p >> 6) == KPO_REM {
+                    // asr x8, x<t>, #63 ; add x8, x<t>, x8, lsr #(64 - k):
+                    // t, and 2^k - 1 more when it is negative, so that
+                    // the shift rounds to 0 as the division does
+                    mut r = a64(0x937FFC08 | (t << 5))
+                    mut r = a64(0x8B480008 | ((64 - k) << 10) | (t << 5))
+                    if (p >> 6) == KPO_DIV {
+                        // asr x<dst>, x8, #k
+                        mut r = a64(0x9340FD00 | (k << 16) | dst)
+                    } else {
+                        // and x8, x8, #-(2^k) ; sub x<dst>, x<t>, x8
+                        mut r = a64(0x92400108 | ((64 - k) << 16) | ((63 - k) << 10))
+                        mut r = a64(0xCB080000 | (t << 5) | dst)
+                    }
+                    mut done = 1
+                } else {
+                    mut g_kpo_a = t
+                    mut g_kpo_b = k
+                    mut g_kpo_op = p >> 6
+                    mut done = 2
                 }
             }
             if op >= INS_I64_SHL {
@@ -883,7 +917,7 @@ fn a64_k_binary(op: i64) (r: i64)
                         // lsl x<dst>, x<t>, #c
                         mut g_kpo_a = t
                         mut g_kpo_b = c
-                        mut g_kpo_op = 100
+                        mut g_kpo_op = KPO_SHL
                         mut done = 2
                     } else {
                         // asr (lsr) x<dst>, x<t>, #c
@@ -931,7 +965,7 @@ fn k_add_shift() (r: i64)
     let sh: i64 = 0
     mut r = 0
     if g_kpo == 1 {
-        if g_kpo_op == 100 {
+        if g_kpo_op == KPO_SHL {
             mut d = g_kd - 1
             mut m = g_kpo_a
             mut sh = g_kpo_b
@@ -940,7 +974,7 @@ fn k_add_shift() (r: i64)
             mut r = k_pop()
             mut r = ks_set(d - 1)
             mut g_kpo = 1
-            mut g_kpo_op = 101
+            mut g_kpo_op = KPO_ADD_SHL
             mut g_kpo_a = a
             mut g_kpo_b = m
             mut g_kpo_s = sh
@@ -993,6 +1027,34 @@ fn k_is_binary(op: i64) (r: i64)
         if op <= INS_I64_SHR_U { mut r = 1 }
     }
     if k_is_div(op) == 1 { mut r = 1 }
+}
+
+// What a shift or a mask does in place of op with the constant c (not
+// negative) as its second operand: a division or a remainder by a power
+// of two from 2 to 2^62, and an and with 2^k - 1, the low k bits.
+// Returns KPO_... * 64 + k, or 0 when op and c are not such a pair.
+fn k_pow2(op: i64, c: i64) (r: i64)
+{
+    let k: i64 = 0
+    let what: i64 = 0
+    mut r = 0
+    mut what = 0
+    if op == INS_I64_DIV { mut what = KPO_DIV }
+    if op == INS_I64_REM { mut what = KPO_REM }
+    if op == INS_I64_DIV_U { mut what = KPO_SHR_U }
+    if op == INS_I64_REM_U { mut what = KPO_LOW }
+    if op == INS_I64_AND { mut what = KPO_LOW }
+    if what != 0 {
+        mut k = 1
+        while k < 63 {
+            if op == INS_I64_AND {
+                if c == (1 << k) - 1 { mut r = what * 64 + k }
+            } else if c == (1 << k) {
+                mut r = what * 64 + k
+            }
+            mut k = k + 1
+        }
+    }
 }
 
 // 1 for the divisions and remainders, with and without the sign.

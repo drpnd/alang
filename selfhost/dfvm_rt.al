@@ -4768,6 +4768,7 @@ fn rt_crash(info: i64) (r: i64)
 //    6 "(not in the code of the program)"
 //    7 " more were not kept"
 //    8 "(no line)"
+//   10 "  time by instruction\n"
 fn rt_prof_msg(buf: i64, pos: i64, k: i64) (r: i64)
 {
     mut r = pos
@@ -4810,6 +4811,11 @@ fn rt_prof_msg(buf: i64, pos: i64, k: i64) (r: i64)
         mut r = rt_crash_put(buf, r, 8246126542038528800, 8)
         mut r = rt_crash_put(buf, r, 2338053698206655343, 8)
         mut r = rt_crash_put(buf, r, 1701669236, 4)
+    }
+    if k == 10 {
+        mut r = rt_crash_put(buf, r, 7070762935566737440, 8)
+        mut r = rt_crash_put(buf, r, 8462954688905027705, 8)
+        mut r = rt_crash_put(buf, r, 11469431862371, 6)
     }
 }
 
@@ -5087,9 +5093,105 @@ fn rt_prof_report(info: i64) (r: i64)
                 }
             }
         }
+        if __mem_load(info + 16) == 2 {
+            mut pos = rt_prof_places(info, out, pos, n)
+        }
     }
     mut res = __os_write(2, out, pos)
     mut r = 0
+}
+
+// The third part of the report (dfvm-as --profile=instructions): the
+// samples by their instruction, the largest first, down to a fifth of a
+// percent and at most 60: "NAME+0xOFFSET, FILE:LINE", the function and
+// the offset in its code.  Into out at pos; returns the position behind
+// it.  The samples are counted in a table of pairs (the code offset + 1,
+// the count) with a place by the offset.
+fn rt_prof_places(info: i64, out: i64, pos: i64, n: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let tab: i64 = 0
+    let base: i64 = 0
+    let size: i64 = 0
+    let cap: i64 = 0
+    let ht: i64 = 0
+    let rows: i64 = 0
+    let nr: i64 = 0
+    let i: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    let c: i64 = 0
+    let off: i64 = 0
+    let key: i64 = 0
+    let shown: i64 = 0
+    mut buf = __mem_load(info)
+    mut tab = __mem_load(info + 8)
+    mut size = rt_crash_u32(tab + 4)
+    mut base = tab - size
+    mut cap = 1024
+    while cap < n * 2 {
+        mut cap = cap * 2
+    }
+    mut ht = __os_alloc(cap * 16)
+    mut i = 0
+    while i < n {
+        mut off = __mem_load(buf + 16 + i * 8) - base
+        if off >= 0 && off < size {
+            mut j = ((off * 2654435761) >> 12) & (cap - 1)
+            while __mem_load(ht + j * 16) != 0 && __mem_load(ht + j * 16) != off + 1 {
+                mut j = (j + 1) & (cap - 1)
+            }
+            __mem_store(ht + j * 16, off + 1)
+            __mem_store(ht + j * 16 + 8, __mem_load(ht + j * 16 + 8) + 1)
+        }
+        mut i = i + 1
+    }
+    mut nr = rt_crash_u32(tab + 16)
+    mut rows = __os_alloc(nr * 16 + 16)
+    mut nr = rt_prof_rows(tab, rows)
+    mut r = rt_prof_msg(out, pos, 10)
+    mut shown = 0
+    mut j = 0
+    while j >= 0 && shown < 60 && r < 60000 {
+        // the largest count that is left
+        mut j = 0 - 1
+        mut c = 0
+        mut i = 0
+        while i < cap {
+            if __mem_load(ht + i * 16 + 8) > c {
+                mut c = __mem_load(ht + i * 16 + 8)
+                mut j = i
+            }
+            mut i = i + 1
+        }
+        if j >= 0 {
+            mut off = __mem_load(ht + j * 16) - 1
+            __mem_store(ht + j * 16 + 8, 0)
+            mut k = rt_prof_row(rows, nr, off)
+            mut key = 0
+            if k >= 0 {
+                mut key = __mem_load(rows + k * 16 + 8)
+            }
+            if c * 500 < n {
+                mut j = 0 - 1
+            } else if (key >> 44) != 0 {
+                mut r = rt_prof_share(out, r, c, n)
+                mut r = rt_crash_cstr(out, r, rt_crash_fn(tab, (key >> 44) - 1, 0))
+                mut r = rt_crash_put(out, r, 43, 1)
+                mut r = rt_crash_hex(out, r, off - rt_crash_fn(tab, (key >> 44) - 1, 2))
+                mut r = rt_crash_put(out, r, 8236, 2)
+                if ((key >> 32) & 4095) > 0 && (key & 4294967295) > 0 {
+                    mut r = rt_crash_cstr(out, r, rt_crash_file(tab, ((key >> 32) & 4095) - 1))
+                    mut r = rt_crash_put(out, r, 58, 1)
+                    mut r = rt_crash_num(out, r, key & 4294967295)
+                } else {
+                    mut r = rt_prof_msg(out, r, 8)
+                }
+                mut r = rt_crash_put(out, r, 10, 1)
+                mut shown = shown + 1
+            }
+        }
+    }
 }
 
 // === The web ===

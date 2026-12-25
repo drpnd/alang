@@ -438,3 +438,25 @@ const BI_CLZ = 190           // clz(x): the number of 0 bits above the highest 1
 const BI_CTZ = 191           // ctz(x): the number of 0 bits below the lowest 1 bit of x; 64 for 0
 const BI_OS_GETPID = 192     // os_getpid(): the number of the process
 const BI_OS_PROC_USAGE = 193 // os_proc_usage(pid, address): macOS: what the kernel counts for a process
+
+// What the result of a kernel function that is not written yet is
+// (g_kpo_op), where it is not an instruction of two operands: of the
+// value in the register g_kpo_a and the number g_kpo_b.
+const KPO_SHL = 100          // a << b
+const KPO_ADD_SHL = 101      // a + (the register b << g_kpo_s)
+const KPO_SHR_U = 102        // a >> b without the sign: a / 2^b of numbers without a sign
+const KPO_LOW = 103          // the low b bits of a: a % 2^b without a sign, a & (2^b - 1)
+// Not kept for later, but found the same way (k_pow2):
+const KPO_DIV = 104          // a / 2^b with the sign
+const KPO_REM = 105          // a % 2^b with the sign
+
+// The nodes of a function for the places of its locals (places.al):
+const KN_USE = 1             // a local is read (push_local, a .bound or .turns line)
+const KN_DEF = 2             // a local is set (pop_local, param)
+const KN_TOUCH = 3           // a local is named by another line: read, and perhaps set
+const KN_LABEL = 4           // a label (the argument is its number among the labels of kern_weigh)
+const KN_BR = 5              // br to a label
+const KN_BRC = 6             // br_if or br_ifz to a label
+const KN_END = 7             // ret: the path ends
+const KN_ROOM = 262144       // the nodes there is room for
+const KN_WORDS = 2097152     // the words there are for the sets of all nodes

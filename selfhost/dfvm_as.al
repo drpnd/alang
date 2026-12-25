@@ -30,7 +30,8 @@
 // each (see "Loops of a kernel").  --registers=0 writes every .func with
 // its values on the machine stack, and --functions prints the functions
 // that are written so (see "Register functions").  --profile writes a
-// program that says at its end where its time went (see "Profiles").
+// program that says at its end where its time went, by function and by
+// line, --profile=instructions by instruction too (see "Profiles").
 //
 // The builtins that are written in alang (selfhost/dfvm_rt.al: the string
 // builtins and the channels) are part of the assembler as DFVM assembly:
@@ -66,6 +67,7 @@
 //   dfvm_as/kernels.al       Vector kernels; Kernel functions
 //   dfvm_as/kernels_a64.al   Kernel functions: aarch64
 //   dfvm_as/kernels_x64.al   Kernel functions: x86-64
+//   dfvm_as/places.al        Places of the locals
 //   dfvm_as/registers.al     Register functions
 //   dfvm_as/loops.al         Loops of a kernel
 //   dfvm_as/turns.al         Turns that wait for memory
@@ -88,6 +90,7 @@ import "dfvm_as/profile.al"
 import "dfvm_as/kernels.al"
 import "dfvm_as/kernels_a64.al"
 import "dfvm_as/kernels_x64.al"
+import "dfvm_as/places.al"
 import "dfvm_as/registers.al"
 import "dfvm_as/loops.al"
 import "dfvm_as/turns.al"
@@ -179,11 +182,19 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "              and why, and how many functions have them in registers")
     mut r = put_nl(2)
+    mut r = put(2, "  --locals    print for every kernel function and register function which")
+    mut r = put_nl(2)
+    mut r = put(2, "              locals share which register and which live in memory;")
+    mut r = put_nl(2)
+    mut r = put(2, "              --places=0: a register for one local only, by its weight")
+    mut r = put_nl(2)
     mut r = put(2, "  --profile   with --exec, for macOS and Linux: the program notes every")
     mut r = put_nl(2)
     mut r = put(2, "              millisecond where it is, and prints at its end where its time")
     mut r = put_nl(2)
-    mut r = put(2, "              went, by function and by line of the source")
+    mut r = put(2, "              went, by function and by line of the source;")
+    mut r = put_nl(2)
+    mut r = put(2, "              --profile=instructions: by instruction too (NAME+0xOFFSET)")
     mut r = put_nl(2)
     mut r = 2
 }
@@ -405,6 +416,16 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_il_out = alloc(1536)
         mut g_il_gl = alloc(65536)
         mut g_kw_blk = alloc(32768)
+        mut g_kw_bit = alloc(32768)
+        mut g_kn_kind = alloc(KN_ROOM * 8)
+        mut g_kn_arg = alloc(KN_ROOM * 8)
+        mut g_kn_mask = alloc(KN_ROOM * 8)
+        mut g_kn_pres = alloc(KN_ROOM)
+        mut g_kn_in = alloc(KN_WORDS * 8)
+        mut g_kn_lab = alloc(32768)
+        mut g_kn_ord = alloc(32768)
+        mut g_kh_lab = alloc(32768)
+        mut g_kh_loc = alloc(32768)
         mut g_kwl_ptr = alloc(32768)
         mut g_kwl_len = alloc(32768)
         mut g_kwl_line = alloc(32768)
@@ -468,7 +489,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_emit = 0
         mut r = run_pass()
         // --profile: one word more, for the buffer of the samples
-        if g_prof == 1 {
+        if g_prof != 0 {
             if g_glob_n < 65536 {
                 mut g_pf_glob = g_glob_n
                 __mem_store(g_glob_val + g_glob_n * 8, 0)
@@ -690,6 +711,22 @@ fn option(arg: i64) (r: i64)
         mut g_prof = 1
         mut r = 1
     }
+    if str_same(arg, "--profile=instructions") == 1 {
+        mut g_prof = 2
+        mut r = 1
+    }
+    if str_same(arg, "--locals") == 1 {
+        mut g_kloc = 1
+        mut r = 1
+    }
+    if str_same(arg, "--places=0") == 1 {
+        mut g_kpack = 0
+        mut r = 1
+    }
+    if str_same(arg, "--places=1") == 1 {
+        mut g_kpack = 1
+        mut r = 1
+    }
     if str_same(arg, "--registers=0") == 1 {
         mut g_kreg_on = 0
         mut r = 1
@@ -832,7 +869,7 @@ fn main(args: [string]) (r: i64)
                 }
             }
         }
-        if g_prof == 1 {
+        if g_prof != 0 {
             // a program of its own with its line table, on a system
             // whose signals this assembler knows
             if g_fmt != FMT_EXEC || g_libc == 1 || g_w_strip == 1 || (g_os != OS_MACOS && g_os != OS_LINUX) {

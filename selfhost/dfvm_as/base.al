@@ -217,6 +217,40 @@ let g_kprev: i64 = 0
 // among those of its kind; g_kw_np is the number of its parameters;
 // g_kwl_* the labels with their lines, g_kwp_a and g_kwp_b the lines of
 // the loops (a label and a later branch to it).
+// kern_places (places.al): g_kw_bit the number of a whole-number local
+// among them (-1 for another local), g_kw_nreg the registers that the
+// function uses for them, g_kw_nfl how many of them live in the frame,
+// g_kw_zero the registers that the start of the function clears (bit p
+// for place p).  The nodes: g_kn_kind and g_kn_arg (KN_...), g_kn_n of
+// them; g_kn_lab the node of a label; g_kn_in, g_kn_w words of bits for
+// a node: the locals that are needed in front of it; g_kn_mask the
+// registers taken at a node, g_kn_pres 1 where the local being placed is
+// present, g_kn_ord the locals by weight; g_kh_lab and g_kh_loc the
+// locals of the .bound and .turns lines of the loop at a label, g_kh_cur
+// the label of the last .loop line.  g_kn_bad: the places of the weights
+// (the function is too large, or has a line that is not understood);
+// g_kpack is 0 for --places=0, which asks for that everywhere, and
+// g_kloc 1 for --locals, which prints the places.
+let g_kw_bit: i64 = 0
+let g_kw_nreg: i64 = 0
+let g_kw_nfl: i64 = 0
+let g_kw_zero: i64 = 0
+let g_kn_kind: i64 = 0
+let g_kn_arg: i64 = 0
+let g_kn_n: i64 = 0
+let g_kn_lab: i64 = 0
+let g_kn_in: i64 = 0
+let g_kn_w: i64 = 0
+let g_kn_mask: i64 = 0
+let g_kn_pres: i64 = 0
+let g_kn_ord: i64 = 0
+let g_kn_bad: i64 = 0
+let g_kh_lab: i64 = 0
+let g_kh_loc: i64 = 0
+let g_kh_n: i64 = 0
+let g_kh_cur: i64 = 0
+let g_kpack: i64 = 1
+let g_kloc: i64 = 0
 let g_kw_ptr: i64 = 0
 let g_kw_len: i64 = 0
 let g_kw_vec: i64 = 0
@@ -254,8 +288,9 @@ let g_kpc_c: i64 = 0
 // g_kpo is 1 when the top of the operand stack is the result of a
 // two-operand instruction not written yet, so that pop_local can write
 // it into the local at once (and add can take a shift as it is):
-// g_kpo_op (the instruction, 100 for lsl by g_kpo_b, 101 for add of
-// g_kpo_a and g_kpo_b shifted left by g_kpo_s), its operands g_kpo_a and
+// g_kpo_op (the instruction, or one of KPO_..., names.al: KPO_SHL for lsl
+// by g_kpo_b, KPO_ADD_SHL for add of g_kpo_a and g_kpo_b shifted left by
+// g_kpo_s, and so on), its operands g_kpo_a and
 // g_kpo_b (a constant when g_kpo_i is 1).  g_kvpo is the same for the
 // top of the vector stack: instruction g_kvpo_op on the vectors at
 // g_kvpo_a and g_kvpo_b.
