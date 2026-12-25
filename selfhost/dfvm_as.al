@@ -488,6 +488,15 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_phase = 0
         mut g_emit = 0
         mut r = run_pass()
+        // one word more for what the processor can do (a64_cpu_setup)
+        mut g_cpu_glob = -1
+        if g_cpu_on == 1 && g_isa == ISA_AARCH64 && g_os == OS_MACOS && g_libc == 0 && g_fmt >= 2 {
+            if g_glob_n < 65536 {
+                mut g_cpu_glob = g_glob_n
+                __mem_store(g_glob_val + g_glob_n * 8, 0)
+                mut g_glob_n = g_glob_n + 1
+            }
+        }
         // --profile: one word more, for the buffer of the samples
         if g_prof != 0 {
             if g_glob_n < 65536 {
@@ -717,6 +726,14 @@ fn option(arg: i64) (r: i64)
     }
     if str_same(arg, "--locals") == 1 {
         mut g_kloc = 1
+        mut r = 1
+    }
+    if str_same(arg, "--popcount=vector") == 1 {
+        mut g_cpu_on = 0
+        mut r = 1
+    }
+    if str_same(arg, "--popcount=auto") == 1 {
+        mut g_cpu_on = 1
         mut r = 1
     }
     if str_same(arg, "--places=0") == 1 {

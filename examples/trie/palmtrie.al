@@ -618,8 +618,11 @@ struct PalmPlus {
     nodes: [u64],
     count: i64,         // nodes in use; node 0 is the root
     entries: i64,       // the leaves among them
-    tset: [u64]         // for a stride up to 6, by the chunk of a key: the
-                        // slots of its branches in front of a *, as bits
+    tset: [u64]         // by the chunk of a key: the slots of its
+                        // branches in front of a *, as bits (for a stride
+                        // above 6 by the first 5 bits of the chunk: the
+                        // slots of its first 0 to 5 bits, which are in
+                        // the first word of the map)
 }
 
 // The bit maps of a node have this many words.
@@ -762,7 +765,14 @@ fn palmtrie_commit(t: *Palmtrie) (r: *PalmPlus) {
             mut r.tset[c] = set
         }
     } else {
-        mut r.tset = make([u64], 1)
+        mut r.tset = make([u64], 32)
+        for c in 0..32 {
+            let set: u64 = 0
+            for l in 0..6 {
+                mut set = set | (1 << ((1 << l) + (c >> (5 - l)) - 1))
+            }
+            mut r.tset[c] = set
+        }
     }
     mut r.nodes = make([u64], (n + 1) * r.words)
     mut r.count = 1
@@ -793,7 +803,9 @@ fn pplus_bytes(p: *PalmPlus) (r: i64) {
 // in front of a * from the most bits to none (the last one put on the
 // stack is the first one taken), as the C code of the paper does.  When
 // several entries of the highest priority match, it gives one of them.
-fn pplus_lookup(p: *PalmPlus, hi: u64, lo: u64, stack: [u32]) (r: u64) {
+// This is the lookup as the paper has it, for every stride; pplus_lookup
+// below is what a program calls.
+fn pplus_walk(p: *PalmPlus, hi: u64, lo: u64, stack: [u32]) (r: u64) {
     let k: i64 = p.k
     let w: i64 = p.words
     let mw: i64 = pplus_map_words(k)
@@ -856,10 +868,10 @@ fn pplus_lookup(p: *PalmPlus, hi: u64, lo: u64, stack: [u32]) (r: u64) {
 // independent turns: the assembler runs several lookups at once, each
 // going on while the others wait (README.md, "Lookups that wait for
 // memory").  Key i is (keys[2 * i], keys[2 * i + 1]), and out[i] gets
-// its value.  The stack of a lookup is memory of its own turn, 256
+// its value.  The stack of a lookup is memory of its own turn, 64
 // numbers in the frame; the rare lookup that needs more gets the value
 // PPLUS_DEEP, and pplus_lookup_n looks that key up again with
-// pplus_lookup.  A node is read whole as soon as the lookup comes to it,
+// pplus_walk.  A node is read whole as soon as the lookup comes to it,
 // so it waits once a node.
 
 const PPLUS_DEEP = 0xffffffffffffffff
@@ -871,7 +883,10 @@ const PPLUS_DEEP = 0xffffffffffffffff
 // branches in front of a * are taken from one number, the slots of the
 // chunk (tset) that the node has.  It visits the branch of the plain
 // chunk first, then the branches in front of a * from the most bits to
-// none, as the C code of the paper does.
+// none, as the C code of the paper does.  The branch of the plain chunk
+// does not go through the stack, and the commonest branch in front of a
+// *, the one of no bits, is found without counting bits: a count takes
+// a dozen cycles on a processor that has to do it in a vector register.
 kernel fn pplus_lookup6_n(nodes: [u64], tset: [u64], k: i64, keys: [u64], out: [u64]) (r: i64) {
     let n: i64 = out.len
     if keys.len / 2 < n {
@@ -963,9 +978,13 @@ kernel fn pplus_lookup6_n(nodes: [u64], tset: [u64], k: i64, keys: [u64], out: [
 }
 
 // For the stride 8: a node is 10 numbers in two lines of the cache, its
-// maps 4 numbers each.  The second line is asked for when the lookup
-// comes to the node, with the first.
-kernel fn pplus_lookup8_n(nodes: [u64], keys: [u64], out: [u64]) (r: i64) {
+// maps 4 numbers each; tset is the table of the Palmtrie+ (p.tset).  The
+// second line is asked for when the lookup comes to the node, with the
+// first.  Written as the function above:
+// the branches in front of a * go on the stack from none to the most
+// bits, the branch of the chunk is taken next without the stack, and
+// bits are counted only for a branch that is there.
+kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r: i64) {
     let n: i64 = out.len
     if keys.len / 2 < n {
         mut n = keys.len / 2
@@ -973,34 +992,29 @@ kernel fn pplus_lookup8_n(nodes: [u64], keys: [u64], out: [u64]) (r: i64) {
     let all: u64 = 0xffffffffffffffff
     let i: i64 = 0
     while i < n {
-        let st: [u32] = frame([u32], 256)
+        let st: [u32] = frame([u32], 64)
         let hi: u64 = keys[2 * i]
         let lo: u64 = keys[2 * i + 1]
         let best: i64 = -1
         let val: u64 = 0
-        let sp: i64 = 1
-        while sp > 0 {
-            mut sp = sp - 1
-            let x: u64 = st[sp] * 10
+        let sp: i64 = 0
+        let x: u64 = 0
+        let next: i64 = 0
+        while next >= -1 {
+            mut next = -1
             prefetch(nodes.ptr + (x + 8) * 8)
             let w0: u64 = nodes[x]
             let w1: u64 = nodes[x + 1]
             let w2: u64 = nodes[x + 2]
             let w3: u64 = nodes[x + 3]
-            let w4: u64 = nodes[x + 4]
-            let w5: u64 = nodes[x + 5]
-            let w6: u64 = nodes[x + 6]
-            let w7: u64 = nodes[x + 7]
-            let w8: u64 = nodes[x + 8]
-            let w9: u64 = nodes[x + 9]
             let prio: i64 = i64(w0) >> 32
             if prio > best {
                 if (w0 & 0xffffffff) == PPLUS_LEAF {
-                    if (((hi ^ w2) & (w4 ^ all)) | ((lo ^ w3) & (w5 ^ all))) == 0 {
+                    if (((hi ^ w2) & (nodes[x + 4] ^ all)) | ((lo ^ w3) & (nodes[x + 5] ^ all))) == 0 {
                         mut best = prio
                         mut val = w1
                     }
-                } else if sp >= 246 {
+                } else if sp >= 54 {
                     mut best = 0x7fffffffffffffff
                     mut val = PPLUS_DEEP
                     mut sp = 0
@@ -1018,76 +1032,92 @@ kernel fn pplus_lookup8_n(nodes: [u64], keys: [u64], out: [u64]) (r: i64) {
                         }
                     }
                     mut c = c & 255
-                    // the word of the map that has bit c, and the 1 bits
-                    // of the words in front of it
-                    let m: u64 = w2
-                    let before: u64 = 0
-                    if c >= 192 {
-                        mut m = w5
-                        mut before = u64(popcount(w2) + popcount(w3) + popcount(w4))
-                    } else if c >= 128 {
-                        mut m = w4
-                        mut before = u64(popcount(w2) + popcount(w3))
-                    } else if c >= 64 {
-                        mut m = w3
-                        mut before = u64(popcount(w2))
-                    }
-                    if ((m >> (c & 63)) & 1) != 0 {
-                        let at3: u64 = (w1 & 0xffffffff) + before + u64(popcount(m & ((1 << (c & 63)) - 1)))
-                        mut st[sp] = u32(at3)
+                    let w6: u64 = nodes[x + 6]
+                    // The branch of no bits and a *: the first of its
+                    // row.
+                    if (w6 & 1) != 0 {
+                        mut st[sp] = u32(w1 >> 32)
                         mut sp = sp + 1
                     }
-                    // the first 7 bits of the chunk in front of a *: slot
-                    // 127 + p, in the map's words 1 to 3
-                    let s: u64 = 127 + (c >> 1)
-                    mut m = w7
-                    mut before = u64(popcount(w6))
-                    if s >= 192 {
-                        mut m = w9
-                        mut before = u64(popcount(w6) + popcount(w7) + popcount(w8))
-                    } else if s >= 128 {
-                        mut m = w8
-                        mut before = u64(popcount(w6) + popcount(w7))
-                    }
-                    if ((m >> (s & 63)) & 1) != 0 {
-                        let at4: u64 = (w1 >> 32) + before + u64(popcount(m & ((1 << (s & 63)) - 1)))
-                        mut st[sp] = u32(at4)
+                    // The first 1 to 5 bits and a *: their slots are in
+                    // word 0 of the map, and tset has them as a set of
+                    // bits for the first 5 bits of the chunk.  The
+                    // branches that are there, the one of the fewest bits
+                    // first.
+                    let set: u64 = tset[c >> 3] & w6 & 0x7ffffffffffffffe
+                    while set != 0 {
+                        let at5: u64 = (w1 >> 32) + u64(popcount(w6 & ((set ^ (set - 1)) >> 1)))
+                        mut st[sp] = u32(at5)
                         mut sp = sp + 1
+                        mut set = set & (set - 1)
                     }
                     // the first 6: slot 63 + p, in word 0 or 1
-                    mut s = 63 + (c >> 2)
+                    let w7: u64 = nodes[x + 7]
+                    let s: u64 = 63 + (c >> 2)
                     if s >= 64 {
                         if ((w7 >> (s & 63)) & 1) != 0 {
-                            let at5: u64 = (w1 >> 32) + u64(popcount(w6) + popcount(w7 & ((1 << (s & 63)) - 1)))
-                            mut st[sp] = u32(at5)
+                            let at6: u64 = (w1 >> 32) + u64(popcount(w6) + popcount(w7 & ((1 << (s & 63)) - 1)))
+                            mut st[sp] = u32(at6)
                             mut sp = sp + 1
                         }
                     } else if (w6 >> 63) != 0 {
-                        let at6: u64 = (w1 >> 32) + u64(popcount(w6 & 0x7fffffffffffffff))
-                        mut st[sp] = u32(at6)
+                        mut st[sp] = u32((w1 >> 32) + u64(popcount(w6 & 0x7fffffffffffffff)))
                         mut sp = sp + 1
                     }
-                    // The first 5 to none: their slots are in word 0.  As
-                    // a set of bits: slot 2^l + p - 1 is 2 * slot + 1 +
-                    // the next bit of the slot before.  The branches that
-                    // are there, the one of the most bits first.
-                    let slot: u64 = 0
-                    let set: u64 = 1
-                    let l: i64 = 1
-                    while l < 6 {
-                        mut slot = 2 * slot + 1 + ((c >> (8 - l)) & 1)
-                        mut set = set | (1 << slot)
-                        mut l = l + 1
+                    // the first 7: slot 127 + p, in the words 1 to 3; the
+                    // bits of the words in front are counted only when
+                    // the branch is there
+                    mut s = 127 + (c >> 1)
+                    let m: u64 = w7
+                    if s >= 192 {
+                        mut m = nodes[x + 9]
+                    } else if s >= 128 {
+                        mut m = nodes[x + 8]
                     }
-                    mut set = set & w6
-                    while set != 0 {
-                        mut s = u64(63 - clz(set))
-                        mut set = set ^ (1 << s)
-                        let at7: u64 = (w1 >> 32) + u64(popcount(w6 & ((1 << s) - 1)))
+                    if ((m >> (s & 63)) & 1) != 0 {
+                        let before: u64 = u64(popcount(w6))
+                        if s >= 128 {
+                            mut before = before + u64(popcount(w7))
+                        }
+                        if s >= 192 {
+                            mut before = before + u64(popcount(nodes[x + 8]))
+                        }
+                        let at7: u64 = (w1 >> 32) + before + u64(popcount(m & ((1 << (s & 63)) - 1)))
                         mut st[sp] = u32(at7)
                         mut sp = sp + 1
                     }
+                    // and the branch of the chunk itself, in the word of
+                    // the map that has bit c: it is taken next
+                    mut m = w2
+                    if c >= 192 {
+                        mut m = nodes[x + 5]
+                    } else if c >= 128 {
+                        mut m = nodes[x + 4]
+                    } else if c >= 64 {
+                        mut m = w3
+                    }
+                    if ((m >> (c & 63)) & 1) != 0 {
+                        let ahead: u64 = 0
+                        if c >= 64 {
+                            mut ahead = u64(popcount(w2))
+                        }
+                        if c >= 128 {
+                            mut ahead = ahead + u64(popcount(w3))
+                        }
+                        if c >= 192 {
+                            mut ahead = ahead + u64(popcount(nodes[x + 4]))
+                        }
+                        mut next = i64((w1 & 0xffffffff) + ahead + u64(popcount(m & ((1 << (c & 63)) - 1))))
+                    }
                 }
+            }
+            if next >= 0 {
+                mut x = u64(next) * 10
+            } else if sp > 0 {
+                mut sp = sp - 1
+                mut x = st[sp] * 10
+            } else {
+                mut next = -2
             }
         }
         mut out[i] = val
@@ -1108,7 +1138,7 @@ fn pplus_lookup_n(p: *PalmPlus, keys: [u64], out: [u64], stack: [u32]) (r: i64) 
     if p.k <= 6 {
         mut r = pplus_lookup6_n(p.nodes, p.tset, p.k, keys, out)
     } else if p.k == 8 {
-        mut r = pplus_lookup8_n(p.nodes, keys, out)
+        mut r = pplus_lookup8_n(p.nodes, p.tset, keys, out)
     } else {
         for i in 0..n {
             mut out[i] = PPLUS_DEEP
@@ -1116,8 +1146,34 @@ fn pplus_lookup_n(p: *PalmPlus, keys: [u64], out: [u64], stack: [u32]) (r: i64) 
     }
     for i in 0..n {
         if out[i] == PPLUS_DEEP {
-            mut out[i] = pplus_lookup(p, keys[2 * i], keys[2 * i + 1], stack)
+            mut out[i] = pplus_walk(p, keys[2 * i], keys[2 * i + 1], stack)
         }
     }
     mut r = n
+}
+
+// The value for one key (hi, lo): of the entry of the highest priority
+// that matches it, 0 when none does; stack is room for PALM_STACK
+// numbers.  For the strides that have a function for many keys the key
+// goes through that function, which is the faster code also for one key
+// (its two numbers and the result lie in the first 24 bytes of stack
+// meanwhile); the rare lookup that is too deep for it, and every other
+// stride, is done by pplus_walk.
+fn pplus_lookup(p: *PalmPlus, hi: u64, lo: u64, stack: [u32]) (r: u64) {
+    mut r = PPLUS_DEEP
+    if p.k <= 6 || p.k == 8 {
+        let key: [u64] = view([u64], stack.ptr, 2)
+        let out: [u64] = view([u64], stack.ptr + 16, 1)
+        mut key[0] = hi
+        mut key[1] = lo
+        if p.k <= 6 {
+            let e = pplus_lookup6_n(p.nodes, p.tset, p.k, key, out)
+        } else {
+            let e = pplus_lookup8_n(p.nodes, p.tset, key, out)
+        }
+        mut r = out[0]
+    }
+    if r == PPLUS_DEEP {
+        mut r = pplus_walk(p, hi, lo, stack)
+    }
 }

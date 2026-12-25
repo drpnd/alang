@@ -1995,6 +1995,57 @@ fn a64_param(index: i64) (r: i64)
     mut r = 0
 }
 
+// What the processor can do (macOS): the word g_cpu_glob among the
+// globals gets 1 when the processor counts the bits of a register in one
+// instruction (FEAT_CSSC: cnt x, x; the Apple processors from the M4
+// on), which popcount then uses in place of the four instructions
+// through a vector register (a64_k_builtin).  The system says so by
+// name: sysctlbyname("hw.optional.arm.FEAT_CSSC", the 8 bytes at [sp],
+// their length at [sp, #8], 0, 0), system call 274; when it does not
+// know the name the bytes stay 0.  x0, x1 and x19 are kept.
+fn a64_cpu_setup() (r: i64)
+{
+    if g_cpu_glob >= 0 {
+        mut r = a64(0xD10143FF)         // sub sp, sp, #80
+        mut r = a64(0xA90307E0)         // stp x0, x1, [sp, #48]
+        mut r = a64(0xF90023F3)         // str x19, [sp, #64]
+        // the name, 25 bytes and a 0, at [sp, #16]
+        mut r = a64_imm(9, 0x6f6974706f2e7768)
+        mut r = a64(0xF9000BE9)         // str x9, [sp, #16]
+        mut r = a64_imm(9, 0x2e6d72612e6c616e)
+        mut r = a64(0xF9000FE9)         // str x9, [sp, #24]
+        mut r = a64_imm(9, 0x5353435f54414546)
+        mut r = a64(0xF90013E9)         // str x9, [sp, #32]
+        mut r = a64_imm(9, 0x43)
+        mut r = a64(0xF90017E9)         // str x9, [sp, #40]
+        mut r = a64(0xF90003FF)         // str xzr, [sp]
+        mut r = a64_imm(9, 8)
+        mut r = a64(0xF90007E9)         // str x9, [sp, #8]
+        mut r = a64(0x910043E0)         // add x0, sp, #16
+        mut r = a64_imm(1, 25)
+        mut r = a64(0x910003E2)         // mov x2, sp
+        mut r = a64(0x910023E3)         // add x3, sp, #8
+        mut r = a64_imm(4, 0)
+        mut r = a64_imm(5, 0)
+        mut r = a64_imm(16, 274)
+        mut r = a64(0xD4001001)         // svc #0x80
+        mut r = a64(0xB94003E9)         // ldr w9, [sp]
+        // adrp x19, data ; add x19, x19, #:lo12:data ; mov x8, #offset ;
+        // add x10, x19, x8 ; str x9, [x10]
+        mut r = reloc(2, 0)
+        mut r = a64(0x90000013)
+        mut r = reloc(3, 0)
+        mut r = a64(0x91000273)
+        mut r = a64_imm(8, g_cpu_glob * 8)
+        mut r = a64(0x8B08026A)
+        mut r = a64(0xF9000149)
+        mut r = a64(0xF94023F3)         // ldr x19, [sp, #64]
+        mut r = a64(0xA94307E0)         // ldp x0, x1, [sp, #48]
+        mut r = a64(0x910143FF)         // add sp, sp, #80
+    }
+    mut r = 0
+}
+
 // The entry point, which calls main: _main on macOS (called like a C
 // function with argc in x0 and argv in x1) and _start on Linux (argc and
 // argv on the stack) and on FreeBSD (x0 holds the address of argc, and
@@ -2028,6 +2079,7 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = a64(0xF9000BF4)
         mut r = a64(0x910003FD)
         mut r = crash_setup_call()
+        mut r = a64_cpu_setup()
     } else {
         // the handler of crashes first: it keeps x0 and x1
         mut r = crash_setup_call()

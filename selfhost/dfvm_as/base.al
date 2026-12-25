@@ -221,7 +221,8 @@ let g_kprev: i64 = 0
 // among them (-1 for another local), g_kw_nreg the registers that the
 // function uses for them, g_kw_nfl how many of them live in the frame,
 // g_kw_zero the registers that the start of the function clears (bit p
-// for place p).  The nodes: g_kn_kind and g_kn_arg (KN_...), g_kn_n of
+// for place p), g_kw_zfr 1 when it clears the frame of a kernel too (a
+// local in memory is read before it is set, or the kernel has vectors).  The nodes: g_kn_kind and g_kn_arg (KN_...), g_kn_n of
 // them; g_kn_lab the node of a label; g_kn_in, g_kn_w words of bits for
 // a node: the locals that are needed in front of it; g_kn_mask the
 // registers taken at a node, g_kn_pres 1 where the local being placed is
@@ -235,6 +236,7 @@ let g_kw_bit: i64 = 0
 let g_kw_nreg: i64 = 0
 let g_kw_nfl: i64 = 0
 let g_kw_zero: i64 = 0
+let g_kw_zfr: i64 = 1
 let g_kn_kind: i64 = 0
 let g_kn_arg: i64 = 0
 let g_kn_n: i64 = 0
@@ -530,6 +532,14 @@ let g_rtl_web: i64 = 0
 let g_rtl_crash: i64 = 0
 let g_rtl_prof: i64 = 0
 let g_rtl_sym: i64 = 0
+
+// What the processor of the program can do, found when the program
+// starts: g_cpu_glob is the word among the globals that says so (-1:
+// there is none), on macOS for aarch64 1 when the processor counts the
+// bits of a register in one instruction (FEAT_CSSC; see a64_cpu_setup);
+// g_cpu_on is 0 for --popcount=vector, which asks for no such word.
+let g_cpu_glob: i64 = -1
+let g_cpu_on: i64 = 1
 
 // 1 for --profile: the program notes where it spends its time and
 // reports at its end (see "Profiles"); g_pf_glob is the word among the

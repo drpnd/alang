@@ -31,7 +31,9 @@
 // their places in the order of their weights, each the first register
 // that no local present with it has; without one it lives in the frame.
 // What is read before it is set must be 0 (a local starts as 0): its
-// register is one that the start of the function clears (g_kw_zero).
+// register is one that the start of the function clears (g_kw_zero),
+// and when it lives in memory the frame of a kernel is cleared
+// (g_kw_zfr), which costs a store for every two words of it.
 //
 // A function that is too large for the tables, or that has a line this
 // does not understand, keeps the places of the weights (g_kn_bad).
@@ -221,6 +223,7 @@ fn kern_places() (r: i64)
         if g_kw_nreg > nmax { mut g_kw_nreg = nmax }
         mut g_kw_nfl = ns - g_kw_nreg
         mut g_kw_zero = -1
+        mut g_kw_zfr = 1
     } else {
         mut r = kern_needs()
         mut i = 0
@@ -231,6 +234,15 @@ fn kern_places() (r: i64)
         mut g_kw_nreg = 0
         mut g_kw_nfl = 0
         mut g_kw_zero = 0
+        // the frame of a kernel is cleared when a local in memory is
+        // read before it is set; what a vector in memory holds at the
+        // start is not followed here, so with vectors it is cleared too
+        mut g_kw_zfr = 0
+        mut k = 0
+        while k < g_kw_n {
+            if __mem_load(g_kw_vec + k * 8) == 1 { mut g_kw_zfr = 1 }
+            mut k = k + 1
+        }
         mut rnk = 0
         while rnk < ns {
             mut k = __mem_load(g_kn_ord + rnk * 8)
@@ -276,6 +288,9 @@ fn kern_places() (r: i64)
             } else {
                 mut p = nmax + g_kw_nfl
                 mut g_kw_nfl = g_kw_nfl + 1
+                if g_kn_n > 0 {
+                    if kn_bit(0, b) == 1 { mut g_kw_zfr = 1 }
+                }
             }
             __mem_store(g_kw_rank + k * 8, p)
             mut rnk = rnk + 1

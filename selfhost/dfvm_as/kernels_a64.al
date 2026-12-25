@@ -42,13 +42,16 @@ fn a64_k_begin() (r: i64)
     // sub sp, sp, #frame (low 12 bits, then the bits above)
     mut r = a64(0xD10003FF | ((frame & 4095) << 10))
     mut r = a64(0xD14003FF | ((frame >> 12) << 10))
-    // zero the frame: mov x9, sp ; loop: cmp x9, x29 ; b.hs done ;
-    // stp xzr, xzr, [x9], #16 ; b loop
-    mut r = a64(0x910003E9)
-    mut r = a64(0xEB1D013F)
-    mut r = a64(0x54000062)
-    mut r = a64(0xA8817D3F)
-    mut r = a64(0x17FFFFFD)
+    // zero the frame, when a local in it is read before it is set (see
+    // "Places of the locals"): mov x9, sp ; loop: cmp x9, x29 ;
+    // b.hs done ; stp xzr, xzr, [x9], #16 ; b loop
+    if g_kw_zfr == 1 {
+        mut r = a64(0x910003E9)
+        mut r = a64(0xEB1D013F)
+        mut r = a64(0x54000062)
+        mut r = a64(0xA8817D3F)
+        mut r = a64(0x17FFFFFD)
+    }
     // stp x21, x22, [sp] ; stp x23, x24, [sp, #16] ;
     // stp x25, x26, [sp, #32] ; stp x27, x28, [sp, #48] ;
     // stp d8, d9, [sp, #64] ; ... ; stp d14, d15, [sp, #112] (the vector
@@ -816,6 +819,21 @@ fn a64_k_builtin() (r: i64)
     }
     if g_a == BI_POPCOUNT {
         if g_b != 1 { mut r = fail_count(1) }
+        if g_cpu_glob >= 0 {
+            // where the processor counts the bits of a register itself
+            // (the word of a64_cpu_setup is not 0): ldr x16, [x19, #word] ;
+            // cbz x16, vector ; cnt x<u>, x<t> ; b done ; vector: (the
+            // four instructions below) ; done:
+            if g_cpu_glob < 4096 {
+                mut r = a64(0xF9400270 | (g_cpu_glob << 10))
+            } else {
+                mut r = a64_imm(16, g_cpu_glob * 8)
+                mut r = a64(0xF8706A70)
+            }
+            mut r = a64(0xB4000070)
+            mut r = a64(0xDAC01C00 | (t << 5) | u)
+            mut r = a64(0x14000005)
+        }
         // fmov d30, x<t> ; cnt v30.8b, v30.8b ; addv b30, v30.8b ;
         // fmov w<u>, s30
         mut r = a64(0x9E67001E | (t << 5))

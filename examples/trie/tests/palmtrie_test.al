@@ -96,6 +96,9 @@ fn differ_plus(t: *Palmtrie, p: *PalmPlus, n: i64, seed: u64) (r: i64) {
         if pplus_lookup(p, hi, lo, stack) != want {
             mut r = r + 1
         }
+        if pplus_walk(p, hi, lo, stack) != want {
+            mut r = r + 1
+        }
     }
     free(stack)
     free(g)
@@ -115,7 +118,7 @@ fn differ_many(t: *Palmtrie, p: *PalmPlus, n: i64, seed: u64) (r: i64) {
     let e = pplus_lookup_n(p, keys, out, stack)
     mut r = 0
     for i in 0..n {
-        if out[i] != pplus_lookup(p, keys[2 * i], keys[2 * i + 1], stack) {
+        if out[i] != pplus_walk(p, keys[2 * i], keys[2 * i + 1], stack) {
             mut r = r + 1
         }
     }

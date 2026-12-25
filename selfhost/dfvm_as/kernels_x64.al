@@ -471,11 +471,15 @@ fn x64_k_begin() (r: i64)
     mut r = xb(4, 0x4C896DE8)
     mut r = xb(4, 0x4C8975E0)
     mut r = xb(4, 0x4C897DD8)
-    // the slots: mov rdi, rsp ; xor eax, eax ; mov ecx, words ; rep stosq
-    mut r = xb(5, 0x4889E731C0)
-    mut r = code8(0xB9)
-    mut r = code32((x64_k_frame() - 56) / 8)
-    mut r = xb(3, 0xF348AB)
+    // the slots, when a local in them is read before it is set (see
+    // "Places of the locals"): mov rdi, rsp ; xor eax, eax ;
+    // mov ecx, words ; rep stosq
+    if g_kw_zfr == 1 {
+        mut r = xb(5, 0x4889E731C0)
+        mut r = code8(0xB9)
+        mut r = code32((x64_k_frame() - 56) / 8)
+        mut r = xb(3, 0xF348AB)
+    }
     // xor r8d, r8d, and xor r<local>d, r<local>d for the registers of
     // the locals that are read before they are set (r9, r10, r12 to
     // r15; see "Places of the locals")
