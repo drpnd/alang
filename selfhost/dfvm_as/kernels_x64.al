@@ -183,6 +183,50 @@ fn x64_k_rm(pfx: i64, w: i64, n: i64, v: i64, reg: i64, base: i64, disp: i64) (r
     mut r = x64_k_modrm_mem(reg, base, disp)
 }
 
+// An instruction with a register and the memory at [base + idx * 2^sh +
+// disp] (idx -1: none; see x64_k_rm).
+fn x64_k_rmx(pfx: i64, w: i64, n: i64, v: i64, reg: i64, base: i64, idx: i64, sh: i64, disp: i64) (r: i64)
+{
+    let md: i64 = 0
+    if idx < 0 {
+        mut r = x64_k_rm(pfx, w, n, v, reg, base, disp)
+    } else {
+        mut md = 2
+        if disp >= -128 {
+            if disp <= 127 { mut md = 1 }
+        }
+        if disp == 0 {
+            if (base & 7) != 5 { mut md = 0 }
+        }
+        if pfx != 0 { mut r = code8(pfx) }
+        mut r = x64_k_rex(w, reg, idx, base, 0)
+        mut r = xb(n, v)
+        mut r = code8((md << 6) | ((reg & 7) << 3) | 4)
+        mut r = code8((sh << 6) | ((idx & 7) << 3) | (base & 7))
+        if md == 1 { mut r = code8(disp & 255) }
+        if md == 2 { mut r = code32(disp) }
+    }
+    mut r = 0
+}
+
+// The load not written yet (KPO_LOAD) into register dst: of the type
+// g_kpo_t from [a + b * 2^g_kpo_s + g_kpo_d] (b -1: no register).
+// mov r64 ; movzx r32, byte ; movsxd ; mov r32 ; movsx r64, word ;
+// movzx r32, word ; movsx r64, byte: none of them changes the flags.
+fn x64_k_load(dst: i64, a: i64, b: i64) (r: i64)
+{
+    let ty: i64 = 0
+    mut ty = g_kpo_t
+    if ty == MT_I64 { mut r = x64_k_rmx(0, 1, 1, 0x8B, dst, a, b, g_kpo_s, g_kpo_d) }
+    if ty == MT_U8 { mut r = x64_k_rmx(0, 0, 2, 0x0FB6, dst, a, b, g_kpo_s, g_kpo_d) }
+    if ty == MT_I32 { mut r = x64_k_rmx(0, 1, 1, 0x63, dst, a, b, g_kpo_s, g_kpo_d) }
+    if ty == MT_U32 { mut r = x64_k_rmx(0, 0, 1, 0x8B, dst, a, b, g_kpo_s, g_kpo_d) }
+    if ty == MT_I16 { mut r = x64_k_rmx(0, 1, 2, 0x0FBF, dst, a, b, g_kpo_s, g_kpo_d) }
+    if ty == MT_U16 { mut r = x64_k_rmx(0, 0, 2, 0x0FB7, dst, a, b, g_kpo_s, g_kpo_d) }
+    if ty == MT_I8 { mut r = x64_k_rmx(0, 1, 2, 0x0FBE, dst, a, b, g_kpo_s, g_kpo_d) }
+    mut r = 0
+}
+
 // lea dst, [base + idx * 2^sh + disp] (idx -1: none).
 fn x64_k_lea(dst: i64, base: i64, idx: i64, sh: i64, disp: i64) (r: i64)
 {
@@ -628,6 +672,9 @@ fn x64_k_po_write(dst: i64) (r: i64)
             mut r = x64_k_rr(0, 1, 1, 0xC1, 5, dst)
             mut r = code8(64 - b)
         }
+    }
+    if op == KPO_LOAD {
+        mut r = x64_k_load(dst, a, b)
     }
     if op == KPO_ADD_SHL {
         if g_kpo_s <= 3 {
@@ -1443,6 +1490,12 @@ fn x64_k_ins(op: i64) (r: i64)
             mut done = k_add_shift()
         }
     }
+    if mem_type(op) >= 0 && (op & 1) == 1 {
+        // a load of a whole number is not written yet
+        if done == 0 {
+            mut done = k_load_pend(op)
+        }
+    }
     if op == INS_POP_LOCAL {
         if done == 0 {
             if kslot_kind(g_a) == 0 {
@@ -1553,7 +1606,7 @@ fn x64_k_ins(op: i64) (r: i64)
         mut r = x64_k_builtin()
         mut done = 1
     }
-    if mem_type(op) >= 0 {
+    if mem_type(op) >= 0 && done == 0 {
         mut r = x64_k_memory(op)
         mut done = 1
     }

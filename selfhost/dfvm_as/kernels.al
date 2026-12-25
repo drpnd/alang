@@ -1194,6 +1194,110 @@ fn ks_pend() (r: i64)
     mut r = ks_cmp()
 }
 
+// The exponent of the bytes of a value in memory of type ty (MT_...).
+fn mt_log2(ty: i64) (r: i64)
+{
+    mut r = 3
+    if ty == MT_I32 || ty == MT_U32 { mut r = 2 }
+    if ty == MT_I16 || ty == MT_U16 { mut r = 1 }
+    if ty == MT_I8 || ty == MT_U8 { mut r = 0 }
+}
+
+// 1 when the processor has one instruction for a load of type ty from
+// the address a + (b << s) + off (b -1: no register): on x86-64 always
+// (off in 32 bits); on aarch64 a register and no offset, with a shift of
+// 0 or the exponent of the size, or no register and an offset that is a
+// multiple of the size below 4096 times it.
+fn k_load_form(ty: i64, b: i64, s: i64, off: i64) (r: i64)
+{
+    let z: i64 = 0
+    mut r = 0
+    mut z = mt_log2(ty)
+    if g_isa == ISA_AARCH64 {
+        if b >= 0 {
+            if off == 0 {
+                if s == 0 || s == z { mut r = 1 }
+            }
+        } else if off >= 0 && (off & ((1 << z) - 1)) == 0 && (off >> z) < 4096 {
+            mut r = 1
+        }
+    } else if off >= -2147483648 && off <= 2147483647 && s <= 3 {
+        mut r = 1
+    }
+}
+
+// A load of a whole number (the memory instruction op, its offset in
+// g_a) is not written yet: it becomes the result that is not written
+// (g_kpo, KPO_LOAD), so that it loads straight into the local that takes
+// it, and its address stays in the instruction when the address is
+// itself a sum that is not written yet.  Returns 0, with nothing done,
+// for a load of a float, for one that waits in the interleaved copy of a
+// loop, and for an offset that the instruction cannot hold.
+fn k_load_pend(op: i64) (r: i64)
+{
+    let ty: i64 = 0
+    let d: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let s: i64 = 0
+    let off: i64 = 0
+    let ok: i64 = 0
+    mut r = 0
+    mut ty = mem_type(op)
+    mut d = g_kd - 1
+    if ty < MT_F32 && d >= 0 {
+        if il_wait_here() == 0 {
+            mut ok = 0
+            mut b = -1
+            mut s = 0
+            mut off = g_a
+            if g_kpo == 1 {
+                // the address is a sum that is not written yet
+                if g_kpo_op == KPO_ADD_SHL {
+                    if k_load_form(ty, g_kpo_b, g_kpo_s, off) == 1 {
+                        mut a = g_kpo_a
+                        mut b = g_kpo_b
+                        mut s = g_kpo_s
+                        mut ok = 1
+                    }
+                } else if g_kpo_op == INS_I64_ADD {
+                    if g_kpo_i == 1 {
+                        if k_load_form(ty, -1, 0, off + g_kpo_b) == 1 {
+                            mut a = g_kpo_a
+                            mut off = off + g_kpo_b
+                            mut ok = 1
+                        }
+                    } else if k_load_form(ty, g_kpo_b, 0, off) == 1 {
+                        mut a = g_kpo_a
+                        mut b = g_kpo_b
+                        mut ok = 1
+                    }
+                }
+                if ok == 1 { mut g_kpo = 0 }
+            }
+            if ok == 0 {
+                if k_load_form(ty, -1, 0, off) == 1 {
+                    // the address in its register (a local as it is)
+                    mut a = ks_reg(d)
+                    mut ok = 1
+                }
+            }
+            if ok == 1 {
+                mut r = ks_set(d)
+                mut g_kpo = 1
+                mut g_kpo_op = KPO_LOAD
+                mut g_kpo_a = a
+                mut g_kpo_b = b
+                mut g_kpo_s = s
+                mut g_kpo_d = off
+                mut g_kpo_t = ty
+                mut g_kpo_i = 0
+                mut r = 1
+            }
+        }
+    }
+}
+
 // The result not written yet (g_kpo) into register dst.
 fn ks_po_write(dst: i64) (r: i64)
 {

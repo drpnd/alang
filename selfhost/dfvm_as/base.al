@@ -290,7 +290,8 @@ let g_kpc_c: i64 = 0
 // it into the local at once (and add can take a shift as it is):
 // g_kpo_op (the instruction, or one of KPO_..., names.al: KPO_SHL for lsl
 // by g_kpo_b, KPO_ADD_SHL for add of g_kpo_a and g_kpo_b shifted left by
-// g_kpo_s, and so on), its operands g_kpo_a and
+// g_kpo_s, KPO_LOAD for a load, with the offset g_kpo_d and the type
+// g_kpo_t, and so on), its operands g_kpo_a and
 // g_kpo_b (a constant when g_kpo_i is 1).  g_kvpo is the same for the
 // top of the vector stack: instruction g_kvpo_op on the vectors at
 // g_kvpo_a and g_kvpo_b.
@@ -300,6 +301,8 @@ let g_kpo_a: i64 = 0
 let g_kpo_b: i64 = 0
 let g_kpo_i: i64 = 0
 let g_kpo_s: i64 = 0
+let g_kpo_d: i64 = 0
+let g_kpo_t: i64 = 0
 let g_kvpo: i64 = 0
 let g_kvpo_op: i64 = 0
 let g_kvpo_a: i64 = 0

@@ -269,6 +269,9 @@ fn a64_k_po_write(dst: i64) (r: i64)
         // and x<dst>, x<a>, #(2^b - 1)
         mut r = a64(0x92400000 | ((b - 1) << 10) | (a << 5) | dst)
     }
+    if op == KPO_LOAD {
+        mut r = a64_k_load(dst, a, b)
+    }
     if op < KPO_SHL {
         if g_kpo_i == 1 {
             // add (sub) x<dst>, x<a>, #b
@@ -280,6 +283,42 @@ fn a64_k_po_write(dst: i64) (r: i64)
         } else {
             mut r = a64_k_binop(op, dst, a, b)
         }
+    }
+    mut r = 0
+}
+
+// The load not written yet (KPO_LOAD) into x<dst>: of the type g_kpo_t
+// from x<a> + (x<b> << g_kpo_s), or from x<a> + g_kpo_d when b is -1
+// (k_load_form has said that one instruction holds it).  ldr x ; ldrb w ;
+// ldrsw x ; ldr w ; ldrsh x ; ldrh w ; ldrsb x.
+fn a64_k_load(dst: i64, a: i64, b: i64) (r: i64)
+{
+    let ty: i64 = 0
+    let w: i64 = 0
+    let z: i64 = 0
+    mut ty = g_kpo_t
+    mut z = mt_log2(ty)
+    if b >= 0 {
+        // the register form: x<b> as it is or shifted by the size
+        mut w = 0xF8606800
+        if ty == MT_U8 { mut w = 0x38606800 }
+        if ty == MT_I32 { mut w = 0xB8A06800 }
+        if ty == MT_U32 { mut w = 0xB8606800 }
+        if ty == MT_I16 { mut w = 0x78A06800 }
+        if ty == MT_U16 { mut w = 0x78606800 }
+        if ty == MT_I8 { mut w = 0x38A06800 }
+        if g_kpo_s != 0 { mut w = w | 0x1000 }
+        mut r = a64(w | (b << 16) | (a << 5) | dst)
+    } else {
+        // the offset form: the offset in units of the size
+        mut w = 0xF9400000
+        if ty == MT_U8 { mut w = 0x39400000 }
+        if ty == MT_I32 { mut w = 0xB9800000 }
+        if ty == MT_U32 { mut w = 0xB9400000 }
+        if ty == MT_I16 { mut w = 0x79800000 }
+        if ty == MT_U16 { mut w = 0x79400000 }
+        if ty == MT_I8 { mut w = 0x39800000 }
+        mut r = a64(w | ((g_kpo_d >> z) << 10) | (a << 5) | dst)
     }
     mut r = 0
 }
@@ -1290,6 +1329,12 @@ fn a64_k_ins(op: i64) (r: i64)
             mut done = k_add_shift()
         }
     }
+    if mem_type(op) >= 0 && (op & 1) == 1 {
+        // a load of a whole number is not written yet
+        if done == 0 {
+            mut done = k_load_pend(op)
+        }
+    }
     if op == INS_POP_LOCAL {
         if done == 0 {
             if kslot_kind(g_a) == 0 {
@@ -1412,7 +1457,7 @@ fn a64_k_ins(op: i64) (r: i64)
         mut r = a64_k_builtin()
         mut done = 1
     }
-    if mem_type(op) >= 0 {
+    if mem_type(op) >= 0 && done == 0 {
         mut r = a64_k_memory(op)
         mut done = 1
     }

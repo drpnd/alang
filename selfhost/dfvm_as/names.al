@@ -446,6 +446,7 @@ const KPO_SHL = 100          // a << b
 const KPO_ADD_SHL = 101      // a + (the register b << g_kpo_s)
 const KPO_SHR_U = 102        // a >> b without the sign: a / 2^b of numbers without a sign
 const KPO_LOW = 103          // the low b bits of a: a % 2^b without a sign, a & (2^b - 1)
+const KPO_LOAD = 106         // the value in memory at a + (the register b << g_kpo_s) + g_kpo_d, of the type g_kpo_t (MT_...); b -1: no register
 // Not kept for later, but found the same way (k_pow2):
 const KPO_DIV = 104          // a / 2^b with the sign
 const KPO_REM = 105          // a % 2^b with the sign
