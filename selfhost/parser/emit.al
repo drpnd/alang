@@ -576,6 +576,11 @@ fn bi_init() (r: i64)
     mut r = bi(BI_OS_EXEC, "__os_exec", 3, 0)
     mut r = bi(BI_OS_WAIT, "__os_wait", 2, 0)
     mut r = bi(BI_OS_DUP2, "__os_dup2", 2, 0)
+    // 192 and 193: the number of the process, and what the kernel of
+    // macOS counts for one (lib/perf.al reads the instructions and the
+    // cycles of the processor there)
+    mut r = bi(BI_OS_GETPID, "__os_getpid", 0, 0)
+    mut r = bi(BI_OS_PROC_USAGE, "__os_proc_usage", 2, 0)
     // From 80 on: atomic memory, threads and the parallel loop
     // (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
     // __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).

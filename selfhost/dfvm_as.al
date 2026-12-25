@@ -29,7 +29,8 @@
 // of kernel functions are scheduled, and --loops prints what became of
 // each (see "Loops of a kernel").  --registers=0 writes every .func with
 // its values on the machine stack, and --functions prints the functions
-// that are written so (see "Register functions").
+// that are written so (see "Register functions").  --profile writes a
+// program that says at its end where its time went (see "Profiles").
 //
 // The builtins that are written in alang (selfhost/dfvm_rt.al: the string
 // builtins and the channels) are part of the assembler as DFVM assembly:
@@ -61,6 +62,7 @@
 //                            atomics; Calls through the C library
 //   dfvm_as/x86_64.al        Machine code: x86-64
 //   dfvm_as/lines.al         Declarations and lines; Lines and crashes
+//   dfvm_as/profile.al       Profiles
 //   dfvm_as/kernels.al       Vector kernels; Kernel functions
 //   dfvm_as/kernels_a64.al   Kernel functions: aarch64
 //   dfvm_as/kernels_x64.al   Kernel functions: x86-64
@@ -82,6 +84,7 @@ import "dfvm_as/systems.al"
 import "dfvm_as/aarch64.al"
 import "dfvm_as/x86_64.al"
 import "dfvm_as/lines.al"
+import "dfvm_as/profile.al"
 import "dfvm_as/kernels.al"
 import "dfvm_as/kernels_a64.al"
 import "dfvm_as/kernels_x64.al"
@@ -175,6 +178,12 @@ fn usage() (r: i64)
     mut r = put(2, "  --functions print every function that has its values on the machine stack")
     mut r = put_nl(2)
     mut r = put(2, "              and why, and how many functions have them in registers")
+    mut r = put_nl(2)
+    mut r = put(2, "  --profile   with --exec, for macOS and Linux: the program notes every")
+    mut r = put_nl(2)
+    mut r = put(2, "              millisecond where it is, and prints at its end where its time")
+    mut r = put_nl(2)
+    mut r = put(2, "              went, by function and by line of the source")
     mut r = put_nl(2)
     mut r = 2
 }
@@ -419,8 +428,10 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_rtl_num = 1
         mut g_rtl_web = 1
         mut g_rtl_crash = 1
+        mut g_rtl_prof = 1
         mut r = rt_text()
         mut g_rtl_crash = 0
+        mut g_rtl_prof = 0
         mut g_rtl_need = 0
         mut g_rtl_heap = 0
         mut g_rtl_mem = 0
@@ -456,6 +467,14 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_phase = 0
         mut g_emit = 0
         mut r = run_pass()
+        // --profile: one word more, for the buffer of the samples
+        if g_prof == 1 {
+            if g_glob_n < 65536 {
+                mut g_pf_glob = g_glob_n
+                __mem_store(g_glob_val + g_glob_n * 8, 0)
+                mut g_glob_n = g_glob_n + 1
+            }
+        }
         // phase 1: the names and the sizes
         mut g_phase = 1
         mut g_code_pos = 0
@@ -667,6 +686,10 @@ fn option(arg: i64) (r: i64)
         mut g_kr_rep = 1
         mut r = 1
     }
+    if str_same(arg, "--profile") == 1 {
+        mut g_prof = 1
+        mut r = 1
+    }
     if str_same(arg, "--registers=0") == 1 {
         mut g_kreg_on = 0
         mut r = 1
@@ -807,6 +830,15 @@ fn main(args: [string]) (r: i64)
                     mut r = put_nl(2)
                     mut bad = 1
                 }
+            }
+        }
+        if g_prof == 1 {
+            // a program of its own with its line table, on a system
+            // whose signals this assembler knows
+            if g_fmt != FMT_EXEC || g_libc == 1 || g_w_strip == 1 || (g_os != OS_MACOS && g_os != OS_LINUX) {
+                mut r = put(2, "dfvm-as: --profile goes with --exec for macOS and Linux, without --strip")
+                mut r = put_nl(2)
+                mut bad = 1
             }
         }
         if bad == 1 {

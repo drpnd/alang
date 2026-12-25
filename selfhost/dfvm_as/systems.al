@@ -143,6 +143,10 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //   46 execve
 //   47 wait4
 //   48 dup2 (dup3 on Linux on aarch64)
+//   49 proc_info (macOS; the number of getpid on the others, which
+//      have no such call)
+//   50 setitimer and 51 sigreturn (rt_sigreturn on Linux), for the
+//      samples of a profile (see "Profiles")
 // Linux on aarch64 has no open, unlink and poll: the numbers there are
 // those of openat, unlinkat and ppoll, which take other arguments (see
 // os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
@@ -198,6 +202,9 @@ fn os_nr(call: i64) (r: i64)
     if call == SYS_EXECVE { mut r = os_pick(59, 221, 59, 59) }
     if call == SYS_WAIT4 { mut r = os_pick(7, 260, 61, 7) }
     if call == SYS_DUP2 { mut r = os_pick(90, 24, 33, 90) }
+    if call == SYS_PROC_INFO { mut r = os_pick(336, 172, 39, 20) }
+    if call == SYS_SETITIMER { mut r = os_pick(83, 103, 38, 83) }
+    if call == SYS_SIGRETURN { mut r = os_pick(184, 139, 15, 417) }
 }
 
 // A value that the systems do not agree on:
@@ -301,7 +308,7 @@ fn oc_at() (r: i64)
 }
 
 // The system calls that DFVM assembly has by name: the builtins 50 to 67,
-// 74, 76, 77, 169 to 173 and 177 to 180.
+// 74, 76, 77, 169 to 173, 177 to 180, 192 and 193.
 // Sets how builtin bid is made on the target (g_oc_*) and returns 1, or
 // returns 0 when bid is not one of them.  What each one does is in
 // dfvm/ASSEMBLY.md.
@@ -490,6 +497,26 @@ fn os_call(bid: i64) (r: i64)
             if g_isa == ISA_AARCH64 {
                 mut r = oc_num(2, 0)
             }
+        }
+        mut r = 1
+    }
+    // os_getpid(): getpid
+    if bid == BI_OS_GETPID { mut r = oc_plain(SYS_GETPID, 0)  mut r = 1 }
+    if bid == BI_OS_PROC_USAGE {
+        // os_proc_usage(pid, address): what the kernel of macOS counts
+        // for a process, 296 bytes (rusage_info_v4) at the address:
+        // proc_info(PROC_INFO_CALL_PIDRUSAGE 9, pid, RUSAGE_INFO_V4 4, 0,
+        // address, 0), which gives 0.  The other systems have no such
+        // call: there it is getpid, which never gives 0.
+        mut r = oc_plain(SYS_PROC_INFO, 0)
+        mut g_oc_args = 2
+        if g_os == OS_MACOS {
+            mut r = oc_num(0, 9)
+            mut r = oc_arg(1, 0)
+            mut r = oc_num(2, 4)
+            mut r = oc_num(3, 0)
+            mut r = oc_arg(4, 1)
+            mut r = oc_num(5, 0)
         }
         mut r = 1
     }

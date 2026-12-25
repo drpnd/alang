@@ -12,6 +12,7 @@ that before you use one.
 | `lib/os.al` | files, the standard streams, the end of the program | |
 | `lib/str.al` | strings: equal as a `bool`, bytes as a slice, search, giving back | |
 | `lib/time.al` | clocks | |
+| `lib/perf.al` | what a stretch of code costs: its time and, on macOS, the instructions and cycles of the processor ([debugging](debugging.md#where-the-time-goes)) | time |
 | `lib/sys.al` | the system and the processor, random bytes, memory held | |
 | `lib/buf.al` | byte buffers that grow | |
 | `lib/vec.al`, `lib/map.al`, `lib/set.al` | `Vec<T>`, a list that grows; `Map<K, V>`, a hash map; `Set<T>` | vec; map |

@@ -294,8 +294,12 @@ web `crypto.getRandomValues`), so its bytes are good for keys.
 web it is the size of the module's memory, which never shrinks. Below
 them are system calls by name with the differences of the systems left
 in (`dfvm/ASSEMBLY.md`, "System calls by name"): `__os_time(p)`,
-`__os_entropy(p, n)` (at most 256) and `__os_rusage(p)` (all of
-`getrusage`, such as the processor time at `p` and `p + 16`).
+`__os_entropy(p, n)` (at most 256), `__os_rusage(p)` (all of
+`getrusage`, such as the processor time at `p` and `p + 16`),
+`__os_getpid()` (the number of the process) and, on macOS only,
+`__os_proc_usage(pid, p)` (what the kernel counts for a process, among
+it the instructions and the cycles of the processor; `lib/perf.al`
+reads them).
 
 <!-- check: run -->
 ```alang

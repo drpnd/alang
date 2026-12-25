@@ -849,6 +849,8 @@ fn wa_os_builtin() (r: i64)
         if g_a == BI_OS_EXEC { mut want = 3 }
         if g_a == BI_OS_WAIT { mut want = 2 }
         if g_a == BI_OS_DUP2 { mut want = 2 }
+        if g_a == BI_OS_GETPID { mut want = 0 }
+        if g_a == BI_OS_PROC_USAGE { mut want = 2 }
         if want >= 0 {
             mut r = wa_add(WOP_DROP_PUSH, g_b, -38)
         }

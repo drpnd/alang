@@ -16,7 +16,8 @@
 # rt_par_unlock), the threads (rt_thread_*, rt_par_*, rt_alloc_record),
 # the message for an index outside a slice (rt_bounds_*), what only a WebAssembly module has
 # (rt_web_*), the text of numbers (rt_num_* and the builtins around it),
-# the report of a crash (rt_crash, rt_crash_*), and the rest.  The places
+# the report of a crash (rt_crash, rt_crash_*), the report of a profile
+# (rt_prof_*), and the rest.  The places
 # in the source (.file and .line lines) are left out.
 #
 # The functions of the text of numbers are also copied, as they are, into
@@ -99,9 +100,10 @@ fi
             # one that checks indexes (g_rtl_bnd), the text of numbers to
             # one that prints a float or a u64 (g_rtl_num), those of the
             # web only to a WebAssembly module (g_rtl_web), the report of
-            # a crash to a program with a line table (g_rtl_crash), and
-            # the rest to a program that calls one of the rest or uses
-            # coroutines.
+            # a crash to a program with a line table (g_rtl_crash), the
+            # report of a profile to a program built with --profile
+            # (g_rtl_prof), and the rest to a program that calls one of
+            # the rest or uses coroutines.
             if (text ~ /^\.func @rt\.coro_/)
                 print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.sched_/)
@@ -120,6 +122,8 @@ fi
                 print "    if g_rtl_web >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.crash(_|\|)/)
                 print "    if g_rtl_crash >= 1 { mut r = rt(\"" text "\") }"
+            else if (text ~ /^\.func @rt\.prof_/)
+                print "    if g_rtl_prof >= 1 { mut r = rt(\"" text "\") }"
             else
                 print "    if g_rtl_need >= 1 { mut r = rt(\"" text "\") }"
             text = ""

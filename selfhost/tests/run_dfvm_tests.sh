@@ -6330,6 +6330,176 @@ else
     PASS=$((PASS + 1))
 fi
 
+echo "--- Profiles ---"
+
+# profile_test NAME SOURCE STATUS OUT FIRST [KILL]
+# SOURCE, alang, built with --exec --profile: the program prints OUT and
+# ends with STATUS as it does without --profile, and says on the standard
+# error where its time went: "profile: N samples in S s of processor
+# time", then FIRST as the first function of "time by function", and
+# under "time by line" a line of the source in it.  With KILL the program
+# never ends by itself: it gets SIGINT after a second, and must report
+# and end with 130.
+profile_test() {
+    local name="$1" src="$2" status="$3" out="$4" first="$5" kill="${6:-}"
+    local asm="$TMPDIR/${name}.dfasm" exe="$TMPDIR/${name}.exe"
+    local log="$TMPDIR/${name}.log"
+    local rc got
+    TOTAL=$((TOTAL + 1))
+    if [ "${DFVM_EXEC:-1}" = "0" ]; then
+        echo "SKIP: $name (no executable files here)"
+        TOTAL=$((TOTAL - 1))
+        return 0
+    fi
+    printf '%s\n' "$src" > "$TMPDIR/${name}.al"
+    if ! (cd "$TMPDIR" && within 60 "$COMPILER" "${name}.al" "${name}.dfasm") > "$log" 2>&1 \
+        || ! "$DFVM_AS" "$asm" "$exe" --exec --profile >> "$log" 2>&1; then
+        echo "FAIL: $name - no program with --profile"
+        cat "$log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    if [ -n "$kill" ]; then
+        "$exe" > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.err" &
+        local pid=$!
+        sleep 1
+        kill -INT "$pid" 2> /dev/null
+        wait "$pid"
+        rc=$?
+    else
+        within 60 "$exe" > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.err"
+        rc=$?
+    fi
+    got=$(cat "$TMPDIR/${name}.out")
+    if [ "$rc" != "$status" ] || [ "$got" != "$out" ]; then
+        echo "FAIL: $name - expected status $status and '$out', got status $rc and '$got'"
+        head -5 "$TMPDIR/${name}.err"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    if ! sed -n 1p "$TMPDIR/${name}.err" | grep -q -E '^profile: [0-9]+ samples in [0-9]+\.[0-9][0-9] s of processor time$' \
+        || [ "$(sed -n 2p "$TMPDIR/${name}.err")" != "  time by function" ] \
+        || ! sed -n 3p "$TMPDIR/${name}.err" | grep -q -E "^    *([5-9][0-9]|100)\.[0-9]%  $first\$" \
+        || ! grep -q -x "  time by line" "$TMPDIR/${name}.err" \
+        || ! grep -q -E "^ +[0-9]+\.[0-9]%  ${name}\.al:[0-9]+ in $first\$" "$TMPDIR/${name}.err"; then
+        echo "FAIL: $name - the report of the profile:"
+        head -12 "$TMPDIR/${name}.err"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    echo "PASS: $name"
+    PASS=$((PASS + 1))
+}
+
+# Most of the time in one function of two; main returns its status.
+profile_test "profile_two_functions" \
+'fn spin(n: i64) (r: i64) {
+    let s: i64 = 0
+    for i in 0..n {
+        mut s = s + (i ^ (i >> 3))
+    }
+    mut r = s
+}
+
+fn cold(n: i64) (r: i64) {
+    let s: i64 = 0
+    for i in 0..n {
+        mut s = s + i * 3
+    }
+    mut r = s
+}
+
+fn main() (r: i64) {
+    let a = spin(1800000000)
+    let b = cold(200000000)
+    println((a + b) % 1000)
+    mut r = 3
+}' 3 "528" "spin"
+
+# The program ends with os_exit in a function: it reports all the same.
+profile_test "profile_os_exit" \
+'fn spin(n: i64) (r: i64) {
+    let s: i64 = 0
+    for i in 0..n {
+        mut s = s + (i ^ (i >> 3))
+    }
+    println(s % 1000)
+    __os_exit(5)
+    mut r = s
+}
+
+fn main() (r: i64) {
+    let a = spin(1500000000)
+    println("not reached")
+    mut r = 0
+}' 5 "24" "spin"
+
+# A kernel function, called very often.
+profile_test "profile_kernel" \
+'kernel fn sum(a: [u64]) (r: u64) {
+    let i: i64 = 0
+    let s: u64 = 0
+    while i < a.len {
+        mut s = s + (a[i] ^ (s >> 5))
+        mut i = i + 1
+    }
+    mut r = s
+}
+
+fn main() (r: i64) {
+    let a: [u64] = make([u64], 4096)
+    for i in 0..4096 {
+        mut a[i] = i * 2654435761
+    }
+    let t: u64 = 0
+    for rep in 0..200000 {
+        mut t = t + sum(a)
+    }
+    println(t % 1000)
+    mut r = 0
+}' 0 "200" "sum"
+
+# A program that never ends is interrupted: the report, and 128 + SIGINT.
+profile_test "profile_interrupted" \
+'fn spin() (r: i64) {
+    let s: i64 = 0
+    let i: i64 = 1
+    while i != 0 {
+        mut s = s + (i ^ (i >> 3))
+        mut i = i + 1
+    }
+    mut r = s
+}
+
+fn main() (r: i64) {
+    mut r = spin()
+}' 130 "" "spin" kill
+
+# --profile is for executable files with their line table.
+dfvm_asm_error_test "profile_err_object" \
+    '.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    "dfvm-as: --profile goes with --exec for macOS and Linux, without --strip" \
+    "--object --profile"
+
+dfvm_asm_error_test "profile_err_strip" \
+    '.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    "dfvm-as: --profile goes with --exec for macOS and Linux, without --strip" \
+    "--exec --strip --profile"
+
+dfvm_asm_error_test "profile_err_no_main" \
+    '.func @f
+    push_i64 0
+    ret
+.endfunc' \
+    "error: --profile is for a program with a function main" \
+    "--exec --profile"
+
 echo "--- DWARF lines in object files ---"
 
 # An object file holds the rows as DWARF: the tables must be valid, name

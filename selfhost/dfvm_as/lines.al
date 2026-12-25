@@ -650,6 +650,9 @@ fn run_pass() (r: i64)
                         if main_symbol() >= 0 {
                             mut g_lt_on = 1
                             mut g_rtl_crash = 1
+                            // (the report of a profile reads the table
+                            // with the functions of the report of a crash)
+                            if g_prof == 1 { mut g_rtl_prof = 1 }
                             mut load = 1
                         }
                     }
@@ -756,7 +759,12 @@ fn code_end() (r: i64)
         mut r = vk_routines()
         if g_lt_on == 1 {
             mut r = crash_code()
+            mut r = prof_code()
             mut r = lt_write()
+        } else if g_prof == 1 {
+            if g_phase == 1 {
+                mut r = fail_file("--profile is for a program with a function main")
+            }
         }
     }
     mut r = 0
@@ -1419,6 +1427,7 @@ fn a64_crash_setup() (r: i64)
         mut r = a64_syscall(SYS_SIGACTION)     // sigaction
         mut i = i + 1
     }
+    if g_prof == 1 { mut r = a64_prof_setup() }
     mut r = a64(0xA94107E0)         // ldp x0, x1, [sp, #16]
     mut r = a64(0xA8C57BFD)         // ldp x29, x30, [sp], #80
     mut r = a64(0xD65F03C0)         // ret
@@ -1587,6 +1596,7 @@ fn x64_crash_setup() (r: i64)
         mut r = x64_syscall(SYS_SIGACTION)     // sigaction
         mut i = i + 1
     }
+    if g_prof == 1 { mut r = x64_prof_setup() }
     mut r = xb(4, 0x4883C430)       // add rsp, 48
     mut r = xb(4, 0x5E5F5DC3)       // pop rsi ; pop rdi ; pop rbp ; ret
     mut r = 0

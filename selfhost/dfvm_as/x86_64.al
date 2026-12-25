@@ -320,6 +320,8 @@ fn x64_os_builtin() (r: i64)
         if g_b != g_oc_args {
             mut r = fail_count(g_oc_args)
         }
+        // a profiled program reports before it ends
+        if g_a == BI_OS_EXIT { mut r = prof_stop_call() }
         mut i = 0
         while i < g_oc_n {
             mut src = __mem_load(g_oc_src + i * 8)
@@ -1655,6 +1657,8 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
     }
     mut r = code8(0xE8)
     mut r = x64_rel32(main_off)
+    // a profiled program reports here (the status of main stays in rax)
+    mut r = prof_stop_call()
     if g_fmt == FMT_RUN {
         // add rsp, 16 ; pop r12 ; pop rbp ; ret
         mut r = xb(4, 0x4883C410)

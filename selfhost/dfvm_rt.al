@@ -4736,6 +4736,362 @@ fn rt_crash(info: i64) (r: i64)
     mut r = sig
 }
 
+// === The report of a profile ===
+//
+// A program built with --profile (dfvm_as.al, "Profiles") gets a signal
+// while it uses processor time, every millisecond or as often as the
+// kernel counts that time (every 10 milliseconds on macOS), whose handler
+// notes where the program was: the address of the instruction.  The
+// notes lie in a buffer: +0 how many were taken, +8 how many the buffer
+// holds, from +16 the addresses.  When the program ends, the code that
+// the assembler wrote for that calls rt_prof_report with a block of two
+// words, the buffer and the line table, and rt_prof_report prints on
+// standard error where the time went, by function and by line:
+//
+//     profile: 5231 samples in 5.24 s of processor time
+//       time by function
+//         61.2%  pplus_lookup6_n
+//         20.1%  pplus_lookup
+//       time by line
+//         12.3%  examples/trie/palmtrie.al:901 in pplus_lookup6_n
+//
+// Like rt_crash it takes its memory from the kernel.
+
+// Message k into buf at pos; returns the position behind it (see
+// rt_crash_msg):
+//    1 "profile: "
+//    2 " samples in "
+//    9 " s of processor time"
+//    3 "  time by function\n"
+//    4 "  time by line\n"
+//    5 " in "
+//    6 "(not in the code of the program)"
+//    7 " more were not kept"
+//    8 "(no line)"
+fn rt_prof_msg(buf: i64, pos: i64, k: i64) (r: i64)
+{
+    mut r = pos
+    if k == 1 {
+        mut r = rt_crash_put(buf, r, 4207888626793542256, 8)
+        mut r = rt_crash_put(buf, r, 32, 1)
+    }
+    if k == 2 {
+        mut r = rt_crash_put(buf, r, 8315171517136728864, 8)
+        mut r = rt_crash_put(buf, r, 544106784, 4)
+    }
+    if k == 3 {
+        mut r = rt_crash_put(buf, r, 7070762935566737440, 8)
+        mut r = rt_crash_put(buf, r, 7598807797348049017, 8)
+        mut r = rt_crash_put(buf, r, 683631, 3)
+    }
+    if k == 4 {
+        mut r = rt_crash_put(buf, r, 7070762935566737440, 8)
+        mut r = rt_crash_put(buf, r, 2926274656608377, 7)
+    }
+    if k == 5 {
+        mut r = rt_crash_put(buf, r, 544106784, 4)
+    }
+    if k == 6 {
+        mut r = rt_crash_put(buf, r, 2336920844765195816, 8)
+        mut r = rt_crash_put(buf, r, 7306086967037749364, 8)
+        mut r = rt_crash_put(buf, r, 2334386829830549280, 8)
+        mut r = rt_crash_put(buf, r, 2985149272006029936, 8)
+    }
+    if k == 7 {
+        mut r = rt_crash_put(buf, r, 7311348140142980384, 8)
+        mut r = rt_crash_put(buf, r, 7719297783250838898, 8)
+        mut r = rt_crash_put(buf, r, 7630949, 3)
+    }
+    if k == 8 {
+        mut r = rt_crash_put(buf, r, 7308895158390451752, 8)
+        mut r = rt_crash_put(buf, r, 41, 1)
+    }
+    if k == 9 {
+        mut r = rt_crash_put(buf, r, 8246126542038528800, 8)
+        mut r = rt_crash_put(buf, r, 2338053698206655343, 8)
+        mut r = rt_crash_put(buf, r, 1701669236, 4)
+    }
+}
+
+// The rows of the line table tab, as two words each at rows: the code
+// offset where the row starts, and its place as one number, the function
+// + 1 (from bit 44), the file + 1 (from bit 32) and the line.  Returns
+// their number.
+fn rt_prof_rows(tab: i64, rows: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let a: i64 = 0
+    let w: i64 = 0
+    let z: i64 = 0
+    let f: i64 = 0
+    let fi: i64 = 0
+    let l: i64 = 0
+    let cur: i64 = 0
+    mut cur = __os_alloc(4096)
+    __mem_store(cur, tab + rt_crash_u32(tab + 28))
+    mut n = rt_crash_u32(tab + 16)
+    mut i = 0
+    while i < n {
+        mut a = a + rt_crash_uleb(cur)
+        mut w = rt_crash_uleb(cur)
+        mut z = w >> 1
+        if (z & 1) == 0 {
+            mut l = l + (z >> 1)
+        } else {
+            mut l = l - (z >> 1) - 1
+        }
+        if (w & 1) == 1 {
+            mut f = rt_crash_uleb(cur)
+            mut fi = rt_crash_uleb(cur)
+        }
+        __mem_store(rows + i * 16, a)
+        __mem_store(rows + i * 16 + 8, (f << 44) | ((fi & 4095) << 32) | (l & 4294967295))
+        mut i = i + 1
+    }
+    mut r = n
+}
+
+// The row among the n of rows that holds the code offset off: the last
+// one that starts at or before it, -1 when off lies before the first.
+fn rt_prof_row(rows: i64, n: i64, off: i64) (r: i64)
+{
+    let lo: i64 = 0
+    let hi: i64 = 0
+    let mid: i64 = 0
+    mut r = 0 - 1
+    mut lo = 0
+    mut hi = n - 1
+    while lo <= hi {
+        mut mid = (lo + hi) / 2
+        if __mem_load(rows + mid * 16) <= off {
+            mut r = mid
+            mut lo = mid + 1
+        } else {
+            mut hi = mid - 1
+        }
+    }
+}
+
+// "    NN.N%  " for c of total into buf at pos.
+fn rt_prof_share(buf: i64, pos: i64, c: i64, total: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut p = (c * 2000 + total) / (2 * total)
+    mut r = rt_crash_put(buf, pos, 538976288, 4)
+    if p < 100 {
+        mut r = rt_crash_put(buf, r, 32, 1)
+    }
+    if p < 1000 {
+        mut r = rt_crash_put(buf, r, 32, 1)
+    }
+    mut r = rt_crash_num(buf, r, p / 10)
+    mut r = rt_crash_put(buf, r, 46, 1)
+    mut r = rt_crash_num(buf, r, p % 10)
+    mut r = rt_crash_put(buf, r, 2105381, 3)
+}
+
+// The place among the n counts at cnt (8 bytes each) that is the
+// largest, -1 when none is above 0.
+fn rt_prof_top(cnt: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let best: i64 = 0
+    mut r = 0 - 1
+    mut best = 0
+    mut i = 0
+    while i < n {
+        if __mem_load(cnt + i * 8) > best {
+            mut best = __mem_load(cnt + i * 8)
+            mut r = i
+        }
+        mut i = i + 1
+    }
+}
+
+fn rt_prof_report(info: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let tab: i64 = 0
+    let base: i64 = 0
+    let size: i64 = 0
+    let total: i64 = 0
+    let n: i64 = 0
+    let out: i64 = 0
+    let pos: i64 = 0
+    let nr: i64 = 0
+    let nf: i64 = 0
+    let rows: i64 = 0
+    let rc: i64 = 0
+    let fc: i64 = 0
+    let ix: i64 = 0
+    let m: i64 = 0
+    let i: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    let off: i64 = 0
+    let key: i64 = 0
+    let other: i64 = 0
+    let shown: i64 = 0
+    let c: i64 = 0
+    let res: i64 = 0
+    mut buf = __mem_load(info)
+    mut tab = __mem_load(info + 8)
+    mut size = rt_crash_u32(tab + 4)
+    mut base = tab - size
+    mut total = __mem_load(buf)
+    mut n = total
+    if n > __mem_load(buf + 8) {
+        mut n = __mem_load(buf + 8)
+    }
+    mut out = __os_alloc(65536)
+    mut pos = rt_prof_msg(out, 0, 1)
+    mut pos = rt_crash_num(out, pos, n)
+    mut pos = rt_prof_msg(out, pos, 2)
+    // the processor time of the program, its own and the kernel's for
+    // it: two times of seconds and microseconds (os_rusage), here in
+    // hundredths of a second
+    mut rows = __os_alloc(4096)
+    mut res = __os_rusage(rows)
+    mut c = (__mem_load(rows) + __mem_load(rows + 16)) * 100 + ((__mem_load(rows + 8) & 4294967295) + (__mem_load(rows + 24) & 4294967295)) / 10000
+    mut pos = rt_crash_num(out, pos, c / 100)
+    mut pos = rt_crash_put(out, pos, 46, 1)
+    mut pos = rt_crash_num(out, pos, (c / 10) % 10)
+    mut pos = rt_crash_num(out, pos, c % 10)
+    mut pos = rt_prof_msg(out, pos, 9)
+    if total > n {
+        mut pos = rt_crash_put(out, pos, 8236, 2)
+        mut pos = rt_crash_num(out, pos, total - n)
+        mut pos = rt_prof_msg(out, pos, 7)
+    }
+    mut pos = rt_crash_put(out, pos, 10, 1)
+    if n > 0 {
+        // every sample to its row and its function
+        mut nr = rt_crash_u32(tab + 16)
+        mut nf = rt_crash_u32(tab + 8)
+        mut rows = __os_alloc(nr * 16 + 16)
+        mut rc = __os_alloc(nr * 8 + 8)
+        mut fc = __os_alloc(nf * 8 + 8)
+        mut ix = __os_alloc(n * 8 + 8)
+        mut nr = rt_prof_rows(tab, rows)
+        mut other = 0
+        mut m = 0
+        mut i = 0
+        while i < n {
+            mut off = __mem_load(buf + 16 + i * 8) - base
+            mut k = 0 - 1
+            if off >= 0 && off < size {
+                mut k = rt_prof_row(rows, nr, off)
+            }
+            if k >= 0 {
+                if (__mem_load(rows + k * 16 + 8) >> 44) == 0 { mut k = 0 - 1 }
+            }
+            if k < 0 {
+                mut other = other + 1
+            } else {
+                if __mem_load(rc + k * 8) == 0 {
+                    __mem_store(ix + m * 8, k)
+                    mut m = m + 1
+                }
+                __mem_store(rc + k * 8, __mem_load(rc + k * 8) + 1)
+                mut j = (__mem_load(rows + k * 16 + 8) >> 44) - 1
+                __mem_store(fc + j * 8, __mem_load(fc + j * 8) + 1)
+            }
+            mut i = i + 1
+        }
+        // by function: the largest first, down to half a percent
+        mut pos = rt_prof_msg(out, pos, 3)
+        mut shown = 0
+        mut k = rt_prof_top(fc, nf)
+        while k >= 0 && shown < 20 && pos < 60000 {
+            mut c = __mem_load(fc + k * 8)
+            if c > other && c * 200 >= n {
+                mut pos = rt_prof_share(out, pos, c, n)
+                mut pos = rt_crash_cstr(out, pos, rt_crash_fn(tab, k, 0))
+                mut pos = rt_crash_put(out, pos, 10, 1)
+                __mem_store(fc + k * 8, 0)
+                mut shown = shown + 1
+                mut k = rt_prof_top(fc, nf)
+            } else if other > 0 && other * 200 >= n {
+                mut pos = rt_prof_share(out, pos, other, n)
+                mut pos = rt_prof_msg(out, pos, 6)
+                mut pos = rt_crash_put(out, pos, 10, 1)
+                mut other = 0
+            } else {
+                mut k = 0 - 1
+            }
+        }
+        if other > 0 && other * 200 >= n {
+            mut pos = rt_prof_share(out, pos, other, n)
+            mut pos = rt_prof_msg(out, pos, 6)
+            mut pos = rt_crash_put(out, pos, 10, 1)
+        }
+        // by line: the rows of one line (of one function) together.
+        // The counts of the rows with samples go to fc, which is free
+        // now, by their place in ix.
+        mut i = 0
+        while i < m {
+            mut k = __mem_load(ix + i * 8)
+            __mem_store(ix + i * 8, __mem_load(rows + k * 16 + 8))
+            __mem_store(rows + i * 16, __mem_load(rc + k * 8))
+            mut i = i + 1
+        }
+        // (rows + i * 16 now has the count of entry i, ix its place)
+        mut i = 0
+        while i < m {
+            mut key = __mem_load(ix + i * 8)
+            mut j = 0
+            while j < i {
+                if __mem_load(ix + j * 8) == key && __mem_load(rows + j * 16) > 0 {
+                    __mem_store(rows + j * 16, __mem_load(rows + j * 16) + __mem_load(rows + i * 16))
+                    __mem_store(rows + i * 16, 0)
+                    mut j = i
+                }
+                mut j = j + 1
+            }
+            mut i = i + 1
+        }
+        mut pos = rt_prof_msg(out, pos, 4)
+        mut shown = 0
+        mut k = 0
+        while k >= 0 && shown < 40 && pos < 60000 {
+            // the largest count that is left
+            mut k = 0 - 1
+            mut c = 0
+            mut i = 0
+            while i < m {
+                if __mem_load(rows + i * 16) > c {
+                    mut c = __mem_load(rows + i * 16)
+                    mut k = i
+                }
+                mut i = i + 1
+            }
+            if k >= 0 {
+                if c * 200 < n {
+                    mut k = 0 - 1
+                } else {
+                    mut key = __mem_load(ix + k * 8)
+                    mut pos = rt_prof_share(out, pos, c, n)
+                    if ((key >> 32) & 4095) > 0 && (key & 4294967295) > 0 {
+                        mut pos = rt_crash_cstr(out, pos, rt_crash_file(tab, ((key >> 32) & 4095) - 1))
+                        mut pos = rt_crash_put(out, pos, 58, 1)
+                        mut pos = rt_crash_num(out, pos, key & 4294967295)
+                    } else {
+                        mut pos = rt_prof_msg(out, pos, 8)
+                    }
+                    mut pos = rt_prof_msg(out, pos, 5)
+                    mut pos = rt_crash_cstr(out, pos, rt_crash_fn(tab, (key >> 44) - 1, 0))
+                    mut pos = rt_crash_put(out, pos, 10, 1)
+                    __mem_store(rows + k * 16, 0)
+                    mut shown = shown + 1
+                }
+            }
+        }
+    }
+    mut res = __os_write(2, out, pos)
+    mut r = 0
+}
+
 // === The web ===
 //
 // These functions belong to WebAssembly modules only (dfvm-as

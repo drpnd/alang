@@ -448,7 +448,8 @@ and the names without `__` that the compiler turns into builtins
 | 181 | `socket_sendto` | 182 | `socket_recvfrom` | 183 | `io_wait_until` |
 | 184 | `hash_str` | 185 | `catch_set` | 186 | `catch_jump` |
 | 187 | `select` | 188 | `select_try` | 189 | `popcount` |
-| 190 | `clz` | 191 | `ctz` | | |
+| 190 | `clz` | 191 | `ctz` | 192 | `os_getpid` |
+| 193 | `os_proc_usage` | | | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name; 169 to 173 and 177 to 182 are system calls
@@ -771,6 +772,8 @@ one more column there.
 | `os_exec` | path, address of the arguments, address of the environment | does not return; the error when it fails | `execve`: the program of the file in place of this one, in this process. The arguments and the environment are addresses of strings, 0 at the end; the first argument is the name of the program |
 | `os_wait` | process, address of 4 bytes | the number of the process that ended | `wait4(process, address, 0, 0)`: waits for the end of the process (-1: any), and writes its status as the kernel gives it: `(status >> 8) & 255` is the status it ended with when `status & 127` is 0, else that is the signal that ended it |
 | `os_dup2` | file, number | the number | `dup2`: the number names the file too, after closing what it named; `dup3` with no flags on aarch64 Linux |
+| `os_getpid` | none | the number of the process | `getpid` |
+| `os_proc_usage` | process, address of 296 bytes | 0 | macOS only: what the kernel counts for the process (`proc_info` with `PROC_INFO_CALL_PIDRUSAGE` and `RUSAGE_INFO_V4`: the `rusage_info_v4` of `proc_pid_rusage`), among it the instructions that the processor ran for the program at +248 and the cycles it took at +256, all its threads together. The other systems have no such call: there the result is not 0 and nothing is written (`lib/perf.al` reads the two numbers) |
 
 Every result is negative when the call failed, as for `syscall`. The
 arguments are checked: `call_builtin os_close 2` is the error `this
@@ -801,6 +804,8 @@ What the assembler writes for each system:
 | `gettimeofday`, `clock_gettime` (`os_time`) | 116, | , 113 | , 228 | , 232 |
 | `getentropy` or `getrandom`, `fsync`, `ftruncate`, `getrusage` | 500, 95, 201, 117 | 278, 82, 46, 165 | 318, 74, 77, 98 | 563, 95, 480, 117 |
 | `fork`, `execve`, `wait4`, `dup2` | 2, 59, 7, 90 | 220 (`clone`), 221, 260, 24 (`dup3`) | 57, 59, 61, 33 | 2, 59, 7, 90 |
+| `getpid`, `proc_info` | 20, 336 | 172, | 39, | 20, |
+| `setitimer`, `sigreturn` (for `--profile`) | 83, 184 | 103, (the kernel's own code returns) | 38, 15 (`rt_sigreturn`) | |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
 | Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
 | `O_NONBLOCK` | 4 | 2048 | 2048 | 4 |
@@ -1619,7 +1624,9 @@ instructions of the vector kernels for x86-64 (see "Vector kernels"),
 of a kernel"). `--registers=0` writes every function with its values on
 the machine stack, and `--functions` prints which functions are written
 so (see "Register functions"). An object file with `.file` lines also
-has the lines for debuggers (see "Lines for debuggers (DWARF)").
+has the lines for debuggers (see "Lines for debuggers (DWARF)"). With
+`--exec`, `--profile` writes a program that says where its time goes
+(see "Profiles").
 
 An object file for FreeBSD has 9 in byte 7 of the file, where one for
 Linux has 0, and one more section, `.note.tag`. It holds the note of 24
@@ -2451,6 +2458,73 @@ Not covered:
 - Code of C in the program (`--libc` aside, functions of other object
   files) appears as an address, and the calls are followed through it
   only if it keeps frame records.
+
+## Profiles
+
+`--profile`, with `--exec` for macOS and Linux, writes a program that
+notes while it runs where it is, and prints at its end where its time
+went, on the standard error:
+
+```
+$ dfvm-as bench.dfasm bench --exec --profile
+$ ./bench lists/acl-D8.tcam packets.txt
+...
+profile: 10064 samples in 10.09 s of processor time
+  time by function
+     67.9%  pplus_lookup
+     17.1%  pplus_lookup8_n
+      9.1%  pplus_lookup6_n
+      2.1%  tk_bits
+  time by line
+     18.1%  examples/trie/palmtrie.al:825 in pplus_lookup
+     14.1%  examples/trie/palmtrie.al:826 in pplus_lookup
+      5.5%  examples/trie/palmtrie.al:824 in pplus_lookup
+     ...
+```
+
+A sample is the address of the instruction that was running when the
+kernel had counted another piece of processor time for the program: a
+millisecond on Linux, about four on macOS. The first line says how many
+there are and how much processor time the program used, its own and the
+kernel's for it, all threads together. Then come the functions and the
+lines of the source with at least half a percent of the samples (at most
+20 and 40), the largest first. A function is the one that was running,
+not its callers; a routine of the assembler or of the runtime has no
+line (`(no line) in rt.print_int`); a sample outside the code of the
+program (a library of C that it was linked with) counts as `(not in the
+code of the program)`. The program prints, returns and ends as it does
+without `--profile`, some percent slower.
+
+Where a sample falls is as exact as the processor reports it. An x86-64
+processor names the instruction that was running; an Apple processor
+names one a few instructions later, so that on macOS the share of a
+short line may show at the line behind it, and the time after a loop
+that ended (a branch guessed wrong) at the lines behind the loop. A
+function's share is right on both.
+
+How it works: the program has the line table and the setup of the
+report of a crash (see "Crash reports"), and the setup does three things
+more. It takes a buffer for 2^20 samples from the kernel (`mmap`). It
+installs a handler of `SIGPROF` (`sigaction` with `SA_RESTART`, so that
+a system call that the signal interrupts goes on), which adds the
+address of the instruction, out of the context that the kernel gives
+it, to the buffer; on macOS, where the kernel calls the handler itself
+and not a routine of the C library, the handler ends with the system
+call `sigreturn`. And it starts the timer of the processor time
+(`setitimer` with `ITIMER_PROF` and a millisecond). Where the program
+ends, a routine stops the timer and calls `@rt.prof_report`
+(`dfvm_rt.al`), which looks every address up in the line table, counts,
+and prints: behind `main` at the entry point, in front of the system
+call of the builtin `os_exit`, and in a handler of `SIGINT` and
+`SIGTERM`, so that a program that is interrupted (Ctrl-C) or told to end
+reports as well and then ends with 130 or 143. A program that ends by a
+crash has the report of the crash only. Samples behind the 2^20th are
+counted and not kept (`, N more were not kept`).
+
+Not for FreeBSD, `--libc`, `--strip`, `--run` and object files. The
+instructions and the cycles of a stretch of code, which say whether it
+does too much or waits, are what `lib/perf.al` reads (`os_proc_usage`,
+macOS).
 
 ## Lines for debuggers (DWARF)
 

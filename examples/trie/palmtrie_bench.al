@@ -17,7 +17,9 @@
 // all packets (pplus_lookup_n, whose loop the assembler may run for
 // several packets at once).  Built with --pipeline=0 the loops run as
 // they are written, with --pipeline=2 always interleaved; the default
-// measures which is faster while it runs.
+// measures which is faster while it runs.  On macOS more lines say what
+// a lookup costs the processor: its instructions and its cycles
+// (lib/perf.al).
 //
 // With two files it measures a list and packets of the C code of the
 // paper instead (its datasets, as its program palmtrie_eval_acl reads
@@ -34,6 +36,7 @@ import "examples/trie/acl.al"
 import "examples/trie/addr.al"
 import "lib/time.al"
 import "lib/str.al"
+import "lib/perf.al"
 
 // How often the packets are looked up; the best time counts.
 let g_runs: i64 = 5
@@ -114,6 +117,28 @@ fn time_plus_n(p: *PalmPlus, keys: [u64], out: [u64], stack: [u32]) (ns: i64, su
     return
 }
 
+// What a lookup costs the processor, where the system counts it: the
+// instructions and the cycles of a lookup in the Palmtrie+ p, with one
+// call for all keys and with a call for each.
+fn cost(p: *PalmPlus, name: string, keys: [u64], out: [u64], stack: [u32]) {
+    let n: i64 = keys.len / 2
+    let c = perf_new()
+    if c.counters {
+        perf_start(c)
+        let e = pplus_lookup_n(p, keys, out, stack)
+        perf_stop(c)
+        perf_print(c, format("    a lookup, {name}, all at once"), n)
+        let sum: u64 = 0
+        perf_start(c)
+        for i in 0..n {
+            mut sum = sum + pplus_lookup(p, keys[2 * i], keys[2 * i + 1], stack)
+        }
+        perf_stop(c)
+        perf_print(c, format("    a lookup, {name}, one by one"), n)
+    }
+    perf_free(c)
+}
+
 fn traffic(name: string, q: i64, t: *Palmtrie, sl: *SortedList, p6: *PalmPlus, p8: *PalmPlus, keys: [u64]) {
     let n: i64 = keys.len / 2
     let out: [u64] = make([u64], n)
@@ -141,6 +166,8 @@ fn traffic(name: string, q: i64, t: *Palmtrie, sl: *SortedList, p6: *PalmPlus, p
     let r8 = rate(n, n8)
     let r8n = rate(n, n8n)
     println(format(" Palmtrie {rt:.2}, Palmtrie+ (6) {r6:.2}, all at once {r6n:.2}, Palmtrie+ (8) {r8:.2}, all at once {r8n:.2}; the same results: {same}"))
+    cost(p6, "Palmtrie+ (6)", keys, out, stack)
+    cost(p8, "Palmtrie+ (8)", keys, out, stack)
     free(out)
     free(stack)
 }
@@ -326,6 +353,8 @@ fn from_files(list: string, packets: string, max: i64) (r: i64) {
     let r8n = rate(n, a8n)
     let same: bool = s6n == s6 && s8 == s6 && s8n == s6
     println(format("{n} packets: Palmtrie+ (6) {r6:.2}, all at once {r6n:.2}, Palmtrie+ (8) {r8:.2}, all at once {r8n:.2} million lookups a second; the same results: {same}; their sum: {s6}"))
+    cost(p6, "Palmtrie+ (6)", keys, out, stack)
+    cost(p8, "Palmtrie+ (8)", keys, out, stack)
     mut r = 0
     if !same {
         mut r = 1

@@ -86,6 +86,7 @@ of a node. The fields of a node `nd` are read with `ast_kind(nd)`,
 | `aarch64.al` | machine code for aarch64: instructions, coroutines, threads and atomics, calls through the C library |
 | `x86_64.al` | machine code for x86-64 |
 | `lines.al` | the declarations of the text (`.func`, `.global`, ...), one line at a time (`do_line`); the line table and the handler of crashes; DWARF |
+| `profile.al` | `--profile`: the handler of the timer that takes the samples, and the routine that stops it and calls the report (`rt_prof_report` in `dfvm_rt.al`) |
 | `kernels.al` | vector kernels; `.kernel` functions: what both processors share |
 | `kernels_a64.al` | `.kernel` functions for aarch64 |
 | `kernels_x64.al` | `.kernel` functions for x86-64 |

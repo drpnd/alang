@@ -375,6 +375,76 @@ fn main() (r: i64) {
 - On a shared machine, check that nothing else is running before you
   trust a number, and repeat.
 
+## Where the time goes
+
+Two tools say more than a clock. The first says **where**: build the
+program with `--profile`, run it as always, and it prints at its end
+which functions and which lines of the source had the time:
+
+```bash
+dfvm-as prog.dfasm prog --exec --profile
+./prog
+```
+
+```
+profile: 631 samples in 0.63 s of processor time
+  time by function
+     90.0%  spin
+     10.0%  cold
+  time by line
+     85.3%  prog.al:4 in spin
+     10.0%  prog.al:12 in cold
+      4.8%  prog.al:3 in spin
+```
+
+The report goes to the standard error, so the output of the program
+stays as it is; a program that you stop with Ctrl-C reports too. It
+works on macOS and Linux; let the program run for a second or more, so
+that there are a few hundred samples. A function's share is exact. A
+line's share is exact on x86-64; on an Apple processor a sample may show
+a line or two behind the one that took the time
+(`dfvm/ASSEMBLY.md`, "Profiles").
+
+The second says **why**: `lib/perf.al` measures a stretch of code in
+time and, on macOS, in the instructions that the processor ran and the
+cycles that it took.
+
+<!-- check: compile -->
+```alang
+import "lib/perf.al"
+
+fn work(n: i64) (r: i64) {
+    let s: i64 = 0
+    for i in 0..n {
+        mut s = s + (i ^ (i >> 3))
+    }
+    mut r = s
+}
+
+fn main() (r: i64) {
+    let p = perf_new()
+    perf_start(p)
+    let e = work(100000000)
+    perf_stop(p)
+    perf_print(p, "a turn of the loop", 100000000)
+    perf_free(p)
+    mut r = 0
+}
+```
+
+```
+a turn of the loop: 0.4 ns, 7.0 instructions and 1.0 cycles each (6.68 instructions a cycle)
+```
+
+Many instructions for what the code does means that the code is long:
+a call for every element where a loop in one function would do, a
+division where a shift would do, variables of a kernel function that
+found no register. Few instructions a cycle (below 1) means that the
+processor waits: for memory that is not in its caches
+([lookups that wait for memory](kernels.md#lookups-that-wait-for-memory)),
+or for a branch that it guessed wrong. On Linux, FreeBSD and the web
+the library gives the time only (`p.counters` is false).
+
 ## Testing a program
 
 A test is a function `test fn NAME() { ... }` next to the code it checks,

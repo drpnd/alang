@@ -259,6 +259,9 @@ const SYS_FORK = 45
 const SYS_EXECVE = 46
 const SYS_WAIT4 = 47
 const SYS_DUP2 = 48
+const SYS_PROC_INFO = 49
+const SYS_SETITIMER = 50
+const SYS_SIGRETURN = 51
 
 // The builtins of DFVM by their numbers (call_builtin; builtin_id has
 // their names in DFVM assembly).  The same numbers as in
@@ -433,3 +436,5 @@ const BI_SELECT_TRY = 188    // select_try(s): the same without waiting: -1 when
 const BI_POPCOUNT = 189      // popcount(x): the number of bits of x that are 1
 const BI_CLZ = 190           // clz(x): the number of 0 bits above the highest 1 bit of x; 64 for 0
 const BI_CTZ = 191           // ctz(x): the number of 0 bits below the lowest 1 bit of x; 64 for 0
+const BI_OS_GETPID = 192     // os_getpid(): the number of the process
+const BI_OS_PROC_USAGE = 193 // os_proc_usage(pid, address): macOS: what the kernel counts for a process

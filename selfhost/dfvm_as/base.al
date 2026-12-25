@@ -472,7 +472,9 @@ let g_kw_blk: i64 = 0
 // scheduler (which needs the coroutines and the threads as well),
 // g_rtl_bnd when it checks indexes of slices (bounds_fail), g_rtl_num when
 // it prints a float or a u64 (the text of numbers), g_rtl_crash when it
-// gets the crash report (rt.crash, see "Lines and crashes").  g_rtl_web is
+// gets the crash report (rt.crash, see "Lines and crashes"), g_rtl_prof
+// when it reports where its time went (rt.prof_report, see "Profiles").
+// g_rtl_web is
 // 1 for a WebAssembly module, which gets all of the runtime and the
 // functions that are for the web only (rt.web_NAME).
 let g_rtl_len: i64 = 0
@@ -488,7 +490,14 @@ let g_rtl_bnd: i64 = 0
 let g_rtl_num: i64 = 0
 let g_rtl_web: i64 = 0
 let g_rtl_crash: i64 = 0
+let g_rtl_prof: i64 = 0
 let g_rtl_sym: i64 = 0
+
+// 1 for --profile: the program notes where it spends its time and
+// reports at its end (see "Profiles"); g_pf_glob is the word among the
+// globals that holds the buffer of its samples.
+let g_prof: i64 = 0
+let g_pf_glob: i64 = 0
 
 // The instruction written last in the function, 0 after a label: push_ret2
 // must come right after a call.  g_prev_a is its operand (push_retn K).
@@ -1341,6 +1350,8 @@ fn builtin_id_par() (r: i64)
     if word_is("os_exec") == 1 { mut r = BI_OS_EXEC }
     if word_is("os_wait") == 1 { mut r = BI_OS_WAIT }
     if word_is("os_dup2") == 1 { mut r = BI_OS_DUP2 }
+    if word_is("os_getpid") == 1 { mut r = BI_OS_GETPID }
+    if word_is("os_proc_usage") == 1 { mut r = BI_OS_PROC_USAGE }
     if word_is("chan_can_recv") == 1 { mut r = BI_CHAN_CAN_RECV }
     if word_is("chan_wait_recv") == 1 { mut r = BI_CHAN_WAIT_RECV }
     if word_is("alloc_record") == 1 { mut r = BI_ALLOC_RECORD }

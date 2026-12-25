@@ -320,7 +320,7 @@ const MT_BF16 = 12
 
 // The builtins of DFVM by their numbers (call_builtin; bi_init has the
 // name, the arguments and the type of each).  The next free number is
-// 192.
+// 194.
 const BI_PRINTLN_I64 = 1
 const BI_PRINT_I64 = 2
 const BI_UNKNOWN = 3
@@ -493,3 +493,5 @@ const BI_SELECT_TRY = 188    // select_try(s): the same without waiting: -1 when
 const BI_POPCOUNT = 189      // popcount(x): the number of bits of x that are 1
 const BI_CLZ = 190           // clz(x): the number of 0 bits above the highest 1 bit of x; 64 for 0
 const BI_CTZ = 191           // ctz(x): the number of 0 bits below the lowest 1 bit of x; 64 for 0
+const BI_OS_GETPID = 192     // os_getpid(): the number of the process
+const BI_OS_PROC_USAGE = 193 // os_proc_usage(pid, address): macOS: what the kernel counts for a process

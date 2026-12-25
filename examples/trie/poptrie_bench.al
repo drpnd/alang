@@ -15,7 +15,9 @@
 // does that gets its packets in small bunches.  It prints millions of
 // lookups a second, the best of 8 runs.  Built with --pipeline=0 the
 // loops run as they are written, with --pipeline=2 always interleaved;
-// the default measures which is faster while it runs.
+// the default measures which is faster while it runs.  On macOS two more
+// lines say what a lookup costs the processor: its instructions and its
+// cycles (lib/perf.al).
 //
 // With a file it measures the table of that file instead: a route a
 // line, "A.B.C.D/LENGTH NEXTHOP", the next hop a number from 1 or an
@@ -29,6 +31,7 @@
 import "examples/trie/poptrie.al"
 import "examples/trie/tables.al"
 import "examples/trie/addr.al"
+import "lib/perf.al"
 import "lib/time.al"
 import "lib/str.al"
 
@@ -89,6 +92,22 @@ fn measure(t: *Poptrie, name: string, keys: [u32]) {
     let same: bool = sum1 == sumn && sum1 == sum32
     println(format("{name}: one by one {r1:.1}, all at once {rn:.1}, 32 at once {r32:.1} million lookups a second; the same results: {same}"))
     mut g_sum = sum1
+    // what a lookup costs the processor, where the system counts it
+    let p = perf_new()
+    if p.counters {
+        perf_start(p)
+        let e: i64 = poptrie_lookup4_n(t.dir, t.nodes, t.leaves, t.s, keys, out)
+        perf_stop(p)
+        perf_print(p, "    a lookup, all at once", n)
+        let s: i64 = 0
+        perf_start(p)
+        for i in 0..n {
+            mut s = s + poptrie_lookup4(t, keys[i])
+        }
+        perf_stop(p)
+        perf_print(p, "    a lookup, one by one", n)
+    }
+    perf_free(p)
     free(out)
 }
 

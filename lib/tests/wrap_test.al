@@ -1,11 +1,12 @@
-// The wrappers of builtins: lib/os.al, lib/str.al, lib/time.al and
-// lib/sys.al, and the names without __ that the compiler has for the
-// builtins of channels, coroutines and atomic memory.  run.sh runs it in
+// The wrappers of builtins: lib/os.al, lib/str.al, lib/time.al,
+// lib/sys.al and lib/perf.al, and the names without __ that the compiler
+// has for the builtins of channels, coroutines and atomic memory.  run.sh runs it in
 // a folder of its own and compares what it writes with wrap_test.out.
 import "lib/os.al"
 import "lib/str.al"
 import "lib/time.al"
 import "lib/sys.al"
+import "lib/perf.al"
 
 struct Point { x: i64, y: i64 }
 
@@ -93,10 +94,39 @@ fn system() {
     println(time_now_s() > 1700000000)
 }
 
+// lib/perf.al: a stretch takes time; where the system counts
+// instructions and cycles (macOS) a long stretch has more of both than a
+// short one, and elsewhere both are 0.
+fn cost() {
+    let p = perf_new()
+    let s: i64 = 0
+    perf_start(p)
+    for i in 0..1000 {
+        mut s = s + (i ^ (i >> 3))
+    }
+    perf_stop(p)
+    let short_i = p.instructions
+    let short_c = p.cycles
+    perf_start(p)
+    for i in 0..3000000 {
+        mut s = s + (i ^ (i >> 3))
+    }
+    perf_stop(p)
+    println(p.ns > 0 && s != 0)
+    if p.counters {
+        println(p.instructions > short_i + 3000000 && p.cycles > short_c && short_i > 0)
+    } else {
+        println(p.instructions == 0 && p.cycles == 0 && short_i == 0)
+    }
+    println(__os_getpid() > 0)
+    perf_free(p)
+}
+
 fn main() (r: i64) {
     files()
     strings()
     system()
+    cost()
     let c: chan<Point> = chan_new(4)
     let total = make(i64)
     let q = sched_new()

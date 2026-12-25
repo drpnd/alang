@@ -19,8 +19,9 @@
 #              PALMTRIE_DIR with the packets of tests/traffic.sfl2 and
 #              tests/acl-1000.ross
 #
-# Every line has the lookups in millions a second and the sum of what
-# they found, which must be the same for C and alang.  The alang programs
+# Every part has the lookups in millions a second and the sum of what
+# they found, which must be the same for C and alang, and on macOS the
+# instructions and the cycles of a lookup.  The alang programs
 # are built twice: with their loops as written (--pipeline=0) and as the
 # assembler builds them by default.  CC names the C compiler (cc);
 # ALANG_COMPILER and DFVM_AS the two tools, as for the test scripts.
@@ -69,14 +70,25 @@ done
 echo "C: $("$CC" --version | head -1), $CFLAGS"
 echo "Poptrie $(git -C "$POP" rev-parse --short HEAD 2> /dev/null), Palmtrie $(git -C "$PALM" rev-parse --short HEAD 2> /dev/null), alang $(git -C "$ROOT" rev-parse --short HEAD 2> /dev/null)"
 
+# show WHO COMMAND...: the lines of the command about its lookups (their
+# speed, their sum, and on macOS the instructions and cycles of one)
+show() {
+    local who="$1"
+    shift
+    "$@" 2>&1 | grep -E 'million lookups a second|their sum|a lookup' | sed -e 's/^ */    /' -e "1s/^    /  $who: /"
+}
+
 # poptrie NAME FILE [PREFIX SZ1 SZ0 NODES LEAVES]
 poptrie() {
     [ -f "$2" ] || return
     echo ""
     echo "Poptrie, $1"
-    echo "  C:                 $("$WORK/poptrie_c" "$2" $3 $4 $5 | tail -1)"
-    echo "  alang, as written: $("$WORK/poptrie_written" "$2" $3 $6 $7 | tail -2 | tr -s ' \n' ' ')"
-    echo "  alang, default:    $("$WORK/poptrie_default" "$2" $3 $6 $7 | tail -2 | tr -s ' \n' ' ')"
+    # shellcheck disable=SC2086
+    show "C" "$WORK/poptrie_c" "$2" $3 $4 $5
+    # shellcheck disable=SC2086
+    show "alang, as written" "$WORK/poptrie_written" "$2" $3 $6 $7
+    # shellcheck disable=SC2086
+    show "alang, default" "$WORK/poptrie_default" "$2" $3 $6 $7
 }
 poptrie "the table of LINX" "$POP/tests/linx-rib.20141217.0000-p46.txt"
 if command -v python3 > /dev/null 2>&1; then
@@ -98,9 +110,9 @@ for d in 8 12 16; do
         [ -f "$list" ] && [ -f "$PALM/tests/$packets" ] || continue
         echo ""
         echo "Palmtrie+, acl-D$d.tcam, $packets"
-        echo "  C, stride 8:       $("$WORK/palmtrie_c8" "$list" "$PALM/tests/$packets" | tail -1)"
-        echo "  C, stride 6:       $("$WORK/palmtrie_c6" "$list" "$PALM/tests/$packets" | tail -1)"
-        echo "  alang, as written: $("$WORK/palmtrie_written" "$list" "$PALM/tests/$packets" | tail -1)"
-        echo "  alang, default:    $("$WORK/palmtrie_default" "$list" "$PALM/tests/$packets" | tail -1)"
+        show "C, stride 8" "$WORK/palmtrie_c8" "$list" "$PALM/tests/$packets"
+        show "C, stride 6" "$WORK/palmtrie_c6" "$list" "$PALM/tests/$packets"
+        show "alang, as written" "$WORK/palmtrie_written" "$list" "$PALM/tests/$packets"
+        show "alang, default" "$WORK/palmtrie_default" "$list" "$PALM/tests/$packets"
     done
 done

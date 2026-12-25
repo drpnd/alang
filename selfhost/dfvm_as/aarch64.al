@@ -990,6 +990,8 @@ fn a64_os_builtin() (r: i64)
         if g_b != g_oc_args {
             mut r = fail_count(g_oc_args)
         }
+        // a profiled program reports before it ends
+        if g_a == BI_OS_EXIT { mut r = prof_stop_call() }
         mut i = 0
         while i < g_oc_n {
             mut src = __mem_load(g_oc_src + i * 8)
@@ -2050,6 +2052,8 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
     mut r = a64(0xF81F0FE0 | first)
     mut r = a64(0xF81F0FE0 | second)
     mut r = a64_branch(0x94000000, main_off)
+    // a profiled program reports here (the status of main stays in x0)
+    mut r = prof_stop_call()
     if returns == 1 {
         // add sp, sp, #32 ; ldr x20, [sp, #16] ; ldp x29, x30, [sp], #32 ;
         // ret
@@ -2240,6 +2244,11 @@ fn os_cname(call: i64) (r: string)
     if call == SYS_EXECVE { mut r = "execve" }
     if call == SYS_WAIT4 { mut r = "wait4" }
     if call == SYS_DUP2 { mut r = "dup2" }
+    if call == SYS_GETPID { mut r = "getpid" }
+    if call == SYS_PROC_INFO {
+        mut r = "getpid"
+        if g_os == OS_MACOS { mut r = "__proc_info" }
+    }
 }
 
 // 1 when the function of C for system call "call" gives an int, 32 bits,

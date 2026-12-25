@@ -45,6 +45,35 @@ rng_next(void)
     return x * 0x2545f4914f6cdd1dULL;
 }
 
+/*
+ * The instructions and the cycles of the processor for this program so
+ * far, where the system counts them (macOS); 0 where it does not.
+ */
+#ifdef __APPLE__
+#include <libproc.h>
+#include <unistd.h>
+static int
+counts(unsigned long long *ins, unsigned long long *cyc)
+{
+    struct rusage_info_v4 ri;
+
+    if ( 0 != proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&ri) ) {
+        return 0;
+    }
+    *ins = ri.ri_instructions;
+    *cyc = ri.ri_cycles;
+    return 1;
+}
+#else
+static int
+counts(unsigned long long *ins, unsigned long long *cyc)
+{
+    *ins = 0;
+    *cyc = 0;
+    return 0;
+}
+#endif
+
 static double
 now(void)
 {
@@ -99,6 +128,7 @@ main(int argc, char *argv[])
     int run;
     int i;
     long nh;
+    unsigned long long i0, c0, i1, c1;
 
     if ( argc < 2 ) {
         fprintf(stderr, "usage: %s ROUTES [PREFIX [SZ1 SZ0]]\n", argv[0]);
@@ -167,6 +197,16 @@ main(int argc, char *argv[])
     }
     printf("%d random addresses: %.1f million lookups a second; their sum: "
            "%llu\n", n, n / best / 1e6, (unsigned long long)sum);
+    if ( counts(&i0, &c0) ) {
+        sum = 0;
+        for ( i = 0; i < n; i++ ) {
+            sum += (uintptr_t)poptrie_lookup(pt, keys[i]);
+        }
+        counts(&i1, &c1);
+        printf("    a lookup: %.1f instructions and %.1f cycles (%.2f "
+               "instructions a cycle)\n", (double)(i1 - i0) / n,
+               (double)(c1 - c0) / n, (double)(i1 - i0) / (c1 - c0));
+    }
 
     return 0;
 }
