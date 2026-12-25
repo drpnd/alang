@@ -396,8 +396,9 @@ MB as a Poptrie), "4M addresses" four million single addresses of
 | 4M addresses | M5 Max | 53 | 33 | 45 | 56 |
 | 4M addresses | Zen 3 | 13.8 | 5.0 | 8.2 | 24.2 |
 
-On the M5 Max alang's loop over the keys is ahead of a call of the C
-library for each key, in the caches and out of them; a call of alang
+On the M5 Max alang's loop over the keys, as the program chooses it,
+is ahead of a call of the C library for each key, in the caches and
+out of them; a call of alang
 for each key is half as fast as one of C. (With `-flto`, which puts
 the C lookup into the loop of the program that calls it, C reached
 1247 and 91 there.) On the Zen 3 the C code is 1.6 times as fast in
@@ -427,10 +428,10 @@ one call with the loop as written, one call as the program chooses:
 
 (The C numbers of the Zen 3, and all of `-flto`, are those of the
 first comparison; the C code has not changed.) With the stride 6 on
-the M5 Max this code reaches 60 to 97 % of the C code with the same
-stride, and a call for each packet 50 to 87 %; on the Zen 3 it is 55
-to 60 %, and level for the largest list with packets all over it,
-where the lookups take turns. The stride 8, the faster one in C for
+the M5 Max this code reaches 58 to 97 % of the C code with the same
+stride, and a call for each packet 50 to 87 %; on the Zen 3 it is 54
+to 72 %, and ahead for the largest list with packets all over it (2.2
+against 1.7), where the lookups take turns. The stride 8, the faster one in C for
 most rows, is the slower one here.
 
 ### Where the time went
@@ -449,7 +450,7 @@ function live in registers.
 A lookup in D_8 took 2000 instructions and 554 cycles in alang's
 kernel function against 890 and 250 in the C code. Leaving out every
 index check took away a sixth of the instructions and one cycle in
-fifty; the registers were not it either. The answer came from writing
+forty; the registers were not it either. The answer came from writing
 alang's lookup the same way in C: clang's code of it was as slow as
 alang's own, so the time was in how the lookup was written, and
 changing that C piece by piece toward the loop of the paper showed
@@ -468,15 +469,16 @@ where:
   and came back: a store and a load on the way down. It is a variable
   now.
 - The stack of a lookup, 1 KiB of the frame, was cleared for every
-  packet: a sixth of the time on the M5 Max and a quarter on the Zen
-  3. With the branch of the chunk out of it, 64 numbers are enough.
+  packet: a seventh of the time on the M5 Max and a quarter on the
+  Zen 3. With the branch of the chunk out of it, 64 numbers are enough.
 - A call for each packet was a function of its own, written for every
   stride, 4 times as many instructions as the kernel function. Now
   the one key goes through the kernel function.
 
 The rest is in the assembler and helps every program: variables that
 are never needed at the same time share a register (the kernel of the
-stride 8 has 46 variables in 15 registers), a load has its address in
+stride 8 keeps 27 of its 45 variables in the 15 registers of aarch64,
+where it kept 15), a load has its address in
 the instruction and goes straight into the register of its variable,
 `x / 64` and `x % 64` are shifts, the frame of a kernel function is
 cleared only when a variable needs it, and `popcount` is the one
