@@ -403,7 +403,9 @@ works on macOS and Linux; let the program run for a second or more, so
 that there are a few hundred samples. A function's share is exact. A
 line's share is exact on x86-64; on an Apple processor a sample may show
 a line or two behind the one that took the time
-(`dfvm/ASSEMBLY.md`, "Profiles").
+(`dfvm/ASSEMBLY.md`, "Profiles"). `--profile=instructions` adds the
+shares of single instructions (`spin+0x1a4, prog.al:4`), to read beside
+a disassembly of the object file.
 
 The second says **why**: `lib/perf.al` measures a stretch of code in
 time and, on macOS, in the instructions that the processor ran and the
@@ -442,8 +444,18 @@ division where a shift would do, variables of a kernel function that
 found no register. Few instructions a cycle (below 1) means that the
 processor waits: for memory that is not in its caches
 ([lookups that wait for memory](kernels.md#lookups-that-wait-for-memory)),
-or for a branch that it guessed wrong. On Linux, FreeBSD and the web
-the library gives the time only (`p.counters` is false).
+for a branch that it guessed wrong, or for a chain of steps that each
+need the one before (a count of bits on the way to the next address).
+On Linux, FreeBSD and the web the library gives the time only
+(`p.counters` is false).
+
+A third tool says where the variables of a function live, in registers
+or in memory: `dfvm-as --locals`
+([variables and registers](kernels.md#variables-and-registers)).
+
+When the numbers do not say why, write the hot function a second way
+and measure both: that is how the lookup of `examples/trie` lost half
+its time (`examples/trie/README.md`, "Where the time went").
 
 ## Testing a program
 

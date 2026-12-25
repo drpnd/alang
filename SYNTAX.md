@@ -2682,7 +2682,10 @@ and of `s[i + D]` when `D` is below `C`; the loops above need no checks.
 
 A vector expression holds at most 3 vectors at a time and an expression
 of numbers at most 6 numbers; a deeper expression is an error, so give a
-part of it a name. The locals that loops use most get the registers.
+part of it a name. The locals get the registers by where they are
+needed: two that are never needed at the same time share one, and the
+ones that loops use most come first (`dfvm/ASSEMBLY.md`, "Places of the
+locals"; `dfvm-as --locals` prints where each one lives).
 
 A `while` loop is fastest when its condition is made only of `V + C <=
 LIMIT` (or `<`, `>=`, `>`) joined by `&&`, where `V` is an `i64` local

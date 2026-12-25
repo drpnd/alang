@@ -167,6 +167,46 @@ Rules (the compiler reports a break of them):
 `load` and `store` check their index as `s[i]` does, except inside
 `while i + C <= s.len` when the lanes fit into `C`, as in `dot` above.
 
+### Variables and registers
+
+A kernel function keeps its variables of whole numbers in registers: 15
+of them on aarch64, 6 on x86-64. Variables that are never needed at the
+same time share a register, so a function may have many more variables
+than that, as long as few are alive at once; a variable that finds no
+register lives in memory and costs a load at every use. `dfvm-as
+--locals` says where each one lives:
+
+```bash
+dfvm-as prog.dfasm prog --exec --locals
+```
+
+```
+prog.dfasm:12: lookup: 31 locals of whole numbers, 19 in 15 registers, 12 in memory
+    x9: r __kv_i b set
+    x10: sp
+    ...
+    memory: tset tset.8 k keys keys.8 out out.8 n i val
+```
+
+(`s.8` is the length of the slice `s`, `__kv_i` an index the compiler
+keeps.) When a variable of the innermost loop is in the last line, make
+fewer variables live across that loop: use a value where it is computed
+instead of keeping it, or move a part of the loop into its own `while`.
+An ordinary function has 8 registers for its variables on aarch64 and 3
+on x86-64, by the same rule, and is in the report too.
+
+Three more things a kernel's speed depends on:
+
+- `x / 8`, `x % 8` and `x & 7` with a constant power of two are shifts
+  and masks; with a variable in place of the 8 they are a division.
+- `popcount` is one instruction on x86-64 and on the Apple processors
+  from the M4 on, and about a dozen cycles on the other aarch64
+  processors, where the count goes through a vector register. In a
+  table with bit maps, do not count for what you know without counting
+  (the first of a row needs no count; `examples/trie/palmtrie.al`).
+- `frame([T], N)` clears its memory every time its `let` runs. In a
+  loop over keys that is once a key: keep `N` small.
+
 ## Fast loops
 
 A `while` loop of a kernel function becomes a counted loop, with moving
@@ -393,6 +433,13 @@ On x86-64 every kernel has an SSE2 and an AVX2 body; `--simd` chooses:
 
 There is no AVX-512. On aarch64 the option changes nothing; `dot4` is
 `sdot` for macOS and plain NEON for Linux and FreeBSD.
+
+| Option | |
+|---|---|
+| `--locals` | print where the variables of every function live (above) |
+| `--places=0` | a register for one variable only, by how much it is used, as it was before variables shared registers |
+| `--popcount=vector` | aarch64, macOS: count bits through a vector register always; without it the program asks the system once whether the processor has an instruction for it |
+| `--pipeline=0`, `1`, `2` | the loops as written, as the assembler finds faster (default), always interleaved ("Lookups that wait for memory") |
 
 ## Examples to read
 

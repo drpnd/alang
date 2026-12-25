@@ -472,6 +472,20 @@ x86-64 code needs a processor that has `popcnt`: every one since 2008;
 function, and the interpreter has them too. In alang they are
 `popcount(x)`, `clz(x)` and `ctz(x)`.
 
+On aarch64 the count of `popcount` goes through a vector register
+(`fmov`, `cnt`, `addv`, `fmov`), which takes about a dozen cycles on an
+Apple processor: much, where the count is on the way to the next
+address, as in a table with bit maps. The Apple processors from the M4
+on count the bits of a register in one instruction (`cnt x, x`,
+FEAT_CSSC). So a program for macOS asks the system once, when it starts
+(`sysctlbyname` of `hw.optional.arm.FEAT_CSSC`, system call 274), and
+keeps the answer in a word behind its globals; `popcount` in a kernel
+function and in a register function tests the word and takes the one
+instruction where there is one (five instructions more in the code, two
+of them run). `--popcount=vector` leaves the word and the test out: the
+count is always the four instructions. Programs through the C library
+(`--libc`, iOS) and for Linux and FreeBSD have no such word.
+
 `f32_round` takes a double and gives the nearest float of 4 bytes, as a
 double again (round to nearest even): the compiler writes it after every
 operation on `f32` values. `bounds_fail` takes a file name, a line, and
@@ -1340,15 +1354,22 @@ needs):
   a local are used where they are. On aarch64 the result of a vector
   operation (`+ - * /`, `min`, `max`, `dot4`, `hadd`, the conversions)
   that goes to a local in a register is written into that register, and
-  a vector loaded just before it goes to such a local is loaded there;
-- the locals that are used most get registers: a use counts 8 for every
-  loop around it (the lines from a label to a later branch back to it).
-  aarch64 has 15 registers for whole numbers (`x9` to `x15`, `x21` to
-  `x28`) and 11 pairs for vectors (`v6` to `v27`); x86-64 has 6 (`r9`,
-  `r10`, `r12` to `r15`) and 4 pairs of XMM registers (SSE2) or 11 YMM
-  registers (AVX2). The other locals live in the frame. A kernel
-  function keeps the registers that a function must keep (on aarch64 it
-  saves `x21` to `x28` and `d8` to `d15`).
+  a vector loaded just before it goes to such a local is loaded there.
+  The result of an operation on whole numbers that goes to a local in a
+  register is written into that register, and so is a load: its
+  address stays in the instruction when it is a sum (`ldr x14, [x23,
+  x9, lsl #3]`, `mov r12, [rax + r9 * 8 + 8]`). A division, a
+  remainder and a mask by a constant power of two are shifts and masks
+  (with the sign: the three or four instructions that round to 0);
+- the locals get registers by where they are needed (see "Places of
+  the locals" below), the ones that are used most first: a use counts
+  8 for every loop around it (the lines from a label to a later branch
+  back to it). aarch64 has 15 registers for whole numbers (`x9` to
+  `x15`, `x21` to `x28`) and 11 pairs for vectors (`v6` to `v27`);
+  x86-64 has 6 (`r9`, `r10`, `r12` to `r15`) and 4 pairs of XMM
+  registers (SSE2) or 11 YMM registers (AVX2). The other locals live in
+  the frame. A kernel function keeps the registers that a function must
+  keep (on aarch64 it saves `x21` to `x28` and `d8` to `d15`).
 
 On x86-64 a kernel function has an SSE2 and an AVX2 body, chosen by
 `--simd` as for the vector kernels above. On aarch64 `i8x32.dot4` is
@@ -1357,6 +1378,59 @@ and `addp` for Linux and FreeBSD. On x86-64 it is two `pmaddwd`, of the
 odd bytes of each word (a shift right by 8) and of the even ones (a
 shift left and right by 8), added: no instruction crosses the halves of
 128 bits.
+
+### Places of the locals
+
+A kernel function and a register function have few registers for their
+whole-number locals (15 and 8 on aarch64, 6 and 3 on x86-64), and most
+locals are needed for a short stretch only: the index of one access, a
+word that was loaded and is tested once. So two locals that are never
+needed at the same time share a register.
+
+The assembler reads the function before it writes it (`kern_weigh`),
+and notes it as nodes: a use of a local (`push_local`), a set
+(`pop_local`, `param`), a label, a branch, the end of a path (`ret`).
+For each node it finds the locals that are needed in front of it: the
+ones needed behind it, without the one the node sets and with the one
+it uses; behind a branch that is what is needed at its label. The sets
+grow until nothing changes. A local is present at a node when it is
+needed in front of it or behind it, or set there. Two locals that are
+present at one node cannot share. The locals take their places in the
+order of their weights, each the first register that no local present
+with it has; a local without one lives in the frame. The locals of the
+`.bound` and `.turns` lines of a loop count as used wherever a branch
+goes to its label, since the code of the loop reads them whenever it
+comes round.
+
+A local starts as 0. A local that is read before it is set therefore
+needs a register that is 0 at the start, or a frame that is: the start
+of a function clears exactly the registers that hold such a local, and
+the frame of a kernel function only when such a local lives in it (or
+the kernel has vectors, which are not followed this way). A kernel
+function whose locals are all set first starts with no clearing at
+all, which matters when it is called once for every key.
+
+`--locals` prints the places, for every kernel function and register
+function of the text: a line for the function, one for every register
+with the locals that share it, and one for the locals in memory.
+
+```
+$ dfvm-as bench.dfasm bench --exec --locals
+bench.dfasm:9082: pplus_lookup6_n: 31 locals of whole numbers, 19 in 15 registers, 12 in memory
+    x9: r __kv_i b set
+    x10: sp
+    x11: w1
+    x13: w0 c
+    ...
+    memory: tset tset.8 k keys keys.8 out out.8 n i __turns.1 val __kv_i.1
+```
+
+A local of the inner loop that is in the last line costs a load at
+every use: fewer variables that are alive across that loop, or a
+smaller body, bring it into a register. `--places=0` gives every local
+a register of its own or none, by the weights alone, as it was before
+(`selfhost/tests/run_kernel_tests.sh` compares the two). A function of
+more than 262,144 nodes keeps those places too.
 
 ### Loops of a kernel
 
@@ -1603,7 +1677,7 @@ in an object file).
 `--object` writes machine code in an object file for the system linker:
 
 ```sh
-dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--strip]
+dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--places=0|1] [--popcount=auto|vector] [--strip]
 ```
 
 | Target | File | Link with |
@@ -1623,10 +1697,14 @@ instructions of the vector kernels for x86-64 (see "Vector kernels"),
 `--pipeline` how the loops of kernel functions are scheduled (see "Loops
 of a kernel"). `--registers=0` writes every function with its values on
 the machine stack, and `--functions` prints which functions are written
-so (see "Register functions"). An object file with `.file` lines also
-has the lines for debuggers (see "Lines for debuggers (DWARF)"). With
-`--exec`, `--profile` writes a program that says where its time goes
-(see "Profiles").
+so (see "Register functions"). `--places=0` gives every local of a
+kernel function and of a register function a register of its own or
+none, and `--locals` prints where the locals live (see "Places of the
+locals"). `--popcount=vector` counts bits on aarch64 without asking the
+processor (see `popcount` under "Builtins"). An object file with `.file`
+lines also has the lines for debuggers (see "Lines for debuggers
+(DWARF)"). With `--exec`, `--profile` writes a program that says where
+its time goes (see "Profiles").
 
 An object file for FreeBSD has 9 in byte 7 of the file, where one for
 Linux has 0, and one more section, `.note.tag`. It holds the note of 24
@@ -1742,14 +1820,15 @@ assembler.
 |---|---|---|
 | The first 8 values of the stack | `x0` to `x7` | `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`, `r9`, `r10` |
 | The values above them | on the machine stack, 16 bytes each | on the machine stack, 8 bytes each |
-| The slots that are used most | `x21` to `x28` | `r13` to `r15` |
-| The other slots: slot j of them | at `x29 - 8 * (j + 1)` | at `rbp - 16 - 8 * j` |
+| The slots, by where they are needed | `x21` to `x28` | `r13` to `r15` |
+| The slots without a register: slot j of them | at `x29 - 8 * (j + 1)` | at `rbp - 16 - 8 * j` |
 | Scratch | `x8`, `x16`, `x17` | `r11` |
 
-The slots are ranked as the locals of a kernel function are: a use
-counts 8 for every loop around it. A register function saves the
-registers of its slots when it starts and gives them back when it
-returns. As in a kernel function, a value is written to a register only
+The slots get their registers as the locals of a kernel function do:
+slots that are never needed at the same time share one, the ones that
+are used most first (see "Places of the locals"). A register function
+saves the registers that its slots use when it starts and gives them
+back when it returns. As in a kernel function, a value is written to a register only
 when it has to be: `push_local` of a slot in a register and `push_i64`
 make no code by themselves, the instruction that takes the value uses
 the slot's register or the constant, and a comparison that a branch
@@ -2027,7 +2106,7 @@ the linker does for an object file, so no linker, SDK or C library is
 involved.
 
 ```sh
-dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--strip]
+dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--places=0|1] [--popcount=auto|vector] [--profile[=instructions]] [--strip]
 ./program
 ```
 
@@ -2332,7 +2411,7 @@ machine code as it does for an object file, but into memory, and runs it
 at once. No file is written and no linker is involved.
 
 ```sh
-dfvm-as program.dfasm [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--strip] --run [ARGUMENT...]
+dfvm-as program.dfasm [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--places=0|1] [--popcount=auto|vector] [--strip] --run [ARGUMENT...]
 ```
 
 Everything behind `--run` belongs to the program, also words that look
@@ -2520,6 +2599,21 @@ call of the builtin `os_exit`, and in a handler of `SIGINT` and
 reports as well and then ends with 130 or 143. A program that ends by a
 crash has the report of the crash only. Samples behind the 2^20th are
 counted and not kept (`, N more were not kept`).
+
+`--profile=instructions` adds a third part, the samples by their
+instruction, down to a fifth of a percent and at most 60: the function,
+the offset of the instruction in its code, and the line.
+
+```
+  time by instruction
+     18.1%  pplus_lookup6_n+0xba8, examples/trie/palmtrie.al:892
+      9.3%  pplus_lookup6_n+0xa9a, examples/trie/palmtrie.al:882
+```
+
+The offsets are those of a disassembly of the same code (of the object
+file that `--object` writes with the same options: `objdump -d`, `otool
+-tv`), so the part says which load, which branch, which store of a line
+takes the time.
 
 Not for FreeBSD, `--libc`, `--strip`, `--run` and object files. The
 instructions and the cycles of a stretch of code, which say whether it
