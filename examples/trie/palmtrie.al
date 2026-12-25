@@ -912,6 +912,10 @@ kernel fn pplus_lookup6_n(nodes: [u64], tset: [u64], k: i64, keys: [u64], out: [
             let w3: u64 = nodes[x + 3]
             if (i64(w0) >> 32) > best {
                 if (w0 & 0xffffffff) == PPLUS_LEAF {
+                    // (the mask lies with the rest of the node, which
+                    // is here already: saying so keeps a lookup from
+                    // waiting for it when lookups take turns)
+                    prefetch(nodes.ptr + (x + 4) * 8)
                     if (((hi ^ w2) & (nodes[x + 4] ^ 0xffffffffffffffff)) | ((lo ^ w3) & (nodes[x + 5] ^ 0xffffffffffffffff))) == 0 {
                         mut best = i64(w0) >> 32
                         mut val = w1
@@ -1010,6 +1014,7 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
             let prio: i64 = i64(w0) >> 32
             if prio > best {
                 if (w0 & 0xffffffff) == PPLUS_LEAF {
+                    prefetch(nodes.ptr + (x + 4) * 8)
                     if (((hi ^ w2) & (nodes[x + 4] ^ all)) | ((lo ^ w3) & (nodes[x + 5] ^ all))) == 0 {
                         mut best = prio
                         mut val = w1
@@ -1032,7 +1037,17 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
                         }
                     }
                     mut c = c & 255
+                    // the rest of the node, which is here already (its
+                    // second line was asked for with the first): read
+                    // in one go, so that no lookup waits for a part of
+                    // it when lookups take turns
+                    prefetch(nodes.ptr + (x + 6) * 8)
+                    let w4: u64 = nodes[x + 4]
+                    let w5: u64 = nodes[x + 5]
                     let w6: u64 = nodes[x + 6]
+                    let w7: u64 = nodes[x + 7]
+                    let w8: u64 = nodes[x + 8]
+                    let w9: u64 = nodes[x + 9]
                     // The branch of no bits and a *: the first of its
                     // row.
                     if (w6 & 1) != 0 {
@@ -1044,6 +1059,7 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
                     // bits for the first 5 bits of the chunk.  The
                     // branches that are there, the one of the fewest bits
                     // first.
+                    prefetch(tset.ptr + (c >> 3) * 8)
                     let set: u64 = tset[c >> 3] & w6 & 0x7ffffffffffffffe
                     while set != 0 {
                         let at5: u64 = (w1 >> 32) + u64(popcount(w6 & ((set ^ (set - 1)) >> 1)))
@@ -1052,7 +1068,6 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
                         mut set = set & (set - 1)
                     }
                     // the first 6: slot 63 + p, in word 0 or 1
-                    let w7: u64 = nodes[x + 7]
                     let s: u64 = 63 + (c >> 2)
                     if s >= 64 {
                         if ((w7 >> (s & 63)) & 1) != 0 {
@@ -1070,9 +1085,9 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
                     mut s = 127 + (c >> 1)
                     let m: u64 = w7
                     if s >= 192 {
-                        mut m = nodes[x + 9]
+                        mut m = w9
                     } else if s >= 128 {
-                        mut m = nodes[x + 8]
+                        mut m = w8
                     }
                     if ((m >> (s & 63)) & 1) != 0 {
                         let before: u64 = u64(popcount(w6))
@@ -1080,7 +1095,7 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
                             mut before = before + u64(popcount(w7))
                         }
                         if s >= 192 {
-                            mut before = before + u64(popcount(nodes[x + 8]))
+                            mut before = before + u64(popcount(w8))
                         }
                         let at7: u64 = (w1 >> 32) + before + u64(popcount(m & ((1 << (s & 63)) - 1)))
                         mut st[sp] = u32(at7)
@@ -1090,9 +1105,9 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
                     // the map that has bit c: it is taken next
                     mut m = w2
                     if c >= 192 {
-                        mut m = nodes[x + 5]
+                        mut m = w5
                     } else if c >= 128 {
-                        mut m = nodes[x + 4]
+                        mut m = w4
                     } else if c >= 64 {
                         mut m = w3
                     }
@@ -1105,7 +1120,7 @@ kernel fn pplus_lookup8_n(nodes: [u64], tset: [u64], keys: [u64], out: [u64]) (r
                             mut ahead = ahead + u64(popcount(w3))
                         }
                         if c >= 192 {
-                            mut ahead = ahead + u64(popcount(nodes[x + 4]))
+                            mut ahead = ahead + u64(popcount(w4))
                         }
                         mut next = i64((w1 & 0xffffffff) + ahead + u64(popcount(m & ((1 << (c & 63)) - 1))))
                     }
