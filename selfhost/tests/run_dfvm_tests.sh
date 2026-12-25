@@ -6416,6 +6416,24 @@ fn main() (r: i64) {
     mut r = 3
 }' 3 "528" "spin"
 
+# --profile=instructions: a third part, the samples by their instruction
+# (the function, the offset in its code, the line).
+TOTAL=$((TOTAL + 1))
+if [ "${DFVM_EXEC:-1}" = "0" ]; then
+    TOTAL=$((TOTAL - 1))
+elif "$DFVM_AS" "$TMPDIR/profile_two_functions.dfasm" "$TMPDIR/profile_ins.exe" --exec --profile=instructions > "$TMPDIR/profile_ins.log" 2>&1 \
+    && within 60 "$TMPDIR/profile_ins.exe" > "$TMPDIR/profile_ins.out" 2> "$TMPDIR/profile_ins.err"; [ $? -eq 3 ] \
+    && grep -q -x "  time by instruction" "$TMPDIR/profile_ins.err" \
+    && sed -n '/^  time by instruction$/,$p' "$TMPDIR/profile_ins.err" | grep -q -E '^ +[0-9]+\.[0-9]%  spin\+0x[0-9a-f]+, profile_two_functions\.al:[0-9]+$' \
+    && grep -q -x "  time by line" "$TMPDIR/profile_ins.err"; then
+    echo "PASS: profile_instructions"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: profile_instructions - the report of --profile=instructions:"
+    tail -8 "$TMPDIR/profile_ins.err"
+    FAIL=$((FAIL + 1))
+fi
+
 # The program ends with os_exit in a function: it reports all the same.
 profile_test "profile_os_exit" \
 'fn spin(n: i64) (r: i64) {

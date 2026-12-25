@@ -34,6 +34,12 @@
 #     the random .func and .kernel pairs agree with --registers=0 too,
 #     where the .func is written value by value on the machine stack
 #     (kernel_tests.py regs).
+#   - the places of the locals (dfvm/ASSEMBLY.md, "Places of the locals"):
+#     a program of many short-lived locals prints the same with shared
+#     registers and with --places=0, --popcount=vector and --registers=0;
+#     --locals reports fewer locals in memory with shared registers; a
+#     local that is read before it is set is 0 in a frame that held other
+#     numbers; wrong values of the options are refused.
 # Every program is built for the machine the script runs on, as an
 # executable file (--exec) and run from memory (--run); on x86-64 with
 # --simd=auto, --simd=sse2 and --simd=avx2 (left out on a processor
@@ -624,6 +630,398 @@ else
     echo "PASS: --registers=2 is refused with the usage"
     PASS=$((PASS + 1))
 fi
+
+
+echo "--- Places of the locals ---"
+
+# A kernel function and a register function of many locals that are
+# needed for a short stretch each: the same output whether the locals
+# share registers (the default) or not (--places=0), with the bits
+# counted by the processor's own instruction or through a vector register
+# (--popcount=vector), and with the values of the functions on the machine
+# stack (--registers=0).
+cat > "$TMPDIR/places.al" << 'END'
+kernel fn many(a: [u64]) (r: u64) {
+    let s: u64 = 0
+    let i: i64 = 0
+    while i + 4 <= a.len {
+        let t0: u64 = a[i] + 1
+        let t1: u64 = a[i + 1] ^ t0
+        let t2: u64 = a[i + 2] + (t1 >> 3)
+        let t3: u64 = a[i + 3] ^ (t2 << 1)
+        let u0: u64 = t3 + u64(popcount(t2))
+        let u1: u64 = u0 * 3 + (t3 % 8)
+        let u2: u64 = u1 / 4 + (u0 & 255)
+        let u3: u64 = u2 ^ (u1 >> 7)
+        let v0: u64 = (u3 + 1) ^ (u2 >> 1)
+        let v1: u64 = (v0 + 2) ^ (u3 >> 2)
+        let v2: u64 = (v1 + 3) ^ (v0 >> 3)
+        let v3: u64 = (v2 + 4) ^ (v1 >> 4)
+        let v4: u64 = (v3 + 5) ^ (v2 >> 5)
+        let v5: u64 = (v4 + 6) ^ (v3 >> 1)
+        let v6: u64 = (v5 + 7) ^ (v4 >> 2)
+        let v7: u64 = (v6 + 8) ^ (v5 >> 3)
+        let v8: u64 = (v7 + 9) ^ (v6 >> 4)
+        let v9: u64 = (v8 + 10) ^ (v7 >> 5)
+        let v10: u64 = (v9 + 11) ^ (v8 >> 1)
+        let v11: u64 = (v10 + 12) ^ (v9 >> 2)
+        let v12: u64 = (v11 + 13) ^ (v10 >> 3)
+        let v13: u64 = (v12 + 14) ^ (v11 >> 4)
+        mut s = s + v13
+        mut i = i + 4
+    }
+    mut r = s
+}
+
+fn mix(x: u64, y: u64) (r: u64) {
+    let a: u64 = x / 8 + y % 16
+    let b: u64 = a ^ (y >> 9)
+    let c: u64 = b + u64(popcount(a))
+    mut r = c * 5 + (b & 1023)
+}
+
+fn main() (r: i64) {
+    let a: [u64] = make([u64], 64)
+    let s: u64 = 88172645463325252
+    for i in 0..64 {
+        mut s = s ^ (s << 13)
+        mut s = s ^ (s >> 7)
+        mut s = s ^ (s << 17)
+        mut a[i] = s
+    }
+    println(many(a) % 1000000007)
+    println(mix(a[3], a[4]) % 1000000007)
+    println(popcount(a[5]) + popcount(0) + popcount(0xffffffffffffffff))
+    mut r = 0
+}
+END
+PLACES_EXPECT="988942524
+423992577
+96"
+if ! compile_asm "$TMPDIR/places.al" "$TMPDIR/places.dfasm" "$TMPDIR/compile.log"; then
+    echo "FAIL: the program of many short-lived locals was not compiled"
+    tail -5 "$TMPDIR/compile.log"
+    FAIL=$((FAIL + 1))
+else
+    for opt in "" "--places=0" "--popcount=vector" "--registers=0" "--places=0 --popcount=vector --pipeline=0"; do
+        rm -f "$TMPDIR/places.x"
+        # shellcheck disable=SC2086
+        if "$DFVM_AS" "$TMPDIR/places.dfasm" "$TMPDIR/places.x" --exec $TARGET_FLAGS $opt > "$TMPDIR/places.log" 2>&1 \
+            && [ "$("$TMPDIR/places.x" 2>&1)" = "$PLACES_EXPECT" ]; then
+            echo "PASS: many short-lived locals, ${opt:-as the assembler builds them}"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL: many short-lived locals, ${opt:-as the assembler builds them}"
+            tail -3 "$TMPDIR/places.log"
+            "$TMPDIR/places.x" 2>&1 | head -3
+            FAIL=$((FAIL + 1))
+        fi
+    done
+    # --locals: with shared registers fewer locals of the kernel live in
+    # memory than with a register for one local each (none on aarch64,
+    # which has 15 registers for them)
+    "$DFVM_AS" "$TMPDIR/places.dfasm" "$TMPDIR/places.x" --exec $TARGET_FLAGS --locals > "$TMPDIR/places.shared" 2>&1
+    "$DFVM_AS" "$TMPDIR/places.dfasm" "$TMPDIR/places.x" --exec $TARGET_FLAGS --locals --places=0 > "$TMPDIR/places.plain" 2>&1
+    shared=$(sed -n 's/.*: many: [0-9]* locals of whole numbers, [0-9]* in [0-9]* registers, \([0-9]*\) in memory$/\1/p' "$TMPDIR/places.shared" | head -1)
+    plain=$(sed -n 's/.*: many: [0-9]* locals of whole numbers, [0-9]* in [0-9]* registers, \([0-9]*\) in memory$/\1/p' "$TMPDIR/places.plain" | head -1)
+    ok=1
+    [ -n "$shared" ] && [ -n "$plain" ] && [ "$shared" -lt "$plain" ] || ok=0
+    case "$(uname -m)" in
+        arm64 | aarch64) [ "$shared" = 0 ] || ok=0 ;;
+    esac
+    grep -q "^    [xr][a-z0-9]*: .* .*" "$TMPDIR/places.shared" || ok=0
+    grep -q ": mix: " "$TMPDIR/places.shared" || ok=0
+    if [ $ok -eq 1 ]; then
+        echo "PASS: --locals: $shared locals of the kernel in memory with shared registers, $plain without"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: --locals: '$shared' locals of the kernel in memory with shared registers, '$plain' without"
+        head -6 "$TMPDIR/places.shared"
+        FAIL=$((FAIL + 1))
+    fi
+fi
+
+# A local that is read before it is set is 0, in a register and in the
+# frame, also when the memory of the frame held other numbers (dirty
+# fills 2048 bytes of its frame with ones first); and a kernel that sets
+# every local first does not need its frame cleared.  5 + 276 - 200.
+cat > "$TMPDIR/zero.dfasm" << 'END'
+.kernel @dirty
+    ret r: i64
+    local st: bytes 2048
+    local p: i64
+    local i: i64
+    frame_new st
+    pop_local p
+    push_i64 0
+    pop_local i
+L1:
+    push_local i
+    push_i64 256
+    i64.lt
+    br_ifz L2
+    push_local p
+    push_local i
+    push_i64 8
+    i64.mul
+    i64.add
+    push_i64 -1
+    i64.store
+    push_local i
+    push_i64 1
+    i64.add
+    pop_local i
+    br L1
+L2:
+    push_local i
+    ret
+.endfunc
+.kernel @reads
+    ret r: i64
+    local a0: i64
+    local a1: i64
+    local a2: i64
+    local a3: i64
+    local a4: i64
+    local a5: i64
+    local a6: i64
+    local a7: i64
+    local a8: i64
+    local a9: i64
+    local a10: i64
+    local a11: i64
+    local a12: i64
+    local a13: i64
+    local a14: i64
+    local a15: i64
+    local a16: i64
+    local a17: i64
+    local a18: i64
+    local a19: i64
+    local a20: i64
+    local a21: i64
+    local a22: i64
+    local a23: i64
+    local b: i64
+    push_i64 5
+    pop_local b
+    push_local a0
+    push_local a1
+    i64.add
+    push_local a2
+    i64.add
+    push_local a3
+    i64.add
+    push_local a4
+    i64.add
+    push_local a5
+    i64.add
+    push_local a6
+    i64.add
+    push_local a7
+    i64.add
+    push_local a8
+    i64.add
+    push_local a9
+    i64.add
+    push_local a10
+    i64.add
+    push_local a11
+    i64.add
+    push_local a12
+    i64.add
+    push_local a13
+    i64.add
+    push_local a14
+    i64.add
+    push_local a15
+    i64.add
+    push_local a16
+    i64.add
+    push_local a17
+    i64.add
+    push_local a18
+    i64.add
+    push_local a19
+    i64.add
+    push_local a20
+    i64.add
+    push_local a21
+    i64.add
+    push_local a22
+    i64.add
+    push_local a23
+    i64.add
+    push_local b
+    i64.add
+    ret
+.endfunc
+.kernel @sets
+    ret r: i64
+    local a0: i64
+    local a1: i64
+    local a2: i64
+    local a3: i64
+    local a4: i64
+    local a5: i64
+    local a6: i64
+    local a7: i64
+    local a8: i64
+    local a9: i64
+    local a10: i64
+    local a11: i64
+    local a12: i64
+    local a13: i64
+    local a14: i64
+    local a15: i64
+    local a16: i64
+    local a17: i64
+    local a18: i64
+    local a19: i64
+    local a20: i64
+    local a21: i64
+    local a22: i64
+    local a23: i64
+    push_i64 0
+    pop_local a0
+    push_i64 1
+    pop_local a1
+    push_i64 2
+    pop_local a2
+    push_i64 3
+    pop_local a3
+    push_i64 4
+    pop_local a4
+    push_i64 5
+    pop_local a5
+    push_i64 6
+    pop_local a6
+    push_i64 7
+    pop_local a7
+    push_i64 8
+    pop_local a8
+    push_i64 9
+    pop_local a9
+    push_i64 10
+    pop_local a10
+    push_i64 11
+    pop_local a11
+    push_i64 12
+    pop_local a12
+    push_i64 13
+    pop_local a13
+    push_i64 14
+    pop_local a14
+    push_i64 15
+    pop_local a15
+    push_i64 16
+    pop_local a16
+    push_i64 17
+    pop_local a17
+    push_i64 18
+    pop_local a18
+    push_i64 19
+    pop_local a19
+    push_i64 20
+    pop_local a20
+    push_i64 21
+    pop_local a21
+    push_i64 22
+    pop_local a22
+    push_i64 23
+    pop_local a23
+    push_local a0
+    push_local a1
+    i64.add
+    push_local a2
+    i64.add
+    push_local a3
+    i64.add
+    push_local a4
+    i64.add
+    push_local a5
+    i64.add
+    push_local a6
+    i64.add
+    push_local a7
+    i64.add
+    push_local a8
+    i64.add
+    push_local a9
+    i64.add
+    push_local a10
+    i64.add
+    push_local a11
+    i64.add
+    push_local a12
+    i64.add
+    push_local a13
+    i64.add
+    push_local a14
+    i64.add
+    push_local a15
+    i64.add
+    push_local a16
+    i64.add
+    push_local a17
+    i64.add
+    push_local a18
+    i64.add
+    push_local a19
+    i64.add
+    push_local a20
+    i64.add
+    push_local a21
+    i64.add
+    push_local a22
+    i64.add
+    push_local a23
+    i64.add
+    ret
+.endfunc
+.func @main
+    ret r: i64
+    local x: i64
+    call @dirty 0
+    pop
+    call @reads 0
+    pop_local x
+    call @dirty 0
+    pop
+    call @sets 0
+    push_local x
+    i64.add
+    push_i64 200
+    i64.sub
+    ret
+.endfunc
+END
+for opt in "" "--places=0"; do
+    rm -f "$TMPDIR/zero.x"
+    # shellcheck disable=SC2086
+    "$DFVM_AS" "$TMPDIR/zero.dfasm" "$TMPDIR/zero.x" --exec $TARGET_FLAGS $opt > "$TMPDIR/zero.log" 2>&1
+    "$TMPDIR/zero.x" > /dev/null 2>&1
+    rc=$?
+    if [ $rc -eq 81 ]; then
+        echo "PASS: a local that is read before it is set is 0, ${opt:-with shared registers}"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: a local that is read before it is set is 0, ${opt:-with shared registers}: status $rc, not 81"
+        tail -3 "$TMPDIR/zero.log"
+        FAIL=$((FAIL + 1))
+    fi
+done
+for opt in "--places=2" "--popcount=fast" "--locals=1" "--profile=lines"; do
+    rm -f "$TMPDIR/zero.x"
+    if "$DFVM_AS" "$TMPDIR/zero.dfasm" "$TMPDIR/zero.x" --exec $TARGET_FLAGS $opt > "$TMPDIR/zero.log" 2>&1 ||
+        [ -e "$TMPDIR/zero.x" ] || ! grep -q "usage: dfvm-as" "$TMPDIR/zero.log"; then
+        echo "FAIL: $opt is not refused with the usage"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: $opt is refused with the usage"
+        PASS=$((PASS + 1))
+    fi
+done
 
 echo ""
 echo "============================================"
