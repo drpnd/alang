@@ -33,7 +33,8 @@
 // argument that cannot be sent, -3 the server cannot be reached, -4 no
 // login this client can do (or no TLS for a password), -5 a message larger
 // than the limit, -6 no such message; imap_text(cmd) is the text of the
-// answer, g_imap_err why a failure happened.  What a command gave:
+// answer, g_imap_err why a failure happened.  imap_forget(c, cmd) gives a
+// command that is done back; else it stays until imap_free.  What a command gave:
 // imap_uids (SEARCH), imap_data, imap_size and imap_flags_of (FETCH),
 // imap_list_count, imap_list_name and imap_list_flags (LIST), the lines
 // of imap_command (any other command).
@@ -50,7 +51,9 @@
 // 1-Jan-2027", "ALL"; ASCII, a string in them quoted by the caller).
 // imap_fetch takes a whole message with UID FETCH and BODY.PEEK[], which
 // does not mark it read, in pieces (imap_piece, 1 MiB by default), with its
-// size and its flags.  imap_flags changes flags (UID STORE), imap_move
+// size and its flags; imap_fetch_first takes its first bytes only, for a
+// program that reads the text and leaves the attachments at the server.
+// imap_flags changes flags (UID STORE), imap_move
 // moves a message: UID MOVE (RFC 6851) when the server has it, else UID
 // COPY, \Deleted and UID EXPUNGE (UIDPLUS), or EXPUNGE, which takes out
 // every message marked \Deleted.  Names of mailboxes are UTF-8 here and
@@ -210,6 +213,7 @@ struct ImapCmd {
     size: i64,          // FETCH: RFC822.SIZE, -1 unknown
     max: i64,           // FETCH: the most bytes taken
     got: bool,          // FETCH: the server sent the message
+    cut: bool,          // FETCH: a message larger than max is cut there (imap_fetch_first)
     step: i64,          // MOVE without MOVE: 0 COPY, 1 STORE, 2 EXPUNGE
     arg: Buf,           // MOVE: the mailbox, as it goes out; STORE: the flags
     mech: i64,          // AUTH: 1 PLAIN, 2 OAUTHBEARER, 3 XOAUTH2
@@ -738,6 +742,19 @@ fn imap_fetch(c: *Imap, uid: i64, max: i64) (r: *ImapCmd) {
     if uid < 1 || uid > 4294967295 { mut r = imap_refuse(r, 0 - 2, "a UID is 1 to 4294967295") }
 }
 
+// The first max bytes of the message uid (BODY.PEEK[]<0.max>, not marked
+// read): the command.  A message that is larger is cut there, which is no
+// failure: imap_data gives what came, imap_size the size of the whole
+// message.  For a program that reads the text of a mail and does not
+// want its attachments.
+fn imap_fetch_first(c: *Imap, uid: i64, max: i64) (r: *ImapCmd) {
+    mut r = imap_cmd(c, IMAP_K_FETCH, false)
+    mut r.uid = uid
+    mut r.max = max
+    mut r.cut = true
+    if uid < 1 || uid > 4294967295 || max < 1 { mut r = imap_refuse(r, 0 - 2, "a UID is 1 to 4294967295, and the bytes are 1 or more") }
+}
+
 // The flags of the message uid: added (IMAP_ADD), taken away (IMAP_REMOVE)
 // or these alone (IMAP_SET); flags is "\Seen \Flagged" and the like.
 fn imap_flags(c: *Imap, uid: i64, how: i64, flags: string) (r: *ImapCmd) {
@@ -829,6 +846,24 @@ fn imap_cmd_free(m: *ImapCmd) {
     mut e = buf_free(&m.arg)
     free(m.cuts)
     free(m)
+}
+
+// Give the command m back, which is done: its answer is gone.  The
+// commands of a client stay until imap_free; a program that reads mail
+// for days gives each one back when it has read its answer.  A command
+// that is not done yet stays.
+fn imap_forget(c: *Imap, m: *ImapCmd) {
+    if m == 0 || m.status == 0 || m == c.cur { return }
+    let before: *ImapCmd = 0
+    let w: *ImapCmd = c.first
+    while w != 0 && w != m {
+        mut before = w
+        mut w = w.next
+    }
+    if w == 0 { return }
+    if before == 0 { mut c.first = m.next } else { mut before.next = m.next }
+    if c.last == m { mut c.last = before }
+    imap_cmd_free(m)
 }
 
 // Give the client, its commands and its socket back.
@@ -992,7 +1027,10 @@ fn imap_compose(c: *Imap, m: *ImapCmd) (r: bool) {
             mut e = buf_num(&m.text, m.data.len)
             mut e = buf_byte(&m.text, '.')
         }
-        mut e = buf_num(&m.text, c.piece)
+        // a cut message: no more than what is left up to its limit
+        let piece: i64 = c.piece
+        if m.cut && m.max - m.data.len < piece { mut piece = m.max - m.data.len }
+        mut e = buf_num(&m.text, piece)
         mut e = buf_str(&m.text, ">)")
         mut m.got = false
         mut m.count = 0
@@ -1405,7 +1443,14 @@ fn imap_fetch_items(c: *Imap, m: *ImapCmd, p: [u8], at: i64, end: i64) (r: i64) 
             mut r = buf_add(&m.meta, p[flags_s..flags_e])
         }
         if body_s >= 0 && origin == m.data.len {
-            if m.data.len + body_e - body_s > m.max {
+            if m.cut {
+                // what a server sends beyond the limit is left out
+                let take: i64 = body_e - body_s
+                if take > m.max - m.data.len { mut take = m.max - m.data.len }
+                mut r = buf_add(&m.data, p[body_s..body_s + take])
+                mut m.got = true
+                mut m.count = body_e - body_s
+            } else if m.data.len + body_e - body_s > m.max {
                 mut m.got = false
                 mut m.status = 0 - 5
             } else {
@@ -1684,7 +1729,10 @@ fn imap_answer(c: *Imap, m: *ImapCmd, status: i64) (r: i64) {
             mut m.status = 0 - 6
             let e: i64 = buf_clear(&m.reply)
             mut e = buf_str(&m.reply, "no such message")
-        } else if m.got && m.size > m.max {
+        } else if m.cut && m.got && m.data.len >= m.max {
+            // the start of the message is there, as far as it was asked for
+            mut m.status = IMAP_OK
+        } else if m.got && !m.cut && m.size > m.max {
             mut m.status = 0 - 5
         } else if m.got && (m.size < 0 || m.data.len < m.size) && m.count == c.piece {
             // the next piece

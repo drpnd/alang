@@ -13,6 +13,7 @@
 //   search CRITERIA          (hex): status uid uid ...
 //   fetch UID MAX            status size flags(hex) bytes sha256
 //   cofetch UID MAX          the same, waiting in a coroutine
+//   first UID MAX            imap_fetch_first: as fetch, of the first MAX bytes
 //   flags UID HOW FLAGS      HOW add, remove or set; FLAGS hex
 //   move UID NAME            (hex)
 //   list REF PATTERN         (hex): status count name(hex)/flags(hex) ...
@@ -21,6 +22,8 @@
 //   noop                     status news exists
 //   cmd TEXT                 imap_command (hex): status data(hex)
 //   piece N, idletime MS, max N   the settings
+//   forgetting 1             every step from here gives its command back (imap_forget)
+//   held                     how many commands the client keeps
 //   can WORD                 imap_can: 1 or 0
 //   logout                   LOGOUT, then the client stops: closed 1
 //   utf7 HEX, from7 HEX      imap_utf7, imap_from_utf7: result hex
@@ -34,6 +37,7 @@ import "lib/sha256.al"
 let g_in: [u8]
 let g_at: i64 = 0
 let g_c: *Imap = 0
+let g_forget: bool = false      // forgetting 1: every command is given back when it was reported
 
 fn word() (r: [u8]) {
     while g_at < g_in.len && g_in[g_at] == ' ' {
@@ -197,6 +201,9 @@ fn step(w: [u8]) (r: *ImapCmd) {
     } else if is(w, "fetch") {
         let uid: i64 = num()
         mut r = imap_fetch(g_c, uid, num())
+    } else if is(w, "first") {
+        let uid: i64 = num()
+        mut r = imap_fetch_first(g_c, uid, num())
     } else if is(w, "flags") {
         let uid: i64 = num()
         let how: [u8] = word()
@@ -267,6 +274,7 @@ fn main(args: [string]) (r: i64) {
             } else {
                 wait_for(m)
                 report(m)
+                if g_forget { imap_forget(g_c, m) }
             }
         } else if is(w, "queue") {
             mut together = num()
@@ -304,6 +312,18 @@ fn main(args: [string]) (r: i64) {
         } else if is(w, "max") {
             imap_max(g_c, num())
             println("ok")
+        } else if is(w, "forgetting") {
+            mut g_forget = num() != 0
+            println("ok")
+        } else if is(w, "held") {
+            // the commands that the client keeps
+            let held: i64 = 0
+            let k2: *ImapCmd = g_c.first
+            while k2 != 0 {
+                mut held = held + 1
+                mut k2 = k2.next
+            }
+            println(held)
         } else if is(w, "can") {
             let s: string = str_from(word())
             if imap_can(g_c, s) { println("1") } else { println("0") }

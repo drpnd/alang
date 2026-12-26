@@ -584,6 +584,58 @@ if len(out) == 6:
     check('whole: a FETCH no command asked for is news', words(out[4])[1] == '1', out[4])
 srv.t.join(5)
 
+# === The first bytes of a message (imap_fetch_first) ===
+
+srv = Server(port, mode='plain')
+big = srv.boxes.boxes['INBOX'][2]['data']
+m1 = message(1)
+out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', f'select {h("INBOX")}', 'first 1 1000000', 'first 3 5000',
+                                           'piece 100000', 'first 3 250000', 'first 3 100000', 'first 99 1000', 'first 1 0', 'fetch 1 1000000', 'logout'])
+check('first: the program ends well', rc == 0 and len(out) == 11, (rc, out, err[-300:]))
+if len(out) == 11:
+    w = words(out[2])
+    check('first: a message smaller than the limit, whole', w[0] == '1' and int(w[1]) == len(m1) and int(w[3]) == len(m1)
+          and w[4] == hashlib.sha256(m1).hexdigest(), out[2])
+    w = words(out[3])
+    check('first: 5000 bytes of 3.5 MB, and the size of the whole', w[0] == '1' and int(w[1]) == len(big) and int(w[3]) == 5000
+          and w[4] == hashlib.sha256(big[:5000]).hexdigest(), out[3])
+    check('first: asked for no more than that', srv.fetches[1] == '(UID RFC822.SIZE FLAGS BODY.PEEK[]<0.5000>)', srv.fetches[1])
+    w = words(out[5])
+    check('first: 250000 bytes in pieces of 100000', w[0] == '1' and int(w[3]) == 250000 and w[4] == hashlib.sha256(big[:250000]).hexdigest(), out[5])
+    check('first: the last piece is what is left', [f.split('<')[1] for f in srv.fetches[2:5]] == ['0.100000>)', '100000.100000>)', '200000.50000>)'], srv.fetches[2:5])
+    w = words(out[6])
+    check('first: a limit that is one piece', w[0] == '1' and int(w[3]) == 100000 and srv.fetches[5].endswith('<0.100000>)') and len(srv.fetches) == 8, (out[6], srv.fetches[5:]))
+    check('first: no such message', words(out[7])[0] == '-6', out[7])
+    check('first: no bytes asked for', words(out[8])[0] == '-2', out[8])
+    w = words(out[9])
+    check('first: a whole fetch behind it', w[0] == '1' and int(w[3]) == len(m1), out[9])
+srv.t.join(5)
+
+# commands that are given back when they are done (imap_forget)
+srv = Server(port, mode='plain')
+out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', f'select {h("INBOX")}', 'fetch 1 1000000', 'held', 'forgetting 1', 'fetch 1 1000000', 'fetch 2 1000000',
+                                           f'search {h("ALL")}', 'fetch 99 1000', 'first 1 0', 'noop', 'held', 'forgetting 0', 'fetch 1 1000000', 'held', 'logout'])
+check('forget: the program ends well', rc == 0 and len(out) == 16, (rc, out, err[-300:]))
+if len(out) == 16:
+    held = int(out[3])
+    check('forget: commands stay until then', held >= 3, out[3])
+    check('forget: every command answers as before', [words(out[i])[0] for i in (5, 6, 7, 8, 9, 10)] == ['1', '1', '1', '-6', '-2', '1']
+          and words(out[5])[4] == hashlib.sha256(m1).hexdigest(), out[5:11])
+    check('forget: none of them stays', int(out[11]) == held, (held, out[11]))
+    check('forget: and one more without it does', words(out[13])[0] == '1' and int(out[14]) == held + 1, out[13:15])
+srv.t.join(5)
+
+# a server that sends the whole message for a part: cut at the limit
+srv = Server(port, mode='plain', whole=True)
+out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', f'select {h("INBOX")}', 'first 3 70000', 'logout'])
+check('first, whole: the program ends well', rc == 0 and len(out) == 4, (rc, out, err[-300:]))
+if len(out) == 4:
+    big = srv.boxes.boxes['INBOX'][2]['data']
+    w = words(out[2])
+    check('first, whole: what the server sent beyond the limit is left out', w[0] == '1' and int(w[3]) == 70000
+          and w[4] == hashlib.sha256(big[:70000]).hexdigest() and len(srv.fetches) == 1, (out[2], srv.fetches))
+srv.t.join(5)
+
 # === STARTTLS, LOGIN after it ===
 
 srv = Server(port, mode='starttls', greet_caps=False)
