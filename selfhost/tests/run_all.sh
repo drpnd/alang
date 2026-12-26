@@ -51,12 +51,13 @@ guide|every program of the developer guide|python3 docs/guide/check_samples.py
 daemon|dfvmd, the daemon (slow)|dfvm/daemon/tests/run.sh
 ios|iOS: the simulator (macOS, slow)|selfhost/tests/run_ios_tests.sh
 gemma|the Gemma engines against their references|selfhost/tests/run_gemma_check.sh
+mlx|lib/mlx.al and examples/mlx on Apple's GPU, against NumPy (macOS, needs mlx)|examples/mlx/tests/run.sh
 llm|the LLM library against transformers and tokenizers (needs torch)|lib/llm/tests/run.sh
 qemu|machine code for other processors under QEMU|selfhost/tests/run_qemu_tests.sh
 '
 DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp trie net fuse agent guide daemon"
 SLOW="daemon"
-EXTRA="ios gemma llm qemu"
+EXTRA="ios gemma mlx llm qemu"
 
 suite_field() {    # suite_field NAME N
     printf '%s\n' "$SUITES" | awk -F'|' -v n="$1" -v k="$2" '$1 == n { print $k }'

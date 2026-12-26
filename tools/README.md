@@ -30,6 +30,26 @@ secrets, and the nodes and edges of a graph that may wait for ever
 (`docs/guide/debugging.md`, "Contracts, proofs, secrets and waiting
 graphs").
 
+## The relay of file systems on macOS (fuse)
+
+`tools/fuse/build.sh [OUT]` builds `alang-fuse-relay` (into
+`~/.alang/bin` unless OUT says otherwise; `docs/guide/install.sh` does
+it too): the small program in C by which a file system of `lib/fuse.al`
+mounts on macOS, with macFUSE or FUSE-T. It mounts with their libfuse
+and passes each request over a socket to the program of alang, in the
+layout of Linux's FUSE. Linux and FreeBSD need no relay. See
+`docs/guide/libraries.md`, "File systems in user space (FUSE)", and
+[examples/fuse](../examples/fuse/README.md).
+
+## Programs on Apple's GPU (mlx)
+
+`tools/mlx/build.sh PROG.al OUT` builds a program that imports
+`lib/mlx.al`: it compiles it for the C library (`dfvm-as --object
+--libc`) and links it with `tools/mlx/alang_mlx.cpp`, the bridge to
+MLX's arrays and kernels of Metal, and MLX's `libmlx.dylib` (from the
+Python package `mlx`, or `MLX_PREFIX`). See `docs/guide/libraries.md`,
+"Apple's GPU: MLX and Metal", and [examples/mlx](../examples/mlx/README.md).
+
 dfv (the IR of the C bootstrap as a graph) and aldb (a debugger on top of
 the C bootstrap) went with the bootstrap; they are at the tag
 c-bootstrap.

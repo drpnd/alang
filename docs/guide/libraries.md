@@ -60,6 +60,7 @@ that before you use one.
 | `lib/llmc.al` | a client of language models: OpenAI's chat completions and Anthropic's Messages API, answers as they are written, calls of tools | httpc, json, sse, vec, os, time |
 | `lib/agent.al` | agents: a model that calls functions of the program until it has an answer; their memory | llmc |
 | `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn |
+| `lib/mlx.al` | arrays on Apple's GPU with MLX: operations, reductions, norms, and kernels of Metal Shading Language written in the program (macOS on Apple silicon; built by `tools/mlx/build.sh`, [below](#apples-gpu-mlx-and-metal)) | str, buf |
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
 | `lib/llm/` | language models on the CPU: Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
@@ -91,6 +92,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Pairings and BBS](#pairings-and-bbs) ·
 [Zero-knowledge proofs](#zero-knowledge-proofs) ·
 [Language models](#language-models) ·
+[Apple's GPU: MLX and Metal](#apples-gpu-mlx-and-metal) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [What there is not](#what-there-is-not)
 
@@ -2102,6 +2104,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
 | `examples/agent/` | programs with language models: `ask.al` (one question, the answer as it comes), `assistant.al` (an agent on the terminal with a clock, a calculator, a folder to read and notes), `server.al` (a bot with its chat page), `pipeline.al` (two agents as nodes of a graph), and `tools.al`, the tools they share ([its README](../../examples/agent/README.md)) |
+| `examples/mlx/` | programs of `lib/mlx.al` on Apple's GPU: `matmul.al` (the product of matrices and its speed, in f32 and TF32), `mandelbrot.al` (a kernel of Metal written in the program), `attention.al` (a transformer's attention), each checked against alang on the CPU ([its README](../../examples/mlx/README.md)) |
 | `examples/fuse/` | file systems of `lib/fuse.al`: `hellofs.al` (only reads: a greeting, a clock, files of numbers and a link) and `memfs.al` (a file system in memory: files, directories, new names, links, permissions, times) ([its README](../../examples/fuse/README.md)) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
 | `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `lib/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
@@ -2293,6 +2296,61 @@ bash examples/llm/build.sh /tmp/llm
   lib/llm/tests/run.sh`, which needs python3 with torch and
   transformers). Gemma 4 E2B and E4B have run as real models; the others
   have not yet.
+
+## Apple's GPU: MLX and Metal
+
+`lib/mlx.al` gives a program on a Mac with Apple silicon the arrays of
+[MLX](https://github.com/ml-explore/mlx) on the GPU. An `MlxArray` is an
+array of numbers in the memory that the CPU and the GPU share; every
+operation makes a new one, lazily as in MLX, and the GPU computes when a
+result is read (`values()`, `read(out)`, `item()`) or evaluated
+(`eval()`).
+
+<!-- check: skip -->
+```alang
+import "lib/mlx.al"
+
+fn main() (r: i64) {
+    let x = mlx_random_normal([1024, 512], 1)            // 1024 rows of 512
+    let w = mlx_random_normal([512, 256], 2).mul_s(0.05)
+    let y = x.matmul(w).gelu().layer_norm(mlx_ones([256]), mlx_zeros([256]), 0.00001)
+    let p = y.softmax(-1)                                 // each row sums to 1
+    println(p.sum().item())                               // 1024.0
+    let best = p.argmax(1).values()                       // a [f32] of 1024
+    println(best.len)
+    if !mlx_ok() { println(mlx_error()) }
+    mut r = 0
+}
+```
+
+A program that imports `lib/mlx.al` is built by `tools/mlx/build.sh
+PROGRAM.al OUT`: the functions of the library are `extern fn` of a
+bridge in C++ (`tools/mlx/alang_mlx.cpp`), so the program is assembled
+for the C library (`dfvm-as --object --libc`) and linked with the bridge
+and MLX's `libmlx.dylib` (from the Python package: `pip install mlx`, or
+`MLX_PREFIX`). `dfvm-as --exec` cannot build it.
+
+| | |
+|---|---|
+| making arrays | `mlx_array(data, shape)` (a `[f32]` and its shape, row by row), `mlx_array_i32`, `mlx_scalar(x)`, `mlx_zeros`, `mlx_ones`, `mlx_full(shape, x)`, `mlx_arange(start, stop, step)`, `mlx_eye(n)`, `mlx_random_normal(shape, seed)`, `mlx_random_uniform(shape, lo, hi, seed)`, `mlx_load(path)` (a file of NumPy, `.npy`), `mlx_concat(xs, axis)`, `mlx_where(c, a, b)` |
+| element by element (with MLX's broadcasting) | `a.add(b)`, `sub`, `mul`, `div`, `maximum`, `minimum`, `pow`, `rem`; with a number `add_s(x)`, `sub_s`, `mul_s`, `div_s`; `eq`, `lt`, `gt`, `le`, `ge`, `ne` (arrays of `MLX_BOOL`); `neg`, `exp`, `log`, `sqrt`, `rsqrt`, `tanh`, `sigmoid`, `abs`, `sin`, `cos`, `square`, `floor`, `round`, `erf`, `relu`, `silu`, `gelu`, `recip`, `not`; `as_type(MLX_F16)` and the other types |
+| matrices and shapes | `a.matmul(b)` (the last two dimensions; the others are batches), `t()`, `transpose(axes)`, `reshape(shape)`, `expand(axis)`, `slice(start, stop)`, `take(idx, axis)` |
+| reductions | `sum()`, `mean()`, `max()`, `min()` of all; `reduce(MLX_SUM, axis, keep)` with `MLX_MEAN`, `MLX_MAX`, `MLX_MIN`, `MLX_ARGMAX`, `MLX_ARGMIN`, `MLX_PROD`, `MLX_LOGSUMEXP`; `sum_axis`, `argmax`; `softmax(axis)`; `rms_norm(w, eps)`, `layer_norm(w, b, eps)` |
+| reading | `values()` (a new `[f32]`), `read(out)`, `read_i32(out)`, `item()`, `shape()`, `ndim()`, `dim(i)`, `size()`, `dtype()`, `save(path)` (`.npy`) |
+| kernels of Metal | `mlx_kernel(name, inputs, outputs, source, header)` and `k.run(ins, shape, type, grid, group, templ)`, `k.run_many(...)` ([examples/mlx](../../examples/mlx/README.md#how-a-kernel-of-metal-is-written)) |
+| the machine | `mlx_gpu()`, `mlx_use_gpu(false)` (MLX's CPU), `mlx_device_name()`, `mlx_device_info(key)`, `mlx_memory()`, `mlx_peak_memory()`, `mlx_clear_cache()`, `mlx_fast_f32(true)` (TF32 for products in f32 where the GPU has neural accelerators: two to four times as fast on an M5 Max, right to about 1%) |
+
+The arrays live in the bridge; an `MlxArray` holds the number of one.
+`a.free()` gives one back, and a mark gives back all that were made after
+it: `let m = mlx_mark()`, then `mlx_release(m)`, but for those kept with
+`a.keep()`. A call that fails (shapes that do not fit, a kernel that
+does not compile, an array that was freed) gives the array 0 and keeps
+its reason for `mlx_error()`; what is computed from the array 0 fails
+too, so a chain is checked once at its end with `mlx_ok()` (and
+`mlx_clear()` forgets the reason). `bash examples/mlx/tests/run.sh` checks
+every operation against NumPy and runs the examples.
+`examples/gemma4_mlx` runs Gemma 4 on the GPU through a bridge of its
+own, with the model's whole forward pass in C++.
 
 ## What there is not
 

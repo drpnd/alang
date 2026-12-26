@@ -174,9 +174,9 @@ fn mlx_use_gpu(on: bool) (ok: bool) {
     mut ok = amx_use_gpu(k) == 0
 }
 
-// Products of matrices in f32 with TF32 (true): about twice as fast where
-// the GPU has neural accelerators (M5 and later, MLX 0.30 and later), with
-// 10 bits of the fraction for each product instead of 23.  Without it
+// Products of matrices in f32 with TF32 (true): two to four times as fast
+// where the GPU has neural accelerators (M5 and later, MLX 0.30 and
+// later), with 10 bits of the fraction for each product instead of 23.  Without it
 // (the default; the variable MLX_ENABLE_TF32 of the environment sets it
 // too) f32 is f32.  true when this MLX has the choice.
 fn mlx_fast_f32(on: bool) (ok: bool) {

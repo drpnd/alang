@@ -259,6 +259,22 @@ fusermount3 -u /tmp/m                     # umount /tmp/m on macOS and FreeBSD
 See [examples/fuse](examples/fuse/README.md) and the guide,
 [file systems in user space](docs/guide/libraries.md#file-systems-in-user-space-fuse).
 
+### Compute on Apple's GPU
+
+`lib/mlx.al` gives a program the arrays of MLX on the GPU of a Mac with
+Apple silicon (operations, reductions, norms), and kernels of Metal
+Shading Language that the program writes in a string. `tools/mlx/build.sh`
+builds such a program (it needs `pip install mlx`, which has MLX's
+headers and library).
+
+```bash
+bash tools/mlx/build.sh examples/mlx/matmul.al /tmp/matmul && /tmp/matmul      # TFLOP/s of f32 and TF32
+bash tools/mlx/build.sh examples/mlx/mandelbrot.al /tmp/mb && /tmp/mb          # a kernel of Metal
+```
+
+See [examples/mlx](examples/mlx/README.md) and the guide,
+[Apple's GPU](docs/guide/libraries.md#apples-gpu-mlx-and-metal).
+
 ### One Graph over Several Machines
 
 A graph runs on one machine, or with each node where you
@@ -328,6 +344,7 @@ bash lib/tests/run.sh                  # the libraries
 bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
 bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python
 bash examples/fuse/tests/run.sh        # lib/fuse.al without a mount, and memfs and hellofs mounted where FUSE is there
+bash examples/mlx/tests/run.sh         # lib/mlx.al on Apple's GPU against NumPy, and examples/mlx (needs MLX)
 bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
 ```
 
@@ -347,11 +364,11 @@ alang/
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
 │   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP
-├── lib/                # Libraries: buffers, lists and maps, JSON, sockets, datagrams, HTTP, mail, TLS, QUIC, encrypted connections, language models, agents and bots, processes, file systems in user space (FUSE), graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, lists and maps, JSON, sockets, datagrams, HTTP, mail, TLS, QUIC, encrypted connections, language models, agents and bots, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # 160+ example programs
-├── tools/              # graphview (the graph of a program: viewer, editor and live view), fuse (the relay of lib/fuse.al on macOS)
+├── tools/              # graphview (the graph of a program: viewer, editor and live view), fuse (the relay of lib/fuse.al on macOS), mlx (the bridge of lib/mlx.al to MLX)
 ├── .github/workflows/  # CI: the fixed point and the suites on macOS and Linux
 ├── SYNTAX.md           # EBNF grammar
 └── docs/               # The developer guide (docs/guide/) and a summary of the x86-64 instruction set

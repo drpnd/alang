@@ -41,6 +41,7 @@ Contents: [Requirements](#requirements) ·
 | tests of the repository | `python3`; `deno` for the web tests | `python3` |
 | web programs | `deno` (command line) or a browser | the same |
 | iOS programs | Xcode with a simulator; for an iPhone or iPad your Apple ID in Xcode (a free Personal Team is enough for your own devices) | not possible |
+| Apple's GPU (`lib/mlx.al`) | Apple silicon, `clang++`, and MLX with its headers: `pip install mlx` (and NumPy for its tests) | not possible |
 | file systems (`lib/fuse.al`) | [macFUSE](https://macfuse.github.io) (its kernel extension allowed in System Settings, or its FSKit module turned on) or [FUSE-T](https://www.fuse-t.org); `install.sh` then builds `alang-fuse-relay` | Linux: `/dev/fuse` and `fusermount3` (the package `fuse3`); FreeBSD: `kldload fusefs`, and `sysctl vfs.usermount=1` for users who are not root |
 
 The programs that the tools write need nothing: an executable for macOS,

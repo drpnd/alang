@@ -47,13 +47,15 @@ Other directories: `lib/` (libraries in alang: buffers, lists and maps,
 JSON, sockets, datagrams, HTTP, WebSocket, mail, TLS, QUIC, encrypted
 connections, clients of language models, agents and bots, processes,
 file systems in user space (`lib/fuse.al`: FUSE on Linux and FreeBSD by
-its protocol, on macOS through the relay `tools/fuse/`),
+its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
+(`lib/mlx.al`: arrays of MLX and kernels of Metal through the bridge
+`tools/mlx/alang_mlx.cpp`, programs built by `tools/mlx/build.sh`),
 graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
 language models on the CPU), `dfvm/` (the DFVM format and the
 daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
 viewer, editor and live view of the graph of a program; `fuse/`, the
-relay of `lib/fuse.al` on macOS), `docs/guide/` (the guide
+relay of `lib/fuse.al` on macOS; `mlx/`, the bridge of `lib/mlx.al`), `docs/guide/` (the guide
 for programs in alang outside this repository, with `check_samples.py`,
 `install.sh`, a project template, and `make_html.py`, which writes the
 guide and the manual as HTML pages), `.github/workflows/ci.yml` (the
@@ -142,6 +144,10 @@ every push.
   `/dev/fuse` and fusermount3; macOS: macFUSE or FUSE-T, for which it
   builds the relay), `examples/fuse/memfs.al` against a plain directory
   through the kernel and `hellofs.al`
+- `examples/mlx/tests/run.sh`: `lib/mlx.al` on Apple's GPU
+  (`lib/tests/mlx_test.al`, every operation against NumPy with
+  `mlx_check.py`) and `examples/mlx` (needs a Mac with Apple silicon and
+  the Python package mlx; `run_all.sh mlx`)
 - `examples/agent/tests/run.sh`: the agents and the bot of
   `examples/agent` with a server that plays the model
   (`lib/tests/llm_mock.py`, which the tests of `lib/llmc.al`,
