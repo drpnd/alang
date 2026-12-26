@@ -1326,18 +1326,25 @@ impl Fuse {
         let mine = __mem_load(pair) & 4294967295
         let its = (__mem_load(pair) >> 32) & 4294967295
         __release(pair, 16)
-        let first = make(Buf)
-        buf_str(first, "fsname=")
-        buf_str(first, self.name)
-        buf_str(first, ",volname=")
-        buf_str(first, self.name)
-        buf_str(first, ",default_permissions")
-        let opts = self.mount_options(str_from(buf_view(first)))
-        buf_free(first)
-        free(first)
-        let args = [prog, "-o", opts, self.mountpoint]
-        if self.debug { mut args = [prog, "-d", "-o", opts, self.mountpoint] }
-        let pid = fuse_spawn(prog, args, ["ALANG_FUSE_FD=3"], its)
+        // the relay adds the name and the options that macFUSE wants
+        let opts = self.mount_options("")
+        let argv: *Vec<string> = Vec::new()
+        argv.push(prog)
+        if self.debug { argv.push("-d") }
+        if str_len(opts) > 0 {
+            argv.push("-o")
+            argv.push(opts)
+        }
+        argv.push(self.mountpoint)
+        let args = make([string], argv.len())
+        for i in 0..argv.len() { mut args[i] = argv.get(i) }
+        argv.free()
+        let env = make(Buf)
+        buf_str(env, "ALANG_FUSE_NAME=")
+        buf_str(env, self.name)
+        let pid = fuse_spawn(prog, args, ["ALANG_FUSE_FD=3", str_from(buf_view(env))], its)
+        buf_free(env)
+        free(env)
         let e = __os_close(its)
         str_free(opts)
         if pid < 0 {
