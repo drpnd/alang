@@ -9,7 +9,8 @@
 //   ... the backend's functions ...
 //
 // lib/llm/cpu.al is the library's own backend, the CPU engine for every
-// family of models it knows (engine.al).
+// family of models it knows (engine.al); lib/llm/cpu_mlx.al is that
+// engine and the one on Apple's GPU (mlx_engine.al), chosen by --backend.
 //
 // The library has main (main.al): the options, the token mode, --chat,
 // --serve, --encode and --decode.  The backend defines these functions:

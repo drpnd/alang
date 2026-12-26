@@ -33,7 +33,7 @@ Then, as the work needs it:
 |---|---|
 | [Concurrency](concurrency.md) | coroutines, channels, `select` with `after`, the scheduler, sockets in coroutines and waits that end at a time, threads, `par_for`, graphs: ports, loops with `delay` and `scan`, graphs that repeat, `spawn`, joins, windows and time, edges that drop, copies in order and by key with a state, failures |
 | [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
-| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP, IMAP, MIME, SPF, DKIM, DMARC), QUIC, agents and bots, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, pages, iOS, language models on the CPU (`lib/llm`) |
+| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP, IMAP, MIME, SPF, DKIM, DMARC), QUIC, agents and bots, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, pages, iOS, language models on the CPU and on Apple's GPU (`lib/llm`) |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
 | [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript |

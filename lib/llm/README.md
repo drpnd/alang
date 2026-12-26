@@ -2,15 +2,17 @@
 
 Everything a program that runs a language model needs: reading the
 model's `config.json` and safetensors files, the forward pass on every
-core of the CPU for the families of models below, the tokenizer of
-`tokenizer.json`, a chat in the model's turns, an HTTP server with
-OpenAI's chat completions and sampling, and the program's command line.
+core of the CPU for the families of models below, or on Apple's GPU
+through MLX (`--backend mlx`, the families without experts and latent
+attention), the tokenizer of `tokenizer.json`, a chat in the model's
+turns, an HTTP server with OpenAI's chat completions and sampling, and
+the program's command line.
 
 | Program | What |
 |---|---|
-| [`llm`](../../examples/llm/README.md) | every family below on the CPU, with the turns of the model whose tokenizer it reads (`examples/llm/llm.al`: three imports and a name) |
-| [`gemma4_fast`](../../examples/gemma4_cpu/fast/README.md) | the same engine with Gemma 4's turns only; also reads a Gemma 4 E2B or E4B file without its `config.json` |
-| [`gemma4_mlx`](../../examples/gemma4_mlx/README.md) | Gemma 4 E2B and E4B on Apple's GPU, through a C++ library on MLX: another backend under the same command line |
+| [`llm`](../../examples/llm/README.md) | every family below, with the turns of the model whose tokenizer it reads (`examples/llm/llm.al`: three imports and a name); on the CPU, or on the GPU with `--backend mlx` |
+| [`gemma4_fast`](../../examples/gemma4_cpu/fast/README.md) | the same engines with Gemma 4's turns only; also reads a Gemma 4 E2B or E4B file without its `config.json` |
+| [`gemma4_mlx`](../../examples/gemma4_mlx/README.md) | Gemma 4 E2B and E4B on Apple's GPU, through a C++ library on MLX with the whole forward pass in C++: another backend under the same command line, from before the engine had the GPU |
 
 ## The models
 
@@ -63,8 +65,12 @@ A real model of the other families has not been run yet.
 | `safetensors.al` | `st_open` maps a model's file or all its parts and reads the headers; tensors by name (a hash), of the types bf16, f32, f16, fp8 and f64 |
 | `vec.al` | vectors of f32 as slices (each step a vector kernel of the DFVM), `exp64` and `sincos` |
 | `text.al` | printing, `fail`, texts as slices, numbers in text, arguments |
-| | **the CPU engine** (`cpu.al` imports these) |
-| `engine.al` | the backend: `be_start` reads the model and picks its family, `be_forward` runs a block of tokens; the engine's options |
+| | **the backends** |
+| `cpu.al` | the CPU engine as the backend |
+| `cpu_mlx.al` | the CPU engine and the GPU's, one chosen by `--backend cpu` or `mlx` |
+| `build.sh` | builds a program of the library: with MLX linked in on a Mac that has it (`tools/mlx/build.sh`), else with `dfvm-as --exec --host-stubs` |
+| | **the CPU engine** (`cpu_engine.al` imports these) |
+| `engine.al` | `model_read` reads the model and picks its family (for both engines); `cpu_start` and `cpu_forward`, the backend's start and a block of tokens; the engine's options |
 | `model.al` | the tables the engine computes from: a layer as an attention and a feed-forward part of a kind each, rotations |
 | `team.al` | the matrices of a model (8-bit, bf16 or f32) and the team of workers that multiplies them |
 | `attn.al` | norms, rotations, attention with keys and values per head |
@@ -73,22 +79,24 @@ A real model of the other families has not been run yet.
 | `gemma4.al`, `glm5.al`, `decoder.al` | the families: the tables from `config.json` and the tensors |
 | `config.al` | `config.json` through `lib/json.al` |
 | `kernels.al` | two kernel functions the engine adds to `lib/kernels.al` |
+| | **the engine on Apple's GPU** |
+| `mlx_engine.al` | the layers of `model.al` with the arrays of `lib/mlx.al`: the weights onto the GPU (8-bit, or the file's), the caches, a block of tokens (`mlxe_start`, `mlxe_forward`) |
 | | **templates** |
 | `turns.al` | the template for every family: the turns whose special tokens the tokenizer has |
 | `turns_gemma4.al`, `turns_glm.al`, `turns_chatml.al` | the turns of Gemma 4, of GLM, of ChatML (Qwen) and Llama 3 |
 | `gemma4_turns.al` | the template of a program for Gemma 4 alone |
 | | **tests** |
 | `tests/run.sh` | everything below, with one line of result each |
-| `tests/hf_model.py`, `hf_compare.py` | a tiny model of a family and the reference of transformers; the comparison |
+| `tests/hf_model.py`, `hf_compare.py` | a tiny model of a family and the reference of transformers; the comparison (of both engines) |
 | `tests/tokenizer_check.py`, `chat_check.py` | the byte-level tokenizer and the turns against the `tokenizers` library |
 | `tests/unicode_tables.py` | writes `unicode.al` |
-| `tests/serve_check.py` | the server of a program with a real model, checked with OpenAI's Python client |
+| `tests/serve_check.py` | the server of a program with a real model, checked with OpenAI's Python client (`--backend mlx` behind the port: on the GPU) |
 
 ## A program
 
 ```
 import "lib/llm/llm.al"
-import "lib/llm/cpu.al"
+import "lib/llm/cpu_mlx.al"
 import "lib/llm/turns.al"
 
 fn be_name() (r: string) {
@@ -96,14 +104,22 @@ fn be_name() (r: string) {
 }
 ```
 
-That is `examples/llm/llm.al`: the library, its CPU engine, the template
-for every family, and the program's name for its messages. The
-self-hosting compiler builds it from the top of the repository, where the
-paths of the imports start, and `dfvm-as --exec` makes it an executable
-(`examples/llm/build.sh`).
+That is `examples/llm/llm.al`: the library, its two engines (the CPU's,
+and the GPU's for `--backend mlx`), the template for every family, and
+the program's name for its messages. The self-hosting compiler builds it
+from the top of the repository, where the paths of the imports start;
+`lib/llm/build.sh PROGRAM.al OUT` (`examples/llm/build.sh`) links MLX
+into it on a Mac that has MLX (`pip install mlx`; `tools/mlx/build.sh`:
+`dfvm-as --object --libc` and `clang++`), and elsewhere, or with
+`ALANG_MLX=0`, makes it an executable with `dfvm-as --exec
+--host-stubs`, which has the CPU engine alone (`--backend mlx` there
+ends with "this host has no function amx_gpu"). `lib/llm/cpu.al` in
+place of `cpu_mlx.al` is the CPU engine alone, built by `dfvm-as --exec`
+anywhere.
 
-A program with another backend (a GPU, a remote machine) imports
-`llm.al` and a template and defines the backend's functions itself:
+A program with another backend (a remote machine, another library)
+imports `llm.al` and a template and defines the backend's functions
+itself:
 
 ```
 import "lib/llm/llm.al"
@@ -153,7 +169,7 @@ start at any position up to the end of the last one: from there on the
 positions are written again (`/clear`, and the server when the next
 request shares only the start of the last). `g_bmax` is 32 unless
 `--batch` says otherwise (`g_bmax_set`); a backend may choose another in
-`be_start` (gemma4_mlx: 512).
+`be_start` (the GPU's: 512).
 
 The token mode and `--trace` print `g_bout` and `g_btop`; the chat
 takes the greedy token; the server samples from `g_logits`.
@@ -204,6 +220,65 @@ files; its layers without the experts are about 18 GiB as 8-bit copies,
 and every expert a token takes adds 41 MiB once. The cache of a conversation is `--max-pos`
 positions of every layer's keys and values (for latent attention 576
 floats a position and layer).
+
+## The engine on Apple's GPU
+
+`--backend mlx` (a program of `cpu_mlx.al`) runs the model with
+`lib/mlx.al` on a Mac with Apple silicon; `mlx_engine.al` describes it.
+It reads the model with the CPU engine's `model_read`, so the families
+fill the same tables, and runs every layer that has attention with keys
+and values per head and an MLP: Gemma 4 E2B, E4B, 12B and 31B, Llama,
+Mistral, Qwen 2 and 3. Experts and latent attention (Gemma 4 26B-A4B,
+GLM-4.5, GLM-5, DeepSeek) are the CPU engine's alone: a model with them is
+refused with a message that says so.
+
+- **The weights go onto the GPU at the start**, 8-bit by default
+  (`mlx_quantize`: a scale and a bias, of the file's type, for every 64
+  weights of a row; `--mlx-group 32` for every 32, `--mlx-bits 4` for 4
+  bits), or as the file has them with `--bf16`. The vectors that multiply
+  8-bit weights stay f32; with `--bf16` a vector becomes bf16 to multiply
+  bf16 weights, as transformers computes a bf16 model. The embeddings and
+  Gemma's per-layer inputs stay in the file: the rows of a block's tokens
+  are read there, as on the CPU.
+- **A block is one computation of the GPU.** Each step (a product, a
+  norm, a rotation, the attention, the update of the cache) is an
+  operation of MLX; the block is computed when its tokens are read. The
+  hidden states, norms, rotations, attention and the cache of keys and
+  values (`--max-pos` positions of every layer with its own) are f32. A
+  prompt runs in blocks of 512 tokens (with `--trace` of 32) unless
+  `--batch` says otherwise; when only the last token's logits are wanted
+  it runs alone after the others, so an answer does not depend on how
+  much of its prompt the server had in the cache.
+- **Numbers.** The GPU sums a product in another order than the CPU, so
+  its logits differ in the last digits, more with bf16 vectors. From f32
+  files with `--bf16` it gives transformers' logits to 1e-5 on the tiny
+  models of every family it runs (`tests/run.sh`). On Gemma 4 E4B-it,
+  with a prompt of 790 tokens, `--bf16` on both engines gives the same
+  next token at 783 positions; the 7 others are near ties (the two best
+  logits within 0.07).
+
+| Option | |
+|---|---|
+| `--backend mlx` | the engine on the GPU (`--backend cpu`, the default: the CPU engine) |
+| `--bf16` | the weights of the file (bf16 products) |
+| `--mlx-bits B` | B bits a weight in place of 8 (2 to 6) |
+| `--mlx-group G` | a scale and a bias for every G weights: 32, 64 (default) or 128 |
+
+Gemma 4 E4B-it on an M5 Max (macOS 27, MLX 0.32.5), a prompt of 790
+tokens and 128 tokens after it:
+
+| | ready | the prompt | a token |
+|---|---|---|---|
+| CPU, 8-bit (16 workers) | 0.5 s | 4.9 s | 23.6 ms |
+| CPU, `--bf16` | 0.04 s | 19.4 s | 46 ms |
+| GPU, 8-bit | 1.1 to 2.5 s | 0.50 s | 19.8 ms |
+| GPU, `--mlx-bits 4` | 1.1 s | 0.45 s | 13.2 ms |
+| GPU, `--bf16` | 2.7 s | 1.2 s | 29 ms |
+
+(ready: from a file the system has in memory; a first read of the 16 GB
+file takes 15 s.) The GPU holds 4.7 GiB of 8-bit weights for E4B and the
+caches; the CPU engine's 8-bit copies are 4.9 GiB of the program's
+memory.
 
 ## Tokenizers
 
@@ -282,6 +357,7 @@ chat, the tokenizer and the server in detail.
 ```bash
 bash lib/llm/tests/run.sh
 python3 lib/llm/tests/serve_check.py /tmp/gemma4_fast MODEL.safetensors
+python3 lib/llm/tests/serve_check.py /tmp/gemma4_fast MODEL.safetensors 18490 --backend mlx
 python3 lib/llm/tests/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safetensors
 python3 lib/llm/tests/tokenizer_check.py /tmp/llm MODEL_FOLDER/tokenizer.json
 ```
@@ -291,13 +367,17 @@ python3 lib/llm/tests/tokenizer_check.py /tmp/llm MODEL_FOLDER/tokenizer.json
 a numpy reference, the engine on a tiny model of every family against
 transformers (`--bf16`: every logit; 8-bit: the same bytes for every
 block size and number of workers, and logits near the reference), the
-byte-level tokenizer against the `tokenizers` library, the turns of
+engine on the GPU where the program has it (every family it runs, from
+f32 files: every logit; in blocks of 3 and 5; 8-bit: logits near the
+reference; the models it does not run refused), the byte-level
+tokenizer against the `tokenizers` library, the turns of
 `--chat` and the server's answers for GLM, Qwen and Llama 3, and Gemma's
 tokenizer and turns. `selfhost/tests/run_all.sh llm` runs it.
 
 `serve_check.py` checks a program's server with a real model and
 OpenAI's client (needs `pip install openai`; 65 checks: streams, stop
 strings, seeds, the cache, errors, IPv6, access lists, slow clients,
-origins of pages). `tokenizer_check.py` with a model's `tokenizer.json`
+origins of pages; the options behind the port go to every run of the
+program). `tokenizer_check.py` with a model's `tokenizer.json`
 checks the library's tokenizer against the `tokenizers` library on that
 file.

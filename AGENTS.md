@@ -51,7 +51,8 @@ its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
 (`lib/mlx.al`: arrays of MLX and kernels of Metal through the bridge
 `tools/mlx/alang_mlx.cpp`, programs built by `tools/mlx/build.sh`),
 graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
-language models on the CPU), `dfvm/` (the DFVM format and the
+language models on the CPU and, with `--backend mlx`, on Apple's GPU
+through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format and the
 daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
 viewer, editor and live view of the graph of a program; `fuse/`, the
@@ -126,8 +127,9 @@ every push.
   (needs deno); `run_ios_tests.sh` (macOS); `run_gemma_check.sh`;
   `run_qemu_tests.sh`
 - `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
-- `lib/llm/tests/run.sh`: the LLM library: its engine on a tiny model of
-  every family against Hugging Face's transformers, its tokenizers
+- `lib/llm/tests/run.sh`: the LLM library: its engines (the CPU's, and
+  the GPU's where MLX is) on a tiny model of every family against
+  Hugging Face's transformers, its tokenizers
   against the `tokenizers` library, the turns of its chat (needs python3
   with torch, transformers and tokenizers; `run_all.sh llm`)
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`

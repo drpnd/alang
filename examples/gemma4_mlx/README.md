@@ -1,5 +1,11 @@
 # gemma4_mlx: Gemma 4 E2B and E4B on Apple's GPU, from alang
 
+(The library's own engine now runs on the GPU too: `gemma4_fast
+--backend mlx` and `llm --backend mlx`, with the forward pass in alang on
+`lib/mlx.al`, for every Gemma 4 model without experts and for Llama,
+Mistral and Qwen; see [`gemma4_fast`](../gemma4_cpu/fast/README.md#on-apples-gpu).
+This program, with its forward pass in C++, came before it.)
+
 `gemma4_mlx` runs Gemma 4 on the GPU of an Apple silicon Mac through
 [MLX](https://github.com/ml-explore/mlx). It is a program of the LLM
 library [`lib/llm`](../../lib/llm/README.md), as

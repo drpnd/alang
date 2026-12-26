@@ -1,5 +1,5 @@
 #!/bin/bash
-# The LLM library (lib/llm): its CPU engine, tokenizers and turns.
+# The LLM library (lib/llm): its engines, tokenizers and turns.
 #
 #   bash lib/llm/tests/run.sh [PORT]
 #
@@ -21,7 +21,13 @@
 #    of the prompt within 50% of the reference (the rounding to 8 bits
 #    moves the logits of a model of 64 numbers a token that far; a wrong
 #    matrix moves them much further).
-# 4. The byte-level tokenizer against the tokenizers library
+# 4. The engine on Apple's GPU (--backend mlx), when the program has it
+#    (macOS with MLX: lib/llm/build.sh): every family it runs on its tiny
+#    model in f32 files with --bf16, whose products stay f32, against
+#    transformers to 2e-4, in blocks of 3 and 5 too (the windows of the
+#    local layers); the 8-bit weights on the bf16 files as in 3; and the
+#    models with experts or latent attention refused with a message.
+# 5. The byte-level tokenizer against the tokenizers library
 #    (tokenizer_check.py), the turns of --chat and the server for GLM,
 #    Qwen and Llama 3 (chat_check.py; the server listens on PORT, 18471),
 #    and Gemma's tokenizer and turns
@@ -145,6 +151,42 @@ for p in glm5 glm5-groups glm4 deepseek-v32; do
     exact "$p, fp8 with the scales of its blocks, an expert a tensor, 4 files"
     eight "$p, fp8"
 done
+
+echo "== the engine on the GPU (--backend mlx) against transformers"
+make llama "$WORK/llama" || fail "llama - hf_model.py"
+if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/gpu.err"; then
+    for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-31b llama llama3 llama-biases mistral qwen2 qwen3; do
+        make "$p" "$WORK/$p" --f32 || { fail "$p - hf_model.py"; continue; }
+        exact "$p on the GPU, f32" --backend mlx
+        case $p in
+            gemma4-e2b|gemma4-12b|mistral|qwen2)
+                exact "$p on the GPU, f32, blocks of 3" --backend mlx --batch 3
+                exact "$p on the GPU, f32, blocks of 5" --backend mlx --batch 5
+                ;;
+        esac
+        make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
+        f="$M/gpu8"
+        if "$WORK/llm" "$M" --backend mlx --trace --tokens 10 --prompt "$PROMPT" > "$f.txt" 2> "$f.err" \
+            && out=$(python3 "$T/hf_compare.py" "$M/trace.txt" "$f.txt" --rtol 0.5 --prompt 14); then
+            pass "$p on the GPU, 8-bit - $(echo "$out" | tail -1)"
+        else
+            echo "$out" | head -5
+            fail "$p on the GPU, 8-bit - $(tail -1 "$f.err")"
+        fi
+    done
+    for p in gemma4-26b glm5; do
+        make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
+        if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt "$PROMPT" > /dev/null 2> "$M/gpu.err"; then
+            fail "$p on the GPU - not refused"
+        elif grep -q -- "--backend cpu" "$M/gpu.err"; then
+            pass "$p on the GPU - refused: $(tail -1 "$M/gpu.err")"
+        else
+            fail "$p on the GPU - $(tail -1 "$M/gpu.err")"
+        fi
+    done
+else
+    echo "SKIP: the program has no engine on the GPU here ($(tail -1 "$WORK/gpu.err"))"
+fi
 
 echo "== tokenizers and turns"
 sub "tokenizer_check.py" python3 "$T/tokenizer_check.py" "$WORK/llm"

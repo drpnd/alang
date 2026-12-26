@@ -1,9 +1,11 @@
-# gemma4_fast: Gemma 4 on every core of the CPU, in alang
+# gemma4_fast: Gemma 4 on every core of the CPU, or on Apple's GPU, in alang
 
 `gemma4_fast` runs Gemma 4 E2B and E4B from their `model.safetensors`
-files, and every Gemma 4 model from its folder. It is built by the
-self-hosting compiler and the DFVM assembler alone (`--exec`: no C
-compiler, linker or library), and it computes the same forward pass as
+files, and every Gemma 4 model from its folder, on the CPU or, with
+`--backend mlx`, on the GPU of a Mac with Apple silicon (below, "On
+Apple's GPU"). It is built by the self-hosting compiler and the DFVM
+assembler alone (`--exec`: no C compiler, linker or library; on a Mac
+with MLX also linked with MLX), and on the CPU it computes the same forward pass as
 the first engine (`examples/gemma4_cpu/alang_forward.al` at the tag
 `c-bootstrap`, built by the C bootstrap and linked with libm), with the
 same first tokens. By default the matrices are 8-bit copies of the weights, made at
@@ -19,13 +21,15 @@ The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
 error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
 `--bf16`, `--alang-kernels`, `--batch B`, `--workers W`, `--block-kib K`,
-`--max-pos P`, `--shared S`, `--trace` (see the top of `lib/llm/engine.al`
-and `lib/llm/main.al`).
+`--max-pos P`, `--shared S`, `--trace`, `--backend cpu|mlx`, `--mlx-bits
+B`, `--mlx-group G` (see the top of `lib/llm/engine.al`,
+`lib/llm/mlx_engine.al` and `lib/llm/main.al`).
 
 `gemma4_fast.al` is a program of the LLM library,
 [`lib/llm`](../../../lib/llm/README.md), in a few lines: the library's
-CPU engine (`lib/llm/cpu.al`) with Gemma 4's turns
-(`lib/llm/gemma4_turns.al`). The engine was written here, for E2B and
+two engines (`lib/llm/cpu_mlx.al`: the CPU's, and the GPU's for
+`--backend mlx`) with Gemma 4's turns (`lib/llm/gemma4_turns.al`). The
+CPU engine was written here, for E2B and
 E4B, and what this page says of the forward pass, the workers, the 8-bit
 weights and the blocks of the prompt is how the library's engine works
 for every model: `engine.al` (`be_start`, `be_forward`, and the options
@@ -34,11 +38,48 @@ for every model: `engine.al` (`be_start`, `be_forward`, and the options
 steps of a layer) and `gemma4.al` (Gemma 4's layers from `config.json`,
 or from the shapes of an E2B or E4B file alone). The library also has
 `main` and the other options, the safetensors files, the tokenizer, the
-chat and the server. [`llm`](../../llm/README.md) is the same engine for
-the other families of models; [`gemma4_mlx`](../../gemma4_mlx/README.md)
-is the same program with another backend, the forward pass on Apple's
-GPU (MLX): everything but the forward pass, options included, is the
-same code.
+chat and the server. [`llm`](../../llm/README.md) is the same program
+for the other families of models; [`gemma4_mlx`](../../gemma4_mlx/README.md)
+is an older program with the forward pass on Apple's GPU in C++.
+
+## On Apple's GPU
+
+```
+/tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors --chat --backend mlx
+```
+
+`--backend mlx` runs the same model on the GPU with MLX
+(`lib/llm/mlx_engine.al`, on `lib/mlx.al`); `--backend cpu`, the
+default, on the CPU. Everything else is the same code: the chat, the
+server, the tokenizer, `--tokens`, `--trace`. The program has the GPU
+when `build.sh` found MLX (the Python package: `pip install mlx`; it
+then says `built OUT (the CPU and MLX)`): it compiles the program for
+the C library and links it with MLX and the bridge of `lib/mlx.al`
+(`tools/mlx/build.sh`). Without MLX, on Linux, or with `ALANG_MLX=0` it
+builds the program of the DFVM assembler alone, and `--backend mlx`
+there ends with "this host has no function amx_gpu".
+
+The weights go onto the GPU at the start: 8-bit by default (a scale and
+a bias for every 64 weights; 4.7 GiB for E4B), `--mlx-bits 4` (faster,
+coarser), or the file's bf16 with `--bf16`. A prompt runs in blocks of
+512 tokens (`--batch`). On an M5 Max with E4B-it and a prompt of 790
+tokens:
+
+| | the prompt | a token |
+|---|---|---|
+| `--backend cpu` (8-bit, 16 workers) | 4.9 s | 23.6 ms |
+| `--backend mlx` (8-bit) | 0.50 s | 19.8 ms |
+| `--backend mlx --mlx-bits 4` | 0.45 s | 13.2 ms |
+| `--backend mlx --bf16` | 1.2 s | 29 ms |
+
+The GPU's numbers are close to the CPU's, not the same bits: with
+`--bf16` on both, the next token after each of the 790 positions of that
+prompt is the same at 783, and the 7 others are near ties (the two best
+logits within 0.07); the 8-bit weights of the GPU agree with the CPU's
+`--bf16` at 772 positions, the CPU's own 8-bit weights at 767.
+`lib/llm/tests/run.sh` checks the GPU's engine against transformers on
+tiny models (from f32 files to 1e-5), and `lib/llm/tests/serve_check.py
+/tmp/gemma4_fast MODEL 18490 --backend mlx` its server with a real model.
 
 ## Chat
 

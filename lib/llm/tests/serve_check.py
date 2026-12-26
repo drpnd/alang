@@ -2,10 +2,11 @@
 """Check the server of the LLM library (lib/llm/serve.al) with
 OpenAI's Python client and plain HTTP.
 
-    python3 lib/llm/tests/serve_check.py PROGRAM MODEL [PORT]
+    python3 lib/llm/tests/serve_check.py PROGRAM MODEL [PORT [OPTION...]]
 
 PROGRAM is a program of the library (gemma4_fast, gemma4_mlx) and MODEL
-an instruction-tuned model it reads.  Starts PROGRAM MODEL --serve on
+an instruction-tuned model it reads; the OPTIONs go to every run of it
+(--backend mlx, for example).  Starts PROGRAM MODEL --serve on
 127.0.0.1 and ::1, PORT (default
 18490), with an API key, then checks: the models and the health; that the
 greedy answer (temperature 0) is the answer of --chat; that a stream
@@ -28,6 +29,7 @@ import openai
 
 prog, model = sys.argv[1], sys.argv[2]
 port = int(sys.argv[3]) if len(sys.argv) > 3 else 18490
+opts = sys.argv[4:]
 KEY = 'test-key'
 fails = []
 
@@ -69,7 +71,7 @@ def raw(method, path, body=None, headers=None, key=KEY, host='127.0.0.1', at=Non
 
 def chat_answer(msg, reply):
     """The answer of --chat to one message."""
-    p = subprocess.run([prog, model, '--chat', '--reply', str(reply)], input=(msg + '\n').encode(),
+    p = subprocess.run([prog, model] + opts + ['--chat', '--reply', str(reply)], input=(msg + '\n').encode(),
                        capture_output=True, timeout=600)
     out = p.stdout.decode('utf-8', 'replace')
     # "> " before the answer, "\n" after it, "> " for the next message
@@ -79,7 +81,7 @@ def chat_answer(msg, reply):
 
 def start(args):
     """The server with args, and the lines of its log as they come."""
-    srv = subprocess.Popen([prog, model, '--serve'] + args, stderr=subprocess.PIPE)
+    srv = subprocess.Popen([prog, model] + opts + ['--serve'] + args, stderr=subprocess.PIPE)
     log = []
     threading.Thread(target=lambda: [log.append(l.decode()) for l in srv.stderr], daemon=True).start()
     for _ in range(600):
@@ -274,7 +276,7 @@ for args, says in [(['--host', '1.2.3'], 'not an IP address'),
                    (['--origin', 'http://localhost:3000/'], 'not an origin'),
                    (['--origin', 'http://ok.example,'], 'not an origin'),
                    (['--allow'], 'needs a value')]:
-    p = subprocess.run([prog, model, '--serve'] + args, capture_output=True, timeout=60)
+    p = subprocess.run([prog, model] + opts + ['--serve'] + args, capture_output=True, timeout=60)
     err = p.stderr.decode()
     check('option ' + ' '.join(args), p.returncode == 1 and says in err and 'layers' not in err, err)
 

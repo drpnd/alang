@@ -62,7 +62,7 @@ that before you use one.
 | `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn |
 | `lib/mlx.al` | arrays on Apple's GPU with MLX: operations, reductions, norms, and kernels of Metal Shading Language written in the program (macOS on Apple silicon; built by `tools/mlx/build.sh`, [below](#apples-gpu-mlx-and-metal)) | str, buf |
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
-| `lib/llm/` | language models on the CPU: Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net |
+| `lib/llm/` | language models on the CPU, and on Apple's GPU with MLX (`--backend mlx`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas; the app's life (a start in the background, remote notifications, background tasks, the network's changes) and its extensions | |
 
@@ -2098,7 +2098,7 @@ Not libraries, but code to copy from or import by path:
 
 | Path | |
 |---|---|
-| `examples/llm/`, `examples/gemma4_cpu/`, `examples/gemma4_mlx/` | the programs of `lib/llm`: every family of models on the CPU, Gemma 4 alone, and Gemma 4 on Apple's GPU through a library in C++ ([language models](#language-models)) |
+| `examples/llm/`, `examples/gemma4_cpu/`, `examples/gemma4_mlx/` | the programs of `lib/llm`: every family of models, and Gemma 4 alone (`gemma4_fast`), each on the CPU or on Apple's GPU (`--backend mlx`); and Gemma 4 on the GPU through a library in C++ ([language models](#language-models)) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/trie/` | two tables of routers and packet filters: Poptrie (the longest prefix of an IP address, IPv4 and IPv6) and Palmtrie (ternary keys: the rules of a packet filter), each with a lookup of many keys at once that is interleaved when the table is larger than the caches ([its README](../../examples/trie/README.md); [lookups that wait for memory](kernels.md#lookups-that-wait-for-memory)) |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
@@ -2238,12 +2238,13 @@ of 64 bits takes 217 ms to make and 26 ms to check on ristretto255 (G1:
 
 `lib/llm/` runs a language model as Hugging Face publishes it (a folder
 with `config.json`, the safetensors file or files and `tokenizer.json`)
-on every core of the CPU. A program of it is three imports and a name:
+on every core of the CPU, or on Apple's GPU through MLX. A program of it
+is three imports and a name:
 
 <!-- check: skip -->
 ```alang
 import "lib/llm/llm.al"        // the command line, the tokenizer, the chat, the server
-import "lib/llm/cpu.al"        // the CPU engine for every family of models
+import "lib/llm/cpu_mlx.al"    // the CPU engine, and the GPU's (--backend mlx)
 import "lib/llm/turns.al"      // the turns of the model whose tokenizer is read
 
 fn be_name() (r: string) {
@@ -2259,9 +2260,17 @@ The library has `main`:
 ```bash
 bash examples/llm/build.sh /tmp/llm
 /tmp/llm ~/models/gemma-4-12B-it --chat
+/tmp/llm ~/models/gemma-4-12B-it --chat --backend mlx       # on Apple's GPU
 /tmp/llm ~/models/gemma-4-12B-it --serve --port 8080
 /tmp/llm ~/models/gemma-4-12B-it --prompt 2,818,5279 --tokens 20
 ```
+
+`lib/llm/cpu.al` in place of `cpu_mlx.al` is the CPU engine alone.
+`lib/llm/build.sh PROGRAM.al OUT` (which `examples/llm/build.sh` calls)
+builds either: on a Mac with MLX (`pip install mlx`) it links MLX into
+the program (`tools/mlx/build.sh`), elsewhere it assembles it with
+`dfvm-as --exec --host-stubs`, and there `--backend mlx` ends with "this
+host has no function amx_gpu".
 
 | Family | `model_type` | Models |
 |---|---|---|
@@ -2277,6 +2286,15 @@ bash examples/llm/build.sh /tmp/llm
   a team of threads; `--bf16` computes with the weights of the file. A
   model needs about as many bytes of memory as its matrices have weights:
   see the table in `examples/llm/README.md`.
+- `--backend mlx` runs the same layers on Apple's GPU with `lib/mlx.al`
+  (`lib/llm/mlx_engine.al`): the families without experts and latent
+  attention (Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen; the others
+  are refused with a message). Its matrices are 8-bit too (`mlx_quantize`,
+  a scale and a bias for every 64 weights), or `--mlx-bits 4`, or the
+  file's with `--bf16`; the vectors, norms, rotations, attention and the
+  cache are f32. Gemma 4 E4B on an M5 Max: a prompt of 790 tokens in 0.5
+  s (the CPU: 4.9 s), then 20 ms a token (4-bit: 13 ms; the CPU: 21 to
+  24 ms).
 - The tokenizer reads `tokenizer.json` (BPE with byte fallback, as
   Gemma's; byte-level, as GLM's, Qwen's and Llama 3's) and gives the ids
   of the `tokenizers` library. The chat and the server write the turns of
@@ -2286,16 +2304,16 @@ bash examples/llm/build.sh /tmp/llm
   `lib/http.al`. A program in alang asks it with `lib/llmc.al`
   ([agents and bots](#agents-and-bots)); it takes no tools, so an agent
   gives them as text (`LLM_TOOLS=text`).
-- A program with a forward pass of its own (a GPU, another machine)
-  imports `llm.al` and a template and defines five functions (`be_start`,
-  `be_forward`, ...): `lib/llm/README.md`, "The backend";
+- A program with a forward pass of its own (another machine, another
+  library) imports `llm.al` and a template and defines five functions
+  (`be_start`, `be_forward`, ...): `lib/llm/README.md`, "The backend";
   `examples/gemma4_mlx` does it with a library in C++.
 - What is checked: the large models fit no development machine, so the
-  engine is compared with Hugging Face's transformers on tiny models of
-  every family's shape, to 2e-5 of every logit (`bash
-  lib/llm/tests/run.sh`, which needs python3 with torch and
-  transformers). Gemma 4 E2B and E4B have run as real models; the others
-  have not yet.
+  engines are compared with Hugging Face's transformers on tiny models of
+  every family's shape, to 2e-5 of every logit (the GPU's too, from f32
+  files: to 1e-5; `bash lib/llm/tests/run.sh`, which needs python3 with
+  torch and transformers). Gemma 4 E2B and E4B have run as real models;
+  the others have not yet.
 
 ## Apple's GPU: MLX and Metal
 
@@ -2337,8 +2355,9 @@ and MLX's `libmlx.dylib` (from the Python package: `pip install mlx`, or
 | matrices and shapes | `a.matmul(b)` (the last two dimensions; the others are batches), `t()`, `transpose(axes)`, `reshape(shape)`, `expand(axis)`, `slice(start, stop)`, `take(idx, axis)` |
 | reductions | `sum()`, `mean()`, `max()`, `min()` of all; `reduce(MLX_SUM, axis, keep)` with `MLX_MEAN`, `MLX_MAX`, `MLX_MIN`, `MLX_ARGMAX`, `MLX_ARGMIN`, `MLX_PROD`, `MLX_LOGSUMEXP`; `sum_axis`, `argmax`; `softmax(axis)`; `rms_norm(w, eps)`, `layer_norm(w, b, eps)` |
 | reading | `values()` (a new `[f32]`), `read(out)`, `read_i32(out)`, `item()`, `shape()`, `ndim()`, `dim(i)`, `size()`, `dtype()`, `save(path)` (`.npy`) |
+| for models | `mlx_from_bytes(data, shape, type)` (an array of `MLX_BF16`, `MLX_F32`, ... from the bytes of a mapped file), `mlx_quantize(w, group, bits)` (an `MlxQuant`: `w`, `scales`, `biases`), `x.qmatmul(q)` (x q^T), `q.dequantize()`; `a.rope(dims, traditional, base, scale, offset)` and `a.rope_freqs(dims, traditional, scale, offset, freqs)` (the rotation of positions of [..., T, D]); `mlx_sdpa(q, k, v, scale, mask)` and `mlx_sdpa_causal(q, k, v, scale)` (attention, with fewer key heads than query heads); `a.slice_update(u, start, stop)` (a cache that grows in place when the old handle is freed first); `a.gelu_tanh()`, `a.geglu(b)`, `a.swiglu(b)` (one kernel each); `mlx_eval_all(xs)` |
 | kernels of Metal | `mlx_kernel(name, inputs, outputs, source, header)` and `k.run(ins, shape, type, grid, group, templ)`, `k.run_many(...)` ([examples/mlx](../../examples/mlx/README.md#how-a-kernel-of-metal-is-written)) |
-| the machine | `mlx_gpu()`, `mlx_use_gpu(false)` (MLX's CPU), `mlx_device_name()`, `mlx_device_info(key)`, `mlx_memory()`, `mlx_peak_memory()`, `mlx_clear_cache()`, `mlx_fast_f32(true)` (TF32 for products in f32 where the GPU has neural accelerators: two to four times as fast on an M5 Max, right to about 1%) |
+| the machine | `mlx_gpu()`, `mlx_use_gpu(false)` (MLX's CPU), `mlx_device_name()`, `mlx_device_info(key)`, `mlx_version()`, `mlx_memory()`, `mlx_peak_memory()`, `mlx_clear_cache()`, `mlx_set_cache_limit(bytes)`, `mlx_set_memory_limit`, `mlx_set_wired_limit`, `mlx_fast_f32(true)` (TF32 for products in f32 where the GPU has neural accelerators: two to four times as fast on an M5 Max, right to about 1%) |
 
 The arrays live in the bridge; an `MlxArray` holds the number of one.
 `a.free()` gives one back, and a mark gives back all that were made after
@@ -2348,9 +2367,11 @@ does not compile, an array that was freed) gives the array 0 and keeps
 its reason for `mlx_error()`; what is computed from the array 0 fails
 too, so a chain is checked once at its end with `mlx_ok()` (and
 `mlx_clear()` forgets the reason). `bash examples/mlx/tests/run.sh` checks
-every operation against NumPy and runs the examples.
-`examples/gemma4_mlx` runs Gemma 4 on the GPU through a bridge of its
-own, with the model's whole forward pass in C++.
+every operation against NumPy and runs the examples. The engine of
+`lib/llm` on the GPU (`lib/llm/mlx_engine.al`, [language
+models](#language-models)) is written with it; `examples/gemma4_mlx` is
+an older way, Gemma 4 through a bridge of its own with the whole forward
+pass in C++.
 
 ## What there is not
 

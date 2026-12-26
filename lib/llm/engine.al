@@ -54,8 +54,12 @@
 //                 18 when the hidden size is 2560, E4B, and 20
 //                 otherwise, E2B)
 //
-// The program defines be_name (its name, for the messages) and imports
-// this engine (cpu.al) and a template (turns.al for every family).
+// The engine's functions are cpu_start, cpu_forward, cpu_option and
+// cpu_usage; cpu.al makes them the backend's (be_*), and cpu_mlx.al
+// chooses between them and the engine on Apple's GPU (mlx_engine.al),
+// which reads the model with model_read too.  The program defines be_name
+// (its name, for the messages) and imports one of the two and a template
+// (turns.al for every family).
 
 // Row tok of the embeddings at addr (rows of x.len values of type ty)
 // into x.
@@ -163,12 +167,12 @@ fn layer(li: i64) (r: i64) {
 
 let g_top: f64 = 0.0
 
-// The backend's forward pass (backend.al): the tokens toks at the
-// positions pos .. pos + toks.len - 1.  g_bout[b] is the token after
-// token b and g_btop[b] its logit times 10^6, for b from lf (the logits
-// of the tokens before lf are not computed).  Returns the token after
-// the last one.
-fn be_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
+// The CPU engine's forward pass (be_forward, backend.al): the tokens
+// toks at the positions pos .. pos + toks.len - 1.  g_bout[b] is the
+// token after token b and g_btop[b] its logit times 10^6, for b from lf
+// (the logits of the tokens before lf are not computed).  Returns the
+// token after the last one.
+fn cpu_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
     mut g_bn = toks.len
     mut g_bpos = pos
     if g_bn < 1 || g_bn > g_bmax || lf < 0 || lf >= g_bn || g_bn - lf > g_lrows {
@@ -391,14 +395,16 @@ fn std_sizes() (r: i64) {
     mut r = 0
 }
 
-// The backend's start (backend.al): map MODEL, read its config and its
-// header, make the buffers (lrows vectors of logits), start the workers
-// and the 8-bit copies, and say so; returns the path of the model's
-// file.
-fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
-    let file: i64 = st_open(model)
+let g_fam: string = ""      // the family of the model (model_read), for the messages
+
+// Map MODEL, read its config and its header, and fill the tables of
+// model.al by the family's file (gemma4.al, glm5.al, decoder.al): what
+// every engine starts with (cpu_start, and mlxe_start in mlx_engine.al).
+// Returns the path of the model's file.
+fn model_read(model: i64) (file: i64) {
+    mut file = st_open(model)
     let has_cfg: i64 = cfg_load(file)
-    mut r = name_prefix()
+    let r: i64 = name_prefix()
     let fam: string = ""
     if has_cfg == 0 {
         // a Gemma 4 E2B or E4B file alone
@@ -434,6 +440,15 @@ fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     } else {
         mut r = fail("config.json names a model_type the engine does not know (gemma4, glm_moe_dsa, deepseek_v3, deepseek_v32, glm4_moe, llama, mistral, qwen2, qwen3)")
     }
+    mut g_fam = fam
+}
+
+// The CPU engine's start (be_start, backend.al): read the model
+// (model_read), make the buffers (lrows vectors of logits), start the
+// workers and the 8-bit copies, and say so; returns the path of the
+// model's file.
+fn cpu_start(model: i64, lrows: i64, t0: i64) (r: i64) {
+    let file: i64 = model_read(model)
     mut r = std_sizes()
     mut r = mla_sizes()
     mut r = alloc_buffers(lrows)
@@ -461,7 +476,7 @@ fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
 
     mut r = put_str(2, be_name())
     mut r = put_str(2, ": ")
-    mut r = put_str(2, fam)
+    mut r = put_str(2, g_fam)
     mut r = put_str(2, ", ")
     mut r = put_num(2, g_nl)
     mut r = put_str(2, " layers, hidden ")
@@ -510,8 +525,8 @@ fn cfg_family(name: string) (r: i64) {
     }
 }
 
-// The backend's options (backend.al).
-fn be_option(a: i64, v: i64) (r: i64) {
+// The CPU engine's options (be_option, backend.al).
+fn cpu_option(a: i64, v: i64) (r: i64) {
     mut r = 0
     if arg_is(a, "--bf16") == 1 || arg_is(a, "--float") == 1 {
         mut g_q8 = 0
@@ -535,6 +550,6 @@ fn be_option(a: i64, v: i64) (r: i64) {
     }
 }
 
-fn be_usage() (r: string) {
+fn cpu_usage() (r: string) {
     mut r = " [--workers W] [--bf16] [--alang-kernels] [--block-kib K] [--shared S]"
 }
