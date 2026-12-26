@@ -276,6 +276,13 @@ fn main(args: [string]) (r: i64) {
     out("cpu", cpu)
     check("back to the GPU", mlx_use_gpu(true) && mlx_gpu())
 
+    // TF32 for the products of matrices, where this MLX has it, and back
+    if mlx_fast_f32(true) {
+        check("TF32 back off", mlx_fast_f32(false))
+        check("f32 again", m1.matmul(m2).sub(m1.matmul(m2)).abs().max().item() == 0.0)
+    }
+    check("no failure from the choice of TF32", mlx_ok())
+
     // memory
     check("memory in use", mlx_memory() > 0 && mlx_peak_memory() >= mlx_memory())
 

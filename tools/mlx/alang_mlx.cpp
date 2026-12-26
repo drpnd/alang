@@ -15,6 +15,7 @@
 // char * for a string, and a pointer and an int64_t count for a slice.
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <optional>
@@ -28,6 +29,11 @@
 #include "mlx/fast.h"
 #include "mlx/memory.h"
 #include "mlx/mlx.h"
+#include "mlx/version.h"
+#if __has_include("mlx/config.h")
+#include "mlx/config.h"
+#define AMX_CONFIG 1
+#endif
 
 namespace mx = mlx::core;
 
@@ -168,9 +174,38 @@ int axis_of(const mx::array &a, int64_t axis)
 	return static_cast<int>(axis);
 }
 
+// f32 is f32: the products of matrices in f32 do not take the TF32 of
+// the neural accelerators of the GPU (M5 on, MLX 0.30 on), which keeps 10
+// bits of the fraction, unless MLX_ENABLE_TF32 says so or the program asks
+// (amx_fast_f32).
+struct Precise {
+	Precise()
+	{
+#ifdef AMX_CONFIG
+		if (std::getenv("MLX_ENABLE_TF32") == nullptr)
+			mx::config::update("MLX_ENABLE_TF32", 0);
+#endif
+	}
+} g_precise;
+
 } // namespace
 
 extern "C" {
+
+// Products of matrices in f32 with TF32 (1) or in f32 (0): 0, or -1 when
+// this MLX has no such choice (which is no failure).
+int64_t amx_fast_f32(int64_t on)
+{
+#ifdef AMX_CONFIG
+	return guard_n([&] {
+		mx::config::update("MLX_ENABLE_TF32", on ? 1 : 0);
+		return int64_t{0};
+	});
+#else
+	(void)on;
+	return -1;
+#endif
+}
 
 // === The machine ===
 
@@ -203,7 +238,12 @@ const char *amx_info(const char *key)
 	guard_n([&] {
 		if (!mx::metal::is_available())
 			return int64_t{0};
+#if MLX_VERSION_MAJOR > 0 || MLX_VERSION_MINOR >= 30
+		// MLX 0.30 on: one function for every device
+		auto &info = mx::device_info(mx::Device(mx::Device::gpu));
+#else
 		auto &info = mx::metal::device_info();
+#endif
 		auto it = info.find(key ? key : "");
 		if (it != info.end()) {
 			if (auto s = std::get_if<std::string>(&it->second))

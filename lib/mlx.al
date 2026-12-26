@@ -108,6 +108,7 @@ const MLX_LOGSUMEXP = 7
 // The functions of tools/mlx/alang_mlx.cpp.
 extern fn amx_gpu() (r: i64)
 extern fn amx_use_gpu(on: i64) (r: i64)
+extern fn amx_fast_f32(on: i64) (r: i64)
 extern fn amx_info(key: string) (r: string)
 extern fn amx_memory(which: i64) (r: i64)
 extern fn amx_error() (r: string)
@@ -171,6 +172,17 @@ fn mlx_use_gpu(on: bool) (ok: bool) {
     let k: i64 = 0
     if on { mut k = 1 }
     mut ok = amx_use_gpu(k) == 0
+}
+
+// Products of matrices in f32 with TF32 (true): about twice as fast where
+// the GPU has neural accelerators (M5 and later, MLX 0.30 and later), with
+// 10 bits of the fraction for each product instead of 23.  Without it
+// (the default; the variable MLX_ENABLE_TF32 of the environment sets it
+// too) f32 is f32.  true when this MLX has the choice.
+fn mlx_fast_f32(on: bool) (ok: bool) {
+    let k: i64 = 0
+    if on { mut k = 1 }
+    mut ok = amx_fast_f32(k) == 0
 }
 
 // The name of the GPU, such as "Apple M5 Max".
