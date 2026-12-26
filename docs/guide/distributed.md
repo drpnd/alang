@@ -71,6 +71,11 @@ each, and `numbers` and `total` on the daemon that got the request.
   request on every host; `graph_copy()` is the number of a copy,
   `graph_place()` the number of the host in its group.
 - `graph_fail(text)` stops the whole graph with a message.
+- A graph starts as soon as one host of each group is ready, and the
+  others join when they can. When the node on a group stops reading
+  before the end of its edge on one host, a host that has not come yet
+  gets no work once no other host reads: how much such a node does
+  depends on how many hosts were there in time.
 
 ## Starting it on a daemon
 

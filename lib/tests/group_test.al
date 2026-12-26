@@ -6,7 +6,8 @@
 //   2  copies of the node on workers, for each host
 //   3  how many milliseconds a number takes there
 //   4  words that each message is longer than it must be
-//   5  what goes wrong there (the function broken)
+//   5  what goes wrong there (the function broken); 11: nothing, but a
+//      copy that finishes early prints the number of its host
 //   6  with which number
 //   7  after how many numbers a copy finishes, 0: at the end
 //
@@ -61,7 +62,10 @@ coro work(from: chan<i64>, a: chan<msg>, b: chan<msg>, count: chan<i64>, ms: i64
         }
         mut e = __chan_send_b(count, v)
         mut n = n + 1
-        if n == most { break }
+        if n == most {
+            if how == 11 { println(graph_place()) }
+            break
+        }
     }
     if how == 8 { let e: i64 = __chan_send_b(count, 0 - 1) }
 }

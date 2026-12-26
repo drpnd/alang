@@ -345,7 +345,11 @@ request has a list of places for it:
 Without a list there is one host, `here`. Each place is a part of its own,
 also when the same place is there twice, and the answer calls them
 `workers[0]`, `workers[1]` and so on. The graph starts when all other hosts
-and one of each group are ready; the rest joins when it can.
+and one of each group are ready; the rest joins when it can. A node that
+stops reading its edge before the end (a copy that takes ten values and
+ends) has finished early, and then a host of its group that is not ready
+yet no longer keeps the edge open: when no host of the group reads it any
+more, the edge ends, and a host that comes later gets no work.
 
 Every value of the edge that such a node reads is a piece of work. What the
 node sends before it asks for the next value is the result, and it goes to

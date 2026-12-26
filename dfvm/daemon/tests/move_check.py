@@ -61,10 +61,19 @@ try:
     g = Moving([b.place, c.place], args=(400, 2, 2, 2)).all()
     check('both hosts work', g.out == right(400) and g.ready('workers[0]') == g.ready('workers[1]') == 1, g.lines)
 
-    # copies that finish early: 2 hosts, 2 copies, 10 numbers each
-    g = Moving(['here', b.place], args=(1000, 4, 2, 1, 0, 0, 0, 10)).all()
-    check('hosts that finish early', g.end.get('status') == 0 and g.out.splitlines()[0] == '40' and g.out.splitlines()[2:] == ['0', '0'],
-          (g.out, g.lines[1:]))
+    # copies that finish early: 2 hosts, 2 copies, 10 numbers each.  The
+    # graph starts when one host of the group is ready, and a host that is
+    # not ready yet when the other has finished early gets no work (DAEMON.md,
+    # "Groups of hosts"): 100 ms a number leaves it a second to come.  Each
+    # copy that finishes prints the number of its host (11), so the count
+    # is checked against the copies that did their 10 numbers.
+    g = Moving(['here', b.place], args=(1000, 4, 2, 100, 0, 11, 0, 10)).all()
+    places = ''.join(l['out'] for l in g.lines if 'out' in l and l['host'].startswith('workers[')).split()
+    total = ''.join(l['out'] for l in g.lines if 'out' in l and l['host'] == 'here').splitlines()
+    check('hosts that finish early', g.end.get('status') == 0 and total[:1] == [str(10 * len(places))] and total[2:] == ['0', '0']
+          and sorted(places) in (['0', '0'], ['1', '1'], ['0', '0', '1', '1']), (g.out, g.lines[1:]))
+    if sorted(places) != ['0', '0', '1', '1']:
+        print('  (hosts that finish early: one host was not ready in time: %s)' % places)
 
     # --- requests that are wrong ---
     for hosts, text in (({'here': ['here']}, 'a host is'), ({'workers': []}, 'list of places is empty: workers'),
