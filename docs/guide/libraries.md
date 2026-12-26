@@ -1818,7 +1818,8 @@ the argument "days" must be of the type "integer"
   takes tools; a temperature of 0 helps. A call that a model writes in
   the form it learned is read too: `call:NAME{city:Paris,days:3}`, as
   Gemma 4 writes it, with the names and the values of the arguments
-  without quotes.
+  without quotes, and `call{"name": "NAME", "city": "Paris"}`, with the
+  arguments beside the name.
 
 `agent_node(a, owns)` is an agent as a node of a
 [graph](concurrency.md#graphs): every string that comes on its edge is a

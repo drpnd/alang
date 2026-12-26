@@ -1618,7 +1618,8 @@ fn llm_name_known(names: [u8], name: [u8]) (r: bool) {
 }
 
 // One call that a model wrote as text: the JSON object body with "name"
-// and "arguments" becomes a part of parts, whose id is call_N.  false
+// and "arguments" (or "parameters"; without either, its other members
+// are the arguments) becomes a part of parts, whose id is call_N.  false
 // when body is no such object, or, with names, names no tool of them.
 fn llm_text_call(d: *LlmDoc, body: [u8], names: [u8], parts: *Vec<LlmPart>, n: i64) (r: bool) {
     let name: i64 = -1
@@ -1636,7 +1637,25 @@ fn llm_text_call(d: *LlmDoc, body: [u8], names: [u8], parts: *Vec<LlmPart>, n: i
     let nm: string = d.text(name)
     if names.len == 0 || (llm_name_known(names, llm_lit(nm)) && (args < 0 || d.kind(args) == 7)) {
         let j = make(Buf)
-        if d.kind(args) == 7 { d.json_into(args, j) } else { buf_str(j, "{}") }
+        if d.kind(args) == 7 {
+            d.json_into(args, j)
+        } else {
+            // no arguments of their own: the members beside the name are
+            // the arguments ({"name": "get_weather", "city": "Paris"})
+            buf_byte(j, '{')
+            let k: i64 = root + 1
+            for m in 0..d.count(root) {
+                let v: i64 = json_next(d.tape, k)
+                if !d.is(k, "name") {
+                    llm_comma(j)
+                    d.json_into(k, j)
+                    buf_byte(j, ':')
+                    d.json_into(v, j)
+                }
+                mut k = json_next(d.tape, v)
+            }
+            buf_byte(j, '}')
+        }
         let id = make(Buf)
         buf_str(id, "call_")
         buf_num(id, n)
@@ -1803,7 +1822,7 @@ fn llm_trim_end(t: [u8]) (r: [u8]) {
 // the tools (names) and stands at the end of the text, from the start of
 // a line on, alone or in a block of ``` or ```json, is a call too, and so
 // is call:NAME{...} with the arguments as JSON, or as Gemma writes them,
-// {city:Paris,days:3} (llm_loose_args).  The
+// {city:Paris,days:3} (llm_loose_args), and call{"name": "NAME", ...}.  The
 // text before the first call goes to shown, the calls to parts (their ids
 // count from n0): how many.
 fn llm_text_calls(d: *LlmDoc, text: [u8], names: [u8], shown: *Buf, parts: *Vec<LlmPart>, n0: i64) (r: i64) {
@@ -1850,7 +1869,15 @@ fn llm_text_calls(d: *LlmDoc, text: [u8], names: [u8], shown: *Buf, parts: *Vec<
             if i == 0 || whole[i - 1] == '\n' {
                 // call:NAME{...}, as a model writes it that learned its calls so
                 let rest: [u8] = whole[i..]
-                if llm_begins(rest, "call:") {
+                if llm_begins(rest, "call{") || llm_begins(rest, "call:{") {
+                    // call{"name": "NAME", ...}: the object behind the word
+                    let open: i64 = 4
+                    if rest[open] == ':' { mut open = 5 }
+                    if llm_text_call(d, rest[open..], names, parts, n0) {
+                        mut r = 1
+                        mut first = i
+                    }
+                } else if llm_begins(rest, "call:") {
                     let brace: i64 = 5
                     while brace < rest.len && rest[brace] != '{' && rest[brace] != '\n' {
                         mut brace = brace + 1
@@ -1927,7 +1954,7 @@ fn llm_text_safe(text: [u8]) (r: i64) {
             let line: [u8] = text[i..]
             if line[0] == '{' || line[0] == '`' { mut r = i }
             if llm_starts(line, llm_lit("tool_call")) || (line.len < 9 && llm_starts(llm_lit("tool_call"), line)) { mut r = i }
-            if llm_starts(line, llm_lit("call:")) || (line.len < 5 && llm_starts(llm_lit("call:"), line)) { mut r = i }
+            if llm_starts(line, llm_lit("call:")) || llm_starts(line, llm_lit("call{")) || (line.len < 5 && llm_starts(llm_lit("call:"), line)) { mut r = i }
         }
         mut i = i + 1
     }
