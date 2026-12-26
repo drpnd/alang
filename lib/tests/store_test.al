@@ -29,6 +29,11 @@
 //   link PATH OFF LEN    a range of a file as a linked object: its id
 //   replace PATH N SEED  another file at PATH, N bytes made from SEED,
 //                        put there by a rename
+//   piece OBJ GA GB FILE the piece of the groups GA..GB of an object, into
+//                        FILE: its bytes
+//   take OBJ FILE        the piece in FILE for an object: true (the object
+//                        is whole now), false, or the error
+//   groups OBJ GA GB     whether those groups are here: true or false
 //   gc DAYS GRACE DRY    "kept removed bytes versions"
 //   check OBJ            true or false
 //   resolve TEXT         the object that store_find gives: KIND ID LEN
@@ -352,6 +357,20 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         let tmp: string = str_cat(path, ".new")
         os_write_file(tmp, data)
         println(os_rename(tmp, path))
+    } else if is(w, "piece") {
+        let o: StoreObj = obj()?
+        let ga: i64 = num()
+        let gb: i64 = num()
+        let piece: [u8] = store_piece(o, ga, gb)?
+        println(os_write_file(text(), piece))
+    } else if is(w, "take") {
+        let o: StoreObj = obj()?
+        let piece: [u8] = os_read_file(text())
+        println(store_take_piece(o, piece)?)
+    } else if is(w, "groups") {
+        let o: StoreObj = obj()?
+        let ga: i64 = num()
+        println(store_has_groups(o, ga, num()))
     } else if is(w, "gc") {
         let days: i64 = num()
         let grace: i64 = num()

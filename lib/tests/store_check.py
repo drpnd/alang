@@ -15,6 +15,10 @@ writing of the store's folder in Python (the BLAKE3 of blake3_ref.py):
   note, the view, a file that changed), objects that are damaged;
 - the tool: put and get of a folder, a safetensors file as a tree of
   linked tensors and back as the same file, ls, name, pin, gc, check;
+- pieces, the form in which objects go between machines: made as the
+  second implementation makes them, taken into another store group by
+  group, a range read from an object that is being fetched, and pieces
+  that are changed, cut short or of another object, which are refused;
 - several threads of one program at once.
 
     store_check.py TEST_PROGRAM DFVM_STORE"""
@@ -372,6 +376,110 @@ check('a damaged tree: check', one(f'check t:{T}:1') in ('false', 'error: a tree
 
 # --- threads
 check('eight threads put, view and give back at once', one('threads 8') == 'fine')
+
+# --- pieces: objects between machines
+shutil.rmtree(store)
+store_b = os.path.join(work, 'store-b')
+env_b = dict(os.environ, ALANG_STORE=store_b)
+env_b.pop('ALANG_STORE_DAEMON', None)
+
+
+def run_b(*lines):
+    p = subprocess.run([prog], input='\n'.join(lines) + '\n', capture_output=True, text=True, env=env_b)
+    return p.stdout.split('\n')[:-1]
+
+
+def obj_b(hexid, suffix='', top='objects'):
+    return os.path.join(store_b, top, hexid[:2], hexid[2:] + suffix)
+
+
+def piece_of(data, ga, gb, kind='p', arg=b''):
+    """A piece as Python makes it."""
+    g = ref.groups(len(data))
+    gb = min(gb, g)
+    nodes = b''
+    if g > 1 and (ga, gb) != (0, g):
+        nodes = ref.proof(ref.tree(data, kind, arg)[1], g, ga, gb)
+    return b'alpiece1' + struct.pack('<4Q', len(data), ga, gb, len(nodes)) + nodes + data[ga * 65536:gb * 65536]
+
+
+data = made(300000, 71)                     # 5 groups
+h = one('put 300000 71')
+o = f'b:{h}:300000'
+pf = os.path.join(work, 'piece')
+for ga, gb in ((1, 3), (0, 1), (3, 5), (0, 5), (4, 9)):
+    got = one(f'piece {o} {ga} {gb} {pf}')
+    check(f'piece {ga}..{gb}: as the second implementation makes it', read(pf) == piece_of(data, ga, gb), got)
+check('piece: no such groups', one(f'piece {o} 5 6 {pf}').startswith('error: the object'))
+# the other store takes them: a part first, which a program may read
+with open(pf, 'wb') as f:
+    f.write(piece_of(data, 1, 3))
+got = run_b(f'take {o} {pf}', f'has {o}', f'groups {o} 1 3', f'groups {o} 0 2', f'view {o} 70000 190000',
+            f'view {o} 0 100', f'view {o} 0 0')
+check('take: a part of a blob', got[:4] == ['false', 'false', 'true', 'false'], str(got))
+check('a range of an object that is being fetched', got[4] == ref.blake3(data[70000:190000]).hex(), got[4])
+check('a range that is not here, with no daemon to ask', got[5] == got[6] == f'error: the object {h} is not in this store', str(got[5:]))
+check('the files of an object that is being fetched', os.path.getsize(obj_b(h, '.part')) == 300000
+      and read(obj_b(h, '.have')) == bytes([0, 1, 1, 0, 0]) and not os.path.exists(obj_b(h)))
+# pieces that are changed are refused
+good = piece_of(data, 3, 5)
+for name, at, flip in (('a byte of the data', len(good) - 7, 1), ('a byte of a node', 45, 128),
+                       ('the length of the object', 8, 1), ('the first group', 16, 1)):
+    bad = bytearray(good)
+    bad[at] ^= flip
+    with open(pf, 'wb') as f:
+        f.write(bad)
+    got = run_b(f'take {o} {pf}')[0]
+    check(f'take: {name} changed', got.startswith('error:'), got)
+with open(pf, 'wb') as f:
+    f.write(good[:-1])
+check('take: a piece cut short', run_b(f'take {o} {pf}')[0].startswith('error: a piece of the object'))
+with open(pf, 'wb') as f:
+    f.write(piece_of(made(300000, 72), 3, 5))
+check('take: a piece of another object', run_b(f'take {o} {pf}')[0] == f'error: the bytes do not have the id {h}: a piece of it is refused')
+check('nothing of them is kept', read(obj_b(h, '.have')) == bytes([0, 1, 1, 0, 0]))
+# the rest: the object is whole, with its hash tree
+with open(pf, 'wb') as f:
+    f.write(good)
+check('take: more groups', run_b(f'take {o} {pf}') == ['false'] and read(obj_b(h, '.have')) == bytes([0, 1, 1, 1, 1]))
+with open(pf, 'wb') as f:
+    f.write(piece_of(data, 0, 1))
+got = run_b(f'take {o} {pf}', f'has {o}', f'check {o}', f'view {o} 0 0')
+check('take: the last group makes the object whole', got == ['true', 'true', 'true', ref.blake3(data).hex()], str(got))
+check('the object that was fetched: its file and its hash tree', read(obj_b(h)) == data
+      and read(obj_b(h, top='outboard')) == ref.tree(data)[1]
+      and not os.path.exists(obj_b(h, '.part')) and not os.path.exists(obj_b(h, '.have')))
+check('take: a piece of an object that is here', run_b(f'take {o} {pf}') == ['true'])
+# whole objects in one piece: of one group, of several, without nodes
+for n, seed in ((500, 73), (150000, 74), (0, 75)):
+    d2 = made(n, seed)
+    h2 = ref.blake3(d2).hex()
+    with open(pf, 'wb') as f:
+        f.write(piece_of(d2, 0, 99))
+    got = run_b(f'take b:{h2}:{n} {pf}', f'check b:{h2}:{n}')
+    check(f'take: an object of {n} bytes in one piece', got == ['true', 'true'] and read(obj_b(h2)) == d2, str(got))
+    bad = bytearray(piece_of(d2, 0, 99))
+    if n:
+        bad[-1] ^= 1
+        with open(pf, 'wb') as f:
+            f.write(bad)
+        check(f'take: an object of {n} bytes in one piece, a byte changed',
+              run_b(f'take b:{ref.blake3(d2).hex()[:-1]}0:{n} {pf}')[0].startswith('error:'))
+# a tree in one piece
+tb = tree_bytes([('x', 0, bytes.fromhex(h), 300000, None, False)])
+th = tree_id(tb).hex()
+one(f'tree x={o}')
+got = one(f'piece t:{th}:1 0 9 {pf}')
+check('piece: a tree, whole', read(pf) == b'alpiece1' + struct.pack('<4Q', len(tb), 0, 1, 0) + tb, got)
+got = run_b(f'take t:{th}:1 {pf}', f'read t:{th}:1')
+check('take: a tree', got == ['true', f'x b {h} 300000 -'], str(got))
+with open(pf, 'wb') as f:
+    f.write(b'alpiece1' + struct.pack('<4Q', len(tb), 0, 1, 0) + tb[:-1] + b'y')
+check('take: a tree with a byte changed', run_b(f'take t:{th}:1 {pf}')[0].startswith('error: the bytes do not have the id'))
+with open(pf, 'wb') as f:
+    f.write(b'alpiece1' + struct.pack('<4Q', len(tb), 0, 1, 0) + tb)
+check('take: the bytes of a tree are no blob', run_b(f'take b:{th}:{len(tb)} {pf}')[0].startswith('error: the bytes do not have the id'))
+shutil.rmtree(store_b)
 
 # --- the tool
 shutil.rmtree(store)

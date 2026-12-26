@@ -103,6 +103,16 @@
 // the time of the file.  view() maps that file.  When the file has
 // changed, the object is not in this store any more.
 //
+// Other machines.  In a graph over daemons (dfvm/daemon/DAEMON.md, "The
+// store") a reference crosses hosts as its five numbers.  view(), range()
+// and tree_read of an object that is not in this store ask the daemon
+// that runs the program (store_far), which fetches the groups of 64 KiB
+// that hold the bytes from the daemon that has them, checks them against
+// the id and writes them into this store: the files .part and .have above
+// are an object of which some groups are here.  "Objects between
+// machines" below has the form in which they travel, the piece.  A
+// program that no daemon runs has the objects of its machine only.
+//
 // Several threads may use the store at once; a program that does so
 // calls store_open("") once before it starts them.
 
@@ -111,12 +121,16 @@ import "lib/os.al"
 import "lib/str.al"
 import "lib/buf.al"
 import "lib/set.al"
+import "lib/net.al"
 
 const STORE_BLOB = 0
 const STORE_TREE = 1
 const STORE_NONE = 2        // what a name holds that was taken away
 
 const STORE_TREE_MAX = 4096 // the entries of one tree object
+const STORE_PIECE_HEAD = 40  // the bytes of a piece before its nodes
+const STORE_PIECE_GROUPS = 64   // the most groups of a piece that is asked
+                                // for: 4 MiB
 const STORE_ENTRY = 80      // the bytes of an entry before its name
 
 // A reference to a blob of values of the type T.
@@ -815,14 +829,35 @@ fn store_put<T>(xs: [T]) (r: Result<Ref<T>, string>) {
     mut r = Ok(Ref { h0: o.h0, h1: o.h1, h2: o.h2, h3: o.h3, len: o.len })
 }
 
-// The address of the bytes from..to of the blob o, which are on this
-// machine; a view that counts until store_unmap(o).
+// The address of the bytes from..to of the blob o; a view that counts
+// until store_unmap(o).  When the object is not on this machine, the
+// daemon that runs the program is asked for the groups that hold those
+// bytes (store_far), and the file of the object that is being fetched is
+// mapped.
 fn store_view_bytes(o: StoreObj, from: i64, to: i64) (r: Result<i64, string>) {
     if from < 0 || to < from || to > o.len {
         let hex: string = store_hex(o)
         return Err(format("the bytes {from} to {to} are not in the object {hex} of {o.len} bytes"))
     }
-    let at: StoreAt = store_locate(o, false)?
+    if to == from {
+        return Ok(0)
+    }
+    let got = store_locate(o, false)
+    if let Ok(here) = got {
+        let p: i64 = store_map(o, here)?
+        str_free(here.path)
+        return Ok(p + from)
+    }
+    let ga: i64 = from / B3_GROUP
+    let gb: i64 = (to + B3_GROUP - 1) / B3_GROUP
+    if !store_has_groups(o, ga, gb) {
+        if os_env("ALANG_STORE_DAEMON") == 0 {
+            // no daemon to ask: why the object is not here
+            let nowhere: StoreAt = got?
+        }
+        store_far(o, from, to)?
+    }
+    let at: StoreAt = store_locate(o, true)?
     let p: i64 = store_map(o, at)?
     str_free(at.path)
     mut r = Ok(p + from)
@@ -1273,6 +1308,10 @@ impl Tree {
 
 // The tree object o, read from the store.
 fn store_tree_read(o: StoreObj) (r: Result<*Tree, string>) {
+    if !store_has(o) {
+        // from the machine that has it, when a daemon runs this program
+        store_far(o, 0, 0)?
+    }
     let at: StoreAt = store_locate(o, false)?
     let bytes: [u8] = os_read_file(at.path)
     str_free(at.path)
@@ -1924,6 +1963,445 @@ fn store_gc(keep_days: i64, grace_s: i64, dry: bool) (r: Result<StoreGc, string>
     str_free(td)
     marks.free()
     mut r = Ok(g)
+}
+
+// === Objects between machines ===
+//
+// A piece is how the bytes of an object travel: 8 bytes "alpiece1", the
+// bytes of the whole object (8 bytes), the first group of the piece and
+// one more than its last (8 each; a group is 64 KiB), the bytes of its
+// nodes (8), then the nodes (blake3_proof: what proves these groups
+// against the id) and the bytes of the groups.  A piece that is the whole
+// object needs no nodes: its bytes are hashed.  Whoever gets a piece
+// checks it against the id and trusts nothing else.
+
+// n bytes from src to dst.
+fn store_copy(dst: i64, src: i64, n: i64) {
+    let i: i64 = 0
+    while i + 8 <= n {
+        __mem_store(dst + i, __mem_load(src + i))
+        mut i = i + 8
+    }
+    while i < n {
+        __byte_store(dst, i, __byte_load(src, i))
+        mut i = i + 1
+    }
+}
+
+// The 8 bytes of v at p.
+fn store_put_word(p: [u8], v: i64) {
+    for i in 0..8 {
+        mut p[i] = u8((v >> (8 * i)) & 255)
+    }
+}
+
+// The piece with the groups ga..gb of the object o, which is whole on
+// this machine, in new memory; gb above the last group means up to it.
+// The length of a blob is read from the store when o.len is -1.
+fn store_piece(o: StoreObj, ga: i64, gb: i64) (r: Result<[u8], string>) {
+    let dir: string = store_dir()?
+    let at: StoreAt = store_locate(o, false)?
+    let hex: string = store_hex(o)
+    let size: i64 = o.len
+    let base: i64 = 0
+    let text: [u8] = make([u8], 0)
+    if o.kind == STORE_TREE {
+        mut text = os_read_file(at.path)
+        mut size = text.len
+        mut base = i64(text.ptr)
+    } else {
+        mut base = store_map(o, at)?
+    }
+    str_free(at.path)
+    let g: i64 = blake3_groups(size)
+    let last: i64 = gb
+    if last > g {
+        mut last = g
+    }
+    if ga < 0 || ga >= last {
+        return Err(format("the object {hex} has no groups {ga} to {gb}"))
+    }
+    let from: i64 = ga * B3_GROUP
+    let to: i64 = last * B3_GROUP
+    if to > size {
+        mut to = size
+    }
+    // the nodes, unless the piece is the whole object
+    let nn: i64 = 0
+    let ob: [u8] = make([u8], 0)
+    let ob_size: i64 = 0
+    if g > 1 && (ga != 0 || last != g) {
+        let op: string = store_path(dir, "outboard", o, "")
+        let fd: i64 = os_open(op)
+        str_free(op)
+        if fd >= 0 {
+            mut ob_size = os_size(fd)
+            if ob_size == (g - 1) * 64 {
+                mut ob = view([u8], __os_map_file(fd, ob_size), ob_size)
+            }
+            os_close(fd)
+        }
+        if ob.len == 0 {
+            return Err(format("the object {hex} has no hash tree on this machine"))
+        }
+        mut nn = blake3_proof(make([u8], 0), ob, g, ga, last)
+    }
+    let piece: [u8] = make([u8], STORE_PIECE_HEAD + nn + to - from)
+    let magic: [u8] = str_bytes("alpiece1")
+    for i in 0..8 {
+        mut piece[i] = magic[i]
+    }
+    store_put_word(piece[8..16], size)
+    store_put_word(piece[16..24], ga)
+    store_put_word(piece[24..32], last)
+    store_put_word(piece[32..40], nn)
+    if nn > 0 {
+        let wrote: i64 = blake3_proof(piece[STORE_PIECE_HEAD..STORE_PIECE_HEAD + nn], ob, g, ga, last)
+        __os_release(i64(ob.ptr), ob_size)
+    }
+    store_copy(i64(piece.ptr) + STORE_PIECE_HEAD + nn, base + from, to - from)
+    if o.kind == STORE_TREE {
+        if text.len > 0 {
+            free(text)
+        }
+    } else {
+        store_unmap(o)
+    }
+    str_free(hex)
+    mut r = Ok(piece)
+}
+
+// The file of the groups that an object being fetched has: one byte for
+// each group, 1 when it is there (a new string).
+fn store_have_path(dir: string, o: StoreObj) (p: string) {
+    mut p = store_path(dir, "objects", o, ".have")
+}
+
+// Which groups of the blob o, which is being fetched, are on this
+// machine: one byte for each group, 1 when it is there, in a new slice;
+// an empty slice when nothing of it is here (or all of it).
+fn store_have(o: StoreObj) (have: [u8]) {
+    mut have = make([u8], 0)
+    let got = store_dir()
+    if let Ok(dir) = got {
+        let hp: string = store_have_path(dir, o)
+        mut have = os_read_file(hp)
+        str_free(hp)
+    }
+}
+
+// true when the groups ga..gb of the blob o are on this machine: the
+// whole object, or those groups of one that is being fetched.
+fn store_has_groups(o: StoreObj, ga: i64, gb: i64) (r: bool) {
+    mut r = store_has(o)
+    if r || o.kind != STORE_BLOB {
+        return
+    }
+    let got = store_dir()
+    if let Ok(dir) = got {
+        let hp: string = store_have_path(dir, o)
+        let have: [u8] = os_read_file(hp)
+        str_free(hp)
+        if have.len >= gb && ga >= 0 && ga < gb {
+            mut r = true
+            for i in ga..gb {
+                if have[i] != 1 {
+                    mut r = false
+                }
+            }
+        }
+        if have.len > 0 {
+            free(have)
+        }
+    }
+}
+
+// A piece that came from another machine for the object o: checked
+// against the id of o, and when it holds, its groups are in the store.
+// true when the object is whole here after it, false when groups are
+// still missing.  The length of a blob may be -1 for "what the piece
+// says" (the id fixes it); of a tree it is the entries.
+fn store_take_piece(o: StoreObj, piece: [u8]) (r: Result<bool, string>) {
+    let dir: string = store_dir()?
+    let hex: string = store_hex(o)
+    let bad: string = format("a piece of the object {hex} is not in the form of one")
+    if piece.len < STORE_PIECE_HEAD {
+        return Err(bad)
+    }
+    let magic: [u8] = str_bytes("alpiece1")
+    for i in 0..8 {
+        if piece[i] != magic[i] {
+            return Err(bad)
+        }
+    }
+    let size: i64 = i64(store_word(piece[8..16]))
+    let ga: i64 = i64(store_word(piece[16..24]))
+    let gb: i64 = i64(store_word(piece[24..32]))
+    let nn: i64 = i64(store_word(piece[32..40]))
+    if size < 0 || size > (1 << 46) || nn < 0 || nn % 64 != 0 || nn > piece.len - STORE_PIECE_HEAD {
+        return Err(bad)
+    }
+    let g: i64 = blake3_groups(size)
+    if ga < 0 || ga >= gb || gb > g {
+        return Err(bad)
+    }
+    let from: i64 = ga * B3_GROUP
+    let to: i64 = gb * B3_GROUP
+    if to > size {
+        mut to = size
+    }
+    let data: [u8] = piece[STORE_PIECE_HEAD + nn..]
+    if data.len != to - from {
+        return Err(bad)
+    }
+    let want: StoreObj = o
+    if o.kind == STORE_BLOB {
+        if o.len >= 0 && o.len != size {
+            return Err(format("the object {hex} has {o.len} bytes, and the piece is of one of {size}"))
+        }
+        mut want.len = size
+    }
+    // the check: nothing but the id is trusted
+    let key: [u32] = make([u32], 8)
+    let flags: i64 = store_mode(key, o.kind)
+    let id: [u8] = make([u8], 32)
+    store_id_bytes(id, o)
+    let fine: bool = false
+    let whole: bool = ga == 0 && gb == g
+    if whole && nn == 0 {
+        let got: [u8] = make([u8], 32)
+        blake3_tree(got, view([u8], 0, 0), i64(data.ptr), data.len, key, flags)
+        mut fine = true
+        for i in 0..32 {
+            if got[i] != id[i] {
+                mut fine = false
+            }
+        }
+        free(got)
+    } else {
+        mut fine = blake3_range_ok(id, size, ga, gb, piece[STORE_PIECE_HEAD..STORE_PIECE_HEAD + nn], i64(data.ptr), key, flags)
+    }
+    free(key)
+    free(id)
+    if !fine {
+        return Err(format("the bytes do not have the id {hex}: a piece of it is refused"))
+    }
+    str_free(bad)
+    if store_has(want) {
+        return Ok(true)
+    }
+    if whole {
+        if o.kind == STORE_TREE {
+            let t: StoreObj = store_put_tree(data, o.len)?
+        } else {
+            let b: StoreObj = store_put_bytes(i64(data.ptr), data.len)?
+        }
+        return Ok(true)
+    }
+    if o.kind != STORE_BLOB {
+        return Err(format("the tree {hex} comes whole or not at all"))
+    }
+    // a part of a blob: into the file of the object that is being fetched
+    let pp: string = store_path(dir, "objects", want, ".part")
+    store_path_dir(pp)
+    let fd: i64 = os_open_rw(pp)
+    if fd < 0 {
+        mut fd = os_create_new(pp)
+        if fd == -17 {
+            mut fd = os_open_rw(pp)
+        }
+    }
+    if fd < 0 {
+        return Err(format("the store cannot write {pp} (error {fd})"))
+    }
+    let e: i64 = 0
+    if os_size(fd) != size {
+        mut e = os_truncate(fd, size)
+    }
+    if e >= 0 {
+        mut e = os_seek_to(fd, from)
+    }
+    if e >= 0 {
+        mut e = os_write_all(fd, data)
+    }
+    os_close(fd)
+    if e < 0 {
+        return Err(format("the store cannot write {pp} (error {e})"))
+    }
+    // which groups are there now
+    let hp: string = store_have_path(dir, want)
+    let have: [u8] = os_read_file(hp)
+    if have.len != g {
+        if have.len > 0 {
+            free(have)
+        }
+        mut have = make([u8], g)
+    }
+    let missing: i64 = 0
+    for i in 0..g {
+        if i >= ga && i < gb {
+            mut have[i] = 1
+        }
+        if have[i] != 1 {
+            mut missing = missing + 1
+        }
+    }
+    if missing > 0 {
+        let w: i64 = os_write_file(hp, have)
+        free(have)
+        str_free(hp)
+        str_free(pp)
+        if w < 0 {
+            return Err(format("the store cannot note the groups of {hex} (error {w})"))
+        }
+        return Ok(false)
+    }
+    free(have)
+    // every group is there: the whole file once more against the id, with
+    // its hash tree, and then it is an object like any other
+    let mfd: i64 = os_open(pp)
+    let addr: i64 = __os_map_file(mfd, size)
+    os_close(mfd)
+    let key2: [u32] = make([u32], 8)
+    let flags2: i64 = blake3_mode_plain(key2)
+    let id2: [u8] = make([u8], 32)
+    let ob: [u8] = make([u8], blake3_outboard_size(size))
+    blake3_tree(id2, ob, addr, size, key2, flags2)
+    __os_release(addr, size)
+    let got2: StoreObj = store_obj(id2, STORE_BLOB, size)
+    free(key2)
+    free(id2)
+    if !store_same(got2, want) {
+        os_remove(pp)
+        os_remove(hp)
+        return Err(format("the bytes do not have the id {hex}: the object that was fetched is dropped"))
+    }
+    let op: string = store_path(dir, "outboard", want, "")
+    store_write_file(dir, op, i64(ob.ptr), ob.len, 292)?
+    str_free(op)
+    free(ob)
+    let final: string = store_path(dir, "objects", want, "")
+    let re: i64 = os_rename(pp, final)
+    os_remove(hp)
+    str_free(hp)
+    str_free(pp)
+    if re < 0 {
+        return Err(format("the store cannot make {final} (error {re})"))
+    }
+    str_free(final)
+    mut r = Ok(true)
+}
+
+// The object o is not on this machine: the daemon that runs this program
+// is asked to fetch the groups that hold its bytes from..to (the whole
+// object when to is 0) from the machine that has it.  The daemon gives a
+// program that it runs for a graph its address and a key in the
+// environment (ALANG_STORE_DAEMON, ALANG_STORE_KEY); a program without
+// them has the objects of this machine only.  The call waits for the
+// answer, and with it the thread: Ok(0) when the bytes are in the store.
+fn store_far(o: StoreObj, from: i64, to: i64) (r: Result<i64, string>) {
+    let hex: string = store_hex(o)
+    let daemon: string = os_env("ALANG_STORE_DAEMON")
+    let key: string = os_env("ALANG_STORE_KEY")
+    if daemon == 0 || key == 0 {
+        return Err(format("the object {hex} is not in this store"))
+    }
+    // ADDRESS:PORT, an IPv6 address in brackets
+    let d: [u8] = str_bytes(daemon)
+    let colon: i64 = d.len
+    while colon > 0 && d[colon - 1] != ':' {
+        mut colon = colon - 1
+    }
+    let port: i64 = store_num(d[colon..])
+    let host: [u8] = d[..0]
+    if colon > 1 {
+        mut host = d[..colon - 1]
+        if host.len > 2 && host[0] == '[' {
+            mut host = host[1..host.len - 1]
+        }
+    }
+    let ip = make(NetIp)
+    if port <= 0 || net_ip_parse(host, ip) < 0 {
+        return Err(format("ALANG_STORE_DAEMON is no address of a daemon: {daemon}"))
+    }
+    let fd: i64 = net_connect(ip, port)
+    free(ip)
+    let fine: bool = fd >= 0
+    if fine {
+        mut fine = net_wait(fd, 4, 10000) && net_connected(fd) == 0
+    }
+    if !fine {
+        if fd >= 0 {
+            net_close(fd)
+        }
+        return Err(format("the object {hex} is not in this store, and the daemon at {daemon} does not answer"))
+    }
+    let kind: string = "b"
+    if o.kind == STORE_TREE {
+        mut kind = "t"
+    }
+    let q: string = format("POST /v1/store/fetch?id={hex}&kind={kind}&len={o.len}&from={from}&to={to} HTTP/1.1\r\nHost: dfvmd\r\nAuthorization: Bearer {key}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    let qb: [u8] = str_bytes(q)
+    let sent: i64 = 0
+    while fine && sent < qb.len {
+        let k: i64 = net_send(fd, i64(qb.ptr) + sent, qb.len - sent)
+        if k > 0 {
+            mut sent = sent + k
+        } else if net_again(k) == 1 {
+            mut fine = net_wait(fd, 4, 10000)
+        } else {
+            mut fine = false
+        }
+    }
+    str_free(q)
+    // the answer: a status line, and a text when it is no 200
+    let b = make(Buf)
+    buf_init(b, 1024)
+    let go: bool = fine
+    while go {
+        // a large object from a far machine takes its time
+        if !net_wait(fd, 1, 3600000) {
+            mut go = false
+            mut fine = false
+        } else {
+            buf_room(b, 1024)
+            let k: i64 = net_recv(fd, buf_ptr(b) + buf_len(b), 1024)
+            if k > 0 {
+                mut b.len = b.len + k
+            } else if net_again(k) == 0 {
+                mut go = false
+            }
+        }
+    }
+    net_close(fd)
+    let ans: [u8] = buf_view(b)
+    if !fine || ans.len < 12 {
+        buf_free(b)
+        return Err(format("the object {hex} is not in this store, and the daemon at {daemon} gave no answer"))
+    }
+    if ans[9] == '2' && ans[10] == '0' && ans[11] == '0' {
+        buf_free(b)
+        free(b)
+        str_free(hex)
+        return Ok(0)
+    }
+    // {"error":"TEXT"}
+    let at: i64 = 0
+    let text: [u8] = ans[..0]
+    while at + 9 < ans.len && text.len == 0 {
+        if ans[at] == '"' && ans[at + 1] == 'e' && ans[at + 6] == '"' && ans[at + 7] == ':' && ans[at + 8] == '"' {
+            let end: i64 = at + 9
+            while end < ans.len && ans[end] != '"' {
+                mut end = end + 1
+            }
+            mut text = ans[at + 9..end]
+        }
+        mut at = at + 1
+    }
+    let why: string = str_from(text)
+    mut r = Err(format("the object {hex} is not in this store, and its daemon says: {why}"))
+    buf_free(b)
+    free(b)
 }
 
 // === Finding an object by a text ===
