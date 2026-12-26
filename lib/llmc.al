@@ -1650,6 +1650,143 @@ fn llm_text_call(d: *LlmDoc, body: [u8], names: [u8], parts: *Vec<LlmPart>, n: i
     str_free(nm)
 }
 
+fn llm_name_byte(c: i64) (r: bool) {
+    mut r = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+// Where the name of an argument and its colon end, when they stand at
+// t[at] behind spaces ("city:"), else -1.
+fn llm_loose_name(t: [u8], at: i64) (r: i64) {
+    let i: i64 = at
+    while i < t.len && (t[i] == ' ' || t[i] == '\n') {
+        mut i = i + 1
+    }
+    let from: i64 = i
+    while i < t.len && llm_name_byte(t[i]) {
+        mut i = i + 1
+    }
+    mut r = -1
+    if i > from && i < t.len && t[i] == ':' { mut r = i + 1 }
+}
+
+// One value that a model wrote without the marks of JSON, as JSON at the
+// end of out: a number, true, false and null as they are, anything else
+// as a string (without quotes around it, and without the mark <|"|>
+// that a model puts there).
+fn llm_loose_value(v: [u8], out: *Buf) {
+    let a: i64 = 0
+    let e: i64 = v.len
+    while a < e && (v[a] == ' ' || v[a] == '\n') {
+        mut a = a + 1
+    }
+    while e > a && (v[e - 1] == ' ' || v[e - 1] == '\n') {
+        mut e = e - 1
+    }
+    let go: bool = true
+    while go {
+        mut go = false
+        if e - a >= 5 && llm_begins(v[a..e], "<|\"|>") {
+            mut a = a + 5
+            mut go = true
+        }
+        if e - a >= 5 && llm_begins(v[e - 5..e], "<|\"|>") {
+            mut e = e - 5
+            mut go = true
+        }
+    }
+    if e - a >= 2 && v[a] == '"' && v[e - 1] == '"' {
+        mut a = a + 1
+        mut e = e - 1
+    }
+    let t: [u8] = v[a..e]
+    // a number: digits, with a sign before and a point among them
+    let digits: i64 = 0
+    let points: i64 = 0
+    let number: bool = t.len > 0
+    for i in 0..t.len {
+        if t[i] >= '0' && t[i] <= '9' {
+            mut digits = digits + 1
+        } else if t[i] == '.' && i > 0 && i + 1 < t.len {
+            mut points = points + 1
+        } else if !(t[i] == '-' && i == 0) {
+            mut number = false
+        }
+    }
+    if (number && digits > 0 && points <= 1 && digits <= 15) || llm_same(t, "true") || llm_same(t, "false") || llm_same(t, "null") {
+        buf_add(out, t)
+    } else {
+        json_put_str(out, t)
+    }
+}
+
+// The arguments of a call as a model writes them that learned another
+// form than JSON, {city:Paris,days:3,tags:[a,b]}, as a JSON object at the
+// end of out: names without quotes, and values without them, each up to
+// the comma before the next name or to the brace that ends t.  false
+// when t is not of that form.
+fn llm_loose_args(t: [u8], out: *Buf) (r: bool) {
+    mut r = false
+    if t.len < 2 || t[0] != '{' || t[t.len - 1] != '}' { return }
+    let end: i64 = t.len - 1
+    buf_byte(out, '{')
+    let i: i64 = 1
+    while i < end && (t[i] == ' ' || t[i] == '\n') {
+        mut i = i + 1
+    }
+    let ok: bool = true
+    while i < end && ok {
+        let v: i64 = llm_loose_name(t, i)
+        if v < 0 {
+            mut ok = false
+        } else {
+            // the name, without the spaces before it
+            let a: i64 = i
+            while t[a] == ' ' || t[a] == '\n' {
+                mut a = a + 1
+            }
+            llm_comma(out)
+            json_put_str(out, t[a..v - 1])
+            buf_byte(out, ':')
+            // the value: up to a comma that a name follows, or to the end
+            let e: i64 = v
+            let depth: i64 = 0
+            let found: bool = false
+            while e < end && !found {
+                if t[e] == '[' { mut depth = depth + 1 }
+                if t[e] == ']' && depth > 0 { mut depth = depth - 1 }
+                if t[e] == ',' && depth == 0 && llm_loose_name(t, e + 1) >= 0 { mut found = true } else { mut e = e + 1 }
+            }
+            let value: [u8] = llm_trim_end(t[v..e])
+            let first: i64 = 0
+            while first < value.len && value[first] == ' ' {
+                mut first = first + 1
+            }
+            if first < value.len && value[first] == '[' && value[value.len - 1] == ']' {
+                // a list: its values between commas
+                buf_byte(out, '[')
+                let k: i64 = first + 1
+                while k < value.len - 1 {
+                    let c: i64 = k
+                    while c < value.len - 1 && value[c] != ',' {
+                        mut c = c + 1
+                    }
+                    if llm_trim_end(value[k..c]).len > 0 {
+                        llm_comma(out)
+                        llm_loose_value(value[k..c], out)
+                    }
+                    mut k = c + 1
+                }
+                buf_byte(out, ']')
+            } else {
+                llm_loose_value(value, out)
+            }
+            mut i = e + 1
+        }
+    }
+    buf_byte(out, '}')
+    mut r = ok
+}
+
 // The bytes without the spaces and line ends at their end.
 fn llm_trim_end(t: [u8]) (r: [u8]) {
     let n: i64 = t.len
@@ -1665,7 +1802,8 @@ fn llm_trim_end(t: [u8]) (r: [u8]) {
 // marks out at times: so a JSON object of that form that names one of
 // the tools (names) and stands at the end of the text, from the start of
 // a line on, alone or in a block of ``` or ```json, is a call too, and so
-// is call:NAME{...} with the arguments as JSON.  The
+// is call:NAME{...} with the arguments as JSON, or as Gemma writes them,
+// {city:Paris,days:3} (llm_loose_args).  The
 // text before the first call goes to shown, the calls to parts (their ids
 // count from n0): how many.
 fn llm_text_calls(d: *LlmDoc, text: [u8], names: [u8], shown: *Buf, parts: *Vec<LlmPart>, n0: i64) (r: i64) {
@@ -1727,6 +1865,19 @@ fn llm_text_calls(d: *LlmDoc, text: [u8], names: [u8], shown: *Buf, parts: *Vec<
                         if llm_text_call(d, buf_view(j), names, parts, n0) {
                             mut r = 1
                             mut first = i
+                        } else {
+                            // the arguments in the form of the model's own: {city:Paris}
+                            buf_clear(j)
+                            buf_str(j, "{\"name\":")
+                            json_put_str(j, rest[5..brace])
+                            buf_str(j, ",\"arguments\":")
+                            if llm_loose_args(rest[brace..], j) {
+                                buf_byte(j, '}')
+                                if llm_text_call(d, buf_view(j), names, parts, n0) {
+                                    mut r = 1
+                                    mut first = i
+                                }
+                            }
                         }
                         buf_free(j)
                         free(j)

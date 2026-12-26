@@ -567,14 +567,29 @@ for api in ('openai', 'anthropic'):
                             ('call:get_weather{"city": "Bonn"}', ''),
                             ('{"tool_call": {"name": "get_weather", "arguments": {"city": "Bonn"}}}', ''),
                             ('I look it up.\ncall:get_weather{"city": "Bonn"}\n', 'I look it up.'),
+                            ('call:get_weather{city:Bonn}', ''),
+                            ('call:get_weather{city:<|"|>Bonn<|"|>}', ''),
+                            ('One moment.\ncall:get_weather{ city: "Bonn" }\n', 'One moment.'),
                             ('To the tool.\n\ntool_call\n\n{"name": "get_weather", "arguments": {"city": "Bonn"}}\n', 'To the tool.')):
             mock.say(text_of(said, stream=stream, size=3))
             r = p.ask('stream' if stream else 'wait')
             part = p.chat()['messages'][-1]['parts'][-1]
             check(f'{api}: tools as text: a call without its marks: {said[:24]!r}, {how}', r.get('ok') and r['stop'] == 'tools' and r['calls'] == 1 and r['answer'] == shown and json.loads(part['text']) == {'city': 'Bonn'} and part['name'] == 'get_weather' and (not stream or r['deltas'].strip() == shown), (r, part))
             p.do('result', id=part['id'], name='get_weather', text='mild')
+        # the arguments as Gemma writes them: names and values without quotes
+        for said, want in (('call:get_weather{city:New York, NY,unit:celsius}', {'city': 'New York, NY', 'unit': 'celsius'}),
+                           ('call:get_weather{city:Bonn,days:3,low:-2.5,wet:true,none:null,tags:[a,b c, 7],zip:0123456789012345}',
+                            {'city': 'Bonn', 'days': 3, 'low': -2.5, 'wet': True, 'none': None, 'tags': ['a', 'b c', 7], 'zip': '0123456789012345'}),
+                           ('call:get_weather{}', {}),
+                           ('call:get_weather{city:<|"|>Rome, the city: old<|"|>,note:a "quote" and a \\ in it}', {'city': 'Rome, the city: old', 'note': 'a "quote" and a \\ in it'}),
+                           ('call:get_weather{city:1.2.3,when:2026-12-31,n:-}', {'city': '1.2.3', 'when': '2026-12-31', 'n': '-'})):
+            mock.say(text_of(said, stream=stream, size=3))
+            r = p.ask('stream' if stream else 'wait')
+            part = p.chat()['messages'][-1]['parts'][-1]
+            check(f'{api}: tools as text: arguments without quotes: {said[:30]!r}, {how}', r.get('ok') and r['stop'] == 'tools' and r['calls'] == 1 and r['answer'] == '' and json.loads(part['text']) == want and part['name'] == 'get_weather', (r, part))
+            p.do('result', id=part['id'], name='get_weather', text='mild')
         # an object that names no tool, and one in the middle of a line, are text
-        for said in ('{"name": "someone", "arguments": {}}', 'Write {"name": "get_weather", "arguments": {}} to call it.', '{"name": "get_weather", "arguments": 5}', '```python\nprint(1)\n```', 'tool_call is a word.\nto', 'call:nobody{"city": "Bonn"}', 'call:get_weather{not json}', 'cal'):
+        for said in ('{"name": "someone", "arguments": {}}', 'Write {"name": "get_weather", "arguments": {}} to call it.', '{"name": "get_weather", "arguments": 5}', '```python\nprint(1)\n```', 'tool_call is a word.\nto', 'call:nobody{"city": "Bonn"}', 'call:get_weather{not json}', 'call:nobody{city:Bonn}', 'call:get_weather{city Bonn}', 'call:get_weather{:Bonn}', 'call:get_weather{city:Bonn} and more', 'cal'):
             mock.say(text_of(said, stream=stream, size=3))
             r = p.ask('stream' if stream else 'wait')
             check(f'{api}: tools as text: no call: {said[:24]!r}, {how}', r.get('ok') and r['stop'] == 'end' and r['calls'] == 0 and r['answer'] == said and (not stream or r['deltas'] == said), r)
