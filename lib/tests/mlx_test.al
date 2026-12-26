@@ -157,6 +157,65 @@ fn main(args: [string]) (r: i64) {
     out("rms_norm_plain", x.rms_norm(MlxArray { id: 0 }, 0.00001))
     out("layer_norm", x.layer_norm(w, bias, 0.00001))
 
+    // for models: gated units, rotations, attention, caches, weights
+    // in fewer bits, weights from the bytes of a file
+    out("gelu_tanh", x.gelu_tanh())
+    out("geglu", x.geglu(y))
+    out("swiglu", x.swiglu(y))
+    let h4 = mlx_random_normal([1, 2, 6, 8], 11)
+    out("h4", h4)
+    out("rope", h4.rope(8, false, 10000.0, 1.0, 3))
+    out("rope_trad", h4.rope(8, true, 10000.0, 1.0, 3))
+    out("rope_part", h4.rope(4, false, 100.0, 0.5, 0))
+    let zero: f64 = 0.0
+    let inf: f64 = 1.0 / zero
+    let freqs = mlx_array([1.0, 7.5, f32(inf), f32(inf)], [4])
+    out("rope_freqs", h4.rope_freqs(8, false, 1.0, 5, freqs))
+    let q4 = mlx_random_normal([1, 4, 3, 8], 12)
+    let k4 = mlx_random_normal([1, 2, 5, 8], 13)
+    let v4 = mlx_random_normal([1, 2, 5, 8], 14)
+    out("q4", q4)
+    out("k4", k4)
+    out("v4", v4)
+    out("sdpa", mlx_sdpa(q4, k4, v4, 0.35, MlxArray { id: 0 }))
+    out("sdpa_causal", mlx_sdpa_causal(q4, k4, v4, 0.35))
+    let seen = mlx_from_bytes([1, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1], [3, 5], MLX_BOOL)
+    out("seen", seen)
+    out("sdpa_mask", mlx_sdpa(q4, k4, v4, 0.35, seen))
+    let base = mlx_zeros([2, 5])
+    out("slice_update", base.slice_update(mlx_full([2, 2], 7.0), [0, 1], [2, 3]))
+    let wq = mlx_random_normal([16, 64], 15)
+    out("wq", wq)
+    let q8 = mlx_quantize(wq, 32, 8)
+    let q4b = mlx_quantize(wq, 64, 4)
+    check("quantize", q8.ok() && q4b.ok() && mlx_eval_all(q8.parts()))
+    out("deq8", q8.dequantize())
+    out("deq4", q4b.dequantize())
+    let xq = mlx_random_normal([3, 64], 16)
+    out("xq", xq)
+    out("qmatmul8", xq.qmatmul(q8))
+    out("qmatmul4", xq.qmatmul(q4b))
+    // f32 from its bytes, also where they do not start at a multiple of 4
+    let fs: [f32] = [1.5, -2.25, 3.0, 1000.125, -0.0625, 6.0]
+    let raw = make([u8], 25)
+    let fb = view([u8], fs.ptr, 24)
+    for i in 0..24 { mut raw[i + 1] = fb[i] }
+    let fa = mlx_from_bytes(fb, [2, 3], MLX_F32)
+    let fu = mlx_from_bytes(raw[1..], [2, 3], MLX_F32)
+    let want = mlx_array(fs, [2, 3])
+    check("from bytes, f32", fa.ok() && fa.sub(want).abs().max().item() == 0.0)
+    check("from bytes, f32 at an odd place", fu.ok() && fu.sub(want).abs().max().item() == 0.0)
+    // bf16 as the upper 16 bits of an f32: 1, 2, -3, 0.25
+    let hb = mlx_from_bytes([0x80, 0x3f, 0x00, 0x40, 0x40, 0xc0, 0x80, 0x3e], [4], MLX_BF16)
+    check("from bytes, bf16", hb.ok() && hb.dtype() == MLX_BF16
+          && hb.as_type(MLX_F32).sub(mlx_array([1.0, 2.0, -3.0, 0.25], [4])).abs().max().item() == 0.0)
+    mlx_clear()
+    check("from too few bytes", !mlx_from_bytes(fb[..20], [2, 3], MLX_F32).ok())
+    mlx_clear()
+    check("the version of MLX", str_len(mlx_version()) > 0)
+    let old = mlx_set_cache_limit(1 << 28)
+    check("a limit of the cache", old >= 0 && mlx_set_cache_limit(old) == 1 << 28)
+
     // made from nothing
     out("arange", mlx_arange(1.0, 4.0, 0.5))
     out("eye", mlx_eye(4))

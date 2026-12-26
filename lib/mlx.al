@@ -33,6 +33,13 @@
 //   result.keep()                             // stays
 //   mlx_release(m)                            // all the others made since m
 //
+// For models: arrays from the bytes of a mapped file (mlx_from_bytes),
+// matrices in fewer bits (mlx_quantize, x.qmatmul), the rotation of
+// positions (a.rope), attention (mlx_sdpa), a cache that grows in place
+// (a.slice_update) and the gated units of an MLP (a.geglu, a.swiglu):
+// the engine of lib/llm on the GPU (lib/llm/mlx_engine.al) is written
+// with them.
+//
 // A call that fails (shapes that do not fit, a kernel that does not
 // compile, a freed array) gives the array 0 and keeps the reason, which
 // mlx_error() gives; operations on the array 0 fail in turn, so a chain
@@ -75,6 +82,8 @@ const MLX_LE = 11
 const MLX_GE = 12
 const MLX_NE = 13
 const MLX_MOD = 14
+const MLX_GEGLU = 15    // gelu_tanh(a) * b
+const MLX_SWIGLU = 16   // silu(a) * b
 
 const MLX_NEG = 0
 const MLX_EXP = 1
@@ -95,6 +104,7 @@ const MLX_GELU = 15
 const MLX_RECIPROCAL = 16
 const MLX_ROUND = 17
 const MLX_NOT = 18
+const MLX_GELU_TANH = 19
 
 const MLX_SUM = 0
 const MLX_MEAN = 1
@@ -147,6 +157,16 @@ extern fn amx_slice(a: i64, start: [i64], stop: [i64]) (r: i64)
 extern fn amx_take(a: i64, idx: i64, axis: i64) (r: i64)
 extern fn amx_concat(hs: [i64], axis: i64) (r: i64)
 extern fn amx_norm(kind: i64, x: i64, w: i64, b: i64, eps: f64) (r: i64)
+extern fn amx_version() (r: string)
+extern fn amx_limit(which: i64, bytes: i64) (r: i64)
+extern fn amx_eval_all(hs: [i64]) (r: i64)
+extern fn amx_from_bytes(data: [u8], shape: [i64], t: i64) (r: i64)
+extern fn amx_slice_update(a: i64, u: i64, start: [i64], stop: [i64]) (r: i64)
+extern fn amx_rope(x: i64, dims: i64, traditional: i64, base: f64, scale: f64, offset: i64, freqs: i64) (r: i64)
+extern fn amx_sdpa(q: i64, k: i64, v: i64, scale: f64, mask: i64, causal: i64) (r: i64)
+extern fn amx_quantize(w: i64, group: i64, bits: i64, out: [i64]) (r: i64)
+extern fn amx_qmatmul(x: i64, w: i64, s: i64, b: i64, transpose: i64, group: i64, bits: i64) (r: i64)
+extern fn amx_dequantize(w: i64, s: i64, b: i64, group: i64, bits: i64) (r: i64)
 extern fn amx_kernel(name: string, inputs: string, outputs: string, source: string, header: string) (r: i64)
 extern fn amx_kernel_run(k: i64, ins: [i64], shapes: [i64], types: [i64], grid: [i64], group: [i64],
                          templ: string, outs: [i64]) (r: i64)
@@ -199,6 +219,18 @@ fn mlx_reset_peak() { let k = amx_memory(2) }
 
 // Give the buffers that MLX keeps for later back to the system.
 fn mlx_clear_cache() { let k = amx_memory(4) }
+
+// The version of MLX, such as "0.32.5".
+fn mlx_version() (r: string) { mut r = amx_version() }
+
+// Limits of memory, in bytes; each gives the limit before (-1 on a
+// failure).  The cache: buffers of freed arrays that MLX keeps for the
+// next ones (mlx_clear_cache gives them back now).  The memory: above it
+// MLX waits for the work that runs before it makes more arrays.  Wired:
+// the memory of the arrays that the system may not page out (0: none).
+fn mlx_set_cache_limit(bytes: i64) (old: i64) { mut old = amx_limit(0, bytes) }
+fn mlx_set_memory_limit(bytes: i64) (old: i64) { mut old = amx_limit(1, bytes) }
+fn mlx_set_wired_limit(bytes: i64) (old: i64) { mut old = amx_limit(2, bytes) }
 
 // The reason of the last failure, "" when none came since mlx_clear().
 fn mlx_error() (r: string) { mut r = amx_error() }
@@ -253,6 +285,95 @@ fn mlx_random_uniform(shape: [i64], lo: f64, hi: f64, seed: i64) (r: MlxArray) {
 
 // The array of a file of NumPy (.npy), which numpy.load reads too.
 fn mlx_load(path: string) (r: MlxArray) { mut r = MlxArray { id: amx_load(path) } }
+
+// An array of the type t (MLX_BF16, MLX_F32, ...) from the bytes of its
+// elements as they lie in memory, row by row: the weights of a file that
+// the program mapped (lib/llm/safetensors.al).  data.len is the product of
+// the shape times the size of an element; the bytes are copied.
+fn mlx_from_bytes(data: [u8], shape: [i64], t: i64) (r: MlxArray) {
+    mut r = MlxArray { id: amx_from_bytes(data, shape, t) }
+}
+
+// Compute the arrays now, together (one pass for what they share): true
+// when that worked.
+fn mlx_eval_all(xs: [MlxArray]) (ok: bool) {
+    let hs = make([i64], xs.len)
+    for i in 0..xs.len { mut hs[i] = xs[i].id }
+    mut ok = amx_eval_all(hs) == 0
+    free(hs)
+}
+
+// Attention: softmax(q k^T scale + mask) v for the queries q [B, H, T, D]
+// and the keys and values k, v [B, Hk, L, D], where H is a multiple of Hk
+// (query head h takes key head h / (H / Hk)).  mask is added to the
+// scores: [T, L] or a shape that broadcasts to [B, H, T, L] (-inf: not
+// seen), or of MLX_BOOL (false: not seen); MlxArray { id: 0 }: none.
+// The result has the shape of q.
+fn mlx_sdpa(q: MlxArray, k: MlxArray, v: MlxArray, scale: f64, mask: MlxArray) (r: MlxArray) {
+    mut r = MlxArray { id: amx_sdpa(q.id, k.id, v.id, scale, mask.id, 0) }
+}
+
+// The same where query t sees the keys up to L - T + t: the last T
+// positions are the queries'.
+fn mlx_sdpa_causal(q: MlxArray, k: MlxArray, v: MlxArray, scale: f64) (r: MlxArray) {
+    mut r = MlxArray { id: amx_sdpa(q.id, k.id, v.id, scale, 0, 1) }
+}
+
+// A matrix in fewer bits (mlx_quantize): its weights packed, and a scale
+// and a bias for every group of weights of a row (w = scale * q + bias).
+struct MlxQuant {
+    w: MlxArray,
+    scales: MlxArray,
+    biases: MlxArray,
+    group: i64,         // weights of a group: 32, 64 or 128
+    bits: i64           // 2, 3, 4, 5, 6 or 8
+}
+
+// w [..., N] (N a multiple of group) in bits, with a scale and a bias of
+// the type of w for every group weights along the last axis.  A failure
+// gives arrays 0.
+fn mlx_quantize(w: MlxArray, group: i64, bits: i64) (r: MlxQuant) {
+    let out = make([i64], 3)
+    let n = amx_quantize(w.id, group, bits, out)
+    mut r = MlxQuant { w: MlxArray { id: 0 }, scales: MlxArray { id: 0 }, biases: MlxArray { id: 0 }, group: group, bits: bits }
+    if n == 3 {
+        mut r.w = MlxArray { id: out[0] }
+        mut r.scales = MlxArray { id: out[1] }
+        mut r.biases = MlxArray { id: out[2] }
+    }
+    free(out)
+}
+
+impl MlxQuant {
+    fn ok(self) (yes: bool) { mut yes = self.w.id != 0 && self.scales.id != 0 }
+
+    // The weights as floats again (the type of the scales).
+    fn dequantize(self) (r: MlxArray) {
+        mut r = MlxArray { id: amx_dequantize(self.w.id, self.scales.id, self.biases.id, self.group, self.bits) }
+    }
+
+    // Its three arrays stay when a mark is released; or are freed.
+    fn keep(self) (r: MlxQuant) {
+        amx_keep(self.w.id)
+        amx_keep(self.scales.id)
+        amx_keep(self.biases.id)
+        mut r = self
+    }
+
+    fn free(self) {
+        amx_free(self.w.id)
+        amx_free(self.scales.id)
+        amx_free(self.biases.id)
+    }
+
+    // Its arrays, to compute them now (mlx_eval_all).
+    fn parts(self) (r: [MlxArray]) {
+        mut r = make([MlxArray], 3)
+        mut r[0] = self.w
+        mut r[1] = self.scales
+        mut r[2] = self.biases
+    }
+}
 
 // The arrays end to end along axis.
 fn mlx_concat(xs: [MlxArray], axis: i64) (r: MlxArray) {
@@ -376,6 +497,13 @@ impl MlxArray {
     fn round(self) (r: MlxArray) { mut r = MlxArray { id: amx_op1(MLX_ROUND, self.id) } }
     fn erf(self) (r: MlxArray) { mut r = MlxArray { id: amx_op1(MLX_ERF, self.id) } }
     fn relu(self) (r: MlxArray) { mut r = MlxArray { id: amx_op1(MLX_RELU, self.id) } }
+    // GELU of the tanh: x/2 (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3))), as
+    // gelu_pytorch_tanh
+    fn gelu_tanh(self) (r: MlxArray) { mut r = MlxArray { id: amx_op1(MLX_GELU_TANH, self.id) } }
+    // The gated units of an MLP: gelu_tanh(a) * b and silu(a) * b, each
+    // one kernel of the GPU.
+    fn geglu(self, b: MlxArray) (r: MlxArray) { mut r = MlxArray { id: amx_op2(MLX_GEGLU, self.id, b.id) } }
+    fn swiglu(self, b: MlxArray) (r: MlxArray) { mut r = MlxArray { id: amx_op2(MLX_SWIGLU, self.id, b.id) } }
     fn silu(self) (r: MlxArray) { mut r = MlxArray { id: amx_op1(MLX_SILU, self.id) } }
     fn gelu(self) (r: MlxArray) { mut r = MlxArray { id: amx_op1(MLX_GELU, self.id) } }
     fn recip(self) (r: MlxArray) { mut r = MlxArray { id: amx_op1(MLX_RECIPROCAL, self.id) } }
@@ -407,6 +535,14 @@ impl MlxArray {
     // The part from start up to stop, a number for every dimension.
     fn slice(self, start: [i64], stop: [i64]) (r: MlxArray) {
         mut r = MlxArray { id: amx_slice(self.id, start, stop) }
+    }
+
+    // A new array: this one with the part from start up to stop replaced
+    // by u (of that shape).  When this array's handle is freed before the
+    // new one is computed, the new one takes its memory: a cache that grows
+    // in place (free the old handle, keep the new).
+    fn slice_update(self, u: MlxArray, start: [i64], stop: [i64]) (r: MlxArray) {
+        mut r = MlxArray { id: amx_slice_update(self.id, u.id, start, stop) }
     }
 
     // Rows i (an array of MLX_I32) along axis.
@@ -444,6 +580,34 @@ impl MlxArray {
 
     fn layer_norm(self, w: MlxArray, b: MlxArray, eps: f64) (r: MlxArray) {
         mut r = MlxArray { id: amx_norm(1, self.id, w.id, b.id, eps) }
+    }
+
+    // === For models ===
+
+    // The rotation of positions (RoPE) of the array [..., T, D]: row t is
+    // at position offset + t, and of its first dims values pair i turns by
+    // the angle position * scale * base^(-2i / dims).  The pairs are (i, i +
+    // dims / 2), or (2i, 2i + 1) when traditional.
+    fn rope(self, dims: i64, traditional: bool, base: f64, scale: f64, offset: i64) (r: MlxArray) {
+        let tr: i64 = 0
+        if traditional { mut tr = 1 }
+        mut r = MlxArray { id: amx_rope(self.id, dims, tr, base, scale, offset, 0) }
+    }
+
+    // The same with the angle position * scale / freqs[i] for pair i
+    // (freqs: dims / 2 numbers, f32; infinity for a pair that does not
+    // turn).
+    fn rope_freqs(self, dims: i64, traditional: bool, scale: f64, offset: i64, freqs: MlxArray) (r: MlxArray) {
+        let tr: i64 = 0
+        if traditional { mut tr = 1 }
+        mut r = MlxArray { id: amx_rope(self.id, dims, tr, 0.0, scale, offset, freqs.id) }
+    }
+
+    // This array times the transposed matrix of q: x q^T, the weights of a
+    // layer of rows of outputs (mlx_quantize of [out, in]).  The type of
+    // this array is that of the scales.
+    fn qmatmul(self, q: MlxQuant) (r: MlxArray) {
+        mut r = MlxArray { id: amx_qmatmul(self.id, q.w.id, q.scales.id, q.biases.id, 1, q.group, q.bits) }
     }
 }
 

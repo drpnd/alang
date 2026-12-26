@@ -2,6 +2,7 @@
 # Build a program that imports lib/mlx.al: arrays of MLX on Apple's GPU.
 #
 #   bash tools/mlx/build.sh PROGRAM.al OUT
+#   bash tools/mlx/build.sh --find        (the folder of MLX, or status 1)
 #
 # The program is compiled with the self-hosting compiler from the top of
 # the repository (where its imports are; ALANG_HOME when it is set),
@@ -27,6 +28,28 @@ fail() {
     exit 1
 }
 
+# MLX: its headers and its library
+find_mlx() {
+    [ "$(uname -s)" = Darwin ] || return 1
+    MLX="${MLX_PREFIX:-}"
+    if [ -z "$MLX" ]; then
+        for py in ${PYTHON:-} python3 /opt/local/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+            command -v "$py" > /dev/null 2>&1 || continue
+            p="$("$py" -E -c 'import mlx; print(list(mlx.__path__)[0])' 2> /dev/null)" || continue
+            if [ -f "$p/include/mlx/mlx.h" ] && [ -f "$p/lib/libmlx.dylib" ]; then
+                MLX="$p"
+                break
+            fi
+        done
+    fi
+    [ -n "$MLX" ] && [ -f "$MLX/include/mlx/mlx.h" ] && [ -f "$MLX/lib/libmlx.dylib" ]
+}
+
+if [ "${1:-}" = "--find" ]; then
+    find_mlx || exit 1
+    echo "$MLX"
+    exit 0
+fi
 [ $# -eq 2 ] || fail "usage: tools/mlx/build.sh PROGRAM.al OUT"
 [ "$(uname -s)" = Darwin ] || fail "MLX on the GPU is for macOS (Apple silicon)"
 PROG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -35,20 +58,7 @@ OUT="$2"
 mkdir -p "$(dirname "$OUT")" || fail "cannot make the folder of $OUT"
 OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 
-# MLX: its headers and its library
-MLX="${MLX_PREFIX:-}"
-if [ -z "$MLX" ]; then
-    for py in ${PYTHON:-} python3 /opt/local/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
-        command -v "$py" > /dev/null 2>&1 || continue
-        p="$("$py" -E -c 'import mlx; print(list(mlx.__path__)[0])' 2> /dev/null)" || continue
-        if [ -f "$p/include/mlx/mlx.h" ] && [ -f "$p/lib/libmlx.dylib" ]; then
-            MLX="$p"
-            break
-        fi
-    done
-fi
-[ -n "$MLX" ] && [ -f "$MLX/include/mlx/mlx.h" ] && [ -f "$MLX/lib/libmlx.dylib" ] \
-    || fail "no MLX with headers (pip install mlx, then PYTHON=that python3; or MLX_PREFIX)"
+find_mlx || fail "no MLX with headers (pip install mlx, then PYTHON=that python3; or MLX_PREFIX)"
 
 CXX="${CXX:-xcrun clang++}"
 SDK="$(xcrun --show-sdk-path)" || fail "no SDK (xcode-select --install)"

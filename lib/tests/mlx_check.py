@@ -175,6 +175,70 @@ def check_all(d):
     var = ((x - mu) ** 2).mean(-1, keepdims=True)
     same("layer_norm", (x - mu) / np.sqrt(var + eps) * w + bias, rtol=1e-4, atol=1e-5)
 
+    c = math.sqrt(2 / math.pi)
+    gt = 0.5 * x * (1 + np.tanh(c * (x + 0.044715 * x ** 3)))
+    same("gelu_tanh", gt, rtol=5e-5)
+    same("geglu", gt * y, rtol=5e-5)
+    same("swiglu", x / (1 + np.exp(-x)) * y, rtol=5e-5)
+
+    def rope(h, dims, trad, inv, offset, scale=1.0):
+        # MLX: row t at position offset + t; the first dims values turn
+        out = h.copy()
+        T = h.shape[-2]
+        pos = (offset + np.arange(T))[:, None] * scale
+        ang = pos * inv[None, :]
+        cs, sn = np.cos(ang), np.sin(ang)
+        half = dims // 2
+        if trad:
+            a, b = h[..., 0:dims:2], h[..., 1:dims:2]
+            out[..., 0:dims:2] = a * cs - b * sn
+            out[..., 1:dims:2] = a * sn + b * cs
+        else:
+            a, b = h[..., :half], h[..., half:dims]
+            out[..., :half] = a * cs - b * sn
+            out[..., half:dims] = a * sn + b * cs
+        return out
+
+    h4 = load("h4").astype(np.float64)
+    inv8 = 10000.0 ** (-np.arange(0, 8, 2) / 8)
+    same("rope", rope(h4, 8, False, inv8, 3), rtol=1e-4, atol=1e-5)
+    same("rope_trad", rope(h4, 8, True, inv8, 3), rtol=1e-4, atol=1e-5)
+    same("rope_part", rope(h4, 4, False, 100.0 ** (-np.arange(0, 4, 2) / 4), 0, 0.5), rtol=1e-4, atol=1e-5)
+    same("rope_freqs", rope(h4, 8, False, np.array([1.0, 1 / 7.5, 0.0, 0.0]), 5), rtol=1e-4, atol=1e-5)
+
+    def sdpa(q, k, v, scale, mask=None):
+        H, Hk = q.shape[1], k.shape[1]
+        k = np.repeat(k, H // Hk, axis=1)
+        v = np.repeat(v, H // Hk, axis=1)
+        s = q @ k.transpose(0, 1, 3, 2) * scale
+        if mask is not None:
+            s = np.where(mask, s, -np.inf)
+        return softmax(s, -1) @ v
+
+    q4, k4, v4 = (load(n).astype(np.float64) for n in ("q4", "k4", "v4"))
+    same("sdpa", sdpa(q4, k4, v4, 0.35), rtol=1e-4, atol=1e-5)
+    T, L = q4.shape[2], k4.shape[2]
+    causal = np.arange(L)[None, :] <= (L - T + np.arange(T))[:, None]
+    same("sdpa_causal", sdpa(q4, k4, v4, 0.35, causal), rtol=1e-4, atol=1e-5)
+    same("seen", np.array([[1, 1, 0, 0, 1], [0, 1, 1, 1, 1], [0, 0, 0, 1, 1]], dtype=bool), exact=True)
+    same("sdpa_mask", sdpa(q4, k4, v4, 0.35, load("seen")), rtol=1e-4, atol=1e-5)
+    want = np.zeros((2, 5))
+    want[:, 1:3] = 7
+    same("slice_update", want, exact=True)
+
+    wq = load("wq").astype(np.float64)
+    for name, group, bits in (("deq8", 32, 8), ("deq4", 64, 4)):
+        CHECKS += 1
+        g = wq.reshape(16, -1, group)
+        step = (g.max(-1) - g.min(-1)) / (2 ** bits - 1)
+        err = np.abs(load(name).astype(np.float64) - wq).reshape(16, -1, group).max(-1)
+        # MLX moves the grid so that 0 is on it: an error up to a step
+        if not np.all(err <= step * 1.01 + 1e-6):
+            fail("%s: an error of %g steps" % (name, (err / step).max()))
+    xq = load("xq").astype(np.float64)
+    same("qmatmul8", xq @ load("deq8").astype(np.float64).T, rtol=1e-4, atol=1e-4)
+    same("qmatmul4", xq @ load("deq4").astype(np.float64).T, rtol=1e-4, atol=1e-4)
+
     same("arange", np.arange(1.0, 4.0, 0.5))
     same("eye", np.eye(4), exact=True)
     same("full", np.full((2, 3), 7.25), exact=True)

@@ -166,6 +166,48 @@ int64_t guard_n(F f)
 	return -1;
 }
 
+// GELU with tanh, x/2 (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3))), as one
+// kernel of the GPU for every shape (compiled: its eight steps fused).
+std::vector<mx::array> gelu_tanh_steps(const std::vector<mx::array> &in)
+{
+	auto &x = in[0];
+	auto c = mx::array(0.7978845608028654f, x.dtype());
+	auto k = mx::array(0.044715f, x.dtype());
+	auto inner = mx::multiply(c, mx::add(x, mx::multiply(k, mx::multiply(x, mx::multiply(x, x)))));
+	return {mx::multiply(mx::multiply(x, mx::array(0.5f, x.dtype())),
+			     mx::add(mx::array(1.0f, x.dtype()), mx::tanh(inner)))};
+}
+
+mx::array gelu_tanh(const mx::array &x)
+{
+	static auto f = mx::compile(gelu_tanh_steps, true);
+	return f({x})[0];
+}
+
+// The gated units of an MLP, act(a) * b, as one kernel each: GELU with
+// tanh (GeGLU) and x sigmoid(x) (SwiGLU).
+std::vector<mx::array> geglu_steps(const std::vector<mx::array> &in)
+{
+	return {mx::multiply(gelu_tanh_steps({in[0]})[0], in[1])};
+}
+
+std::vector<mx::array> swiglu_steps(const std::vector<mx::array> &in)
+{
+	return {mx::multiply(mx::multiply(in[0], mx::sigmoid(in[0])), in[1])};
+}
+
+mx::array geglu(const mx::array &a, const mx::array &b)
+{
+	static auto f = mx::compile(geglu_steps, true);
+	return f({a, b})[0];
+}
+
+mx::array swiglu(const mx::array &a, const mx::array &b)
+{
+	static auto f = mx::compile(swiglu_steps, true);
+	return f({a, b})[0];
+}
+
 int axis_of(const mx::array &a, int64_t axis)
 {
 	int64_t n = a.ndim();
@@ -498,6 +540,8 @@ int64_t amx_op2(int64_t op, int64_t a, int64_t b)
 		case 12: return put(mx::greater_equal(x, y));
 		case 13: return put(mx::not_equal(x, y));
 		case 14: return put(mx::remainder(x, y));
+		case 15: return put(geglu(x, y));
+		case 16: return put(swiglu(x, y));
 		}
 		fail("no operation " + std::to_string(op) + " of two arrays");
 	});
@@ -533,6 +577,7 @@ int64_t amx_op1(int64_t op, int64_t a)
 		case 16: return put(mx::reciprocal(x));
 		case 17: return put(mx::round(x));
 		case 18: return put(mx::logical_not(x));
+		case 19: return put(gelu_tanh(x));
 		}
 		fail("no operation " + std::to_string(op) + " of an array");
 	});
@@ -668,6 +713,205 @@ int64_t amx_norm(int64_t kind, int64_t x, int64_t w, int64_t b, double eps)
 		if (kind == 0)
 			return put(mx::fast::rms_norm(get(x), wo, static_cast<float>(eps)));
 		return put(mx::fast::layer_norm(get(x), wo, bo, static_cast<float>(eps)));
+	});
+}
+
+// === For models: weights, rotations, attention, caches ===
+
+// The version of MLX, such as "0.32.5".
+const char *amx_version(void)
+{
+	g_text = mx::version();
+	return g_text.c_str();
+}
+
+// A limit of memory in bytes: 0 the cache of freed buffers, 1 the memory
+// of the arrays (MLX waits for work to end above it), 2 the memory kept
+// wired; the limit before, or -1.
+int64_t amx_limit(int64_t which, int64_t bytes)
+{
+	return guard_n([&] {
+		if (bytes < 0)
+			fail("a limit of " + std::to_string(bytes) + " bytes");
+		auto b = static_cast<size_t>(bytes);
+		switch (which) {
+		case 0: return static_cast<int64_t>(mx::set_cache_limit(b));
+		case 1: return static_cast<int64_t>(mx::set_memory_limit(b));
+		case 2: return static_cast<int64_t>(mx::set_wired_limit(b));
+		}
+		fail("no limit " + std::to_string(which));
+	});
+}
+
+// Run what the n arrays need, together: 0, or -1.
+int64_t amx_eval_all(const int64_t *hs, int64_t n)
+{
+	return guard_n([&] {
+		std::vector<mx::array> xs;
+		for (int64_t i = 0; i < n; i++)
+			xs.push_back(get(hs[i]));
+		mx::eval(xs);
+		return int64_t{0};
+	});
+}
+
+// An array of the type from the n bytes at p, its elements as they lie in
+// memory (little-endian): the weights of a file that the program mapped.
+// The bytes are copied.
+int64_t amx_from_bytes(const uint8_t *p, int64_t n, const int64_t *shape, int64_t dims, int64_t type)
+{
+	return guard([&] {
+		auto s = shape_of(shape, dims);
+		auto t = dtype_of(type);
+		int64_t size = static_cast<int64_t>(mx::size_of(t));
+		if (elements(s) * size != n)
+			fail("a shape of " + std::to_string(elements(s)) + " elements for " + std::to_string(n) + " bytes");
+		// the elements of a copy where they are aligned
+		std::vector<uint64_t> tmp;
+		const uint8_t *q = p;
+		if (reinterpret_cast<uintptr_t>(p) % size != 0) {
+			tmp.resize(static_cast<size_t>((n + 7) / 8));
+			std::memcpy(tmp.data(), p, static_cast<size_t>(n));
+			q = reinterpret_cast<const uint8_t *>(tmp.data());
+		}
+		switch (type) {
+		case 0: return put(mx::array(reinterpret_cast<const float *>(q), s, t));
+		case 1: return put(mx::array(reinterpret_cast<const mx::float16_t *>(q), s, t));
+		case 2: return put(mx::array(reinterpret_cast<const mx::bfloat16_t *>(q), s, t));
+		case 3: return put(mx::array(reinterpret_cast<const int32_t *>(q), s, t));
+		case 4: return put(mx::array(reinterpret_cast<const uint32_t *>(q), s, t));
+		case 5: return put(mx::array(reinterpret_cast<const bool *>(q), s, t));
+		case 6: return put(mx::array(reinterpret_cast<const int64_t *>(q), s, t));
+		case 7: return put(mx::array(q, s, t));
+		}
+		fail("no element type " + std::to_string(type));
+	});
+}
+
+// a with the part from start up to stop replaced by u (of that shape).
+// The array a is not changed: the result is a new one, which takes a's
+// memory when a has no other user when it is computed (free a's handle
+// first: a cache that grows in place).
+int64_t amx_slice_update(int64_t a, int64_t u, const int64_t *start, int64_t n, const int64_t *stop, int64_t m)
+{
+	return guard([&] {
+		auto &x = get(a);
+		if (n != static_cast<int64_t>(x.ndim()) || m != static_cast<int64_t>(x.ndim()))
+			fail("an update of " + std::to_string(n) + " starts and " + std::to_string(m)
+			     + " ends of an array of " + std::to_string(x.ndim()) + " dimensions");
+		mx::Shape s0, s1;
+		for (int64_t i = 0; i < n; i++) {
+			s0.push_back(static_cast<int32_t>(start[i]));
+			s1.push_back(static_cast<int32_t>(stop[i]));
+		}
+		return put(mx::slice_update(x, get(u), s0, s1));
+	});
+}
+
+// The rotation of positions (RoPE) of x [..., T, D]: row t is at position
+// offset + t, and the first dims values of it turn in pairs, (i, i +
+// dims/2), or (2i, 2i + 1) when traditional; pair i by the angle
+// position * scale * base^(-2i/dims), or position * scale / freqs[i]
+// when freqs (an array of dims/2) is not 0.
+int64_t amx_rope(int64_t x, int64_t dims, int64_t traditional, double base, double scale, int64_t offset, int64_t freqs)
+{
+	return guard([&] {
+		std::optional<float> b;
+		std::optional<mx::array> f;
+		if (freqs != 0)
+			f = get(freqs);
+		else
+			b = static_cast<float>(base);
+		return put(mx::fast::rope(get(x), static_cast<int>(dims), traditional != 0, b,
+					  static_cast<float>(scale), static_cast<int>(offset), f));
+	});
+}
+
+} // extern "C"
+
+namespace {
+
+// The attention of MLX, whose parameters changed with its versions: a
+// mask array, the causal mask (mode "causal") or none.
+template <typename Q>
+mx::array sdpa(const Q &q, const mx::array &k, const mx::array &v, float scale, const std::string &mode,
+	       const std::optional<mx::array> &mask)
+{
+	if constexpr (requires { mx::fast::scaled_dot_product_attention(q, k, v, scale, -1, mode, mask); }) {
+		return mx::fast::scaled_dot_product_attention(q, k, v, scale, -1, mode, mask);
+	} else {
+		std::vector<mx::array> ms;
+		if (mask)
+			ms.push_back(*mask);
+		return mx::fast::scaled_dot_product_attention(q, k, v, scale, mode, ms);
+	}
+}
+
+} // namespace
+
+extern "C" {
+
+// softmax(q k^T scale + mask) v for q [B, H, T, D], k and v [B, Hk, L, D]
+// (H a multiple of Hk: query head h takes key head h / (H / Hk)); mask (0:
+// none) is added to the scores, [T, L] or one that broadcasts to [B, H,
+// T, L], or a bool array (false: not seen); causal (1, no mask): query t
+// sees the keys up to L - T + t.
+int64_t amx_sdpa(int64_t q, int64_t k, int64_t v, double scale, int64_t mask, int64_t causal)
+{
+	return guard([&] {
+		std::optional<mx::array> m;
+		std::string mode;
+		if (mask != 0) {
+			m = get(mask);
+			mode = "array";
+		} else if (causal != 0) {
+			mode = "causal";
+		}
+		return put(sdpa(get(q), get(k), get(v), static_cast<float>(scale), mode, m));
+	});
+}
+
+// The weights w [..., N] in bits (2, 3, 4, 5, 6, 8) with a scale and a bias
+// for every group of group (32, 64, 128) along the last axis: the three
+// arrays (the packed weights, the scales and the biases) into out; 3, or
+// -1.
+int64_t amx_quantize(int64_t w, int64_t group, int64_t bits, int64_t *out, int64_t nout)
+{
+	return guard_n([&] {
+		auto parts = mx::quantize(get(w), static_cast<int>(group), static_cast<int>(bits));
+		int64_t n = 0;
+		for (auto &a : parts) {
+			int64_t h = put(a);
+			if (n < nout)
+				out[n] = h;
+			n++;
+		}
+		return n;
+	});
+}
+
+// x times the quantized matrix (w, scales, biases of amx_quantize):
+// x w^T when transpose, else x w.
+int64_t amx_qmatmul(int64_t x, int64_t w, int64_t scales, int64_t biases, int64_t transpose, int64_t group,
+		    int64_t bits)
+{
+	return guard([&] {
+		std::optional<mx::array> b;
+		if (biases != 0)
+			b = get(biases);
+		return put(mx::quantized_matmul(get(x), get(w), get(scales), b, transpose != 0,
+						static_cast<int>(group), static_cast<int>(bits)));
+	});
+}
+
+// The weights of amx_quantize as floats again (the type of the scales).
+int64_t amx_dequantize(int64_t w, int64_t scales, int64_t biases, int64_t group, int64_t bits)
+{
+	return guard([&] {
+		std::optional<mx::array> b;
+		if (biases != 0)
+			b = get(biases);
+		return put(mx::dequantize(get(w), get(scales), b, static_cast<int>(group), static_cast<int>(bits)));
 	});
 }
 
