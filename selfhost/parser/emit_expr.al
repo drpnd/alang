@@ -1278,7 +1278,9 @@ fn dfvm_slice_lit(nd: i64, t: i64) (r: i64)
     mut w = ast_a(nd)
     mut i = 0
     while w > 0 {
-        if words == 1 {
+        // a struct of one field is one word too, but a value of it is
+        // pushed as the words of a struct
+        if words == 1 && code_is_struct(c) == 0 {
             mut r = dfvm_push_name(tp)
             mut r = dfvm_add_off(i * sz)
             mut r = dfvm_expr_to(ast_a(w), c)

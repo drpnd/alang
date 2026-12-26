@@ -2578,8 +2578,10 @@ compile_and_run "slice_closures_take_and_give" \
 # slices; in a region from its arena; free gives it back.
 compile_and_run "slice_literals" \
     'struct P { x: i64, y: i64 }
+struct Q { id: i64 }
 fn total(xs: [i64]) (r: i64) { for v in xs { mut r = r + v } }
 fn bytes(b: [u8]) (r: i64) { for v in b { mut r = r + v } }
+fn ids(qs: [Q]) (r: i64) { for q in qs { mut r = r * 10 + q.id } }
 fn main() (r: i64) {
     for n in [0, 1, 3, 55] { print(n) print(" ") }
     println("")
@@ -2598,6 +2600,8 @@ fn main() (r: i64) {
     println([k, k * 2, total(xs)][2])
     let ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]
     println(ps[1].x + ps[0].y)
+    let q = Q { id: 7 }
+    println(ids([q, Q { id: 8 }, q]))
     let nested: [[u8]] = [[1], [2, 3, 4]]
     println(nested[1][2])
     free(xs)
@@ -2612,7 +2616,7 @@ fn main() (r: i64) {
     }
     println(same)
     mut r = 0
-}' "0 1 3 55 60 10 300 250 5.25 2.5 two 60 5 4 1000"
+}' "0 1 3 55 60 10 300 250 5.25 2.5 two 60 5 787 4 1000"
 compile_fails "slice_literal_empty" 'fn main() (r: i64) {
     let xs = []
     mut r = 0 }' "error: line 2: a slice without elements is make"
