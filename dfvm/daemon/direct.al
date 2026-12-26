@@ -23,7 +23,11 @@
 // the hub says how many values the reader may have: its daemon sends that
 // as the first C to the writer.  The hub knows of the edge only that the
 // parts end; its last line has no values for it.  A link that breaks ends
-// the part, and so the graph.
+// the part, and so the graph.  The daemon that sees its link break does
+// not know why: the hub may (the other daemon is gone), or the other
+// daemon (it heard nothing, and ended the link).  So it waits DIRECT_GRACE
+// before it tells the hub, and says nothing when the graph has ended
+// meanwhile: the hub names the cause, not what came of it.
 
 // A link of a graph to another daemon.
 struct DLink {
@@ -56,6 +60,11 @@ let g_dconns: i64 = 0       // connections that came with "dfvm-l1": 16
 let g_ndconns: i64 = 0      //   bytes each, the descriptor and the link
 let g_dnone: i64 = 0        // the link of such a connection whose graph
                             //   has gone: it has no id, and is broken
+let g_dsleep: i64 = -1      // a socket that nothing comes to, to wait on
+                            //   (direct_sleeper); -2: there is none
+
+// How long a daemon waits before it says that a link broke (ns).
+const DIRECT_GRACE = 1000000000
 
 // === The hub: which edges, and their links ===
 
@@ -444,6 +453,17 @@ fn direct_broken(l: *DLink, why: string) (r: i64) {
     }
 }
 
+// A socket to wait on for a time (__io_wait_until): nothing ever comes to
+// it.  -2 when there is none.
+fn direct_sleeper() (r: i64) {
+    if g_dsleep == -1 {
+        let pair: i64 = __malloc(16)
+        mut g_dsleep = -2
+        if proc_pair(pair) >= 0 { mut g_dsleep = proc_pair_fd(pair, 0) }
+    }
+    mut r = g_dsleep
+}
+
 // The link l is there: head (the answer to the request, or "") and what
 // waited for it go, and what comes from it goes to the part.
 fn direct_up(l: *DLink, fd: i64, s: i64, head: string) (r: i64) {
@@ -572,6 +592,7 @@ coro direct_dial(l: *DLink) {
 coro direct_read(l: *DLink) {
     let e: i64 = 0
     let go: i64 = 1
+    let due: i64 = 0
     mut e = link_reads(l.life, 1)
     while go == 1 {
         mut e = __io_wait_until(l.fd, 1, __clock_ns() + 100000000)
@@ -581,7 +602,14 @@ coro direct_read(l: *DLink) {
                 mut e = direct_in(l)
             } else if e != -1 {
                 mut go = 0
-                if e < -1 && l.gr.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
+                if e < -1 {
+                    // whoever knows why says it first (see the top)
+                    mut due = __clock_ns() + DIRECT_GRACE
+                    while l.gr.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
+                        mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
+                    }
+                    if l.gr.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
+                }
             }
         }
         if direct_wind(l, l.fd) == 1 { mut go = 0 }
@@ -753,6 +781,7 @@ coro direct_accept(c: *Http, l: *DLink, done: i64) {
     let fd: i64 = http_fd(c)
     let e: i64 = 0
     let go: i64 = 1
+    let due: i64 = 0
     mut e = http_last(c)
     if l.state == 0 && g.state < 2 {
         mut e = direct_up(l, fd, conn_secure(c), "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-edge\r\n\r\n")
@@ -771,7 +800,14 @@ coro direct_accept(c: *Http, l: *DLink, done: i64) {
                 mut e = conn_recv(c)
                 if e == 0 || e < -1 {
                     mut go = 0
-                    if e < -1 && g.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
+                    if e < -1 {
+                        // whoever knows why says it first (see the top)
+                        mut due = __clock_ns() + DIRECT_GRACE
+                        while g.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
+                            mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
+                        }
+                        if g.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
+                    }
                 }
             }
             if direct_wind(l, fd) == 1 { mut go = 0 }

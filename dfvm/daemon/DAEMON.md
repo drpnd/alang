@@ -619,7 +619,11 @@ So the daemon that dials must reach the other one at the address in the
 request (with the hosts of `DIR/hosts`, at that address on the hub). When
 it cannot, the graph ends with `a direct edge: cannot reach the other
 daemon`; a link that breaks ends it with `a direct edge: the link to the
-other daemon broke`. Both sides of a link give signs of life
+other daemon broke`. A daemon that sees its link break does not know why,
+so it waits a second before it says so: when the other daemon is gone, the
+hub sees that itself and names that daemon (`the connection to URL is
+gone`), and when the other daemon ended the link, it has said why. Both
+sides of a link give signs of life
 as on the connections to the hub, so a link over which nothing comes for
 `--silence` seconds ends the graph too (`a direct edge: no sign of life
 from the other daemon`), also when both daemons still answer the hub. When

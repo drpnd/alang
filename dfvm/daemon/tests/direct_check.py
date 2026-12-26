@@ -16,9 +16,12 @@ class Tap:
     """A listener on the way to the daemon d, for every connection to it:
     change(conn, way, at, data) gets what is sent (way 0: to the daemon)
     from byte at on, and returns what is passed on; None: nothing from now
-    on, but the connection stays."""
-    def __init__(self, d, change=lambda conn, way, at, data: data):
-        self.d, self.change = d, change
+    on, but the connection stays.  With late, the end of a connection is
+    passed on that many seconds later, but that of a link between two
+    daemons, which is reset at once: the daemon at the other end of the
+    link knows before the hub that something is wrong."""
+    def __init__(self, d, change=lambda conn, way, at, data: data, late=0):
+        self.d, self.change, self.late = d, change, late
         self.conns = []
         self.s = socket.create_server(('127.0.0.1', 0))
         self.place = dict(d.place, url='http://127.0.0.1:%d' % self.s.getsockname()[1])
@@ -31,9 +34,13 @@ class Tap:
                 c, _ = self.s.accept()
             except OSError:
                 return
-            t = socket.create_connection(('127.0.0.1', self.d.port))
+            try:
+                t = socket.create_connection(('127.0.0.1', self.d.port))
+            except OSError:
+                c.close()
+                continue
             self.all += [c, t]
-            conn = {'seen': [b'', b'']}
+            conn = {'seen': [b'', b''], 'dialed': c}
             self.conns.append(conn)
             threading.Thread(target=self.pump, args=(conn, 0, c, t), daemon=True).start()
             threading.Thread(target=self.pump, args=(conn, 1, t, c), daemon=True).start()
@@ -51,6 +58,21 @@ class Tap:
                     b.sendall(data)
         except OSError:
             pass
+        if self.late:
+            first = not conn.get('ended')
+            conn['ended'] = True
+            if not first:
+                return
+            if conn['seen'][0][:8] == b'dfvm-l1\n':
+                c = conn['dialed']
+                try:
+                    c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+                    c.shutdown(socket.SHUT_RD)
+                except OSError:
+                    pass
+                c.close()
+                return
+            time.sleep(self.late)
         if not silent:
             for s in (a, b):
                 try:
@@ -196,6 +218,24 @@ try:
         b.start()
         both = {'src': a.place, 'dst': b.place}
         check(name + '_left', left(), (parts(), a.runs(), b.runs()))
+    # the same when the other daemon knows it before the hub does: all it
+    # sees is that its link broke, so it waits for the hub, which names
+    # the daemon that is gone
+    m = Tap(b, late=0.3)
+    g = Graph(hub, id, body=json.dumps({'hosts': {'src': a.place, 'dst': m.place}, 'args': ['3000', '64', '5', '0', '2'], 'seconds': 30, 'direct': True}).encode())
+    while not g.lines[-1].get('started'):
+        g.next()
+    time.sleep(0.5)
+    t0 = time.time()
+    b.p.kill()
+    g.all()
+    check('killed_hub_late', 'is gone' in g.end.get('error', '') and g.end.get('host') == 'dst' and time.time() - t0 < 8, (g.end, time.time() - t0))
+    check('killed_hub_late_src_left', wait_for(lambda: not processes('src') and not a.runs(), 10), (processes('src'), a.runs()))
+    b.p.wait()
+    m.close()
+    b.start()
+    both = {'src': a.place, 'dst': b.place}
+    check('killed_hub_late_left', left(), (parts(), a.runs(), b.runs()))
     g = run(both, [1000, 64])
     check('after', right(g, 1000) and g.end.get('edges') == [], (g.out, g.end))
 
