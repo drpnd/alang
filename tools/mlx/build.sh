@@ -1,0 +1,92 @@
+#!/bin/bash
+# Build a program that imports lib/mlx.al: arrays of MLX on Apple's GPU.
+#
+#   bash tools/mlx/build.sh PROGRAM.al OUT
+#
+# The program is compiled with the self-hosting compiler from the top of
+# the repository (where its imports are; ALANG_HOME when it is set),
+# assembled as an object file that calls the C library (--libc: the extern
+# fn of lib/mlx.al are functions of C), and linked by clang++ with
+# tools/mlx/alang_mlx.cpp and MLX's libmlx.dylib, whose folder the program
+# finds again when it runs (rpath).  The object of alang_mlx.cpp is kept
+# next to OUT (OUT.mlx.o) and made again when the source is newer.
+#
+# MLX comes from the Python package mlx (pip install mlx), which has its
+# headers and libmlx.dylib: PYTHON names that Python (default: python3,
+# then the ones of MacPorts and Homebrew), or MLX_PREFIX a folder with
+# include/mlx/mlx.h and lib/libmlx.dylib (and mlx.metallib next to it).
+# ALANG_COMPILER and DFVM_AS name the two tools of alang; without them
+# the script builds them with the seed (selfhost/seed.sh).
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${ALANG_HOME:-$(cd "$HERE/../.." && pwd)}"
+
+fail() {
+    echo "build.sh: $*" >&2
+    exit 1
+}
+
+[ $# -eq 2 ] || fail "usage: tools/mlx/build.sh PROGRAM.al OUT"
+[ "$(uname -s)" = Darwin ] || fail "MLX on the GPU is for macOS (Apple silicon)"
+PROG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+[ -f "$PROG" ] || fail "no $1"
+OUT="$2"
+mkdir -p "$(dirname "$OUT")" || fail "cannot make the folder of $OUT"
+OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
+
+# MLX: its headers and its library
+MLX="${MLX_PREFIX:-}"
+if [ -z "$MLX" ]; then
+    for py in ${PYTHON:-} python3 /opt/local/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+        command -v "$py" > /dev/null 2>&1 || continue
+        p="$("$py" -E -c 'import mlx; print(list(mlx.__path__)[0])' 2> /dev/null)" || continue
+        if [ -f "$p/include/mlx/mlx.h" ] && [ -f "$p/lib/libmlx.dylib" ]; then
+            MLX="$p"
+            break
+        fi
+    done
+fi
+[ -n "$MLX" ] && [ -f "$MLX/include/mlx/mlx.h" ] && [ -f "$MLX/lib/libmlx.dylib" ] \
+    || fail "no MLX with headers (pip install mlx, then PYTHON=that python3; or MLX_PREFIX)"
+
+CXX="${CXX:-xcrun clang++}"
+SDK="$(xcrun --show-sdk-path)" || fail "no SDK (xcode-select --install)"
+
+# the bridge, once
+BRIDGE="$OUT.mlx.o"
+if [ ! -f "$BRIDGE" ] || [ "$HERE/alang_mlx.cpp" -nt "$BRIDGE" ]; then
+    $CXX -O2 -std=c++20 -isysroot "$SDK" -I"$MLX/include" -c "$HERE/alang_mlx.cpp" -o "$BRIDGE" \
+        || fail "alang_mlx.cpp did not compile"
+fi
+
+# the program
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+if [ -z "${ALANG_COMPILER:-}" ] || [ -z "${DFVM_AS:-}" ]; then
+    . "$ROOT/selfhost/tests/common.sh"
+    use_compiler || fail "could not build the compiler (set ALANG_COMPILER)"
+    use_dfvm_as "$WORK" || fail "could not build the DFVM assembler (set DFVM_AS)"
+    case "$COMPILER" in
+        /*) ;;
+        *) COMPILER="$PWD/$COMPILER" ;;
+    esac
+else
+    COMPILER="$ALANG_COMPILER"
+    DFVM_AS="$DFVM_AS"
+fi
+if ! (cd "$ROOT" && "$COMPILER" "$PROG" "$WORK/prog.dfasm") > "$WORK/log" 2>&1 \
+    || [ ! -s "$WORK/prog.dfasm" ]; then
+    cat "$WORK/log" >&2
+    fail "the compiler failed"
+fi
+cat "$WORK/log" >&2
+"$DFVM_AS" "$WORK/prog.dfasm" "$WORK/prog.o" --object --libc > "$WORK/log" 2>&1 || {
+    cat "$WORK/log" >&2
+    fail "the DFVM assembler failed"
+}
+rm -f "$OUT"
+# the assembler's objects name no platform; the linker says so and goes on
+$CXX -isysroot "$SDK" -o "$OUT" "$WORK/prog.o" "$BRIDGE" -L"$MLX/lib" -lmlx -Wl,-rpath,"$MLX/lib" 2>&1 \
+    | { grep -v "no platform load command" || true; }
+[ -x "$OUT" ] || fail "$OUT did not link"
