@@ -17,15 +17,17 @@ explains the library.
 ## What it needs
 
 - A Mac with Apple silicon and the Command Line Tools (`clang++`).
-- MLX with its C++ headers: the Python package (`pip install mlx`) has
-  them and `libmlx.dylib`; `tools/mlx/build.sh` finds it through
-  `python3` (or `PYTHON`), or takes `MLX_PREFIX`, a folder with
-  `include/mlx/mlx.h` and `lib/libmlx.dylib`. MLX 0.29 and 0.32 were
-  tried. The tests also need NumPy.
+- MLX's C++ library: `bash tools/mlx/install.sh` builds it from its
+  source into `~/.alang/mlx` (it needs `cmake` and the compiler of
+  Metal); `brew install mlx` and `sudo port install mlx` give it too, and
+  `MLX_PREFIX` names any other folder with `include/mlx/mlx.h` and
+  `lib/libmlx.dylib`. No Python is needed, to build or to run. MLX 0.29,
+  0.32 and 0.33 were tried. The tests need Python with NumPy.
 
 ## Build and run
 
 ```bash
+bash tools/mlx/install.sh            # once: MLX into ~/.alang/mlx
 bash tools/mlx/build.sh examples/mlx/matmul.al /tmp/matmul
 /tmp/matmul                          # N 2048, 10 times
 /tmp/matmul 4096 5

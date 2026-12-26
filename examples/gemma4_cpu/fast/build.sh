@@ -3,7 +3,7 @@
 #
 #   bash examples/gemma4_cpu/fast/build.sh [OUT]          (OUT: /tmp/gemma4_fast)
 #
-# lib/llm/build.sh builds it: on macOS with MLX (the Python package mlx)
+# lib/llm/build.sh builds it: on macOS with MLX (tools/mlx/install.sh)
 # with both engines, the CPU's and the GPU's (--backend mlx), linked with
 # MLX; elsewhere, or with ALANG_MLX=0, by the DFVM assembler alone
 # (--exec: no C compiler, no linker and no library), with the CPU engine.

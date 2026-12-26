@@ -36,11 +36,14 @@ everything else is the library's alang.
 ## What it needs
 
 - A Mac with Apple silicon and the Xcode command line tools (`clang++`).
-- Python 3 with `mlx` (`pip install mlx`): the package has the C++
-  headers and `libmlx.dylib` the bridge is built with. `chat.py`, the
-  tests and `reference_mlx.py` also use `tokenizers`, `numpy` and
-  `huggingface_hub`; `test_bridge.py` checks the turn format with
-  `transformers` when it is there. The program itself needs no Python.
+- MLX's C++ library, which the bridge is built with: `bash
+  tools/mlx/install.sh` builds it from its source into `~/.alang/mlx`
+  (or `brew install mlx`, `sudo port install mlx`, `MLX_PREFIX`; as
+  `tools/mlx/build.sh` finds it). The program itself needs no Python.
+- For `chat.py`, the tests and `reference_mlx.py`: Python 3 with
+  `tokenizers`, `numpy` and `huggingface_hub`, and `mlx` for
+  `reference_mlx.py`; `test_bridge.py` checks the turn format with
+  `transformers` when it is there.
 - A model: `google/gemma-4-E4B-it` or `google/gemma-4-E2B-it` for a chat,
   for example `hf download google/gemma-4-E4B-it`. As for gemma4_fast,
   MODEL can be the `model.safetensors`; gemma4_mlx also takes its folder

@@ -13,7 +13,7 @@
 //   import "lib/llm/gemma4_turns.al"
 //
 // and is built by tools/mlx/build.sh, which links MLX into it (on macOS
-// with the Python package mlx), or with dfvm-as --exec --host-stubs,
+// with MLX: tools/mlx/install.sh), or with dfvm-as --exec --host-stubs,
 // whose program has the CPU engine alone (Linux, FreeBSD; examples/
 // gemma4_cpu/fast/build.sh chooses).  The options of both engines are
 // taken whichever runs: --bf16 means the weights of the file in both.

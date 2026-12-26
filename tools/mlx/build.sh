@@ -10,12 +10,14 @@
 # fn of lib/mlx.al are functions of C), and linked by clang++ with
 # tools/mlx/alang_mlx.cpp and MLX's libmlx.dylib, whose folder the program
 # finds again when it runs (rpath).  The object of alang_mlx.cpp is kept
-# next to OUT (OUT.mlx.o) and made again when the source is newer.
+# next to OUT (OUT.mlx.o) and made again when the source or libmlx.dylib
+# is newer.
 #
-# MLX comes from the Python package mlx (pip install mlx), which has its
-# headers and libmlx.dylib: PYTHON names that Python (default: python3,
-# then the ones of MacPorts and Homebrew), or MLX_PREFIX a folder with
-# include/mlx/mlx.h and lib/libmlx.dylib (and mlx.metallib next to it).
+# MLX is a folder with include/mlx/mlx.h and lib/libmlx.dylib (and
+# mlx.metallib next to it): MLX_PREFIX when it is set, else the first of
+# ~/.alang/mlx (where tools/mlx/install.sh builds MLX from its source),
+# /opt/homebrew (brew install mlx), /opt/local (sudo port install mlx)
+# and /usr/local that has them.  No Python is needed, to build or to run.
 # ALANG_COMPILER and DFVM_AS name the two tools of alang; without them
 # the script builds them with the seed (selfhost/seed.sh).
 set -uo pipefail
@@ -33,9 +35,7 @@ find_mlx() {
     [ "$(uname -s)" = Darwin ] || return 1
     MLX="${MLX_PREFIX:-}"
     if [ -z "$MLX" ]; then
-        for py in ${PYTHON:-} python3 /opt/local/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
-            command -v "$py" > /dev/null 2>&1 || continue
-            p="$("$py" -E -c 'import mlx; print(list(mlx.__path__)[0])' 2> /dev/null)" || continue
+        for p in "$HOME/.alang/mlx" /opt/homebrew /opt/local /usr/local; do
             if [ -f "$p/include/mlx/mlx.h" ] && [ -f "$p/lib/libmlx.dylib" ]; then
                 MLX="$p"
                 break
@@ -58,14 +58,15 @@ OUT="$2"
 mkdir -p "$(dirname "$OUT")" || fail "cannot make the folder of $OUT"
 OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 
-find_mlx || fail "no MLX with headers (pip install mlx, then PYTHON=that python3; or MLX_PREFIX)"
+find_mlx || fail "no MLX (bash tools/mlx/install.sh builds it into ~/.alang/mlx; or MLX_PREFIX)"
 
 CXX="${CXX:-xcrun clang++}"
 SDK="$(xcrun --show-sdk-path)" || fail "no SDK (xcode-select --install)"
 
 # the bridge, once
 BRIDGE="$OUT.mlx.o"
-if [ ! -f "$BRIDGE" ] || [ "$HERE/alang_mlx.cpp" -nt "$BRIDGE" ]; then
+if [ ! -f "$BRIDGE" ] || [ "$HERE/alang_mlx.cpp" -nt "$BRIDGE" ] \
+    || [ "$MLX/lib/libmlx.dylib" -nt "$BRIDGE" ]; then
     $CXX -O2 -std=c++20 -isysroot "$SDK" -I"$MLX/include" -c "$HERE/alang_mlx.cpp" -o "$BRIDGE" \
         || fail "alang_mlx.cpp did not compile"
 fi

@@ -2790,7 +2790,8 @@ and `tokenizer.json` as entries of the tree. The name alone
 
 `lib/llm/cpu.al` in place of `cpu_mlx.al` is the CPU engine alone.
 `lib/llm/build.sh PROGRAM.al OUT` (which `examples/llm/build.sh` calls)
-builds either: on a Mac with MLX (`pip install mlx`) it links MLX into
+builds either: on a Mac with MLX (`bash tools/mlx/install.sh`, once;
+below, "Apple's GPU: MLX and Metal") it links MLX into
 the program (`tools/mlx/build.sh`), elsewhere it assembles it with
 `dfvm-as --exec --host-stubs`, and there `--backend mlx` ends with "this
 host has no function amx_gpu".
@@ -2868,8 +2869,24 @@ A program that imports `lib/mlx.al` is built by `tools/mlx/build.sh
 PROGRAM.al OUT`: the functions of the library are `extern fn` of a
 bridge in C++ (`tools/mlx/alang_mlx.cpp`), so the program is assembled
 for the C library (`dfvm-as --object --libc`) and linked with the bridge
-and MLX's `libmlx.dylib` (from the Python package: `pip install mlx`, or
-`MLX_PREFIX`). `dfvm-as --exec` cannot build it.
+and MLX's `libmlx.dylib`. `dfvm-as --exec` cannot build it.
+
+MLX is its C++ library, with no Python, to build or to run.
+`tools/mlx/build.sh` takes the first folder with `include/mlx/mlx.h` and
+`lib/libmlx.dylib` of `MLX_PREFIX`, `~/.alang/mlx`, `/opt/homebrew`
+(`brew install mlx`), `/opt/local` (`sudo port install mlx`) and
+`/usr/local`, and the program finds `libmlx.dylib` and `mlx.metallib`
+in that folder when it runs. `tools/mlx/install.sh [PREFIX]` builds MLX
+from its source into `~/.alang/mlx` (or `PREFIX`): it needs `git`,
+`cmake` and the compiler of Metal (`xcrun metal`; Xcode 26 downloads it
+with `xcodebuild -downloadComponent MetalToolchain`), takes a few
+minutes, and leaves about 270 MB. `MLX_VERSION` names another tag of
+MLX than the one it was tried with.
+
+```bash
+bash tools/mlx/install.sh                  # once: MLX into ~/.alang/mlx
+bash tools/mlx/build.sh --find             # the folder of MLX that build.sh takes
+```
 
 | | |
 |---|---|

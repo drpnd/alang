@@ -11,11 +11,12 @@
 #                           bridge (mlx_bridge.cpp) and dfvm_shims.s
 # OUT/libgemma4_mlx.dylib   the bridge alone, for chat.py and the tests
 #
-# Needs Apple's clang++ and Python 3 with the mlx package (pip install
-# mlx), which has MLX's headers and libmlx.dylib.  PYTHON names that
-# Python (default: python3 on the PATH).  The library's own tokenizer
-# (chat.py, the tests; not gemma4_mlx) runs tokenizer_helper.py with the
-# same Python, which then needs tokenizers too.  ALANG_COMPILER and
+# Needs Apple's clang++ and MLX with its headers and libmlx.dylib, found
+# as tools/mlx/build.sh finds it (MLX_PREFIX, ~/.alang/mlx from
+# tools/mlx/install.sh, Homebrew or MacPorts).  The library's own
+# tokenizer (chat.py, the tests; not gemma4_mlx) runs tokenizer_helper.py
+# with Python 3 and tokenizers: PYTHON names that Python (default:
+# python3 on the PATH); gemma4_mlx itself needs no Python.  ALANG_COMPILER and
 # DFVM_AS name the self-hosting tools; without them the script builds them
 # with the seed, as examples/gemma4_cpu/fast/build.sh does.
 set -uo pipefail
@@ -33,9 +34,9 @@ fail() {
     exit 1
 }
 
+MLX="$(bash "$ROOT/tools/mlx/build.sh" --find)" \
+    || fail "no MLX (bash tools/mlx/install.sh builds it into ~/.alang/mlx; or MLX_PREFIX)"
 PYTHON="${PYTHON:-$(command -v python3)}"
-MLX="$("$PYTHON" -c 'import mlx; print(list(mlx.__path__)[0])' 2>/dev/null)" \
-    || fail "$PYTHON has no mlx (pip install mlx)"
 "$PYTHON" -c 'import tokenizers' 2>/dev/null \
     || echo "build.sh: note: $PYTHON has no tokenizers; chat.py and the tests need it" >&2
 CXX="${CXX:-xcrun clang++}"

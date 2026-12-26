@@ -46,8 +46,11 @@ layout of Linux's FUSE. Linux and FreeBSD need no relay. See
 `tools/mlx/build.sh PROG.al OUT` builds a program that imports
 `lib/mlx.al`: it compiles it for the C library (`dfvm-as --object
 --libc`) and links it with `tools/mlx/alang_mlx.cpp`, the bridge to
-MLX's arrays and kernels of Metal, and MLX's `libmlx.dylib` (from the
-Python package `mlx`, or `MLX_PREFIX`). See `docs/guide/libraries.md`,
+MLX's arrays and kernels of Metal, and MLX's `libmlx.dylib`.
+`tools/mlx/install.sh [PREFIX]` builds MLX from its source into
+`~/.alang/mlx` (or `PREFIX`), where `build.sh` finds it, as it finds
+Homebrew's and MacPorts' `mlx` and `MLX_PREFIX`: no Python, to build
+or to run. See `docs/guide/libraries.md`,
 "Apple's GPU: MLX and Metal", and [examples/mlx](../examples/mlx/README.md).
 
 dfv (the IR of the C bootstrap as a graph) and aldb (a debugger on top of

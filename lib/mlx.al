@@ -23,7 +23,8 @@
 // Build such a program with tools/mlx/build.sh PROGRAM.al OUT: it
 // compiles it for the C library (--libc, the calling convention of C for
 // the extern fn below) and links it with tools/mlx/alang_mlx.cpp and
-// MLX's libmlx (from the Python package mlx, or MLX_PREFIX).
+// MLX's libmlx (in ~/.alang/mlx, which tools/mlx/install.sh builds from
+// MLX's source, Homebrew's or MacPorts' mlx, or MLX_PREFIX).
 //
 // The arrays live in the C++ side; an MlxArray holds the number of one.
 // a.free() gives one back, and a mark does that for many:

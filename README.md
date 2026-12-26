@@ -286,10 +286,13 @@ See [examples/fuse](examples/fuse/README.md) and the guide,
 `lib/mlx.al` gives a program the arrays of MLX on the GPU of a Mac with
 Apple silicon (operations, reductions, norms), and kernels of Metal
 Shading Language that the program writes in a string. `tools/mlx/build.sh`
-builds such a program (it needs `pip install mlx`, which has MLX's
-headers and library).
+builds such a program. It needs MLX's C++ library, which
+`tools/mlx/install.sh` builds from its source into `~/.alang/mlx` once
+(or `brew install mlx`, `sudo port install mlx`); no Python, to build
+or to run.
 
 ```bash
+bash tools/mlx/install.sh                                                      # MLX, once (a few minutes)
 bash tools/mlx/build.sh examples/mlx/matmul.al /tmp/matmul && /tmp/matmul      # TFLOP/s of f32 and TF32
 bash tools/mlx/build.sh examples/mlx/mandelbrot.al /tmp/mb && /tmp/mb          # a kernel of Metal
 ```

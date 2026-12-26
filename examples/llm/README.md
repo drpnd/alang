@@ -31,8 +31,9 @@ bash examples/llm/build.sh /tmp/llm
 
 The script builds the compiler and the assembler with the seed on the
 way (on macOS; on Linux give `ALANG_COMPILER` and `DFVM_AS`, as for
-[`gemma4_fast`](../gemma4_cpu/README.md#build)). On a Mac where Python
-has MLX (`pip install mlx`) it links MLX into the program
+[`gemma4_fast`](../gemma4_cpu/README.md#build)). On a Mac with MLX
+(`bash tools/mlx/install.sh` builds it, once, into `~/.alang/mlx`; no
+Python) it links MLX into the program
 (`lib/llm/build.sh`, `tools/mlx/build.sh`), so `--backend mlx` runs on
 the GPU; `ALANG_MLX=0`, and every other system, give the program of the
 DFVM assembler alone, with the CPU engine.

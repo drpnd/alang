@@ -52,8 +52,10 @@ is an older program with the forward pass on Apple's GPU in C++.
 (`lib/llm/mlx_engine.al`, on `lib/mlx.al`); `--backend cpu`, the
 default, on the CPU. Everything else is the same code: the chat, the
 server, the tokenizer, `--tokens`, `--trace`. The program has the GPU
-when `build.sh` found MLX (the Python package: `pip install mlx`; it
-then says `built OUT (the CPU and MLX)`): it compiles the program for
+when `build.sh` found MLX (`bash tools/mlx/install.sh` builds it, once,
+into `~/.alang/mlx`, with no Python; `brew install mlx` or `sudo port
+install mlx` do as well; `build.sh` then says `built OUT (the CPU and
+MLX)`): it compiles the program for
 the C library and links it with MLX and the bridge of `lib/mlx.al`
 (`tools/mlx/build.sh`). Without MLX, on Linux, or with `ALANG_MLX=0` it
 builds the program of the DFVM assembler alone, and `--backend mlx`

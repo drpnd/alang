@@ -4,10 +4,12 @@
 #   bash lib/llm/build.sh PROGRAM.al OUT
 #
 # A program that imports lib/llm/cpu_mlx.al has two engines, the CPU's
-# and the GPU's (--backend cpu | mlx).  On macOS with MLX (the Python
-# package mlx, as tools/mlx/build.sh --find finds it) the program is built
-# by tools/mlx/build.sh: compiled for the C library and linked with MLX
-# and the bridge of lib/mlx.al.  Elsewhere (Linux, FreeBSD, a Mac without
+# and the GPU's (--backend cpu | mlx).  On macOS with MLX (as
+# tools/mlx/build.sh --find finds it: ~/.alang/mlx, which
+# tools/mlx/install.sh builds from MLX's source, Homebrew, MacPorts or
+# MLX_PREFIX; no Python) the program is built by tools/mlx/build.sh:
+# compiled for the C library and linked with MLX and the bridge of
+# lib/mlx.al.  Elsewhere (Linux, FreeBSD, a Mac without
 # MLX), or with ALANG_MLX=0, it is built by the DFVM assembler alone
 # (--exec: no C compiler, no linker and no library), and --host-stubs
 # gives the functions of MLX bodies that end the program with "this host
@@ -66,5 +68,10 @@ if ! "$DFVM_AS" "$WORK/prog.dfasm" "$OUT" --exec --host-stubs $TARGET_FLAGS > "$
     cat "$WORK/log" >&2
     echo "build.sh: the DFVM assembler failed" >&2
     exit 1
+fi
+if [ "${ALANG_MLX:-1}" != 0 ] && grep -q 'lib/llm/cpu_mlx.al' "$PROG" \
+    && [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+    echo "built $OUT (the CPU alone: no MLX; bash tools/mlx/install.sh builds it for --backend mlx)"
+    exit 0
 fi
 echo "built $OUT"

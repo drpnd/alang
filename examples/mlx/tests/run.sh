@@ -1,7 +1,7 @@
 #!/bin/bash
 # The tests of lib/mlx.al and examples/mlx on Apple's GPU (macOS on Apple
-# silicon, with the Python package mlx, which has MLX's headers and
-# library, and NumPy):
+# silicon, with MLX, as tools/mlx/build.sh finds it, and Python 3 with
+# NumPy for the check):
 #
 # - lib/tests/mlx_test.al: handles and marks, failures and their reasons,
 #   kernels of Metal, the CPU against the GPU; and every operation written
@@ -13,28 +13,33 @@
 #   bash examples/mlx/tests/run.sh
 #
 # ALANG_COMPILER and DFVM_AS name the two tools (selfhost/tests/common.sh);
-# PYTHON or MLX_PREFIX where MLX is (tools/mlx/build.sh).  Elsewhere than
-# on such a Mac it says so and passes.
+# MLX_PREFIX where MLX is (tools/mlx/build.sh; bash tools/mlx/install.sh
+# builds it), PYTHON the Python with NumPy.  Elsewhere than on such a Mac,
+# or without MLX or NumPy, it says so and passes.
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
     echo "MLX: left out (not a Mac with Apple silicon)"
     exit 0
 fi
-# a Python with mlx (with its headers) and NumPy, for the build and the check
+if ! bash "$ROOT/tools/mlx/build.sh" --find > /dev/null 2>&1; then
+    echo "MLX: left out (no MLX: bash tools/mlx/install.sh builds it, or MLX_PREFIX)"
+    exit 0
+fi
+# a Python with NumPy, for the check of lib/tests/mlx_test.al
 PY=""
 for py in ${PYTHON:-} python3 /opt/local/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
     command -v "$py" > /dev/null 2>&1 || continue
-    if "$py" -E -c 'import mlx, numpy, os; p = list(mlx.__path__)[0]; assert os.path.exists(p + "/include/mlx/mlx.h")' 2> /dev/null; then
+    if "$py" -E -c 'import numpy' 2> /dev/null; then
         PY="$py"
         break
     fi
 done
-if [ -z "$PY" ] && [ -z "${MLX_PREFIX:-}" ]; then
-    echo "MLX: left out (no python3 with mlx and numpy: pip install mlx numpy)"
+if [ -z "$PY" ]; then
+    echo "MLX: left out (no python3 with numpy: pip install numpy)"
     exit 0
 fi
-export PYTHON="${PY:-${PYTHON:-python3}}"
+export PYTHON="$PY"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

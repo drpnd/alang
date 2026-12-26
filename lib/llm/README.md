@@ -109,7 +109,8 @@ and the GPU's for `--backend mlx`), the template for every family, and
 the program's name for its messages. The self-hosting compiler builds it
 from the top of the repository, where the paths of the imports start;
 `lib/llm/build.sh PROGRAM.al OUT` (`examples/llm/build.sh`) links MLX
-into it on a Mac that has MLX (`pip install mlx`; `tools/mlx/build.sh`:
+into it on a Mac that has MLX (`bash tools/mlx/install.sh`, once, with
+no Python; `tools/mlx/build.sh`:
 `dfvm-as --object --libc` and `clang++`), and elsewhere, or with
 `ALANG_MLX=0`, makes it an executable with `dfvm-as --exec
 --host-stubs`, which has the CPU engine alone (`--backend mlx` there

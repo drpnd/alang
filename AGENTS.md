@@ -51,7 +51,8 @@ connections, clients of language models, agents and bots, processes,
 file systems in user space (`lib/fuse.al`: FUSE on Linux and FreeBSD by
 its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
 (`lib/mlx.al`: arrays of MLX and kernels of Metal through the bridge
-`tools/mlx/alang_mlx.cpp`, programs built by `tools/mlx/build.sh`),
+`tools/mlx/alang_mlx.cpp`, programs built by `tools/mlx/build.sh`, MLX
+itself by `tools/mlx/install.sh`, with no Python),
 graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
 language models on the CPU and, with `--backend mlx`, on Apple's GPU
 through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format, the
@@ -152,8 +153,9 @@ every push.
   through the kernel and `hellofs.al`
 - `examples/mlx/tests/run.sh`: `lib/mlx.al` on Apple's GPU
   (`lib/tests/mlx_test.al`, every operation against NumPy with
-  `mlx_check.py`) and `examples/mlx` (needs a Mac with Apple silicon and
-  the Python package mlx; `run_all.sh mlx`)
+  `mlx_check.py`) and `examples/mlx` (needs a Mac with Apple silicon,
+  MLX, which `tools/mlx/install.sh` builds from its source into
+  `~/.alang/mlx`, and NumPy for the check; `run_all.sh mlx`)
 - `examples/mail/tests/run.sh`: the mail system of `examples/mail` (an
   SMTP server that delivers into Maildirs, an IMAP server, an LDAP server
   of the users, their clients) with Python's smtplib, imaplib and mailbox
