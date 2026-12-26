@@ -1781,8 +1781,8 @@ compile_fails "error_target_os_takes_no_argument" \
 # A name that only starts like a system call is unknown.  (__fclose used
 # to be compiled as __fcntl_set_nonblock: only two letters were compared.)
 compile_fails "error_unknown_os_builtin" \
-    'fn main() (r: i64) { mut r = __os_rename(1, 2) }' \
-    "unknown builtin function: __os_rename"
+    'fn main() (r: i64) { mut r = __os_chmod(1, 2) }' \
+    "unknown builtin function: __os_chmod"
 compile_fails "error_fclose_is_not_fcntl" \
     'fn main() (r: i64) { mut r = __fclose(3) }' \
     "unknown builtin function: __fclose"
