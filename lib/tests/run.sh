@@ -38,6 +38,8 @@
 # records of RFC 7208 and name servers in Python (mailauth_check.py),
 # lib/imap.al with a server of IMAP in Python (imap_check.py),
 # lib/mailbox.al against Python's mailbox module (mailbox_check.py),
+# lib/imapd.al with Python's imaplib, a client of raw lines and the
+# client of lib/imap.al (imapd_check.py),
 # lib/charset.al
 # against the decoders of deno (charset_check.js), lib/mime.al against
 # Python's email package (mime_check.py), both also as WebAssembly, lib/udp.al
@@ -92,7 +94,8 @@
 #                                        of graph_joins_test.al, PORT + 33
 #                                        for the checks of mail, PORT + 34
 #                                        for lib/imap.al, PORT + 36 for
-#                                        lib/overlay.al)
+#                                        lib/overlay.al, PORT + 40 to 42
+#                                        for lib/imapd.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -123,7 +126,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -152,6 +155,8 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         python3 "$ROOT/lib/tests/imap_check.py" "$WORK/imap_test" "$((PORT + 34))" || failed
     elif [ "$t" = mailbox ]; then
         python3 "$ROOT/lib/tests/mailbox_check.py" "$WORK/mailbox_test" || failed
+    elif [ "$t" = imapd ]; then
+        python3 "$ROOT/lib/tests/imapd_check.py" "$WORK/imapd_test" "$WORK/imap_test" "$((PORT + 40))" || failed
     elif [ "$t" = charset ]; then
         if command -v deno > /dev/null; then
             deno run --allow-read "$ROOT/lib/tests/charset_gen.js" --check "$ROOT/lib/charset_tables.al" || failed

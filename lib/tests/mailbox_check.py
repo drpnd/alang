@@ -203,6 +203,8 @@ mmsgs = [message(n) for n in range(4)] + [b'Subject: CR LF\r\n\r\nkept as it is\
 out = run('host ' + h('mail/host:1'), *[f'md_deliver {root} {h(m)} {h(f)}' for m, f in zip(mmsgs, ['', 'S', 'RS', 'FDT', ''])])
 names = out[1:]
 check('maildir_deliver: five names', len(names) == 5 and all(n != '0' and ',S=' in n for n in names), out)
+crlf_size = lambda m: len(m) + m.count(b'\n') - m.count(b'\r\n')
+check('maildir_deliver: S= and W= in the names', all(f',S={len(m)},W={crlf_size(m)}' in n for n, m in zip(names, mmsgs)), names[:2])
 check('maildir_deliver: the host as the format asks', all(n.split(',')[0].endswith('mail\\057host\\0721') for n in names), names[:1])
 check('maildir_deliver: tmp/ is empty', os.listdir(os.path.join(root, 'tmp')) == [])
 box = mailbox.Maildir(root, factory=None, create=False)

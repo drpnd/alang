@@ -62,9 +62,10 @@
 // Maildir.  A directory with tmp/, new/ and cur/ (D. J. Bernstein's
 // format): a message is written into tmp/ under a name of its own, and
 // moved into new/ in one step, so no reader ever sees half of one.  The
-// name is SECONDS.MMICROSECONDSPPROCESSQCOUNT.HOST,S=SIZE (the time of
-// delivery, and the size, which a server of IMAP need not read the file
-// for).  A message that has been seen goes to cur/, with its flags behind
+// name is SECONDS.MMICROSECONDSPPROCESSQCOUNT.HOST,S=SIZE,W=CRLFSIZE (the
+// time of delivery, the size, and the size with CR LF at the end of every
+// line, as Dovecot writes it: a server of IMAP need not read the file for
+// them).  A message that has been seen goes to cur/, with its flags behind
 // the name: NAME:2,FLAGS, the flags letters in ASCII order: D draft, F
 // flagged, P passed, R replied, S seen, T trashed, and the lower case
 // letters of keywords.  Folders are Maildir++: the directory .NAME in the
@@ -805,6 +806,7 @@ struct MdMsg {
     cur: bool,      // in cur/ (else in new/)
     info: [u8],     // what follows the ":" ("2,RS"), empty for none
     size: i64,      // from ",S=" in the name, or -1
+    vsize: i64,     // from ",W=" in the name (the size in CR LF), or -1
     time: i64,      // the seconds at the front of the name (the delivery), or 0
     uid: i64,       // with maildir_sync: its UID; else 0
     gone: bool      // maildir_remove took it away
@@ -863,11 +865,22 @@ fn maildir_host(name: string) {
     free(b)
 }
 
-// A new unique name for a message of size bytes, at the end of b.
-fn maildir_new_name(b: *Buf, size: i64) {
+// The size of msg with CR LF at the end of every line.
+fn mb_crlf_size(msg: [u8]) (r: i64) {
+    mut r = msg.len
+    for i in 0..msg.len {
+        if msg[i] == '\n' && (i == 0 || msg[i - 1] != '\r') { mut r = r + 1 }
+    }
+}
+
+// A new unique name for the message msg, delivered at the time t (seconds
+// since 1970; 0: now), at the end of b.
+fn maildir_new_name(b: *Buf, msg: [u8], t: i64) {
     let ns = time_now_ns()
     mut g_maildir_count = g_maildir_count + 1
-    buf_num(b, ns / 1000000000)
+    let secs = ns / 1000000000
+    if t > 0 { mut secs = t }
+    buf_num(b, secs)
     buf_str(b, ".M")
     buf_num(b, (ns / 1000) % 1000000)
     buf_byte(b, 'P')
@@ -877,7 +890,9 @@ fn maildir_new_name(b: *Buf, size: i64) {
     buf_byte(b, '.')
     buf_str(b, g_maildir_host)
     buf_str(b, ",S=")
-    buf_num(b, size)
+    buf_num(b, msg.len)
+    buf_str(b, ",W=")
+    buf_num(b, mb_crlf_size(msg))
 }
 
 // The flags f in the order of the format, each once, at the end of b.
@@ -896,6 +911,12 @@ fn mb_flags_put(b: *Buf, f: [u8]) {
 // the flags (say "S" for one that has been read).  The unique name (a
 // new string), or 0 when it failed (g_mailbox_err).
 fn maildir_deliver(path: string, msg: [u8], flags: string) (name: string) {
+    mut name = maildir_deliver_at(path, msg, flags, 0)
+}
+
+// As maildir_deliver, with the time of delivery t (seconds since 1970) in
+// the name, which a server of IMAP gives as the INTERNALDATE (APPEND).
+fn maildir_deliver_at(path: string, msg: [u8], flags: string, t: i64) (name: string) {
     mut name = 0
     let b = make(Buf)
     buf_init(b, 128)
@@ -905,7 +926,7 @@ fn maildir_deliver(path: string, msg: [u8], flags: string) (name: string) {
     while fd == -17 && tries < 10 {
         buf_clear(b)
         buf_str(b, "tmp/")
-        maildir_new_name(b, msg.len)
+        maildir_new_name(b, msg, t)
         if tries > 0 { str_free(tmp) }
         mut tmp = mb_join(path, buf_view(b))
         mut fd = os_create_new_mode(tmp, 384)
@@ -966,9 +987,11 @@ fn md_entry(fname: [u8], cur: bool) (m: MdMsg) {
     mut m.time = mb_number(fname, 0)
     if m.time < 0 { mut m.time = 0 }
     mut m.size = -1
-    // ",S=" in the unique name
+    mut m.vsize = -1
+    // ",S=" and ",W=" in the unique name
     for i in 0..c {
         if mb_has(fname, i, ",S=") { mut m.size = mb_number(fname, i + 3) }
+        if mb_has(fname, i, ",W=") { mut m.vsize = mb_number(fname, i + 3) }
     }
     mut m.uid = 0
     mut m.gone = false
@@ -1110,6 +1133,22 @@ fn maildir_size(md: *Maildir, i: i64) (r: i64) {
             mut m.size = r
             md.msgs.set(i, m)
         }
+    }
+}
+
+// The size of message i with CR LF at the end of every line (as a server
+// of IMAP gives it): from its name, or from its file.
+fn maildir_vsize(md: *Maildir, i: i64) (r: i64) {
+    mut r = md.msgs.items()[i].vsize
+    if r < 0 {
+        let t = maildir_read(md, i)
+        if g_os_err >= 0 {
+            mut r = mb_crlf_size(t)
+            let m = md.msgs.get(i)
+            mut m.vsize = r
+            md.msgs.set(i, m)
+        }
+        free(t)
     }
 }
 
