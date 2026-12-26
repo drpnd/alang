@@ -11,6 +11,7 @@ HTTP and runs graphs over several machines.
 | `dfvmd` | `dfvm/daemon/dfvmd.al` | the daemon: takes DFVM assembly over HTTP, assembles it and runs it |
 | `dfvm-control` | `dfvm/control/control.al` | the control plane of an overlay network of daemons: certificates, policy, map, deny list |
 | `alang-verify` | `tools/verify/alang-verify` | proves the contracts of a program with the solver Z3, which it needs ([contracts](language.md#proving-contracts)) |
+| `alang-fuse-relay` | `tools/fuse/alang-fuse-relay.c` | macOS only, when macFUSE or FUSE-T is there: mounts the file systems of `lib/fuse.al` ([file systems](libraries.md#file-systems-in-user-space-fuse)) |
 
 The first four are alang programs. They are built from the source of the
 repository, so the tools always match the libraries in `lib/` next to them;
@@ -40,6 +41,7 @@ Contents: [Requirements](#requirements) ·
 | tests of the repository | `python3`; `deno` for the web tests | `python3` |
 | web programs | `deno` (command line) or a browser | the same |
 | iOS programs | Xcode with a simulator; for an iPhone or iPad your Apple ID in Xcode (a free Personal Team is enough for your own devices) | not possible |
+| file systems (`lib/fuse.al`) | [macFUSE](https://macfuse.github.io) (its kernel extension allowed in System Settings, or its FSKit module turned on) or [FUSE-T](https://www.fuse-t.org); `install.sh` then builds `alang-fuse-relay` | Linux: `/dev/fuse` and `fusermount3` (the package `fuse3`); FreeBSD: `kldload fusefs`, and `sysctl vfs.usermount=1` for users who are not root |
 
 The programs that the tools write need nothing: an executable for macOS,
 Linux or FreeBSD is one static file without a C library (unless you ask

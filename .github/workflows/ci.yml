@@ -77,6 +77,8 @@ jobs:
         run: .github/ci-step.sh "The libraries" lib/tests/run.sh
       - name: The servers and clients
         run: .github/ci-step.sh "The servers and clients" examples/net/tests/run.sh
+      - name: File systems in user space
+        run: .github/ci-step.sh "File systems in user space" examples/fuse/tests/run.sh
       - name: The agents
         run: .github/ci-step.sh "The agents" examples/agent/tests/run.sh
       - name: dfvmd
@@ -140,6 +142,10 @@ jobs:
         run: .github/ci-step.sh "Poptrie and Palmtrie" examples/trie/tests/run.sh
       - name: The servers and clients
         run: .github/ci-step.sh "The servers and clients" examples/net/tests/run.sh
+      - name: File systems in user space
+        run: |
+          sudo apt-get install -y -q fuse3
+          .github/ci-step.sh "File systems in user space" examples/fuse/tests/run.sh
       - name: The agents
         run: .github/ci-step.sh "The agents" examples/agent/tests/run.sh
       - name: dfvmd

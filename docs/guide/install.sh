@@ -7,7 +7,8 @@
 # PREFIX/bin gets the compiler (parser), the DFVM assembler (dfvm-as),
 # the daemon (dfvmd), the control plane of an overlay network of daemons
 # (dfvm-control) and the prover of contracts (alang-verify, a script
-# that needs Z3), and PREFIX/env.sh the variables that the guide, the
+# that needs Z3), on a Mac with macFUSE or FUSE-T also the relay of
+# lib/fuse.al (alang-fuse-relay), and PREFIX/env.sh the variables that the guide, the
 # scripts of the repository and a new project use:
 #
 #   ALANG_HOME      this repository (the libraries are in ALANG_HOME/lib)
@@ -156,5 +157,14 @@ else
 fi
 
 cp "$ROOT/tools/verify/alang-verify" "$PREFIX/bin/alang-verify" || exit 1
+# on a Mac with macFUSE or FUSE-T: the relay by which file systems of
+# lib/fuse.al mount (tools/fuse/build.sh)
+if [ "$(uname -s)" = Darwin ] && [ -f /usr/local/include/fuse/fuse.h ]; then
+    if bash "$ROOT/tools/fuse/build.sh" "$PREFIX/bin" > "$BUILD/fuse.log" 2>&1; then
+        echo "file systems in user space: $PREFIX/bin/alang-fuse-relay"
+    else
+        echo "install.sh: alang-fuse-relay was not built (see $BUILD/fuse.log)" >&2
+    fi
+fi
 echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd, dfvm-control, alang-verify ($(cat "$PREFIX/VERSION"))"
 echo "use it with:  . \"$PREFIX/env.sh\""

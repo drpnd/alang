@@ -25,6 +25,7 @@ that before you use one.
 | `lib/http.al` | the server side of HTTP/1.1 | buf, net |
 | `lib/ws.al` | the server side of WebSocket on a connection of `http.al` | buf, http |
 | `lib/proc.al` | start programs, wait for them, stop them; folders, timers | net |
+| `lib/fuse.al` | file systems in user space (FUSE): a tree of files that the program answers for, mounted on Linux, FreeBSD and macOS ([below](#file-systems-in-user-space-fuse)) | buf, str, os, vec, map, proc |
 | `lib/spawn.al` | coroutines whose memory is given back at their end | |
 | `lib/msg.al` | messages: blocks of bytes for channels (`chan<msg>`) | |
 | `lib/graph.al` | runs a `graph` block, here or over several hosts; the parts of a graph (`source`, `map`, `merge`, ...) | buf, msg |
@@ -84,6 +85,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [A mail and its parts: MIME](#a-mail-and-its-parts-mime) ·
 [The checks of a mail's sender](#the-checks-of-a-mails-sender) · [QUIC](#quic) ·
 [Agents and bots](#agents-and-bots) · [Processes](#processes) ·
+[File systems in user space (FUSE)](#file-systems-in-user-space-fuse) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pairings and BBS](#pairings-and-bbs) ·
@@ -1621,6 +1623,118 @@ in a coroutine only the coroutine waits. Also in `lib/proc.al`:
 `proc_timer(ms, fd)` and `proc_ticker(ms, fd)` (a socket that gets 8
 bytes after each period, for coroutines that wait for time).
 
+## File systems in user space (FUSE)
+
+`lib/fuse.al` makes a program a file system: everything that other
+programs do under its mount point (`ls`, `cat`, an editor that saves, `cp
+-r`, `mv`) comes to the program as requests, and the program answers them
+from its own functions. It names its files by their paths, `"/"` for the
+top and `"/a/b"` below it, and sets the functions that it has as fields of
+a `Fuse`; the library does the rest: the protocol of FUSE, the numbers
+that the kernel knows the files by, the mount, and the unmount when the
+program ends.
+
+<!-- check: compile -->
+```alang
+import "lib/fuse.al"
+
+const TEXT = "Hello from a file system of alang!\n"
+
+fn hello_getattr(path: string, a: *FuseAttr) (r: i64) {
+    mut r = 0
+    if str_eq(path, "/") {
+        mut a.mode = FUSE_DIR | fuse_perm(7, 5, 5)
+    } else if str_eq(path, "/hello.txt") {
+        mut a.mode = FUSE_FILE | fuse_perm(4, 4, 4)
+        mut a.size = str_len(TEXT)
+    } else {
+        mut r = FUSE_ENOENT
+    }
+}
+
+fn hello_readdir(path: string, d: *FuseDir) (r: i64) {
+    d.add("hello.txt", FUSE_FILE)
+    mut r = 0
+}
+
+fn hello_read(path: string, fh: i64, offset: i64, buf: [u8]) (r: i64) {
+    mut r = fuse_reply_text(buf, offset, TEXT)
+}
+
+fn main(args: [string]) (r: i64) {
+    let fs = Fuse::new("hello")
+    mut fs.getattr = hello_getattr
+    mut fs.readdir = hello_readdir
+    mut fs.read = hello_read
+    mut fs.read_only = true
+    mut r = fs.main(args)       // hello MOUNTPOINT [-d] [-r] [-o OPTIONS]
+}
+```
+
+```bash
+mkdir -p /tmp/h && ./hello /tmp/h &
+cat /tmp/h/hello.txt                  # Hello from a file system of alang!
+fusermount3 -u /tmp/h                 # Linux; umount /tmp/h on macOS and FreeBSD
+```
+
+| Field of `Fuse` | Called for | Gives |
+|---|---|---|
+| `getattr(path, a)` | what a file is: `stat`, and before every other request | 0, with `a.mode` (`FUSE_DIR`, `FUSE_FILE` or `FUSE_LINK` with `fuse_perm(owner, group, other)`), `a.size`, the times in nanoseconds; the owner is the user who mounted unless set |
+| `readdir(path, d)` | the names of a directory | 0, after `d.add(name, FUSE_FILE)` for each (`.` and `..` come by themselves) |
+| `open(path, flags)` | a file is opened | a handle of the program (`>= 0`) that `read`, `write` and `release` get; not set: 0 |
+| `read(path, fh, offset, buf)` | bytes from `offset` | how many it put into `buf` (0 at the end); `fuse_reply_bytes` and `fuse_reply_text` copy the part that is asked for |
+| `write(path, fh, offset, data)` | bytes at `offset` | how many it took |
+| `create(path, mode)`, `mkdir(path, mode)` | a new file (opened) or directory | its handle; 0 |
+| `unlink(path)`, `rmdir(path)`, `rename(from, to)`, `symlink(target, path)`, `readlink(path, b)` | names | 0 (`readlink` writes the target into the `Buf` b) |
+| `truncate(path, size)`, `chmod(path, mode)`, `utime(path, atime_ns, mtime_ns)` | changes of a file (`-1` leaves a time) | 0; without `utime` a change of the times does nothing |
+| `release(path, fh)` | a file is closed | |
+
+A function that fails gives an error of the system with a minus sign, as
+`lib/os.al` does: `FUSE_ENOENT`, `FUSE_EEXIST`, `FUSE_ENOTDIR`,
+`FUSE_EISDIR`, `FUSE_EACCES`, `FUSE_EINVAL`, `FUSE_ENOSPC` (the same on
+every system), `fuse_enotempty()` and `fuse_enosys()` (not). A function
+that is not set fails with `fuse_enosys()`, but for `open`, `release`
+and the times. `fs.read_only` mounts read-only (the kernel refuses every
+change), `fs.direct_io` sends every read to the program, also past the
+size that `getattr` gave (for files that are made when they are read),
+`fs.cache_s` is how long the kernel keeps names and attributes (1 second),
+`fs.options` more options of the mount, `fs.debug` (`-d`) a line for every
+request. `fs.main(args)` mounts at the first argument and serves until the
+file system is unmounted; `fs.mount(path)`, `fs.serve()`,
+`fs.unmount()` and `fs.close()` are its parts. The functions run one at
+a time, in the thread of `serve`.
+
+How it reaches the kernel:
+
+- **Linux**: `/dev/fuse`, mounted by `fusermount3` (the package `fuse3`),
+  which any user may run, and which passes the device back over a socket.
+  The library speaks the protocol of the kernel itself, so the program
+  needs no C library: it is built with `--exec` like any other.
+- **FreeBSD**: the same protocol on `/dev/fuse` (`kldload fusefs`),
+  mounted by `mount_fusefs`; a user who is not root needs `sysctl
+  vfs.usermount=1` and access to the device. This path is written after
+  the code of libfuse and FreeBSD but has not run on FreeBSD yet.
+- **macOS**: [macFUSE](https://macfuse.github.io) or
+  [FUSE-T](https://www.fuse-t.org), whose only interface is their C
+  library. A small relay, `alang-fuse-relay`, mounts with it and passes
+  each request over a socket in the layout of Linux's, with the path of
+  the file in place of its number; the program is the same. `install.sh`
+  builds the relay into `~/.alang/bin` when macFUSE or FUSE-T is there
+  (or `bash tools/fuse/build.sh OUT`, and `ALANG_FUSE_RELAY` names it).
+  With macFUSE the relay mounts the volume as `local` and without
+  AppleDouble files (`._NAME`): a volume that is not local can be read
+  only by programs that have the permission of network volumes in
+  System Settings.
+
+When the program ends, also by Ctrl-C or `kill`, its file system is
+unmounted: on Linux and FreeBSD a small process of the library waits for
+that (fusermount3's own `auto_unmount` is refused by AppArmor on
+Ubuntu), on macOS the relay. `examples/fuse/` has `hellofs` (only reads:
+files that are made when they are read, a link) and `memfs` (a whole
+file system in memory); `bash examples/fuse/tests/run.sh` tests the
+library without a mount and, where FUSE is there, `memfs` against a plain
+directory through the kernel.
+
 ## Messages and graphs
 
 `lib/msg.al` gives messages, blocks of bytes whose address travels
@@ -1988,6 +2102,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
 | `examples/agent/` | programs with language models: `ask.al` (one question, the answer as it comes), `assistant.al` (an agent on the terminal with a clock, a calculator, a folder to read and notes), `server.al` (a bot with its chat page), `pipeline.al` (two agents as nodes of a graph), and `tools.al`, the tools they share ([its README](../../examples/agent/README.md)) |
+| `examples/fuse/` | file systems of `lib/fuse.al`: `hellofs.al` (only reads: a greeting, a clock, files of numbers and a link) and `memfs.al` (a file system in memory: files, directories, new names, links, permissions, times) ([its README](../../examples/fuse/README.md)) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
 | `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `lib/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
 

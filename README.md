@@ -240,6 +240,25 @@ Whoever has the token can run programs on the machine of the daemon; read
 [dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md) before you let it listen on
 a network.
 
+### Mount a File System
+
+`lib/fuse.al` makes a program a file system in user space (FUSE): what
+other programs do under its mount point comes to the program's functions
+(`getattr`, `readdir`, `read`, `write`, `mkdir`, `rename`, ...), named by
+the path of the file. On Linux and FreeBSD the library speaks the
+kernel's protocol on `/dev/fuse` itself; on macOS a small relay mounts
+with macFUSE or FUSE-T.
+
+```bash
+parser examples/fuse/memfs.al memfs.dfasm && dfvm-as memfs.dfasm memfs --exec
+mkdir -p /tmp/m && ./memfs /tmp/m &       # a file system in memory
+echo hello > /tmp/m/a.txt && ls -l /tmp/m
+fusermount3 -u /tmp/m                     # umount /tmp/m on macOS and FreeBSD
+```
+
+See [examples/fuse](examples/fuse/README.md) and the guide,
+[file systems in user space](docs/guide/libraries.md#file-systems-in-user-space-fuse).
+
 ### One Graph over Several Machines
 
 A graph runs on one machine, or with each node where you
@@ -308,6 +327,7 @@ every push, on macOS and Linux.
 bash lib/tests/run.sh                  # the libraries
 bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
 bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python
+bash examples/fuse/tests/run.sh        # lib/fuse.al without a mount, and memfs and hellofs mounted where FUSE is there
 bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
 ```
 
@@ -327,11 +347,11 @@ alang/
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
 │   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP
-├── lib/                # Libraries: buffers, lists and maps, JSON, sockets, datagrams, HTTP, mail, TLS, QUIC, encrypted connections, language models, agents and bots, processes, graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, lists and maps, JSON, sockets, datagrams, HTTP, mail, TLS, QUIC, encrypted connections, language models, agents and bots, processes, file systems in user space (FUSE), graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # 160+ example programs
-├── tools/              # graphview (the graph of a program: viewer, editor and live view)
+├── tools/              # graphview (the graph of a program: viewer, editor and live view), fuse (the relay of lib/fuse.al on macOS)
 ├── .github/workflows/  # CI: the fixed point and the suites on macOS and Linux
 ├── SYNTAX.md           # EBNF grammar
 └── docs/               # The developer guide (docs/guide/) and a summary of the x86-64 instruction set
