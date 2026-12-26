@@ -27,6 +27,8 @@
 //   names                the names, in byte order
 //   pin OBJ, unpin OBJ, pins
 //   link PATH OFF LEN    a range of a file as a linked object: its id
+//   replace PATH N SEED  another file at PATH, N bytes made from SEED,
+//                        put there by a rename
 //   gc DAYS GRACE DRY    "kept removed bytes versions"
 //   check OBJ            true or false
 //   resolve TEXT         the object that store_find gives: KIND ID LEN
@@ -343,6 +345,13 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         let o: StoreObj = lk.link(off, len)?
         lk.close()
         println(store_hex(o))
+    } else if is(w, "replace") {
+        let path: string = text()
+        let n: i64 = num()
+        let data: [u8] = made(n, num())
+        let tmp: string = str_cat(path, ".new")
+        os_write_file(tmp, data)
+        println(os_rename(tmp, path))
     } else if is(w, "gc") {
         let days: i64 = num()
         let grace: i64 = num()

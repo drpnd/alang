@@ -346,6 +346,17 @@ got = one('gc 7 0 0').split()
 check('gc: the links of a changed file go', not os.path.exists(obj_file(whole, '.link'))
       and not os.path.exists(obj_file(whole, top='outboard')), str(got))
 
+# another file at the same path, of the same size, while the program has
+# the first one mapped: the new object has the new bytes
+swap = os.path.join(work, 'swap.bin')
+with open(swap, 'wb') as f:
+    f.write(made(5000, 61))
+h1, h2 = ref.blake3(made(5000, 61)).hex(), ref.blake3(made(5000, 62)).hex()
+got = run(f'link {swap} 0 5000', f'view b:{h1}:5000 0 0', f'replace {swap} 5000 62', f'has b:{h1}:5000',
+          f'link {swap} 0 5000', f'view b:{h2}:5000 0 0', f'view b:{h2}:5000 10 20')
+check('a file replaced under a map: the new object has the new bytes',
+      got == [h1, h1, '0', 'false', h2, h2, ref.blake3(made(5000, 62)[10:20]).hex()], str(got))
+
 # --- damage
 x = one('put 5000 31')
 os.chmod(obj_file(x), 0o644)

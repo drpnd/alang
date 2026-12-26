@@ -194,10 +194,13 @@ struct StoreAt {
 
 // A file that is mapped, and an object that a program has a view of.
 struct StoreMap {
-    path: string,
+    path: string,       // 0: a free place
     addr: i64,
     size: i64,
-    uses: i64
+    time: i64,          // the time and the number of the file when it was
+    ino: i64,           // mapped: another file at the path is another map
+    uses: i64,          // the views of it; 0: it waits for the next one
+    idle: i64           // when its last view went (a count)
 }
 
 struct StoreUse {
@@ -210,8 +213,11 @@ struct StoreTab {
     maps: [StoreMap],
     nmaps: i64,
     uses: [StoreUse],
-    nuses: i64
+    nuses: i64,
+    clock: i64          // counts the views that went
 }
+
+const STORE_IDLE_MAPS = 8   // files that stay mapped without a view
 
 let g_store_dir: string = 0     // the folder
 let g_store_lockw: i64 = 0      // a word: 1 while a thread changes g_store_tab
@@ -466,10 +472,11 @@ fn store_exists(path: string) (r: bool) {
     }
 }
 
-// When the open file was last changed, in nanoseconds since 1970, or -1.
+// When the open file was last changed, in nanoseconds since 1970 (-1
+// when the system does not say), and the number of the file on its disk.
 // (fstat of each system: the time is at +48 of struct stat on macOS, +88
-// on Linux, +64 on FreeBSD.)
-fn store_file_time(fd: i64) (ns: i64) {
+// on Linux, +64 on FreeBSD; the number at +8 on all.)
+fn store_fstat(fd: i64) (ns: i64, ino: i64) {
     let st: i64 = __alloca(256)
     let os: i64 = __target_os()
     let nr: i64 = 339
@@ -485,9 +492,18 @@ fn store_file_time(fd: i64) (ns: i64) {
         mut off = 64
     }
     mut ns = -1
+    mut ino = 0
     if __syscall(nr, fd, st) >= 0 {
         mut ns = __mem_load(st + off) * 1000000000 + __mem_load(st + off + 8)
+        mut ino = __mem_load(st + 8)
     }
+    return
+}
+
+// When the open file was last changed, in nanoseconds since 1970, or -1.
+fn store_file_time(fd: i64) (ns: i64) {
+    let (t, ino) = store_fstat(fd)
+    mut ns = t
 }
 
 // The n bytes at p as the file path, by a file in tmp/ and a rename, with
@@ -629,39 +645,42 @@ fn store_has(o: StoreObj) (r: bool) {
 
 // The address of the first byte of the object o, whose file is mapped
 // read-only; the view counts until store_unmap(o).  0 for an object of
-// no bytes.
+// no bytes.  A file stays mapped while it has views, and a few files
+// without one stay too, for the next view of them.
 fn store_map(o: StoreObj, at: StoreAt) (r: Result<i64, string>) {
     if o.len == 0 {
         return Ok(0)
     }
+    let fd: i64 = os_open(at.path)
+    if fd < 0 {
+        return Err(format("the store cannot open {at.path} (error {fd})"))
+    }
+    let size: i64 = os_size(fd)
+    let (time, ino) = store_fstat(fd)
+    if size < at.off + o.len {
+        os_close(fd)
+        return Err(format("the store cannot map {at.path}: the file is too short"))
+    }
     store_lock()
     let t: *StoreTab = g_store_tab
-    // the file among the maps
+    // the file among the maps: the same path, and the same file there
     let m: i64 = -1
     for i in 0..t.nmaps {
-        if t.maps[i].uses > 0 && str_eq(t.maps[i].path, at.path) {
+        if t.maps[i].path != 0 && t.maps[i].ino == ino && t.maps[i].size == size && t.maps[i].time == time
+            && str_eq(t.maps[i].path, at.path) {
             mut m = i
         }
     }
     if m < 0 {
-        let fd: i64 = os_open(at.path)
-        if fd < 0 {
-            store_unlock()
-            return Err(format("the store cannot open {at.path} (error {fd})"))
-        }
-        let size: i64 = os_size(fd)
-        let addr: i64 = 0
-        if size >= at.off + o.len {
-            mut addr = __os_map_file(fd, size)
-        }
-        os_close(fd)
+        let addr: i64 = __os_map_file(fd, size)
         if addr <= 0 {
+            os_close(fd)
             store_unlock()
             return Err(format("the store cannot map {at.path}"))
         }
         // a free place, or a new one
         for i in 0..t.nmaps {
-            if m < 0 && t.maps[i].uses == 0 {
+            if m < 0 && t.maps[i].path == 0 {
                 mut m = i
             }
         }
@@ -679,8 +698,9 @@ fn store_map(o: StoreObj, at: StoreAt) (r: Result<i64, string>) {
             mut m = t.nmaps
             mut t.nmaps = t.nmaps + 1
         }
-        mut t.maps[m] = StoreMap { path: str_cat(at.path, ""), addr: addr, size: size, uses: 0 }
+        mut t.maps[m] = StoreMap { path: str_cat(at.path, ""), addr: addr, size: size, time: time, ino: ino, uses: 0, idle: 0 }
     }
+    os_close(fd)
     mut t.maps[m].uses = t.maps[m].uses + 1
     // the object among the views
     let u: i64 = -1
@@ -717,8 +737,9 @@ fn store_map(o: StoreObj, at: StoreAt) (r: Result<i64, string>) {
     mut r = Ok(addr)
 }
 
-// One view of the object o less; the file is unmapped with its last
-// view.
+// One view of the object o less.  A file without a view stays mapped
+// until more than STORE_IDLE_MAPS files wait so: then the one that has
+// waited longest is unmapped.
 fn store_unmap(o: StoreObj) {
     if o.len == 0 || g_store_tab == 0 {
         return
@@ -734,11 +755,25 @@ fn store_unmap(o: StoreObj) {
             let m: i64 = t.uses[i].map
             mut t.maps[m].uses = t.maps[m].uses - 1
             if t.maps[m].uses == 0 {
-                __os_release(t.maps[m].addr, t.maps[m].size)
-                str_free(t.maps[m].path)
-                mut t.maps[m].path = 0
+                mut t.clock = t.clock + 1
+                mut t.maps[m].idle = t.clock
             }
         }
+    }
+    let idle: i64 = 0
+    let oldest: i64 = -1
+    for i in 0..t.nmaps {
+        if t.maps[i].path != 0 && t.maps[i].uses == 0 {
+            mut idle = idle + 1
+            if oldest < 0 || t.maps[i].idle < t.maps[oldest].idle {
+                mut oldest = i
+            }
+        }
+    }
+    if idle > STORE_IDLE_MAPS {
+        __os_release(t.maps[oldest].addr, t.maps[oldest].size)
+        str_free(t.maps[oldest].path)
+        mut t.maps[oldest].path = 0
     }
     store_unlock()
 }
