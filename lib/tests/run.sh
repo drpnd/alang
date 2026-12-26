@@ -60,7 +60,8 @@
 # lib/bot.al with a server that plays a model in OpenAI's and in
 # Anthropic's API (llm_mock.py; llmc_check.py, with deno also over HTTP/2
 # and TLS; agent_check.py; bot_check.py, which is also a client of its
-# server, its WebSocket and its page),
+# server, its WebSocket and its page), lib/mailagent.al with that server
+# as the model that reads mails (mailagent_check.py),
 # what lib/ws.al makes of frames of WebSocket that are
 # right and wrong (ws_test.al), lib/secure.al, lib/mlkem.al and lib/sha3.al
 # against the published vectors and a second implementation in Python
@@ -106,7 +107,8 @@
 #                                        for lib/imap.al, PORT + 36 for
 #                                        lib/overlay.al, PORT + 40 to 42
 #                                        for lib/imapd.al, PORT + 43 to 46
-#                                        for lib/ldap.al)
+#                                        for lib/ldap.al, PORT + 47 for
+#                                        lib/mailagent.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -137,7 +139,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -191,6 +193,8 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         fi
     elif [ "$t" = mailtext ]; then
         python3 "$ROOT/lib/tests/mailtext_check.py" "$WORK/mailtext_test" || failed
+    elif [ "$t" = mailagent ]; then
+        python3 "$ROOT/lib/tests/mailagent_check.py" "$WORK/mailagent_test" "$((PORT + 47))" || failed
     elif [ "$t" = udp ]; then
         python3 "$ROOT/lib/tests/udp_check.py" "$WORK/udp_test" "$((PORT + 20))" || failed
     elif [ "$t" = quic ]; then

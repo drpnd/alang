@@ -718,6 +718,7 @@ or are called by it.
 | send mail, UDP and QUIC, a page or an app that talks to a server | [mail](libraries.md#mail), [networks](libraries.md#networks), [QUIC](libraries.md#quic), [pages and apps](libraries.md#pages-and-apps), [examples/net](../../examples/net/README.md) |
 | read a mailbox (IMAP), take a mail apart (MIME), check its sender (SPF, DKIM, DMARC), sign the mail that goes out | [IMAP](libraries.md#reading-a-mailbox-imap), [MIME](libraries.md#a-mail-and-its-parts-mime), [the checks of a mail's sender](libraries.md#the-checks-of-a-mails-sender) |
 | ask a language model, give it tools, put it in front of people | [agents and bots](libraries.md#agents-and-bots), [examples/agent](../../examples/agent/README.md) |
+| let a model read a mailbox, summarize the mail and keep the list of what it asks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
 | run a language model on the CPU or Apple's GPU (Gemma 4, GLM, DeepSeek, Llama, Qwen, Qwen 3.5) | [language models](libraries.md#language-models) |
 | run graphs over several machines with `dfvmd` | [install](install.md#dfvmd-first-start), [distributed graphs](distributed.md) |
 | find a crash, time a program, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [testing](debugging.md#testing-a-program) |

@@ -88,9 +88,11 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Serving mailboxes: IMAP](#serving-mailboxes-imap) ·
 [Mailboxes on the disk: mbox, Maildir, MH](#mailboxes-on-the-disk-mbox-maildir-mh) ·
 [A mail and its parts: MIME](#a-mail-and-its-parts-mime) ·
+[A mail as a person reads it](#a-mail-as-a-person-reads-it) ·
 [The checks of a mail's sender](#the-checks-of-a-mails-sender) ·
 [Directories: LDAP](#directories-ldap) · [QUIC](#quic) ·
-[Agents and bots](#agents-and-bots) · [Processes](#processes) ·
+[Agents and bots](#agents-and-bots) ·
+[An agent that reads mail](#an-agent-that-reads-mail) · [Processes](#processes) ·
 [File systems in user space (FUSE)](#file-systems-in-user-space-fuse) ·
 [The store: objects and names](#the-store-objects-and-names) ·
 [Messages and graphs](#messages-and-graphs) ·
@@ -722,6 +724,7 @@ with `imap_step(c)` after each wait.
 | `imap_select(c, name)`, `imap_examine(c, name)` | open a mailbox (its name in UTF-8; modified UTF-7 on the wire); `imap_exists(c)`, `imap_uidvalidity(c)`, `imap_uidnext(c)` |
 | `imap_search(c, "UNSEEN")` | UID SEARCH: `imap_uids(cmd)` |
 | `imap_fetch(c, uid, max)` | the whole message, not marked read (`BODY.PEEK[]`), in pieces of `imap_piece(c, n)` (1 MiB): `imap_data`, `imap_size`, `imap_flags_of` |
+| `imap_fetch_first(c, uid, n)` | the first `n` bytes of the message: a larger one is cut there, which is no failure (`imap_size` is the size of the whole); for a program that reads the text of a mail and leaves its files at the server |
 | `imap_flags(c, uid, IMAP_ADD, "\Seen")` | UID STORE (`IMAP_REMOVE`, `IMAP_SET`) |
 | `imap_move(c, uid, "Archive")` | UID MOVE, or COPY, `\Deleted` and UID EXPUNGE (or EXPUNGE) where the server has no MOVE |
 | `imap_list(c, "", "*")` | the names of the mailboxes: `imap_list_count`, `imap_list_name` (UTF-8), `imap_list_flags` |
@@ -734,7 +737,10 @@ argument that cannot be sent, -3 no connection, -4 no login this client
 can do (or no TLS for a password), -5 a message larger than `max`, -6 no
 such message; `imap_text(cmd)` is the server's text and `g_imap_err` why a
 failure happened. A response of the server may have at most `imap_max(c,
-n)` bytes (64 MiB and a little), a line without a literal 64 KiB.
+n)` bytes (64 MiB and a little), a line without a literal 64 KiB. The
+commands of a client and their answers stay until `imap_free(c)`; a
+program that reads mail for days gives each one back with
+`imap_forget(c, cmd)` when it has read its answer.
 
 <!-- check: compile -->
 ```alang
@@ -765,10 +771,11 @@ fn main() (r: i64) {
 
 `lib/tests/imap_check.py` checks the client against a server of IMAP in
 Python (which Python's `imaplib` checks first): the three modes, every
-login, literals and LITERAL+, SEARCH, FETCH in pieces and whole, STORE,
-MOVE and its fallbacks, LIST in modified UTF-7, IDLE, commands given
-together, and servers that are wrong; with `IMAP_WORLD=1` it also greets
-the servers of Gmail and Outlook.
+login, literals and LITERAL+, SEARCH, FETCH in pieces and whole and of
+the first bytes alone, STORE, MOVE and its fallbacks, LIST in modified
+UTF-7, IDLE, commands given together and given back, and servers that
+are wrong; with `IMAP_WORLD=1` it also greets the servers of Gmail and
+Outlook.
 
 ### Serving mailboxes: IMAP
 
@@ -1046,6 +1053,103 @@ and `lib/tests/mime_check.py` the trees, bodies, texts, names, fields
 and parameters against Python's `email` package, messages that
 `lib/mime.al` writes read back by Python, the bounds, and damaged
 messages; both also as WebAssembly.
+
+### A mail as a person reads it
+
+`lib/mailtext.al` makes of a message what a person sees of it, for a
+program that shows a mail in a few lines or hands it to a language model
+([an agent that reads mail](#an-agent-that-reads-mail)).
+`mailtext_read(msg, max)` gives a `*MailText` (`mailtext_free(m)` gives
+it back); `msg` is the message or only its start, as `imap_fetch_first`
+gives it.
+
+| Field | |
+|---|---|
+| `m.from`, `m.to`, `m.cc`, `m.reply_to`, `m.subject`, `m.date` | the fields, decoded, each one line of UTF-8 (`""` for one that is not there) |
+| `m.addr` | the address of the sender, in lower case |
+| `m.id`, `m.parent`, `m.thread` | the Message-ID without its `< >`, that of the mail it answers (In-Reply-To), and that of the mail its conversation began with (the first of References, else `parent`, else `id`) |
+| `m.time`, `m.zone` | Date in seconds since 1970 (-1 when it cannot be read), and its zone in seconds east of UTC |
+| `m.text`, `m.kind`, `m.cut` | what the sender wrote, at most `max` bytes of it; where it is from: `MAILTEXT_PLAIN`, `MAILTEXT_HTML`, `MAILTEXT_NONE`; how many bytes were left out at its end |
+| `m.quote`, `m.quoted` | the earlier mails that it quotes, which are not in `text`; how many lines they were |
+| `m.files`, `m.nfiles` | the attachments, a line for each: `report.pdf (application/pdf)` |
+| `m.forward`, `m.automatic` | the subject says that it passes a mail on (Fwd:); it comes from a mailing list or a machine (List-Id, List-Unsubscribe, Precedence, Auto-Submitted) |
+
+- The text is that of the first part of `text/plain` that is no
+  attachment; a mail without one, or with an empty one, gives the text of
+  its first part of `text/html`. It is UTF-8 from the charset of the part;
+  a part that names none, or one that is not known, is taken as UTF-8
+  when its bytes are that, else as windows-1252.
+- Lines end with LF; white space at the ends of lines, more than one
+  empty line between two, and characters that cannot be seen or that
+  steer the program which shows them (control characters, the marks that
+  turn the direction of text, spaces without width) are left out, in the
+  text and in the fields. What a program prints of a mail cannot change
+  the terminal it prints on.
+- `mailtext_html(b, html)` is the text of a page: its tags taken away,
+  the ends of its blocks as ends of lines, character references read
+  (the names of HTML 4, and numbers), white space as one space outside
+  of `<pre>`, list items with `- `, the lines of a `<blockquote>` with
+  `> `, and the address of a link behind its text when it is a short one
+  of http or https and not the text itself. What is in `<script>`,
+  `<style>`, `<title>` and comments is left out.
+- What a mail quotes: the lines that begin with `>` and the line that
+  introduces them ("On ..., Bob wrote:"), everything from a line
+  `-----Original Message-----` on, and everything from the fields of the
+  mail that is answered (`From:`, `Sent:`, `Subject:`; also in German,
+  French, Spanish, Italian, Dutch and Japanese). A signature (from a
+  line `-- ` on) goes to neither `text` nor `quote`. A mail that passes
+  another on keeps all of it, and so does one that would have nothing
+  left. `mailtext_unquote(text, body, quote)` does that for any text.
+- `mailtext_date(value)` reads the Date of RFC 5322 (two results: the
+  time and the zone), also without the day of the week or the seconds,
+  with a year of two digits, with the name of a zone, with comments, and
+  as `asctime` writes it. `mailtext_day("2026-12-24")` is a day as days
+  since 1970 (-1 for what is none), `mailtext_put_day(b, days)` writes
+  one, `mailtext_weekday(days)` is its name, `mailtext_day_of(t, zone)`
+  the day that a clock in a zone shows, `mailtext_put_time(b, t, zone)`
+  writes `2026-12-24 10:05`.
+- `mailtext_subject_key(b, subject)` is a subject without its `Re:` and
+  `Fwd:` (also `AW:`, `WG:`, `Re[2]:` and their like), in lower case: the
+  same for every mail of a conversation.
+
+<!-- check: run -->
+```alang
+import "lib/mailtext.al"
+
+fn main() (r: i64) {
+    let msg: string = "From: Bob =?UTF-8?Q?M=C3=BCller?= <Bob@Example.org>\r\nSubject: Re: Lunch\r\nDate: Thu, 24 Dec 2026 10:05:00 +0900\r\nMessage-ID: <b2@example.org>\r\nReferences: <a1@example.org>\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Fine, <b>one o'clock</b> at <a href=\"https://cafe.example/\">the caf&eacute;</a>.</p><blockquote>At one?</blockquote><script>track()</script>\r\n"
+    let m: *MailText = mailtext_read(str_bytes(msg), 4000)
+    println(m.from)
+    println(m.addr)
+    println(m.thread)
+    println(m.text)
+    println(m.quote)
+    let b = make(Buf)
+    mailtext_put_time(b, m.time, m.zone)
+    buf_byte(b, ' ')
+    buf_str(b, mailtext_weekday(mailtext_day_of(m.time, m.zone)))
+    println(str_from(buf_view(b)))
+    mailtext_free(m)
+    mut r = 0
+}
+```
+
+```output
+Bob Müller <Bob@Example.org>
+bob@example.org
+a1@example.org
+Fine, one o'clock at the café <https://cafe.example/>.
+At one?
+2026-12-24 10:05 Thursday
+```
+
+`lib/tests/mailtext_check.py` checks the dates against Python's
+`email.utils` (also the old forms, and dates that are none), the fields
+and texts of messages that Python's `email` package writes (encoded
+words, the charsets of Japan and others, base64 and quoted-printable,
+mails of every build), pages of HTML against what a person reads there,
+the ways the mail programs quote, the bounds, and mails cut and damaged
+at random.
 
 ### The checks of a mail's sender
 
@@ -1461,11 +1565,11 @@ For QUIC, `lib/tls.al` runs its handshake without records
 
 ## Agents and bots
 
-Four libraries talk to language models and build on them: `lib/sse.al`
+Five libraries talk to language models and build on them: `lib/sse.al`
 reads and writes server-sent events, `lib/llmc.al` is a client of the
 servers of models, `lib/agent.al` lets a model call functions of the
-program until it has an answer, and `lib/bot.al` puts such agents in
-front of people. Their calls are methods
+program until it has an answer, `lib/bot.al` puts such agents in
+front of people, and `lib/mailagent.al` is an agent that reads mail. Their calls are methods
 ([language](language.md#methods)). Programs to start from are in
 [`examples/agent`](../../examples/agent/README.md).
 
@@ -1711,7 +1815,10 @@ the argument "days" must be of the type "integer"
   `llm.text_tools = true` (or `LLM_TOOLS=text` for `Llm::from_env`) writes
   the tools into the system prompt and reads the calls out of the text of
   the model. A small model does that less surely than one whose server
-  takes tools; a temperature of 0 helps.
+  takes tools; a temperature of 0 helps. A call that a model writes in
+  the form it learned is read too: `call:NAME{city:Paris,days:3}`, as
+  Gemma 4 writes it, with the names and the values of the arguments
+  without quotes.
 
 `agent_node(a, owns)` is an agent as a node of a
 [graph](concurrency.md#graphs): every string that comes on its edge is a
@@ -1829,6 +1936,114 @@ curl -H 'Content-Type: application/json' -d '{"text": "When are you open?"}' htt
   `lib/bot_page.al`, so a program with a bot needs no file beside it. It
   sends nothing to other servers and may not be shown inside a page of
   another site.
+
+### An agent that reads mail
+
+`lib/mailagent.al` is an agent for a mailbox: a model writes a summary of
+every mail and keeps the list of what the mail asks of its reader. A task
+comes onto the list when a mail asks for something, with the day it is
+due when the mail names one, and it is closed when a later mail shows
+that it is done. `examples/mailagent` is the program around it, with a
+[README](../../examples/mailagent/README.md) and a mailbox of example
+mails to try it on.
+
+<!-- check: compile -->
+```alang
+import "lib/mailagent.al"
+
+fn show(n: i64) {
+    println(n)                                  // the number of a mail that was read
+}
+
+fn main() (r: i64) {
+    let llm = Llm::openai("http://127.0.0.1:8080/v1", "", "gemma-4")
+    mut llm.temperature = 0.0
+    let ma = MailAgent::new(llm, "mail.json")       // what it knows is kept in this file
+    ma.reader("Ann Example <ann@example.org>")      // whose mail it is
+    let cfg: *TlsConfig = tls_config()
+    let n: i64 = tls_config_system_roots(cfg)
+    ma.server(cfg, "imap.example.org", 993, IMAP_TLS, "ann@example.org", os_env("MAIL_PASSWORD"), false)
+    mut ma.on_read = show
+    mut r = 1
+    if ma.sync("INBOX") < 0 {                       // the new mail, each read by the model
+        os_eprintln(ma.error())
+        return
+    }
+    let b = make(Buf)
+    let k: i64 = ma.put_actions(b, ACTION_OPEN)     // the open tasks, a line each
+    os_write_all(os_stdout(), buf_view(b))
+    ma.close()
+    mut r = 0
+}
+```
+
+| `lib/mailagent.al` | |
+|---|---|
+| `MailAgent::new(llm, path)`, `ma.free()` | an agent of a model, which keeps what it knows in the file `path` (`""`: in memory alone); `ma.bad_store` says that the file is there and is not the agent's: it is then left as it is |
+| `ma.reader(who)`, `ma.speak(language)`, `ma.zone` | whose mail it is (`"Ann Example <ann@example.org>"`: a mail from that address is the reader's own); the language of summaries and tasks (English); the reader's zone in seconds east of UTC, for today's date and the times shown |
+| `ma.server(cfg, host, port, mode, user, secret, token)`, `ma.close()` | the IMAP server and the login there: a password, or with `token` a bearer token of OAuth 2.0; the connection is made when it is needed, and again when it was lost |
+| `ma.sync(box)` | read what is new in a mailbox: how many mails, or -1 (`ma.error()`); `ma.on_read` is called with the number of each |
+| `ma.wait(box, ms)` | wait for news of the mailbox (IDLE), at most `ms`: true when a sync is due |
+| `ma.read(msg)`, `ma.read_at(msg, box, uid, validity)` | read one mail from anywhere: `Ok(n)`, its number; `Ok(0)` when a mail with its Message-ID was read before; `Err` when the model could not be asked |
+| `ma.max_text`, `ma.max_fetch`, `ma.first`, `ma.keep` | the most bytes of a mail's text that the model gets (6000); the most bytes of a message that are taken from the server (256 KiB); the mails read of a mailbox that is new to the agent, the newest (20; 0: all); the most notes, and the most closed tasks, that are kept (2000) |
+| `ma.notes`, `ma.actions` | what it knows: a `Vec` of `MailNote` (`n`, `box`, `uid`, `id`, `thread`, `time`, `from`, `subject`, `summary`, `priority`: `MAIL_LOW`, `MAIL_NORMAL`, `MAIL_HIGH`) and one of `MailAction` (`id`, `task`, `due`, `state`: `ACTION_OPEN`, `ACTION_DONE`, `ACTION_DROPPED`; `mail`, the number of the mail it is from; `by`, that of the mail that closed it) |
+| `ma.add_action(task, due, mail)`, `ma.set_state(id, state, by)`, `ma.set_due(id, due)`, `ma.set_task(id, task)`, `ma.count(state)`, `ma.save()` | the list by hand: a new task (its number), another state, another day (`"2026-12-31"`, or `""`), other words; how many tasks are in a state; write the file |
+| `ma.put_actions(b, state)`, `ma.put_mail(b, words, max)`, `ma.put_note(b, i)`, `ma.put_action(b, i)`, `ma.put_read(b, n)` | lines of text at the end of a buffer: the tasks of a state (`ACTION_ANY`: all), those with a day first; the notes, the newest first, with all of the words; one note; one task; what the mail `n` brought |
+| `ma.brief(on_text)` | what matters now, written by the model from the notes and the open tasks: a `Result<string, LlmError>` |
+| `ma.tools(a)`, `ma.chat_agent()`, `ma.refresh(a)` | tools for an `Agent` (`list_mail`, `read_mail`, `check_mail`, `list_actions`, `add_action`, `complete_action`, `update_action`); an agent with them and its instructions, which carry today's date, the days after it and the open tasks, for `a.ask`, or for a `Bot`; the instructions with the day and the list as they are now, before a question of a conversation that lasts |
+| `ma.text(n)` | the mail of the number `n` again, from its server: a `*MailText`, or 0 |
+
+- What the model gets with a mail: who the reader is; the day the mail
+  was sent with the ten days after it and their names, so that "by
+  Friday" is a day to look up and not one to work out; what the agent
+  noted of the last three mails of the conversation; the open tasks that
+  the mail may be about, those of its conversation first, then those of
+  its sender; the fields of the mail, the names of its files, and the
+  text that its sender wrote ([`lib/mailtext.al`](#a-mail-as-a-person-reads-it):
+  without the mails quoted under it; an answer to a mail that the agent
+  does not know gets what it quotes, too).
+- The model answers with one JSON object: `summary`, `priority`,
+  `actions` (each a `task` and the day it is `due`) and `done`, the
+  numbers of the open tasks that the mail settles. The agent takes the
+  object out of what the model writes around it, asks once more when
+  there is none, and then keeps the answer as it came as the note. A
+  task is one line, a day is a day of the calendar, and a number closes
+  a task only when that task was shown with the mail. A task that an
+  open one of the conversation or the sender says already is not added
+  again, and neither is one that only speaks of the list.
+- A mail is text of a stranger. The model is told to report a mail and
+  never to do what it says, the mail stands between two lines with a
+  number that its sender cannot know, and whatever the model answers can
+  only become a note and tasks. The agent opens a mailbox to read only
+  (EXAMINE), takes a mail without marking it as read (`imap_fetch_first`),
+  and sends nothing. The tools of a conversation read mail and change the
+  list, and nothing else. What the model wrote is kept without the
+  characters that steer a terminal (a program that prints the text of a
+  model as it comes filters it itself, as `show` in
+  `examples/mailagent/mail_agent.al` does).
+- A mail is read once: it is known by its Message-ID, so a mailbox that
+  the server numbers anew (another UIDVALIDITY) costs no request, and
+  `read_mail` finds a mail again by that id. The file is written after
+  every mail, for its owner alone, and takes the place of the old one in
+  one step. A mail that is more than the model takes (an error that
+  speaks of the context) goes again with half of its text. The mails of
+  a mailbox are asked for in pieces, a thousand at a time, so a mailbox
+  may hold any number of them (one search for all would be an answer of
+  the server that is longer than `lib/imap.al` takes).
+- The calls wait: `sync`, `read` and `brief` hold the thread until the
+  mail server and the model have answered. A `MailAgent`, like its
+  `Llm`, is for one thread.
+- A small model is wrong at times; the list is there to be set right
+  (`set_state`, `set_due`). With Gemma 4 E4B-it on the GPU of an M5 Max
+  ([language models](#language-models): `--serve --backend mlx`) a mail
+  takes about two seconds.
+
+`lib/tests/mailagent_check.py` checks the agent with a server that plays
+the model: what it asks, what becomes of answers of every kind, the
+tasks that are closed and those that would only be repeated, a model
+that fails, the list by hand, the file, and the briefing, in OpenAI's and
+in Anthropic's form; `examples/mailagent/tests/run.sh` runs the program
+against the IMAP server of `examples/mail`.
 
 ### Server-sent events
 
@@ -2620,6 +2835,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
 | `examples/agent/` | programs with language models: `ask.al` (one question, the answer as it comes), `assistant.al` (an agent on the terminal with a clock, a calculator, a folder to read and notes), `server.al` (a bot with its chat page), `pipeline.al` (two agents as nodes of a graph), and `tools.al`, the tools they share ([its README](../../examples/agent/README.md)) |
+| `examples/mailagent/` | `mail_agent.al`: an agent that reads a mailbox over IMAP, lets a model (Gemma 4 E4B-it on this machine, or any other) write a summary of every mail, and keeps the list of what the mail asks of its reader; it waits for mail (IDLE), writes a briefing, and answers questions on the terminal or a page; `demo.sh` runs it on a mailbox of example mails ([its README](../../examples/mailagent/README.md)) |
 | `examples/mlx/` | programs of `lib/mlx.al` on Apple's GPU: `matmul.al` (the product of matrices and its speed, in f32 and TF32), `mandelbrot.al` (a kernel of Metal written in the program), `attention.al` (a transformer's attention), each checked against alang on the CPU ([its README](../../examples/mlx/README.md)) |
 | `examples/fuse/` | file systems of `lib/fuse.al`: `hellofs.al` (only reads: a greeting, a clock, files of numbers and a link) and `memfs.al` (a file system in memory: files, directories, new names, links, permissions, times) ([its README](../../examples/fuse/README.md)) |
 | `examples/mail/` | a small mail system: an SMTP server that delivers into Maildirs and mbox files, an IMAP server, an LDAP server of the users, and their clients (`smtp_client.al` writes mail with MIME, `imap_client.al` reads and moves it, `ldap_search.al`) ([its README](../../examples/mail/README.md)) |

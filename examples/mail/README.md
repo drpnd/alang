@@ -71,6 +71,11 @@ the domain, a queue that tries again, the checks of the sender
 (`lib/mailauth.al`), DKIM signatures of what it sends (`lib/dkim.al`),
 limits for each client, and certificates of its own name.
 
+[`examples/mailagent`](../mailagent/README.md) is an agent that reads
+such a mailbox with a language model: a summary of every mail, and the
+list of what the mail asks of its reader. Its tests and its `demo.sh`
+run against the IMAP server of this folder.
+
 ## Tests
 
 ```bash

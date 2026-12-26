@@ -47,7 +47,8 @@ Other directories: `lib/` (libraries in alang: buffers, lists and maps,
 JSON, a store of objects named by their BLAKE3 hash (`lib/store.al`,
 `lib/blake3.al`; its tool `dfvm-store` is `dfvm/store/store.al`), sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
 servers, mailboxes on the disk), directories (LDAP), TLS, QUIC, encrypted
-connections, clients of language models, agents and bots, processes,
+connections, clients of language models, agents and bots, an agent that
+reads mail (`lib/mailagent.al`, with `lib/mailtext.al`), processes,
 file systems in user space (`lib/fuse.al`: FUSE on Linux and FreeBSD by
 its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
 (`lib/mlx.al`: arrays of MLX and kernels of Metal through the bridge
@@ -165,6 +166,10 @@ every push.
 - `examples/mail/tests/run.sh`: the mail system of `examples/mail` (an
   SMTP server that delivers into Maildirs, an IMAP server, an LDAP server
   of the users, their clients) with Python's smtplib, imaplib and mailbox
+- `examples/mailagent/tests/run.sh`: the mail agent of
+  `examples/mailagent` (`lib/mailagent.al`) against the IMAP server of
+  `examples/mail`, with the server that plays the model: no model and no
+  mailbox of a person is needed
 - `examples/agent/tests/run.sh`: the agents and the bot of
   `examples/agent` with a server that plays the model
   (`lib/tests/llm_mock.py`, which the tests of `lib/llmc.al`,

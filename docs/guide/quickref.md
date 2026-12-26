@@ -200,8 +200,9 @@ programs), `spawn` (coroutines that free their memory), `msg` and `graph`
 (graphs); mail: `smtp` (client and server), `imap` (client), `imapd`
 (server, over Maildir), `mailbox` (mbox, Maildir, MH), `ldap` (client,
 server, filters, LDIF, a directory in memory), `mail`
-(header fields, addresses), `mime` (the parts of a mail), `charset` (mail
-and web character sets to UTF-8), `base64`, `spf`, `dkim` (checks, and
+(header fields, addresses), `mime` (the parts of a mail), `mailtext` (a
+mail as a person reads it: its text without tags and quotes, its date),
+`charset` (mail and web character sets to UTF-8), `base64`, `spf`, `dkim` (checks, and
 signing), `dmarc`, `mailauth` (all three, Authentication-Results);
 `store` (objects named by their hash: `store_put(xs)` gives a `Ref<T>`
 of five numbers, `r.view()` maps it; trees, names that swap, pins, a
@@ -216,7 +217,8 @@ every processor, and proofs of ranges);
 (commitments, Schnorr, range proofs); `llmc` (language models:
 `Llm::openai(url, key, model)`, `llm.ask(chat, tools)`), `agent`
 (`a.tool(...)`, `a.ask(question)`), `bot` (`bot.console()`,
-`bot.serve(address, port)`), `llm/` (a language model on the CPU from its
+`bot.serve(address, port)`), `mailagent` (a model reads a mailbox:
+`ma.sync("INBOX")`, summaries, the list of tasks), `llm/` (a language model on the CPU from its
 safetensors), `kernels` (vector kernels); `web` (page), `ios` (screen).
 No fixed number of digits for floats: [libraries](libraries.md).
 
@@ -242,5 +244,6 @@ No fixed number of digits for floats: [libraries](libraries.md).
 | errors, crashes, tests (`test fn`, `parser --test`), timing, `--graph-stats`, `--graph-record` | [debugging](debugging.md) |
 | servers and clients to start from | [network examples](../../examples/net/README.md) |
 | language models, agents with tools, bots | [agents and bots](libraries.md#agents-and-bots), [examples](../../examples/agent/README.md) |
+| an agent that reads mail, summarizes it and keeps the tasks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
 | a language model on the CPU | [language models](libraries.md#language-models) |
 | grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |

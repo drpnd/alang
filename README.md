@@ -222,6 +222,13 @@ terminal, a bot server and two agents as nodes of a graph, and says how
 to run them with a model on this machine; the calls are in
 [the guide](docs/guide/libraries.md#agents-and-bots).
 
+[examples/mailagent](examples/mailagent/README.md) is an agent with a
+job: it reads a mailbox over IMAP, lets a model (Gemma 4 E4B-it on this
+machine, or any other) write a summary of every mail, and keeps the list
+of what the mail asks of its reader, with the day each task is due and
+the mail that settled it (`lib/mailagent.al`, `lib/mailtext.al`).
+`bash examples/mailagent/demo.sh` runs it on a mailbox of example mails.
+
 ### Load and Run Programs at Run Time
 
 A page or another program can load DFVM programs while it runs:
@@ -367,6 +374,7 @@ every push, on macOS and Linux.
 ./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
 bash lib/tests/run.sh                  # the libraries (among them BLAKE3 and the store, with dfvm-store)
 bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
+bash examples/mailagent/tests/run.sh   # the mail agent of examples/mailagent, with the IMAP server of examples/mail and a server that plays the model
 bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python
 bash examples/fuse/tests/run.sh        # lib/fuse.al without a mount, and memfs and hellofs mounted where FUSE is there
 bash examples/mlx/tests/run.sh         # lib/mlx.al on Apple's GPU against NumPy, and examples/mlx (needs MLX)
@@ -391,7 +399,7 @@ alang/
 │   ├── daemon/         # dfvmd: runs DFVM programs that come over HTTP
 │   ├── control/        # dfvm-control: the control plane of an overlay network of daemons
 │   └── store/          # dfvm-store: the store of objects from the shell
-├── lib/                # Libraries: buffers, lists and maps, JSON, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, lists and maps, JSON, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, an agent that reads mail, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # Example programs (examples/README.md is their map)

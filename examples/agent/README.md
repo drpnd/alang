@@ -15,6 +15,10 @@ their calls.
 | `pipeline.al` | two agents as nodes of a graph: a writer answers every line, an editor shortens the answer |
 | `tools.al` | the tools they share: `now`, `calculate`, `read_file` |
 
+[`examples/mailagent`](../mailagent/README.md) is a whole agent built
+from these libraries: it reads a mailbox, writes a summary of every mail
+and keeps the list of what the mail asks of its reader.
+
 ## The model
 
 Every program asks the model that the environment names

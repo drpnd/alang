@@ -48,6 +48,7 @@ net|the servers and clients of examples/net|examples/net/tests/run.sh
 fuse|file systems in user space: lib/fuse.al and examples/fuse, mounted where FUSE is there|examples/fuse/tests/run.sh
 mail|the mail system of examples/mail: SMTP, IMAP and LDAP|examples/mail/tests/run.sh
 agent|the agents and the bot of examples/agent, with a server that plays the model|examples/agent/tests/run.sh
+mailagent|the mail agent of examples/mailagent, with the IMAP server of examples/mail and a server that plays the model|examples/mailagent/tests/run.sh
 guide|every program of the developer guide|python3 docs/guide/check_samples.py
 daemon|dfvmd, the daemon (slow)|dfvm/daemon/tests/run.sh
 ios|iOS: the simulator (macOS, slow)|selfhost/tests/run_ios_tests.sh
@@ -56,7 +57,7 @@ mlx|lib/mlx.al and examples/mlx on the GPU of Apple silicon, against NumPy (macO
 llm|the LLM library against transformers and tokenizers (needs torch)|lib/llm/tests/run.sh
 qemu|machine code for other processors under QEMU|selfhost/tests/run_qemu_tests.sh
 '
-DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp trie net fuse mail agent guide daemon"
+DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp trie net fuse mail agent mailagent guide daemon"
 SLOW="daemon"
 EXTRA="ios gemma mlx llm qemu"
 

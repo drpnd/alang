@@ -33,7 +33,7 @@ Then, as the work needs it:
 |---|---|
 | [Concurrency](concurrency.md) | coroutines, channels, `select` with `after`, the scheduler, sockets in coroutines and waits that end at a time, threads, `par_for`, graphs: ports, loops with `delay` and `scan`, graphs that repeat, `spawn`, joins, windows and time, edges that drop, copies in order and by key with a state, failures |
 | [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
-| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP, IMAP, MIME, SPF, DKIM, DMARC), QUIC, agents and bots, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, the store of objects named by their hash, pages, iOS, language models on the CPU and on Apple's GPU (`lib/llm`) |
+| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP, IMAP, MIME, SPF, DKIM, DMARC), QUIC, agents and bots, an agent that reads mail, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, the store of objects named by their hash, pages, iOS, language models on the CPU and on Apple's GPU (`lib/llm`) |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
 | [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript, large data as references to objects |
@@ -42,6 +42,7 @@ Then, as the work needs it:
 | [Network examples](../../examples/net/README.md) | servers and clients of UDP, QUIC, SMTP and HTTP, and a notes server with a page and an iOS app |
 | [Mail examples](../../examples/mail/README.md) | a small mail system: SMTP, IMAP and LDAP servers and their clients, over Maildirs |
 | [Agents and bots](../../examples/agent/README.md) | programs with a language model: one question, an assistant with tools on the terminal, a bot with a chat page, two agents as a graph |
+| [A mail agent](../../examples/mailagent/README.md) | an agent that reads a mailbox over IMAP, writes a summary of every mail with a model on this machine or elsewhere, and keeps the list of what the mail asks of its reader |
 
 The references behind the guide, in this repository: `SYNTAX.md` (the
 grammar), `dfvm/ASSEMBLY.md` (DFVM, the assembler, the targets),
