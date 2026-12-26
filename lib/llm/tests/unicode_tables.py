@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Write lib/llm/unicode.al: which characters are letters and which are
-numbers, as the tokenizers library takes them (its regular expressions'
-\\p{L} and \\p{N}), so that the library's tokenizer splits a text where
-tokenizers does.
+"""Write lib/llm/unicode.al: which characters are letters, numbers and
+marks, as the tokenizers library takes them (its regular expressions'
+\\p{L}, \\p{N} and \\p{M}), so that the library's tokenizer splits a
+text where tokenizers does.
 
     unicode_tables.py [OUT]        (OUT: lib/llm/unicode.al)
 
@@ -65,13 +65,17 @@ def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "lib", "llm", "unicode.al")
     letters = ranges(classify(r"\p{L}"))
     numbers = ranges(classify(r"\p{N}"))
+    marks = ranges(classify(r"\p{M}"))
+    if marks[0][0] < 768:
+        raise SystemExit("unicode_tables.py: a mark below U+0300, which uni_mark takes for none")
     spaces = classify(r"\s")
     want = [9, 10, 11, 12, 13, 32, 0x85, 0xA0, 0x1680] + list(range(0x2000, 0x200B)) + [0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
     if spaces != want:
         raise SystemExit(f"unicode_tables.py: the white space of tokenizers is not what uni_space has: {spaces}")
     head = '''// The LLM library (lib/llm): letters, numbers and white space of
-// Unicode, as the regular expressions of the tokenizers library have
-// them (\\\\p{L}, \\\\p{N}, \\\\s), for the tokenizer (bytelevel.al).
+// Unicode, and the marks, as the regular expressions of the tokenizers
+// library have them (\\\\p{L}, \\\\p{N}, \\\\s, \\\\p{M}), for the tokenizer
+// (bytelevel.al).
 //
 // Written by lib/llm/tests/unicode_tables.py, which asks the tokenizers
 // library about every character; do not edit the tables by hand.
@@ -79,9 +83,12 @@ def main():
 //   uni_letter(c)   1 when the character with the code c is a letter
 //   uni_number(c)   1 when it is a number (a digit or another numeral)
 //   uni_space(c)    1 when it is white space
+//   uni_mark(c)     1 when it is a mark (an accent or another character
+//                   that goes with the one before it)
 
 let g_uni_letters: [i64]    // ranges: first and behind the last, ascending
 let g_uni_numbers: [i64]
+let g_uni_marks: [i64]
 
 // The numbers of the text s (for every range: how far it starts behind
 // the end of the one before, and its length) as ranges into t from n on:
@@ -174,12 +181,25 @@ fn uni_space(c: i64) (r: i64) {
     }
 }
 
+fn uni_mark(c: i64) (r: i64) {
+    mut r = 0
+    if c < 768 {
+        return
+    }
+    if g_uni_marks.len == 0 {
+        mut g_uni_marks = uni_mark_table()
+    }
+    mut r = uni_in(g_uni_marks, c)
+}
+
 '''
     with open(out, "w") as f:
         f.write(head)
         f.write(table("uni_letter_table", "The letters", letters))
         f.write("\n")
         f.write(table("uni_number_table", "The numbers", numbers))
+        f.write("\n")
+        f.write(table("uni_mark_table", "The marks", marks))
     return 0
 
 

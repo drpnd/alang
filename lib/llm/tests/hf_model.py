@@ -28,7 +28,7 @@ byte times the scale of its block).  The model computes in f32.
 PRESET is one of the names of PRESETS below (hf_model.py --list): the
 shapes of Gemma 4 E2B, E4B, 12B, 26B-A4B and 31B, of GLM-5 (with and
 without groups of experts), of DeepSeek-V3 and V3.2, of GLM-4.5, Llama,
-Mistral, Qwen 2 and Qwen 3, at sizes that run in a moment.
+Mistral, Qwen 2, Qwen 3 and Qwen 3.5, at sizes that run in a moment.
 
 Needs torch and transformers (5.5 or newer for Gemma 4, 5.12 for GLM-5).
 """
@@ -149,6 +149,25 @@ PRESETS.update({
     "mistral": ("mistral", plain(sliding_window=6)),
     "qwen2": ("qwen2", plain(use_sliding_window=True, sliding_window=7, max_window_layers=2)),
     "qwen3": ("qwen3", plain(head_dim=24, num_key_value_heads=4)),
+    # Qwen 3.5: three layers of linear attention (Gated DeltaNet) for one
+    # of gated attention, of which a quarter of a head turns; the output
+    # layer is the embeddings
+    "qwen3.5": ("qwen3_5", plain(
+        num_hidden_layers=8, head_dim=32, tie_word_embeddings=True,
+        layer_types=(["linear_attention"] * 3 + ["full_attention"]) * 2,
+        linear_num_key_heads=2, linear_num_value_heads=4, linear_key_head_dim=16,
+        linear_value_head_dim=24, linear_conv_kernel_dim=4,
+        rope_parameters={"rope_type": "default", "rope_theta": 10000000.0, "partial_rotary_factor": 0.25,
+                         "mrope_section": [2, 1, 1], "mrope_interleaved": True})),
+    # Qwen 3.5 9B and 27B: an output layer of its own; three value heads
+    # of linear attention for a key head (27B), as many (0.8B, 2B)
+    "qwen3.5-27b": ("qwen3_5", plain(
+        num_hidden_layers=4, head_dim=32, num_key_value_heads=1,
+        layer_types=["linear_attention"] * 3 + ["full_attention"],
+        linear_num_key_heads=2, linear_num_value_heads=6, linear_key_head_dim=16,
+        linear_value_head_dim=16, linear_conv_kernel_dim=4,
+        rope_parameters={"rope_type": "default", "rope_theta": 10000000.0, "partial_rotary_factor": 0.25,
+                         "mrope_section": [2, 1, 1], "mrope_interleaved": True})),
     # GLM-4.5: half of a head turns; experts from the second layer on
     "glm4": ("glm4_moe", plain(head_dim=16, num_attention_heads=6, num_key_value_heads=2, attention_bias=True,
                                moe_intermediate_size=32, num_experts_per_tok=3, n_shared_experts=1,
@@ -253,6 +272,11 @@ def randomize(model, seed):
                 p.copy_(torch.randn(p.shape, generator=g) * 0.1)
             elif name.endswith("layer_scalar"):
                 p.copy_(0.7 + 0.6 * torch.rand(p.shape, generator=g))
+            elif name.endswith("A_log"):
+                # linear attention: states that fade by 0.5 to 0.95 a token
+                p.copy_(torch.log(0.05 + 0.45 * torch.rand(p.shape, generator=g)))
+            elif name.endswith("dt_bias"):
+                p.copy_(0.5 * torch.randn(p.shape, generator=g))
             else:
                 p.copy_(1.0 + 0.2 * torch.randn(p.shape, generator=g))
 
@@ -321,6 +345,16 @@ def build(kind, cfg):
             if getattr(conf, key, None) is not None:
                 config[key] = list(getattr(conf, key))
         return model, config, "model."
+    if kind == "qwen3_5":
+        conf = tf.Qwen3_5TextConfig(**cfg)
+        model = tf.Qwen3_5ForCausalLM(conf)
+        text = dict(cfg)
+        text.update({"model_type": "qwen3_5_text", "attn_output_gate": True, "full_attention_interval": 4,
+                     "dtype": "bfloat16"})
+        config = {"architectures": ["Qwen3_5ForConditionalGeneration"], "model_type": "qwen3_5",
+                  "tie_word_embeddings": cfg.get("tie_word_embeddings", False), "text_config": text,
+                  "image_token_id": cfg["vocab_size"] - 2}
+        return model, config, "model.language_model."
     if kind in ("llama", "mistral", "qwen2", "qwen3", "glm4_moe"):
         classes = {"llama": ("LlamaConfig", "LlamaForCausalLM"), "mistral": ("MistralConfig", "MistralForCausalLM"),
                    "qwen2": ("Qwen2Config", "Qwen2ForCausalLM"), "qwen3": ("Qwen3Config", "Qwen3ForCausalLM"),

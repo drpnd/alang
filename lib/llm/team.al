@@ -261,6 +261,7 @@ const JOB_GROUPS = 5
 const JOB_MLA = 6
 const JOB_INDEX = 7
 const JOB_F32 = 8
+const JOB_LINEAR = 9
 
 const JOB_HEAD = 64         // the bytes of a job before its tasks
 const JOB_TASK = 192        // the bytes of a task
@@ -268,8 +269,8 @@ const JOB_TASKS = 32        // the most tasks of a job
 const JOB_ROWS = 16777215   // a job has fewer rows than this (2^24 - 1)
 const JOB_GEN = 16777216
 
-// The fields of a task.  JOB_ATT, JOB_HEADS, JOB_MLA and JOB_INDEX give
-// some of them another meaning, which their makers name.
+// The fields of a task.  JOB_ATT, JOB_HEADS, JOB_MLA, JOB_INDEX and
+// JOB_LINEAR give some of them another meaning, which their makers name.
 const T_KIND = 0
 const T_DST = 8
 const T_W = 16
@@ -658,6 +659,12 @@ fn job_rows(job: i64, v: i64, n: i64) (r: i64) {
         }
     } else if kind == JOB_INDEX {
         mut r = index_rows(t, r0, n)
+    } else if kind == JOB_LINEAR {
+        let u: i64 = r0
+        while u < r0 + n {
+            mut r = linear_head(t, u)
+            mut u = u + 1
+        }
     } else if kind == JOB_Q8 || kind == JOB_F32 {
         mut r = job_rows_copy(t, r0, n)
     } else if kind == JOB_GROUPS {

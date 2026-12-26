@@ -11,13 +11,16 @@
 // operation on arrays (a product of matrices, a norm, a rotation, the
 // attention), and a block is computed at once when its next tokens are
 // read.  What it runs: layers of attention with keys and values per head
-// (ATT_STD) and an MLP (FFN_MLP), with everything model.al says of them:
-// Gemma 4 E2B, E4B, 12B and 31B (the per-layer inputs, the layers that
-// share keys and values, k = v, the windows of the local layers, the two
-// rotations, the scalars of the layers, the cap of the logits), Llama,
-// Mistral and Qwen 2 and 3 (biases, norms of the heads, windows, the
-// rotation of Llama 3.1).  Experts (Gemma 4 26B-A4B, GLM-4.5, GLM-5,
-// DeepSeek) and latent attention are the CPU engine's alone.
+// (ATT_STD) or of linear attention (ATT_LINEAR), and an MLP (FFN_MLP),
+// with everything model.al says of them: Gemma 4 E2B, E4B, 12B and 31B
+// (the per-layer inputs, the layers that share keys and values, k = v,
+// the windows of the local layers, the two rotations, the scalars of the
+// layers, the cap of the logits), Llama, Mistral, Qwen 2 and 3 (biases,
+// norms of the heads, windows, the rotation of Llama 3.1) and Qwen 3.5
+// (the gates of the attention; linear attention, whose heads take the
+// tokens of a block through their states in a kernel of Metal of its
+// own, mx_delta).  Experts (Gemma 4 26B-A4B, GLM-4.5, GLM-5, DeepSeek)
+// and latent attention are the CPU engine's alone.
 //
 // The weights.  At the start every matrix goes onto the GPU:
 //
@@ -31,12 +34,18 @@
 //                  to multiply one, as transformers computes a bf16
 //                  model, and the product f32 again
 //
+// A matrix that the model keeps from 8 bits (mat_keep: the beta and the
+// fade of linear attention) stays as the file has it.
+//
 // The embeddings and the per-layer inputs (Gemma 4 E2B and E4B) stay in
 // the file: the rows of a block's tokens are read there and sent to the
 // GPU, as on the CPU.  The output layer is a matrix like the others.
 // The hidden states, the norms, the rotations, the attention and the
 // cache of keys and values are f32 (the cache: g_max_pos positions of
-// every layer that has keys and values of its own).
+// every layer that has keys and values of its own), and so are the
+// states of linear attention, which go back as states.al says: a slot
+// keeps the arrays of the states (MLX does not change an array, so a
+// slot costs nothing until the states move on).
 //
 // Blocks.  The prompt runs in blocks of 512 tokens unless --batch says
 // otherwise (the GPU computes a block of 512 about as fast as one of 32;
@@ -87,7 +96,14 @@ struct MxLayer {
     o_bias: MlxArray,
     scalar: MlxArray,   // the layer's scalar, f32 (when it is not 1)
     kc: MlxArray,
-    vc: MlxArray
+    vc: MlxArray,
+    // linear attention
+    conv: MlxArray,     // the convolution's weights: [kern, cd]
+    neg_a: MlxArray,    // -exp(A_log): [nv]
+    dt: MlxArray,       // dt_bias: [nv]
+    lnorm: MlxArray,    // the norm of a value head's output: [dv]
+    cs: MlxArray,       // the state: the last kern - 1 inputs, [kern - 1, cd]
+    ss: MlxArray        // and the heads' matrices, [nv, dv, dk]
 }
 
 // A rotation of positions (g_ropes) as MLX turns heads: the first dims
@@ -120,8 +136,25 @@ let g_mx_top: [f32]
 let g_mx_a: [i64]
 let g_mx_b: [i64]
 
-// The arrays a block computes at the end: the caches and the answers.
+// The arrays a block computes at the end: the caches, the states and the
+// answers.
 let g_mx_out: [MlxArray]
+
+// The kernel of linear attention, and the states of linear attention in
+// the slots of states.al: slot s, layer li at s * g_nl + li (id 0: none).
+let g_mx_delta: MlxKernel
+let g_mx_slot_cs: [MlxArray]
+let g_mx_slot_ss: [MlxArray]
+// the inputs of the kernel, the shapes of its outputs, their types, the
+// grid and a group of its threads, its template ("Dk=128,..."), and the
+// two arrays of a concatenation
+let g_mx_ins: [MlxArray]
+let g_mx_shapes: [i64]
+let g_mx_types: [i64]
+let g_mx_grid: [i64]
+let g_mx_tgroup: [i64]
+let g_mx_tmpl: string = ""
+let g_mx_two: [MlxArray]
 
 // === Shapes ===
 
@@ -161,6 +194,15 @@ fn mx_rows(a: MlxArray, lo: i64, hi: i64, cols: i64) (r: MlxArray) {
     mut g_mx_a[1] = 0
     mut g_mx_b[0] = hi
     mut g_mx_b[1] = cols
+    mut r = a.slice(g_mx_a[..2], g_mx_b[..2])
+}
+
+// The columns lo .. hi of the n rows of a.
+fn mx_cols(a: MlxArray, n: i64, lo: i64, hi: i64) (r: MlxArray) {
+    mut g_mx_a[0] = 0
+    mut g_mx_a[1] = lo
+    mut g_mx_b[0] = n
+    mut g_mx_b[1] = hi
     mut r = a.slice(g_mx_a[..2], g_mx_b[..2])
 }
 
@@ -244,7 +286,7 @@ fn mx_mat(m: i64) {
     mut g_mx_a[1] = cols
     let w = mx_need(mlx_from_bytes(view([u8], g_mats[m].src, bytes), g_mx_a[..2], t), "a matrix onto the GPU")
     mut g_mxm[m].ty = t
-    if g_mx_bits < 16 && cols % g_mx_group == 0 {
+    if g_mx_bits < 16 && cols % g_mx_group == 0 && g_mats[m].keep == 0 {
         let q = mlx_quantize(w, g_mx_group, g_mx_bits)
         if !q.ok() {
             let k = mx_need(mx_none(), "a matrix in fewer bits")
@@ -343,14 +385,14 @@ fn mx_rope(x: MlxArray, s: i64, pos: i64) (r: MlxArray) {
 // head and an MLP.
 fn mx_check_model() {
     for li in 0..g_nl {
-        if g_layers[li].att != ATT_STD {
+        if g_layers[li].att == ATT_MLA {
             let k = fail("the MLX backend does not run latent attention (GLM-5, DeepSeek): --backend cpu")
         }
         if g_layers[li].ffn != FFN_MLP {
             let k = fail("the MLX backend does not run experts (Gemma 4 26B-A4B, GLM-4.5, GLM-5, DeepSeek): --backend cpu")
         }
         let nkv = g_layers[li].nkv
-        if nkv < 1 || g_nh % nkv != 0 {
+        if g_layers[li].att == ATT_STD && (nkv < 1 || g_nh % nkv != 0) {
             let k = fail("the key heads do not divide the query heads")
         }
     }
@@ -400,6 +442,9 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     mut g_mx_a = make([i64], 8)
     mut g_mx_b = make([i64], 8)
     mut g_mx_out = make([MlxArray], 2 * g_nl + 4)
+    let rk = rs_setup()
+    mut g_mx_slot_cs = make([MlxArray], RS_SLOTS * g_nl)
+    mut g_mx_slot_ss = make([MlxArray], RS_SLOTS * g_nl)
 
     // the weights
     mut g_mxm = make([MxMat], g_nmats + 1)
@@ -408,9 +453,13 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
         let ly = g_layers[li]
         let hd = ly.hd
         let nkv = ly.nkv
-        mx_mat(ly.q)
         mx_mat(ly.o)
-        if ly.shared == 0 {
+        if ly.att == ATT_LINEAR {
+            mx_linear_start(li)
+        } else {
+            mx_mat(ly.q)
+        }
+        if ly.att == ATT_STD && ly.shared == 0 {
             mx_mat(ly.k)
             if ly.k_eq_v == 0 {
                 mx_mat(ly.v)
@@ -439,7 +488,7 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
         if ly.scalar != 1.0 {
             mut g_mxl[li].scalar = mx_need(mlx_scalar(ly.scalar), "a scalar onto the GPU").keep()
         }
-        if ly.shared == 0 {
+        if ly.att == ATT_STD && ly.shared == 0 {
             mut g_mx_a[0] = 1
             mut g_mx_a[1] = nkv
             mut g_mx_a[2] = g_max_pos
@@ -448,6 +497,9 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
             mut g_mxl[li].vc = mx_need(mlx_zeros(g_mx_a[..4]), "the cache of values (--max-pos)").keep()
         }
     }
+    if g_rs_on == 1 {
+        mx_states_load(-1)
+    }
     mx_mat(g_head)
     if g_pd > 0 {
         mx_mat(g_ple_proj)
@@ -455,15 +507,8 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     }
     mut g_mx_final = mx_vec(g_final_norm, g_h)
     mx_ropes()
-    // the caches, all at once
-    let n = 0
-    for li in 0..g_nl {
-        if g_mxl[li].kc.id != 0 {
-            mut g_mx_out[n] = g_mxl[li].kc
-            mut g_mx_out[n + 1] = g_mxl[li].vc
-            mut n = n + 2
-        }
-    }
+    // the caches and the states, all at once
+    let n = mx_out_states()
     if !mlx_eval_all(g_mx_out[..n]) {
         let k = mx_need(mx_none(), "the caches of keys and values (--max-pos)")
     }
@@ -500,6 +545,277 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     mut r = put_num(2, mlx_memory() / 1048576)
     mut r = put_str(2, " MiB of the GPU's memory in all)\n")
     mut r = file
+}
+
+// === Linear attention ===
+
+// The delta rule of linear attention (linear.al) as a kernel of Metal: a
+// group of 32 threads (a SIMD group) for each row j of each value head h,
+// the row's dk numbers 32 to a thread, through the tokens of the block
+// one after the other: fade, learn along k by the error of the value,
+// read along q.  q, k: [T, nk, dk]; v: [T, nv, dv]; fade, beta: [T, nv];
+// s0: the states before, [nv, dv, dk].  Out: y [T, nv, dv], s1 the
+// states after.
+fn mx_delta_kernel() (k: MlxKernel) {
+    let src = "
+    uint lane = thread_position_in_grid.x;
+    uint j = thread_position_in_grid.y;
+    uint h = thread_position_in_grid.z;
+    uint T = q_shape[0];
+    uint kh = h / (Hv / Hk);
+    constexpr int P = (Dk + 31) / 32;
+    float st[P];
+    for (int i = 0; i < P; i++) {
+        uint c = i * 32 + lane;
+        st[i] = c < Dk ? s0[(h * Dv + j) * Dk + c] : 0.0f;
+    }
+    for (uint t = 0; t < T; t++) {
+        float f = fade[t * Hv + h];
+        float b = beta[t * Hv + h];
+        uint ko = (t * Hk + kh) * Dk;
+        float m = 0.0f;
+        for (int i = 0; i < P; i++) {
+            uint c = i * 32 + lane;
+            if (c < Dk) {
+                st[i] = st[i] * f;
+                m += st[i] * k[ko + c];
+            }
+        }
+        m = simd_sum(m);
+        float d = (v[(t * Hv + h) * Dv + j] - m) * b;
+        float o = 0.0f;
+        for (int i = 0; i < P; i++) {
+            uint c = i * 32 + lane;
+            if (c < Dk) {
+                st[i] = st[i] + d * k[ko + c];
+                o += st[i] * q[ko + c];
+            }
+        }
+        o = simd_sum(o);
+        if (lane == 0) {
+            y[(t * Hv + h) * Dv + j] = o;
+        }
+    }
+    for (int i = 0; i < P; i++) {
+        uint c = i * 32 + lane;
+        if (c < Dk) {
+            s1[(h * Dv + j) * Dk + c] = st[i];
+        }
+    }
+"
+    mut k = mlx_kernel("alang_delta", ["q", "k", "v", "fade", "beta", "s0"], ["y", "s1"], src, "")
+}
+
+// The matrices and vectors of layer li (linear attention) onto the GPU.
+fn mx_linear_start(li: i64) {
+    let ly = g_layers[li]
+    let cd = g_ln_cd
+    mx_mat(ly.lqkv)
+    mx_mat(ly.lz)
+    mx_mat(ly.lb)
+    mx_mat(ly.la)
+    mut g_mx_a[0] = g_ln_kern
+    mut g_mx_a[1] = cd
+    mut g_mxl[li].conv = mx_need(mlx_array(view([f32], ly.lconv, g_ln_kern * cd), g_mx_a[..2]), "a vector onto the GPU").keep()
+    mut g_mxl[li].neg_a = mx_vec(ly.lneg_a, g_ln_nv)
+    mut g_mxl[li].dt = mx_vec(ly.ldt, g_ln_nv)
+    mut g_mxl[li].lnorm = mx_vec(ly.lnorm, g_ln_dv)
+    if g_mx_delta.id == 0 {
+        mut g_mx_delta = mx_delta_kernel()
+        if g_mx_delta.id == 0 {
+            let k = mx_need(mx_none(), "the kernel of linear attention")
+        }
+        let dk = g_ln_dk
+        let dv = g_ln_dv
+        let nk = g_ln_nk
+        let nv = g_ln_nv
+        mut g_mx_tmpl = format("Dk={dk},Dv={dv},Hk={nk},Hv={nv}")
+        mut g_mx_ins = make([MlxArray], 6)
+        mut g_mx_two = make([MlxArray], 2)
+        mut g_mx_shapes = make([i64], 8)
+        mut g_mx_types = make([i64], 2)
+        mut g_mx_grid = make([i64], 3)
+        mut g_mx_tgroup = make([i64], 3)
+        mut g_mx_types[0] = MLX_F32
+        mut g_mx_types[1] = MLX_F32
+        mut g_mx_grid[0] = 32
+        mut g_mx_grid[1] = dv
+        mut g_mx_grid[2] = nv
+        mut g_mx_tgroup[0] = 32
+        mut g_mx_tgroup[1] = 1
+        mut g_mx_tgroup[2] = 1
+        if dv % 4 == 0 {
+            mut g_mx_tgroup[1] = 4
+        }
+    }
+}
+
+// 1 when a slot holds the array a.
+fn mx_held(a: MlxArray) (r: i64) {
+    mut r = 0
+    for i in 0..g_mx_slot_cs.len {
+        if g_mx_slot_cs[i].id == a.id || g_mx_slot_ss[i].id == a.id {
+            mut r = 1
+        }
+    }
+}
+
+// a freed unless it is a state of the layers or of a slot.
+fn mx_drop(a: MlxArray) {
+    if a.id == 0 || mx_held(a) == 1 {
+        return
+    }
+    for li in 0..g_nl {
+        if g_mxl[li].cs.id == a.id || g_mxl[li].ss.id == a.id {
+            return
+        }
+    }
+    a.free()
+}
+
+// The states of layer li are cs and ss (kept), in place of the ones before.
+fn mx_states_set(li: i64, cs: MlxArray, ss: MlxArray) {
+    let oc = g_mxl[li].cs
+    let os = g_mxl[li].ss
+    mut g_mxl[li].cs = cs.keep()
+    mut g_mxl[li].ss = ss.keep()
+    mx_drop(oc)
+    mx_drop(os)
+}
+
+// The states of every layer of linear attention into slot s.
+fn mx_states_save(s: i64) {
+    for li in 0..g_nl {
+        if g_layers[li].att == ATT_LINEAR {
+            let i = s * g_nl + li
+            let oc = g_mx_slot_cs[i]
+            let os = g_mx_slot_ss[i]
+            mut g_mx_slot_cs[i] = g_mxl[li].cs
+            mut g_mx_slot_ss[i] = g_mxl[li].ss
+            mx_drop(oc)
+            mx_drop(os)
+        }
+    }
+}
+
+// The states of slot s, or those at position 0 (zero) for s < 0.
+fn mx_states_load(s: i64) {
+    for li in 0..g_nl {
+        if g_layers[li].att == ATT_LINEAR {
+            if s < 0 {
+                mut g_mx_a[0] = g_ln_kern - 1
+                mut g_mx_a[1] = g_ln_cd
+                let cs = mx_need(mlx_zeros(g_mx_a[..2]), "the states of linear attention")
+                mut g_mx_a[0] = g_ln_nv
+                mut g_mx_a[1] = g_ln_dv
+                mut g_mx_a[2] = g_ln_dk
+                let ss = mx_need(mlx_zeros(g_mx_a[..3]), "the states of linear attention")
+                mx_states_set(li, cs, ss)
+            } else {
+                mx_states_set(li, g_mx_slot_cs[s * g_nl + li], g_mx_slot_ss[s * g_nl + li])
+            }
+        }
+    }
+}
+
+// Back to the states at pos, before the end of the last block (states.al):
+// from the latest slot at or before pos, the tokens from there to pos run
+// again.  Returns 1.
+fn mx_back(pos: i64) (r: i64) {
+    let s = rs_from(pos)
+    mx_states_load(s)
+    let from = 0
+    if s >= 0 {
+        mut from = g_rs_pos[s]
+    }
+    while from < pos {
+        let n = pos - from
+        if n > g_bmax {
+            mut n = g_bmax
+        }
+        mx_run(g_rs_hist[from..from + n], from, -1, 0, 0)
+        mut from = from + n
+    }
+    mut r = 1
+}
+
+// The caches and the states into g_mx_out, to be computed: how many.
+fn mx_out_states() (r: i64) {
+    mut r = 0
+    for li in 0..g_nl {
+        if g_mxl[li].kc.id != 0 {
+            mut g_mx_out[r] = g_mxl[li].kc
+            mut g_mx_out[r + 1] = g_mxl[li].vc
+            mut r = r + 2
+        } else if g_mxl[li].cs.id != 0 {
+            mut g_mx_out[r] = g_mxl[li].cs
+            mut g_mx_out[r + 1] = g_mxl[li].ss
+            mut r = r + 2
+        }
+    }
+}
+
+// The linear attention of layer li for the block's n tokens: x [n, h] in,
+// the new x out; the layer's states move on to the end of the block.
+fn mx_linear(li: i64, x: MlxArray, n: i64) (r: MlxArray) {
+    let ly = g_layers[li]
+    let cd = g_ln_cd
+    let kn = g_ln_kern
+    let nk = g_ln_nk
+    let nv = g_ln_nv
+    let dk = g_ln_dk
+    let dv = g_ln_dv
+    let kd = nk * dk
+    let xn = x.rms_norm(g_mxl[li].n_att_in, g_eps)
+    let qkv = mx_lin(xn, ly.lqkv)
+    let z = mx_lin(xn, ly.lz)
+    let bb = mx_lin(xn, ly.lb)
+    let aa = mx_lin(xn, ly.la)
+    // the convolution over the last kn positions, the oldest first
+    mut g_mx_two[0] = g_mxl[li].cs
+    mut g_mx_two[1] = qkv
+    let ext = mlx_concat(g_mx_two, 0)
+    let y = mx_rows(ext, 0, n, cd).mul(mx_rows(g_mxl[li].conv, 0, 1, cd))
+    for j in 1..kn {
+        mut y = y.add(mx_rows(ext, j, j + n, cd).mul(mx_rows(g_mxl[li].conv, j, j + 1, cd)))
+    }
+    let cs = mx_rows(ext, n, n + kn - 1, cd)
+    mut y = y.silu()
+    // q / |q| / sqrt(dk) and k / |k|: rms_norm divides by sqrt(x.x / dk + eps)
+    let dkf: f64 = dk
+    let eps: f64 = 0.000001 / dkf
+    let q = mx_reshape3(mx_cols(y, n, 0, kd), n, nk, dk).rms_norm(mx_none(), eps).mul_s(1.0 / dkf)
+    let k = mx_reshape3(mx_cols(y, n, kd, 2 * kd), n, nk, dk).rms_norm(mx_none(), eps).mul_s(1.0 / __fsqrt(dkf))
+    let v = mx_reshape3(mx_cols(y, n, 2 * kd, cd), n, nv, dv)
+    // beta = sigmoid(b); fade = exp(-exp(A_log) softplus(a + dt_bias)),
+    // softplus(u) = max(u, 0) + ln(1 + exp(-|u|))
+    let beta = bb.sigmoid()
+    let u = aa.add(g_mxl[li].dt)
+    let sp = u.relu().add(u.abs().neg().exp().add_s(1.0).log())
+    let fade = sp.mul(g_mxl[li].neg_a).exp()
+    // the heads: y [n, nv, dv] and the states after the block
+    mut g_mx_ins[0] = q
+    mut g_mx_ins[1] = k
+    mut g_mx_ins[2] = v
+    mut g_mx_ins[3] = fade
+    mut g_mx_ins[4] = beta
+    mut g_mx_ins[5] = g_mxl[li].ss
+    mut g_mx_shapes[0] = 3
+    mut g_mx_shapes[1] = n
+    mut g_mx_shapes[2] = nv
+    mut g_mx_shapes[3] = dv
+    mut g_mx_shapes[4] = 3
+    mut g_mx_shapes[5] = nv
+    mut g_mx_shapes[6] = dv
+    mut g_mx_shapes[7] = dk
+    let outs = g_mx_delta.run_many(g_mx_ins, g_mx_shapes, g_mx_types, g_mx_grid, g_mx_tgroup, g_mx_tmpl)
+    if outs.len != 2 {
+        let e = mx_need(mx_none(), "the kernel of linear attention")
+    }
+    let o = outs[0].rms_norm(g_mxl[li].lnorm, g_eps).mul(mx_reshape3(z, n, nv, dv).silu())
+    mx_states_set(li, cs, outs[1])
+    free(outs)
+    mut r = x.add(mx_lin(mx_reshape2(o, n, nv * dv), ly.o))
 }
 
 // === A block of tokens ===
@@ -564,6 +880,21 @@ fn mx_attention(li: i64, x: MlxArray, n: i64, pos: i64, wmask: MlxArray) (r: Mlx
     if g_mxl[li].q_bias.id != 0 {
         mut q = q.add(g_mxl[li].q_bias)
     }
+    let gate = mx_none()
+    if ly.gated == 1 {
+        // each head's query, then its gate
+        let qg = mx_reshape3(q, n, g_nh, 2 * hd)
+        mut g_mx_a[0] = 0
+        mut g_mx_a[1] = 0
+        mut g_mx_a[2] = 0
+        mut g_mx_b[0] = n
+        mut g_mx_b[1] = g_nh
+        mut g_mx_b[2] = hd
+        mut q = qg.slice(g_mx_a[..3], g_mx_b[..3])
+        mut g_mx_a[2] = hd
+        mut g_mx_b[2] = 2 * hd
+        mut gate = mx_reshape2(qg.slice(g_mx_a[..3], g_mx_b[..3]), n, g_nh * hd)
+    }
     mut q = mx_reshape4(q, 1, n, g_nh, hd)
     if ly.head_norm == 1 {
         mut q = q.rms_norm(g_mxl[li].q_norm, g_eps)
@@ -611,6 +942,9 @@ fn mx_attention(li: i64, x: MlxArray, n: i64, pos: i64, wmask: MlxArray) (r: Mlx
         mut a = mlx_sdpa_causal(q, keys, vals, ly.att_scale)
     }
     mut a = mx_reshape2(mx_swap12(a), n, g_nh * hd)
+    if gate.id != 0 {
+        mut a = a.mul(gate.sigmoid())
+    }
     let o = mx_lin(a, ly.o)
     if g_mxl[li].o_bias.id != 0 {
         mut o = o.add(g_mxl[li].o_bias)
@@ -634,7 +968,12 @@ fn mx_gated(g: MlxArray, u: MlxArray) (r: MlxArray) {
 // inputs [n, nl, pd] (id 0: none).
 fn mx_layer(li: i64, x: MlxArray, n: i64, pos: i64, wmask: MlxArray, ple: MlxArray) (r: MlxArray) {
     let ly = g_layers[li]
-    let y = mx_attention(li, x, n, pos, wmask)
+    let y = mx_none()
+    if ly.att == ATT_LINEAR {
+        mut y = mx_linear(li, x, n)
+    } else {
+        mut y = mx_attention(li, x, n, pos, wmask)
+    }
     let xn = y.rms_norm(g_mxl[li].n_ffn_in, g_eps)
     let mid = mx_gated(mx_lin(xn, ly.gate), mx_lin(xn, ly.up))
     let d = mx_lin(mid, ly.down)
@@ -699,15 +1038,8 @@ fn mx_run(toks: [i64], pos: i64, lf: i64, at: i64, lrow: i64) {
     for li in 0..g_nl {
         mut x = mx_layer(li, x, n, pos, wmask, ple)
     }
-    // the caches, and the answers
-    let ne = 0
-    for li in 0..g_nl {
-        if g_mxl[li].kc.id != 0 {
-            mut g_mx_out[ne] = g_mxl[li].kc
-            mut g_mx_out[ne + 1] = g_mxl[li].vc
-            mut ne = ne + 2
-        }
-    }
+    // the caches, the states, and the answers
+    let ne = mx_out_states()
     if lf < 0 {
         if !mlx_eval_all(g_mx_out[..ne]) {
             let k = mx_need(mx_none(), "the forward pass")
@@ -755,6 +1087,17 @@ fn mlxe_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
     }
     if pos < 0 || pos + n > g_max_pos {
         mut r = fail("the positions do not fit into --max-pos")
+    }
+    if g_rs_on == 1 {
+        let back = 0
+        if pos < g_rs_end {
+            mut back = mx_back(pos)
+        }
+        let s = rs_take(n, pos, back)
+        if s >= 0 {
+            mx_states_save(s)
+        }
+        mut r = rs_ran(toks, pos)
     }
     if lf == n - 1 && n > 1 {
         // the cache for all but the last, then the last alone

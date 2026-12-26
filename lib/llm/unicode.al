@@ -1,6 +1,7 @@
 // The LLM library (lib/llm): letters, numbers and white space of
-// Unicode, as the regular expressions of the tokenizers library have
-// them (\\p{L}, \\p{N}, \\s), for the tokenizer (bytelevel.al).
+// Unicode, and the marks, as the regular expressions of the tokenizers
+// library have them (\\p{L}, \\p{N}, \\s, \\p{M}), for the tokenizer
+// (bytelevel.al).
 //
 // Written by lib/llm/tests/unicode_tables.py, which asks the tokenizers
 // library about every character; do not edit the tables by hand.
@@ -8,9 +9,12 @@
 //   uni_letter(c)   1 when the character with the code c is a letter
 //   uni_number(c)   1 when it is a number (a digit or another numeral)
 //   uni_space(c)    1 when it is white space
+//   uni_mark(c)     1 when it is a mark (an accent or another character
+//                   that goes with the one before it)
 
 let g_uni_letters: [i64]    // ranges: first and behind the last, ascending
 let g_uni_numbers: [i64]
+let g_uni_marks: [i64]
 
 // The numbers of the text s (for every range: how far it starts behind
 // the end of the one before, and its length) as ranges into t from n on:
@@ -103,6 +107,17 @@ fn uni_space(c: i64) (r: i64) {
     }
 }
 
+fn uni_mark(c: i64) (r: i64) {
+    mut r = 0
+    if c < 768 {
+        return
+    }
+    if g_uni_marks.len == 0 {
+        mut g_uni_marks = uni_mark_table()
+    }
+    mut r = uni_in(g_uni_marks, c)
+}
+
 // The letters: 141028 characters in 677 ranges.
 fn uni_letter_table() (r: [i64]) {
     let t: [i64] = make([i64], 1354)
@@ -164,5 +179,31 @@ fn uni_number_table() (r: [i64]) {
     mut n = uni_ranges(t, n, "422 10 102 21 1067 111 15553 10 2342 10 86 10 134 10 1 7 526 10 262 23 24153 10 1478 20")
     mut n = uni_ranges(t, n, "12 20 108 25 1109 50 2368 10 422 10 502 10 247 10 716 9 128 10 791 59 1 3 1 4 76 45 1 15")
     mut n = uni_ranges(t, n, "962 13 2787 10")
+    mut r = t
+}
+
+// The marks: 2501 characters in 321 ranges.
+fn uni_mark_table() (r: [i64]) {
+    let t: [i64] = make([i64], 642)
+    let n: i64 = 0
+    mut n = uni_ranges(t, n, "768 112 275 7 263 45 1 1 1 2 1 2 1 1 72 11 48 21 16 1 101 7 2 6 2 2 1 4 35 1 30 27 91 11")
+    mut n = uni_ranges(t, n, "58 9 9 1 24 4 1 9 1 3 1 5 43 3 59 9 42 24 1 33 54 3 1 18 1 7 10 2 29 3 56 1 1 7 2 2 2 3")
+    mut n = uni_ranges(t, n, "9 1 10 2 26 1 2 3 56 1 1 5 4 2 2 3 3 1 30 2 3 1 11 3 56 1 1 8 1 3 1 3 20 2 22 6 1 3 56 1")
+    mut n = uni_ranges(t, n, "1 7 2 2 2 3 7 3 10 2 30 1 59 5 3 3 1 4 9 1 40 5 55 1 1 7 1 3 1 4 7 2 11 2 29 3 56 1 1 7")
+    mut n = uni_ranges(t, n, "1 3 1 4 7 2 11 2 15 1 12 4 55 2 1 7 1 3 1 4 9 1 10 2 29 3 70 1 4 6 1 1 1 8 18 2 61 1 2 7")
+    mut n = uni_ranges(t, n, "12 8 98 1 2 9 11 7 73 2 27 1 1 1 1 1 4 2 49 20 1 2 5 11 1 36 9 1 100 20 23 4 4 3 1 3 2 7")
+    mut n = uni_ranges(t, n, "3 4 13 12 1 1 10 4 703 3 946 4 28 3 29 2 30 2 64 32 9 1 45 3 1 1 117 2 34 1 118 12 4 12")
+    mut n = uni_ranges(t, n, "219 5 57 10 1 29 2 1 48 31 49 5 47 17 38 9 12 3 30 13 56 14 48 20 152 3 1 21 4 1 6 1 2 3")
+    mut n = uni_ranges(t, n, "198 64 720 33 3070 3 141 1 96 32 554 6 105 2 30164 4 1 10 32 2 80 2 272 1 3 1 4 1 23 5 4")
+    mut n = uni_ranges(t, n, "1 83 2 50 18 26 18 13 1 38 8 25 13 44 4 47 14 36 1 67 14 12 1 8 2 45 3 50 1 1 3 2 2 5 2")
+    mut n = uni_ranges(t, n, "1 1 41 5 5 2 236 8 1 2 20272 1 737 16 16 16 973 1 226 1 149 5 1670 3 1 2 5 4 40 3 4 1")
+    mut n = uni_ranges(t, n, "165 2 573 4 65 5 317 2 79 4 70 11 49 4 122 3 53 15 41 1 2 2 10 4 45 11 7 1 61 3 36 14 16")
+    mut n = uni_ranges(t, n, "2 44 1 12 3 48 14 8 4 1 2 92 12 6 1 2 1 157 12 21 4 55 2 1 7 2 2 2 3 9 1 10 2 2 7 3 5 67")
+    mut n = uni_ranges(t, n, "9 1 1 2 1 1 4 1 5 1 1 14 2 82 18 23 1 81 20 235 7 2 9 27 2 82 17 106 13 101 15 256 15")
+    mut n = uni_ranges(t, n, "245 6 1 2 2 4 1 1 1 2 141 7 2 7 3 1 28 10 40 7 1 4 8 1 9 11 46 16 405 8 1 8 82 22 1 14")
+    mut n = uni_ranges(t, n, "122 6 3 1 1 2 1 7 1 1 66 5 1 2 1 5 347 4 9 2 1 1 48 7 3 5 23 1 5349 1 6 15 11464 18 2496")
+    mut n = uni_ranges(t, n, "5 59 7 1048 1 1 55 7 4 81 1 11 2 19627 2 4705 46 2 23 542 5 3 6 8 8 2 7 30 4 148 3 1979")
+    mut n = uni_ranges(t, n, "55 4 50 8 1 14 1 22 5 1 15 1360 7 1 17 2 7 1 2 1 5 100 1 160 7 375 1 61 4 508 4 254 2")
+    mut n = uni_ranges(t, n, "736 7 109 7 792501 240")
     mut r = t
 }

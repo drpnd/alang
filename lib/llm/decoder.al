@@ -1,7 +1,7 @@
 // The LLM library (lib/llm): the plain decoders for the engine: Llama
 // (model_type llama: Llama 2 and 3, SmolLM2 and the many models in its
-// form), Mistral (mistral), Qwen 2 and 3 (qwen2, qwen3) and GLM-4.5 to
-// 4.7 (glm4_moe).
+// form), Mistral (mistral), Qwen 2, 3 and 3.5 (qwen2, qwen3, qwen3_5) and
+// GLM-4.5 to 4.7 (glm4_moe).
 //
 // A layer: x = x + attention(norm(x)); x = x + ffn(norm(x)).
 //
@@ -20,6 +20,15 @@
 //   ffn         an MLP with silu (or gelu); GLM-4.5: after the first
 //               layers, experts by a sigmoid router and a shared expert,
 //               as GLM-5 has them (ffn.al)
+//   Qwen 3.5    the layers that layer_types names linear_attention are
+//               linear attention (linear.al: Gated DeltaNet, the sizes
+//               linear_*), the others attention whose q matrix gives a
+//               gate for every head's output beside its query
+//               (attn_output_gate); every norm but the gated one of the
+//               linear attention multiplies by 1 + its weights (they
+//               are kept so); a quarter of a head turns.  The model of
+//               images and the layer that predicts a second token (mtp)
+//               are left in the file.
 //
 // config.json is read in the form of transformers 5 (rope_parameters)
 // and in the older one (rope_theta, rope_scaling).
@@ -27,9 +36,89 @@
 // 1 when config.json names a plain decoder.
 fn decoder_family() (r: i64) {
     mut r = 0
-    if cfg_family("llama") == 1 || cfg_family("mistral") == 1 || cfg_family("qwen2") == 1 || cfg_family("qwen3") == 1 || cfg_family("glm4_moe") == 1 {
+    if cfg_family("llama") == 1 || cfg_family("mistral") == 1 || cfg_family("qwen2") == 1 || cfg_family("qwen3") == 1 || cfg_family("glm4_moe") == 1 || decoder_qwen35() == 1 {
         mut r = 1
     }
+}
+
+// 1 when config.json names Qwen 3.5.
+fn decoder_qwen35() (r: i64) {
+    mut r = 0
+    if cfg_family("qwen3_5") == 1 || cfg_family("qwen3_5_text") == 1 {
+        mut r = 1
+    }
+}
+
+// The n f32 weights at w plus 1 (a norm that multiplies by 1 + w).
+fn plus_one(w: i64, n: i64) (r: i64) {
+    let v: [f32] = view([f32], w, n)
+    let i: i64 = 0
+    while i < n {
+        mut v[i] = v[i] + 1.0
+        mut i = i + 1
+    }
+    mut r = w
+}
+
+// The vector SUFFIX of layer i as n floats, plus 1 when one is 1.
+fn layer_norm_w(i: i64, suffix: string, n: i64, one: i64) (r: i64) {
+    mut r = layer_vec(i, suffix, n)
+    if one == 1 {
+        mut r = plus_one(r, n)
+    }
+}
+
+// The sizes of linear attention (Qwen 3.5) from config.json.
+fn decoder_linear_sizes() (r: i64) {
+    mut g_ln_nk = cfg_int("linear_num_key_heads", 0)
+    mut g_ln_nv = cfg_int("linear_num_value_heads", 0)
+    mut g_ln_dk = cfg_int("linear_key_head_dim", 0)
+    mut g_ln_dv = cfg_int("linear_value_head_dim", 0)
+    mut g_ln_kern = cfg_int("linear_conv_kernel_dim", 4)
+    if g_ln_nk < 1 || g_ln_nv < 1 || g_ln_nv % g_ln_nk != 0 || g_ln_dk < 1 || g_ln_dv < 1 || g_ln_kern < 2 {
+        mut r = fail("config.json lacks the sizes of the linear attention (linear_num_key_heads, ...)")
+    }
+    mut g_ln_cd = 2 * g_ln_nk * g_ln_dk + g_ln_nv * g_ln_dv
+    mut r = 0
+}
+
+// Layer li as linear attention (Qwen 3.5): its tensors.
+fn decoder_linear(li: i64) (r: i64) {
+    let cd: i64 = g_ln_cd
+    let nv: i64 = g_ln_nv
+    let kn: i64 = g_ln_kern
+    let vd: i64 = nv * g_ln_dv
+    mut g_layers[li].att = ATT_LINEAR
+    mut g_layers[li].lqkv = layer_mat(li, "linear_attn.in_proj_qkv.weight", cd, g_h)
+    mut g_layers[li].lz = layer_mat(li, "linear_attn.in_proj_z.weight", vd, g_h)
+    // beta and the fade never 8-bit: a state remembers what they do
+    mut g_layers[li].lb = mat_keep(layer_mat(li, "linear_attn.in_proj_b.weight", nv, g_h))
+    mut g_layers[li].la = mat_keep(layer_mat(li, "linear_attn.in_proj_a.weight", nv, g_h))
+    mut g_layers[li].o = layer_mat(li, "linear_attn.out_proj.weight", g_h, vd)
+    // the convolution: cd x 1 x kn in the file, kn vectors of cd here
+    let w: [f32] = view([f32], layer_vec(li, "linear_attn.conv1d.weight", cd * kn), cd * kn)
+    let wt: [f32] = f32s(kn * cd)
+    let c: i64 = 0
+    while c < cd {
+        let j: i64 = 0
+        while j < kn {
+            mut wt[j * cd + c] = w[c * kn + j]
+            mut j = j + 1
+        }
+        mut c = c + 1
+    }
+    mut g_layers[li].lconv = wt.ptr
+    let a: [f32] = view([f32], layer_vec(li, "linear_attn.A_log", nv), nv)
+    let h: i64 = 0
+    while h < nv {
+        let al: f64 = a[h]
+        mut a[h] = 0.0 - exp64(clamp_exp(al))
+        mut h = h + 1
+    }
+    mut g_layers[li].lneg_a = a.ptr
+    mut g_layers[li].ldt = layer_vec(li, "linear_attn.dt_bias", nv)
+    mut g_layers[li].lnorm = layer_vec(li, "linear_attn.norm.weight", g_ln_dv)
+    mut r = 0
 }
 
 // A number of the settings of the rotation: of rope_parameters, else of
@@ -108,9 +197,17 @@ fn decoder_rope(rd: i64) (r: i64) {
 fn decoder_setup() (r: i64) {
     mut g_family = FAM_DECODER
     let glm4: i64 = cfg_family("glm4_moe")
+    let qwen35: i64 = decoder_qwen35()
     let qwen: i64 = 0
-    if cfg_family("qwen2") == 1 || cfg_family("qwen3") == 1 {
+    if cfg_family("qwen2") == 1 || cfg_family("qwen3") == 1 || qwen35 == 1 {
         mut qwen = 1
+    }
+    let gated: i64 = 0
+    if qwen35 == 1 {
+        mut r = decoder_linear_sizes()
+        mut gated = cfg_bool("attn_output_gate", 1)
+        // the answer starts with <think>\n (turns_chatml.al)
+        mut g_tpl_hint = 2
     }
     mut r = embed_setup(cfg_bool("tie_word_embeddings", 0))
     mut g_nl = cfg_int("num_hidden_layers", 0)
@@ -134,7 +231,7 @@ fn decoder_setup() (r: i64) {
     let nkv: i64 = cfg_int("num_key_value_heads", g_nh)
     let hd: i64 = cfg_int("head_dim", 0)
     if hd < 1 {
-        mut hd = layer_dim(0, "self_attn.q_proj.weight", 0) / g_nh
+        mut hd = layer_dim(0, "self_attn.q_proj.weight", 0) / g_nh / (1 + gated)
     }
     if hd < 2 || nkv < 1 {
         mut r = fail("cannot tell the size of a head")
@@ -167,6 +264,9 @@ fn decoder_setup() (r: i64) {
     }
     let ntypes: i64 = cfg_list_len("layer_types")
     let head_norm: i64 = cfg_family("qwen3")
+    if qwen35 == 1 {
+        mut head_norm = 1
+    }
     if glm4 == 1 {
         mut head_norm = cfg_bool("use_qk_norm", 0)
     }
@@ -191,6 +291,9 @@ fn decoder_setup() (r: i64) {
     }
     mut r = nm_model("norm.weight")
     mut g_final_norm = need_f32(g_h)
+    if qwen35 == 1 {
+        mut g_final_norm = plus_one(g_final_norm, g_h)
+    }
 
     let li: i64 = 0
     while li < g_nl {
@@ -202,28 +305,33 @@ fn decoder_setup() (r: i64) {
         } else if li >= win_from {
             mut full = 0
         }
-        mut g_layers[li].att = ATT_STD
         mut g_layers[li].scalar = 1.0
-        mut g_layers[li].hd = hd
-        mut g_layers[li].nkv = nkv
-        mut g_layers[li].full = full
-        mut g_layers[li].rope = rope
         mut g_layers[li].kv_src = li
-        mut g_layers[li].att_scale = scale
-        mut g_layers[li].head_norm = head_norm
-        mut g_layers[li].n_att_in = layer_vec(li, "input_layernorm.weight", g_h)
-        mut g_layers[li].n_ffn_in = layer_vec(li, "post_attention_layernorm.weight", g_h)
-        mut g_layers[li].q = layer_mat(li, "self_attn.q_proj.weight", g_nh * hd, g_h)
-        mut g_layers[li].k = layer_mat(li, "self_attn.k_proj.weight", nkv * hd, g_h)
-        mut g_layers[li].v = layer_mat(li, "self_attn.v_proj.weight", nkv * hd, g_h)
-        mut g_layers[li].o = layer_mat(li, "self_attn.o_proj.weight", g_h, g_nh * hd)
-        mut g_layers[li].q_bias = layer_vec_opt(li, "self_attn.q_proj.bias", g_nh * hd)
-        mut g_layers[li].k_bias = layer_vec_opt(li, "self_attn.k_proj.bias", nkv * hd)
-        mut g_layers[li].v_bias = layer_vec_opt(li, "self_attn.v_proj.bias", nkv * hd)
-        mut g_layers[li].o_bias = layer_vec_opt(li, "self_attn.o_proj.bias", g_h)
-        if head_norm == 1 {
-            mut g_layers[li].q_norm = layer_vec(li, "self_attn.q_norm.weight", hd)
-            mut g_layers[li].k_norm = layer_vec(li, "self_attn.k_norm.weight", hd)
+        mut g_layers[li].n_att_in = layer_norm_w(li, "input_layernorm.weight", g_h, qwen35)
+        mut g_layers[li].n_ffn_in = layer_norm_w(li, "post_attention_layernorm.weight", g_h, qwen35)
+        if qwen35 == 1 && cfg_list_is("layer_types", li, "linear_attention") == 1 {
+            mut r = decoder_linear(li)
+        } else {
+            mut g_layers[li].att = ATT_STD
+            mut g_layers[li].hd = hd
+            mut g_layers[li].nkv = nkv
+            mut g_layers[li].full = full
+            mut g_layers[li].rope = rope
+            mut g_layers[li].att_scale = scale
+            mut g_layers[li].head_norm = head_norm
+            mut g_layers[li].gated = gated
+            mut g_layers[li].q = layer_mat(li, "self_attn.q_proj.weight", g_nh * hd * (1 + gated), g_h)
+            mut g_layers[li].k = layer_mat(li, "self_attn.k_proj.weight", nkv * hd, g_h)
+            mut g_layers[li].v = layer_mat(li, "self_attn.v_proj.weight", nkv * hd, g_h)
+            mut g_layers[li].o = layer_mat(li, "self_attn.o_proj.weight", g_h, g_nh * hd)
+            mut g_layers[li].q_bias = layer_vec_opt(li, "self_attn.q_proj.bias", g_nh * hd * (1 + gated))
+            mut g_layers[li].k_bias = layer_vec_opt(li, "self_attn.k_proj.bias", nkv * hd)
+            mut g_layers[li].v_bias = layer_vec_opt(li, "self_attn.v_proj.bias", nkv * hd)
+            mut g_layers[li].o_bias = layer_vec_opt(li, "self_attn.o_proj.bias", g_h)
+            if head_norm == 1 {
+                mut g_layers[li].q_norm = layer_norm_w(li, "self_attn.q_norm.weight", hd, qwen35)
+                mut g_layers[li].k_norm = layer_norm_w(li, "self_attn.k_norm.weight", hd, qwen35)
+            }
         }
         if layer_has(li, "mlp.gate_proj.bias") == 1 {
             mut r = fail("an MLP with biases (mlp_bias) is not built")

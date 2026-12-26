@@ -3,8 +3,9 @@
 against the tokenizers library.
 
     python3 lib/llm/tests/chat_check.py PROGRAM [PORT]
+    python3 lib/llm/tests/chat_check.py PROGRAM PORT --back [OPTIONS...]
 
-For the families GLM, Qwen (ChatML), Llama 3 and Gemma 4 12B, PROGRAM
+For the families GLM, Qwen (ChatML), Qwen 3.5, Llama 3 and Gemma 4 12B, PROGRAM
 (examples/llm) answers a few messages with --chat --trace on a tiny model
 of the family (hf_model.py) whose vocabulary is that of a small tokenizer
 (tokenizer_check.py --make; for Gemma the one of
@@ -16,6 +17,7 @@ messages:
              <|user|>{message}<|assistant|><think>{answer}<|user|>...
     Qwen     <|im_start|>system\\n{system}<|im_end|>\\n<|im_start|>user\\n
              {message}<|im_end|>\\n<|im_start|>assistant\\n{answer}<|im_end|>\\n...
+    Qwen 3.5 the same with <think>\\n at the start of an answer
     Llama 3  <|begin_of_text|><|start_header_id|>system<|end_header_id|>\\n\\n
              {system}<|eot_id|><|start_header_id|>user<|end_header_id|>\\n\\n
              {message}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\\n\\n...
@@ -28,7 +30,15 @@ messages:
 of the answer's tokens.  Then PROGRAM --serve answers a request for chat
 completions on each model: the answer must be the text of the tokens that
 --chat gives for the same messages (both take the token with the largest
-logit), whole and as a stream.
+logit), whole and as a stream.  For Qwen 3.5, whose layers of linear
+attention keep a state instead of the keys and values of every position,
+one server answers requests that share less and less of their start with
+the one before, and a conversation that goes on (with an answer whose
+thoughts its template leaves out), each as a server that starts afresh
+answers it alone: the server goes back to where a request parts from the
+last one (lib/llm/states.al).  With --back only that, with the options
+that follow it given to every server (--backend mlx: the engine on the
+GPU).
 
 Needs python3 with torch, transformers and tokenizers.
 """
@@ -47,9 +57,14 @@ FAMILIES = {
     # name: (tokenizer style, preset of hf_model.py, the template's name)
     "GLM": ("glm", "glm5", "glm"),
     "Qwen": ("qwen", "qwen3", "chatml"),
+    "Qwen 3.5": ("qwen35", "qwen3.5", "chatml"),
     "Llama 3": ("llama3", "llama3", "llama3"),
     "Gemma 4 12B": ("gemma", "gemma4-12b", "gemma4"),
 }
+
+
+# what an answer starts with after the turn's head
+THINK = {"Qwen 3.5": "<think>\n"}
 
 
 def make_gemma_tokenizer(path):
@@ -78,11 +93,11 @@ def first_turn(family, system, text):
         if system:
             head += "<|system|>" + system
         return head + "<|user|>" + text + "<|assistant|><think>"
-    if family == "Qwen":
+    if family in ("Qwen", "Qwen 3.5"):
         head = ""
         if system:
             head = "<|im_start|>system\n" + system + "<|im_end|>\n"
-        return head + "<|im_start|>user\n" + text + "<|im_end|>\n<|im_start|>assistant\n"
+        return head + "<|im_start|>user\n" + text + "<|im_end|>\n<|im_start|>assistant\n" + THINK.get(family, "")
     head = "<|begin_of_text|>"
     if system:
         head += "<|start_header_id|>system<|end_header_id|>\n\n" + system + "<|eot_id|>"
@@ -95,8 +110,8 @@ def next_turn(family, text):
         return "<turn|>\n<|turn>user\n" + text + "<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
     if family == "GLM":
         return "<|user|>" + text + "<|assistant|><think>"
-    if family == "Qwen":
-        return "<|im_end|>\n<|im_start|>user\n" + text + "<|im_end|>\n<|im_start|>assistant\n"
+    if family in ("Qwen", "Qwen 3.5"):
+        return "<|im_end|>\n<|im_start|>user\n" + text + "<|im_end|>\n<|im_start|>assistant\n" + THINK.get(family, "")
     return ("<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n" + text
             + "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n")
 
@@ -206,6 +221,69 @@ def serve_case(exe, model, tok, tok_path, family, port, extra, want):
         srv.wait()
 
 
+def server_answers(exe, model, tok_path, port, extra, requests):
+    """The answers (greedy, 6 tokens at most) of one server to the
+    requests, one after the other; or a text that says what failed."""
+    args = [exe, model, "--serve", "--port", str(port), "--tokenizer", tok_path, "--workers", "2", "--bf16",
+            "--reply", "6"] + extra
+    srv = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for _ in range(100):
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+                c.request("GET", "/v1/models")
+                c.getresponse().read()
+                break
+            except OSError:
+                if srv.poll() is not None:
+                    return "the server ended: " + srv.stderr.read().decode(errors="replace")[-300:]
+                time.sleep(0.1)
+        out = []
+        for messages in requests:
+            req = {"model": "x", "messages": messages, "max_tokens": 6, "temperature": 0}
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+            c.request("POST", "/v1/chat/completions", json.dumps(req), {"Content-Type": "application/json"})
+            resp = c.getresponse()
+            body = resp.read()
+            if resp.status != 200:
+                return "status %d: %s" % (resp.status, body[:200])
+            out.append(json.loads(body.decode("utf-8"))["choices"][0]["message"]["content"])
+        return out
+    finally:
+        srv.kill()
+        srv.wait()
+
+
+def back_case(exe, model, tok_path, port, extra):
+    """Requests that share less and less with the one before, and a
+    conversation that goes on: one server must answer each as a server
+    that starts afresh answers it alone."""
+    sys_m = {"role": "system", "content": "Be brief."}
+    a = [sys_m, {"role": "user", "content": "Hello there, how are you today?"}]
+    b = [sys_m, {"role": "user", "content": "Hello there, who are you?"}]
+    c = [sys_m, {"role": "user", "content": "Tell me a story."}]
+    reqs = [a, b, a, c, b]
+    together = server_answers(exe, model, tok_path, port, extra, reqs)
+    if isinstance(together, str):
+        return False, together
+    # a conversation that goes on from the last answer, which comes back
+    # with thoughts before it
+    d = b + [{"role": "assistant", "content": "I think so.\n</think>\n\n" + together[-1]},
+             {"role": "user", "content": "And then?"}]
+    more = server_answers(exe, model, tok_path, port, extra, reqs + [d])
+    if isinstance(more, str):
+        return False, more
+    alone = []
+    for r in reqs + [d]:
+        one = server_answers(exe, model, tok_path, port, extra, [r])
+        if isinstance(one, str):
+            return False, one
+        alone += one
+    if more != alone:
+        return False, "one server answered %r, each alone %r" % (more, alone)
+    return True, "%d requests" % len(alone)
+
+
 def main():
     from tokenizers import Tokenizer
     if len(sys.argv) < 2:
@@ -215,6 +293,28 @@ def main():
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 18471
     work = tempfile.mkdtemp()
     fails = 0
+    if len(sys.argv) > 3 and sys.argv[3] == "--back":
+        extra = sys.argv[4:]
+        style, preset, _ = FAMILIES["Qwen 3.5"]
+        tok_path = os.path.join(work, style + ".json")
+        subprocess.run([sys.executable, os.path.join(HERE, "tokenizer_check.py"), "--make", style, tok_path],
+                       check=True)
+        model = os.path.join(work, preset)
+        made = subprocess.run([sys.executable, os.path.join(HERE, "hf_model.py"), preset, model, "--f32",
+                               "--vocab", str(Tokenizer.from_file(tok_path).get_vocab_size()), "--tokens", "1"],
+                              capture_output=True)
+        if made.returncode != 0:
+            print("FAIL: Qwen 3.5: hf_model.py: %s" % made.stderr.decode(errors="replace")[-300:])
+            return 1
+        for more in ([], ["--batch", "4"]):
+            ok, why = back_case(exe, model, tok_path, port, extra + more)
+            if ok:
+                print("PASS: Qwen 3.5 server %s: requests that part from the one before at other places, "
+                      "and a conversation, answered as alone (%s)" % (" ".join(extra + more), why))
+            else:
+                print("FAIL: Qwen 3.5 server %s: %s" % (" ".join(extra + more), why))
+                fails += 1
+        return 1 if fails else 0
     for family, (style, preset, template) in FAMILIES.items():
         tok_path = os.path.join(work, style + ".json")
         if style == "gemma":
@@ -255,6 +355,15 @@ def main():
         else:
             print("FAIL: %s server: %s" % (family, why))
             fails += 1
+        if family == "Qwen 3.5":
+            for extra in ([], ["--batch", "4"], ["--think", "off"]):
+                ok, why = back_case(exe, model, tok_path, port, extra)
+                if ok:
+                    print("PASS: %s server %s: requests that part from the one before at other places, "
+                          "and a conversation, answered as alone (%s)" % (family, " ".join(extra), why))
+                else:
+                    print("FAIL: %s server %s: %s" % (family, " ".join(extra), why))
+                    fails += 1
     return 1 if fails else 0
 
 

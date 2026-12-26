@@ -49,3 +49,61 @@ kernel fn ksilu(g: [f32], e: [f32]) (r: i64)
     }
     mut r = 0
 }
+
+// One token through the state of a head of linear attention (the gated
+// delta rule, linear.al).  s holds v.len rows of k.len floats: row j is
+// what the head's value j is along the keys.  Every row first fades,
+// times gb[0]; then it learns its value for this key: by d = (v[j] - row
+// . k) * gb[1], row = row + d k; and o[j] = row . q.
+kernel fn kdelta(s: [f32], q: [f32], k: [f32], v: [f32], o: [f32], gb: [f32]) (r: i64)
+{
+    let n: i64 = k.len
+    let fade: f32 = gb[0]
+    let beta: f32 = gb[1]
+    let f8: f32x8 = f32x8(fade)
+    let j: i64 = 0
+    while j < o.len && j < v.len {
+        let row: [f32] = s[j * n .. j * n + n]
+        let a0: f32x8 = 0.0
+        let a1: f32x8 = 0.0
+        let i: i64 = 0
+        while i + 16 <= row.len && i + 16 <= k.len {
+            let w0: f32x8 = load(f32x8, row, i) * f8
+            let w1: f32x8 = load(f32x8, row, i + 8) * f8
+            store(row, i, w0)
+            store(row, i + 8, w1)
+            mut a0 = a0 + w0 * load(f32x8, k, i)
+            mut a1 = a1 + w1 * load(f32x8, k, i + 8)
+            mut i = i + 16
+        }
+        let m: f32 = sum(a0 + a1)
+        while i < row.len && i < k.len {
+            mut row[i] = row[i] * fade
+            mut m = m + row[i] * k[i]
+            mut i = i + 1
+        }
+        let d: f32 = (v[j] - m) * beta
+        let d8: f32x8 = f32x8(d)
+        let c0: f32x8 = 0.0
+        let c1: f32x8 = 0.0
+        mut i = 0
+        while i + 16 <= row.len && i + 16 <= k.len && i + 16 <= q.len {
+            let u0: f32x8 = load(f32x8, row, i) + d8 * load(f32x8, k, i)
+            let u1: f32x8 = load(f32x8, row, i + 8) + d8 * load(f32x8, k, i + 8)
+            store(row, i, u0)
+            store(row, i + 8, u1)
+            mut c0 = c0 + u0 * load(f32x8, q, i)
+            mut c1 = c1 + u1 * load(f32x8, q, i + 8)
+            mut i = i + 16
+        }
+        let y: f32 = sum(c0 + c1)
+        while i < row.len && i < k.len && i < q.len {
+            mut row[i] = row[i] + d * k[i]
+            mut y = y + row[i] * q[i]
+            mut i = i + 1
+        }
+        mut o[j] = y
+        mut j = j + 1
+    }
+    mut r = 0
+}

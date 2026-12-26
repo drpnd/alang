@@ -34,6 +34,13 @@
 // alone, one forward pass per token, so the tokens are the same; only
 // the time to the first token is shorter.
 //
+// A layer of linear attention (Qwen 3.5, linear.al) keeps a state for
+// each head instead of the keys and values of the positions.  A block
+// that starts before the end of the last one goes back to the states at
+// a position at or before its start that the engine kept, and runs the
+// tokens from there to its start again (cpu_back; states.al says which
+// positions are kept).
+//
 // The options of every program of the library (--tokens, --prompt,
 // --batch, --max-pos, --trace, --chat, --serve, --tokenizer, --encode,
 // --decode) are described in main.al and serve.al.  The engine's own:
@@ -81,6 +88,14 @@ fn alloc_buffers(lrows: i64) (r: i64) {
     mut g_x = f32s(nb * g_h)
     mut g_xn = f32s(nb * g_h)
     mut g_q = f32s(nb * g_qn)
+    let li: i64 = 0
+    while li < g_nl {
+        if g_layers[li].gated == 1 && g_qg.len == 0 {
+            mut g_qg = f32s(nb * 2 * g_qn)
+            mut g_gt = f32s(nb * g_qn)
+        }
+        mut li = li + 1
+    }
     mut g_k = f32s(nb * g_kvn)
     mut g_v = f32s(nb * g_kvn)
     mut g_att = f32s(nb * g_qn)
@@ -114,7 +129,7 @@ fn alloc_buffers(lrows: i64) (r: i64) {
     // the heads of every token: all query heads, and the most key heads
     // of a layer
     let max_nkv: i64 = 0
-    let li: i64 = 0
+    mut li = 0
     while li < g_nl {
         if g_layers[li].nkv > max_nkv {
             mut max_nkv = g_layers[li].nkv
@@ -140,6 +155,8 @@ fn alloc_buffers(lrows: i64) (r: i64) {
 fn layer(li: i64) (r: i64) {
     if g_layers[li].att == ATT_STD {
         mut r = attention(li)
+    } else if g_layers[li].att == ATT_LINEAR {
+        mut r = linear(li)
     } else {
         mut r = mla(li)
     }
@@ -167,20 +184,13 @@ fn layer(li: i64) (r: i64) {
 
 let g_top: f64 = 0.0
 
-// The CPU engine's forward pass (be_forward, backend.al): the tokens
-// toks at the positions pos .. pos + toks.len - 1.  g_bout[b] is the
-// token after token b and g_btop[b] its logit times 10^6, for b from lf
-// (the logits of the tokens before lf are not computed).  Returns the
-// token after the last one.
-fn cpu_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
+// The tokens toks at the positions pos .. pos + toks.len - 1 through
+// every layer (the caches of keys and values and the states of linear
+// attention keep them), and the last norm: the hidden states of the
+// block normed in g_xn.
+fn cpu_layers(toks: [i64], pos: i64) (r: i64) {
     mut g_bn = toks.len
     mut g_bpos = pos
-    if g_bn < 1 || g_bn > g_bmax || lf < 0 || lf >= g_bn || g_bn - lf > g_lrows {
-        mut r = fail("a block of tokens does not fit")
-    }
-    if pos < 0 || pos + g_bn > g_max_pos {
-        mut r = fail("the positions do not fit into --max-pos")
-    }
     mut g_mnt = g_bn
     let b: i64 = 0
     while b < g_bn {
@@ -201,11 +211,61 @@ fn cpu_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
         mut li = li + 1
     }
     mut r = norm_block(g_final_norm)
+}
+
+// Back to the states of linear attention at pos, which is before the
+// end of the last block (states.al): from the latest slot at or before
+// pos, the tokens from there to pos run again.  Returns 1.
+fn cpu_back(pos: i64) (r: i64) {
+    let s: i64 = rs_from(pos)
+    let from: i64 = 0
+    mut r = linear_load(s)
+    if s >= 0 {
+        mut from = g_rs_pos[s]
+    }
+    while from < pos {
+        let n: i64 = pos - from
+        if n > g_bmax {
+            mut n = g_bmax
+        }
+        mut r = cpu_layers(g_rs_hist[from..from + n], from)
+        mut from = from + n
+    }
+    mut r = 1
+}
+
+// The CPU engine's forward pass (be_forward, backend.al): the tokens
+// toks at the positions pos .. pos + toks.len - 1.  g_bout[b] is the
+// token after token b and g_btop[b] its logit times 10^6, for b from lf
+// (the logits of the tokens before lf are not computed).  Returns the
+// token after the last one.
+fn cpu_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
+    let n: i64 = toks.len
+    if n < 1 || n > g_bmax || lf < 0 || lf >= n || n - lf > g_lrows {
+        mut r = fail("a block of tokens does not fit")
+    }
+    if pos < 0 || pos + n > g_max_pos {
+        mut r = fail("the positions do not fit into --max-pos")
+    }
+    if g_rs_on == 1 {
+        let back: i64 = 0
+        if pos < g_rs_end {
+            mut back = cpu_back(pos)
+        }
+        let s: i64 = rs_take(n, pos, back)
+        if s >= 0 {
+            mut r = linear_save(s)
+        }
+    }
+    mut r = cpu_layers(toks, pos)
+    if g_rs_on == 1 {
+        mut r = rs_ran(toks, pos)
+    }
     mut g_mnt = g_bn - lf
     mut r = job_clear()
     mut r = mv(g_logits, g_vocab, g_vocab, g_head, g_xn[lf * g_h..], g_h, g_h)
     mut r = job_run()
-    mut b = lf
+    let b: i64 = lf
     while b < g_bn {
         let lg: [f32] = tv(g_logits, b - lf, g_vocab, g_vocab)
         if g_softcap > 0.0 {
@@ -434,11 +494,14 @@ fn model_read(model: i64) (file: i64) {
         if cfg_family("qwen3") == 1 {
             mut fam = "Qwen 3"
         }
+        if cfg_family("qwen3_5") == 1 || cfg_family("qwen3_5_text") == 1 {
+            mut fam = "Qwen 3.5"
+        }
         if cfg_family("glm4_moe") == 1 {
             mut fam = "GLM-4.5"
         }
     } else {
-        mut r = fail("config.json names a model_type the engine does not know (gemma4, glm_moe_dsa, deepseek_v3, deepseek_v32, glm4_moe, llama, mistral, qwen2, qwen3)")
+        mut r = fail("config.json names a model_type the engine does not know (gemma4, glm_moe_dsa, deepseek_v3, deepseek_v32, glm4_moe, llama, mistral, qwen2, qwen3, qwen3_5)")
     }
     mut g_fam = fam
 }
@@ -453,6 +516,8 @@ fn cpu_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     mut r = mla_sizes()
     mut r = alloc_buffers(lrows)
     mut r = mla_buffers()
+    mut r = rs_setup()
+    mut r = linear_sizes()
     // the longest vector a matrix multiplies
     let longest: i64 = 64
     let m: i64 = 1

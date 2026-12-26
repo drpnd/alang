@@ -10,12 +10,14 @@
 #    tiny model of every family the engine knows (the shapes of Gemma 4
 #    E2B, E4B, 12B, 26B-A4B and 31B, GLM-5 with and without groups of
 #    experts, DeepSeek-V3 and V3.2, GLM-4.5, Llama, Llama 3, Mistral,
-#    Qwen 2 and 3) and says what transformers computes with it; examples/llm
+#    Qwen 2, 3 and 3.5) and says what transformers computes with it; examples/llm
 #    --bf16 must give the same tokens and, to 2e-4, the same logits, at
 #    every position.  Some of them again one token at a time, with other
 #    numbers of workers and the kernels written in alang, from a model in
 #    parts, from f32 and f16 files, and from fp8 files with every expert
-#    in tensors of its own, as GLM-5.3 is published.
+#    in tensors of its own, as GLM-5.3 is published; Qwen 3.5 with a
+#    prompt of 150 tokens (its linear attention over several of the
+#    reference's pieces of 64).
 # 3. The 8-bit weights (the default) on those models: the same bytes with
 #    --batch 1, three workers and --alang-kernels, and the largest logits
 #    of the prompt within 50% of the reference (the rounding to 8 bits
@@ -27,7 +29,8 @@
 #    (macOS with MLX: lib/llm/build.sh): every family it runs on its tiny
 #    model in f32 files with --bf16, whose products stay f32, against
 #    transformers to 2e-4, in blocks of 3 and 5 too (the windows of the
-#    local layers); the 8-bit weights on the bf16 files as in 3; and the
+#    local layers); the 8-bit weights on the bf16 files as in 3; Qwen
+#    3.5's server going back on the GPU (chat_check.py --back); and the
 #    models with experts or latent attention refused with a message.
 # 5. The byte-level tokenizer against the tokenizers library
 #    (tokenizer_check.py), the turns of --chat and the server for GLM,
@@ -132,7 +135,7 @@ sub "test_mock.sh" bash "$ROOT/examples/llm/gemma4/cpu/test_mock.sh"
 
 echo "== the engine against transformers"
 for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-26b gemma4-31b glm5 glm5-groups deepseek-v32 deepseek-v3 \
-         deepseek-v3-plain glm4 llama llama3 llama-biases mistral qwen2 qwen3; do
+         deepseek-v3-plain glm4 llama llama3 llama-biases mistral qwen2 qwen3 qwen3.5 qwen3.5-27b; do
     if ! make "$p" "$WORK/$p"; then
         fail "$p - hf_model.py"
         continue
@@ -140,7 +143,7 @@ for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-26b gemma4-31b glm5 glm5-groups
     exact "$p"
     eight "$p"
 done
-for p in gemma4-e2b gemma4-26b glm5 qwen3; do
+for p in gemma4-e2b gemma4-26b glm5 qwen3 qwen3.5; do
     make "$p" "$WORK/$p" --seed 3 || { fail "$p - hf_model.py"; continue; }
     exact "$p, a token at a time, 3 workers, the kernels in alang" --batch 1 --workers 3 --alang-kernels
     exact "$p, blocks of 5, one worker" --batch 5 --workers 1
@@ -154,6 +157,18 @@ for p in glm5 glm5-groups glm4 deepseek-v32; do
     exact "$p, fp8 with the scales of its blocks, an expert a tensor, 4 files"
     eight "$p, fp8"
 done
+
+# a prompt of 150 tokens: the reference computes the linear attention of
+# Qwen 3.5 in pieces of 64 positions, the engine a token at a time
+LONG=$(python3 -c "print(','.join(str((i * 37 + 11) % 500) for i in range(150)))")
+M="$WORK/qwen3.5-long"
+rm -rf "$M"
+if (cd "$WORK" && python3 "$T/hf_model.py" qwen3.5 "$M" --seed 5 --prompt "$LONG" --tokens 10 > "$WORK/make.log" 2>&1 < /dev/null); then
+    PROMPT="$LONG" exact "qwen3.5, a prompt of 150 tokens"
+    PROMPT="$LONG" exact "qwen3.5, a prompt of 150 tokens in blocks of 7" --batch 7
+else
+    fail "qwen3.5, a prompt of 150 tokens - hf_model.py"
+fi
 
 echo "== models of the store"
 # The folder of a model linked into a store (dfvm-store put --link: every
@@ -198,11 +213,12 @@ fi
 echo "== the engine on the GPU (--backend mlx) against transformers"
 make llama "$WORK/llama" || fail "llama - hf_model.py"
 if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/gpu.err"; then
-    for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-31b llama llama3 llama-biases mistral qwen2 qwen3; do
+    for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-31b llama llama3 llama-biases mistral qwen2 qwen3 qwen3.5 \
+             qwen3.5-27b; do
         make "$p" "$WORK/$p" --f32 || { fail "$p - hf_model.py"; continue; }
         exact "$p on the GPU, f32" --backend mlx
         case $p in
-            gemma4-e2b|gemma4-12b|mistral|qwen2)
+            gemma4-e2b|gemma4-12b|mistral|qwen2|qwen3.5)
                 exact "$p on the GPU, f32, blocks of 3" --backend mlx --batch 3
                 exact "$p on the GPU, f32, blocks of 5" --backend mlx --batch 5
                 ;;
@@ -217,6 +233,14 @@ if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/
             fail "$p on the GPU, 8-bit - $(tail -1 "$f.err")"
         fi
     done
+    M="$WORK/qwen3.5-long-gpu"
+    rm -rf "$M"
+    if (cd "$WORK" && python3 "$T/hf_model.py" qwen3.5 "$M" --f32 --seed 5 --prompt "$LONG" --tokens 10 > "$WORK/make.log" 2>&1 < /dev/null); then
+        PROMPT="$LONG" exact "qwen3.5 on the GPU, f32, a prompt of 150 tokens" --backend mlx
+    else
+        fail "qwen3.5 on the GPU, a prompt of 150 tokens - hf_model.py"
+    fi
+    sub "chat_check.py --back --backend mlx" python3 "$T/chat_check.py" "$WORK/llm" "$PORT" --back --backend mlx
     for p in gemma4-26b glm5; do
         make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
         if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt "$PROMPT" > /dev/null 2> "$M/gpu.err"; then

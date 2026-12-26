@@ -1,6 +1,7 @@
 // The LLM library (lib/llm): the steps of a forward pass that every
 // family shares, and the attention with keys and values per head
-// (ATT_STD: Gemma, Llama, Qwen, Mistral, GLM-4.5).
+// (ATT_STD: Gemma, Llama, Qwen, Mistral, GLM-4.5), with a gate on its
+// output when the layer has one (Qwen 3.5).
 //
 // Blocks of tokens.  The prompt runs up to g_bmax tokens at a time
 // (--batch): every matrix multiplies the vectors of all the tokens of
@@ -27,6 +28,8 @@ let g_lrows: i64 = 1    // the vectors of logits room has been made for
 let g_x: [f32]          // the hidden states
 let g_xn: [f32]         // normed copies
 let g_q: [f32]
+let g_qg: [f32]         // a gated layer's queries and gates: 2 g_qn a token
+let g_gt: [f32]         // the gates, g_qn a token
 let g_k: [f32]
 let g_v: [f32]
 let g_att: [f32]        // the attention of every head
@@ -237,6 +240,12 @@ fn heads(t: i64, u: i64) (r: i64) {
     let tmp: [f32] = g_head_tmp[u * tn..(u + 1) * tn]
     if i < g_nh {
         let qh: [f32] = g_q[b * g_qn + i * hd..b * g_qn + (i + 1) * hd]
+        if g_layers[li].gated == 1 {
+            // the head's query, then its gate
+            let src: i64 = b * 2 * g_qn + i * 2 * hd
+            mut r = v_scale(qh, g_qg[src..src + hd], 1.0)
+            mut r = v_scale(g_gt[b * g_qn + i * hd..b * g_qn + (i + 1) * hd], g_qg[src + hd..src + 2 * hd], 1.0)
+        }
         if hnorm == 1 {
             mut r = rmsnorm(qh, qh, g_layers[li].q_norm)
         }
@@ -337,9 +346,14 @@ fn attention(li: i64) (r: i64) {
     let hd: i64 = g_layers[li].hd
     let kvn: i64 = g_layers[li].nkv * hd
     let qn: i64 = g_nh * hd
+    let gated: i64 = g_layers[li].gated
     mut r = norm_block(g_layers[li].n_att_in)
     mut r = job_clear()
-    mut r = mv(g_q, g_qn, qn, g_layers[li].q, g_xn, g_h, g_h)
+    if gated == 1 {
+        mut r = mv(g_qg, 2 * g_qn, 2 * qn, g_layers[li].q, g_xn, g_h, g_h)
+    } else {
+        mut r = mv(g_q, g_qn, qn, g_layers[li].q, g_xn, g_h, g_h)
+    }
     if g_layers[li].shared == 0 {
         mut r = mv(g_k, g_kvn, kvn, g_layers[li].k, g_xn, g_h, g_h)
         if g_layers[li].k_eq_v == 0 {
@@ -347,7 +361,11 @@ fn attention(li: i64) (r: i64) {
         }
     }
     mut r = job_run()
-    mut r = bias_block(g_q, g_qn, qn, g_layers[li].q_bias)
+    if gated == 1 {
+        mut r = bias_block(g_qg, 2 * g_qn, 2 * qn, g_layers[li].q_bias)
+    } else {
+        mut r = bias_block(g_q, g_qn, qn, g_layers[li].q_bias)
+    }
     if g_layers[li].shared == 0 {
         mut r = bias_block(g_k, g_kvn, kvn, g_layers[li].k_bias)
         mut r = bias_block(g_v, g_kvn, kvn, g_layers[li].v_bias)
@@ -362,6 +380,17 @@ fn attention(li: i64) (r: i64) {
     mut r = job_clear()
     mut r = job_add_att(li)
     mut r = job_run()
+    if gated == 1 {
+        // the attention times sigmoid(gate) = attention / (1 + exp(-gate))
+        let b: i64 = 0
+        while b < g_bn {
+            let gt: [f32] = tv(g_gt, b, g_qn, qn)
+            mut r = v_scale(gt, gt, -1.0)
+            mut r = v_exp(gt, gt)
+            mut r = ksilu(tv(g_att, b, g_qn, qn), gt)
+            mut b = b + 1
+        }
+    }
     mut r = job_clear()
     mut r = mv(g_o, g_h, g_h, g_layers[li].o, g_att, g_qn, qn)
     mut r = job_run()

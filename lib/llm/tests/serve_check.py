@@ -138,12 +138,15 @@ try:
           (first_role, finish))
     check('stream usage', usage is not None and usage.completion_tokens == r.usage.completion_tokens, usage)
 
-    # the cache: the second message of the conversation runs only its own tokens
+    # the cache: the second message of the conversation runs only its own
+    # tokens (and those at the start of the answer that the answer's turn
+    # leaves out: Qwen 3.5's <think>\n, or <think>\n\n</think>\n\n with
+    # --think off)
     msgs = [{'role': 'user', 'content': q}, {'role': 'assistant', 'content': greedy},
             {'role': 'user', 'content': 'And of Italy?'}]
     r2 = client.chat.completions.create(model=name, messages=msgs, temperature=0, max_tokens=20)
     cached = r2.usage.prompt_tokens_details.cached_tokens
-    check('cached tokens', cached >= r.usage.prompt_tokens - 2, (cached, r.usage.prompt_tokens))
+    check('cached tokens', cached >= r.usage.prompt_tokens - 4, (cached, r.usage.prompt_tokens))
 
     # max_tokens
     r3 = client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': 'Count from 1 to 100.'}],

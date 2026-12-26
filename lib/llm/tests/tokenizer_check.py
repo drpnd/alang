@@ -11,12 +11,12 @@ library for some hundreds of texts, and --decode the library's text for
 lists of ids, also where a character's bytes come in two tokens or are no
 UTF-8 at all.
 
-Without TOKENIZER_JSON the script makes four small tokenizers from the
+Without TOKENIZER_JSON the script makes five small tokenizers from the
 repository's text, in the forms the library has: GLM's and Llama 3's
 (the regular expression of cl100k, ignore_merges; styles glm and
 llama3, which differ in their special tokens), Qwen's (one number a
-piece; style qwen) and GPT-2's (ByteLevel with its own expression; style
-gpt2).  With files (the tokenizer.json of zai-org/GLM-5.3,
+piece; style qwen), Qwen 3.5's (Qwen's with marks in words; style
+qwen35) and GPT-2's (ByteLevel with its own expression; style gpt2).  With files (the tokenizer.json of zai-org/GLM-5.3,
 Qwen/Qwen3-8B, ...) it checks those.  --make writes one of the small
 tokenizers (for chat_check.py).  Needs python3 with tokenizers.
 
@@ -39,6 +39,8 @@ CL100K = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}|"
           r" ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+")
 QWEN = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|"
         r" ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+")
+QWEN35 = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}|"
+          r" ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+")
 
 SAMPLES = [
     "Hello", "The capital of France is", " leading space", "two  spaces", "line1\nline2",
@@ -51,9 +53,11 @@ SAMPLES = [
     "price: $1,234.56 (≈¥185,000)", "https://example.com/a?b=c&d=1#frag", "snake_case camelCase kebab-case",
     "    indented code\n        more", "trailing spaces   \n   next", " ", "  ", "\r\n", "'", "''s", " 's", "'S",
     "😀😃😄 👍🏽 🇯🇵", "x²+y³=z⁴", "１２３ ｆｕｌｌ ｗｉｄｔｈ", "\x01\x02 control \x7f", "tab\tend\t",
+    "q\u0301 x\u0308y \u0301alone .\u0301. (\u20dd) 1\u0301", "مَرْحَبًا بِكُمْ", "नमस्ते दुनिया", "ক্ষমা",
 ]
 ALPHABET = list("abcXYZ  \n\r\t'.,!?-_()[]0123456789") + ["é", "日", "本", "語", "😀", "\u3000", "\u00a0", "'s", "'ll",
-                                                           " the", "ing", "٣", "ⅷ", "\u2028", "α", "β"]
+                                                           " the", "ing", "٣", "ⅷ", "\u2028", "α", "β",
+                                                           "\u0301", "\u093f", "\u0651", "\u20dd"]
 
 
 def make_tokenizer(path, style):
@@ -65,12 +69,12 @@ def make_tokenizer(path, style):
         except OSError:
             pass
     corpus = text.split("\n") + SAMPLES * 5
-    regex = QWEN if style == "qwen" else CL100K
+    regex = {"qwen": QWEN, "qwen35": QWEN35}.get(style, CL100K)
     tok = Tokenizer(models.BPE(ignore_merges=style != "gpt2"))
     if style == "gpt2":
         tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=True)
     else:
-        if style == "qwen":
+        if style in ("qwen", "qwen35"):
             tok.normalizer = normalizers.NFC()
         tok.pre_tokenizer = pre_tokenizers.Sequence([
             pre_tokenizers.Split(Regex(regex), behavior="isolated"),
@@ -91,6 +95,8 @@ def make_tokenizer(path, style):
                    ("<|end_header_id|>", True), ("<|eom_id|>", True), ("<|eot_id|>", True)),
         "qwen": (("<|endoftext|>", True), ("<|im_start|>", True), ("<|im_end|>", True),
                  ("<think>", False), ("</think>", False)),
+        "qwen35": (("<|endoftext|>", True), ("<|im_start|>", True), ("<|im_end|>", True),
+                   ("<tool_call>", False), ("</tool_call>", False), ("<think>", False), ("</think>", False)),
         "gpt2": (("<|endoftext|>", True), ("<|im_start|>", True), ("<|im_end|>", True)),
     }[style]
     for k, (t, special) in enumerate(specials):
@@ -100,7 +106,7 @@ def make_tokenizer(path, style):
     if style == "glm":
         # merges as "a b" strings, as older files have them
         j["model"]["merges"] = [a + " " + b for a, b in j["model"]["merges"]]
-    open(path, "w", encoding="utf-8").write(json.dumps(j, ensure_ascii=style == "qwen"))
+    open(path, "w", encoding="utf-8").write(json.dumps(j, ensure_ascii=style in ("qwen", "qwen35")))
 
 
 def texts():
@@ -186,11 +192,11 @@ def main():
             fails += check(exe, path, path)
     else:
         work = tempfile.mkdtemp()
-        for style in ("glm", "llama3", "qwen", "gpt2"):
+        for style in ("glm", "llama3", "qwen", "qwen35", "gpt2"):
             path = os.path.join(work, style + ".json")
             make_tokenizer(path, style)
             fails += check(exe, path, "a tokenizer in the form of " + {"glm": "GLM", "llama3": "Llama 3", "qwen": "Qwen",
-                                                                       "gpt2": "GPT-2"}[style])
+                                                                       "qwen35": "Qwen 3.5", "gpt2": "GPT-2"}[style])
     return 1 if fails else 0
 
 

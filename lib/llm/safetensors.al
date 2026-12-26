@@ -844,21 +844,30 @@ fn st_open(path: i64) (r: i64) {
         }
     } else {
         // a folder: model.safetensors, or model-00001-of-N.safetensors
-        // for the N that is there
+        // for the N that is there (or model.safetensors-00001-of-N.
+        // safetensors, as Qwen 3.5 has its parts)
         let dir: [u8] = pv
         if dir.len > 1 && dir[dir.len - 1] == '/' {
             mut dir = dir[..dir.len - 1]
         }
         mut file = path_with(dir, 0, cs("/model.safetensors"))
         if st_header_size(file.ptr) == 0 {
-            mut stem = path_with(dir, 0, cs("/model"))
-            let n: i64 = 2
-            while n < 10000 && parts == 0 {
-                let cand: [u8] = st_part_path(stem, 1, n, 5)
-                if st_header_size(cand.ptr) > 0 {
-                    mut parts = n
+            let form: i64 = 0
+            while form < 2 && parts == 0 {
+                if form == 0 {
+                    mut stem = path_with(dir, 0, cs("/model"))
+                } else {
+                    mut stem = path_with(dir, 0, cs("/model.safetensors"))
                 }
-                mut n = n + 1
+                let n: i64 = 2
+                while n < 10000 && parts == 0 {
+                    let cand: [u8] = st_part_path(stem, 1, n, 5)
+                    if st_header_size(cand.ptr) > 0 {
+                        mut parts = n
+                    }
+                    mut n = n + 1
+                }
+                mut form = form + 1
             }
             if parts == 0 {
                 mut r = fail_about(path, ": no model.safetensors and no model-00001-of-N.safetensors there")

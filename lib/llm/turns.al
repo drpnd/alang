@@ -14,6 +14,8 @@
 //   --template NAME   take these turns whatever the tokenizer has
 //   --effort E        GLM: the line of the effort (low, high, max; none
 //                     for no line)
+//   --think off       Qwen 3.5: answer without thoughts (on: think first,
+//                     the default)
 
 import "lib/llm/turns_gemma4.al"
 import "lib/llm/turns_glm.al"
@@ -44,6 +46,19 @@ fn tpl_option(a: i64, v: i64) (r: i64) {
             mut g_tpl_force = TPL_CHATML
         } else {
             mut r = fail("--template takes one of gemma4, glm, llama3, chatml")
+        }
+        mut r = 2
+    }
+    if arg_is(a, "--think") == 1 {
+        if v == 0 {
+            mut r = fail("--think takes on or off")
+        }
+        if arg_is(v, "on") == 1 {
+            mut g_cml_thinking = 1
+        } else if arg_is(v, "off") == 1 {
+            mut g_cml_thinking = 0
+        } else {
+            mut r = fail("--think takes on or off")
         }
         mut r = 2
     }

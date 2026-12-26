@@ -4,8 +4,8 @@
 // feed-forward part, each of a kind, with the norms around them.  The
 // families (gemma4.al, glm5.al, decoder.al) fill these tables from the
 // model's config.json and the shapes of its tensors; the engine
-// (engine.al, attn.al, mla.al, ffn.al) computes from them and knows no
-// family.
+// (engine.al, attn.al, mla.al, linear.al, ffn.al) computes from them and
+// knows no family.
 
 // === Kinds ===
 
@@ -15,6 +15,8 @@ const FAM_DECODER = 3   // Llama, Qwen, Mistral, GLM-4.5 and their like
 
 const ATT_STD = 0       // q, k, v and o matrices; keys and values per head
 const ATT_MLA = 1       // latent attention: keys and values from one small vector
+const ATT_LINEAR = 2    // linear attention (Gated DeltaNet): a state of a fixed
+                        // size per head in place of a cache of positions
 
 const FFN_MLP = 0       // gate, up, down
 const FFN_GEMMA_MOE = 1 // an MLP, and experts that a softmax router picks
@@ -79,6 +81,16 @@ let g_idx_hd: i64 = 0       // head size,
 let g_idx_topk: i64 = 0     // and the positions a token attends to
 let g_idx_pairs: i64 = 1    // 1: the index rotates pairs (GLM); 0: halves (DeepSeek)
 
+// Linear attention (ATT_LINEAR, linear.al): the same sizes in every such
+// layer.
+let g_ln_nk: i64 = 0        // key heads (and query heads)
+let g_ln_nv: i64 = 0        // value heads: a multiple of g_ln_nk
+let g_ln_dk: i64 = 0        // the size of a key head
+let g_ln_dv: i64 = 0        // of a value head
+let g_ln_kern: i64 = 0      // the width of the convolution over positions
+let g_ln_cd: i64 = 0        // its channels: the queries, keys and values of a
+                            // token, 2 * g_ln_nk * g_ln_dk + g_ln_nv * g_ln_dv
+
 // A layer.
 struct Layer {
     att: i64,           // ATT_*
@@ -100,6 +112,8 @@ struct Layer {
     k_eq_v: i64,        // 1: the values are the keys before their norm
     head_norm: i64,     // 1: q_norm and k_norm
     v_norm: i64,        // 1: the values get a norm without weights
+    gated: i64,         // 1: the q matrix gives each head's query and then a
+                        // gate as large; the attention times sigmoid(gate)
     att_scale: f64,     // the scores times this (1.0: none)
     q: i64,             // matrices (mat.al)
     k: i64,
@@ -132,6 +146,20 @@ struct Layer {
     ik_norm: i64,       // f32: the weights and
     ik_bias: i64,       // the biases of the norm of its keys
     ikc: i64,           // the cache of its keys: g_max_pos * g_idx_hd floats
+
+    // ATT_LINEAR (the output matrix is o)
+    lqkv: i64,          // in_proj_qkv: g_ln_cd rows of g_h
+    lz: i64,            // in_proj_z: the gates of the output, nv * dv rows
+    lb: i64,            // in_proj_b: g_ln_nv rows (beta, how much a token writes)
+    la: i64,            // in_proj_a: g_ln_nv rows (how fast the state fades)
+    lconv: i64,         // f32: the convolution's weights turned over:
+                        // g_ln_kern vectors of g_ln_cd, the oldest position first
+    lneg_a: i64,        // f32, g_ln_nv: -exp(A_log)
+    ldt: i64,           // f32, g_ln_nv: dt_bias
+    lnorm: i64,         // f32, g_ln_dv: the norm of a value head's output
+    lstate: i64,        // its state in g_ls (linear.al): the offset of its
+                        // floats, the last g_ln_kern - 1 inputs of the
+                        // convolution and then the heads' matrices
 
     // the MLP (FFN_MLP, FFN_GEMMA_MOE) or the shared expert (FFN_DS_MOE)
     inter: i64,
