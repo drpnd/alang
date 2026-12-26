@@ -55,6 +55,41 @@ fn files() {
     println(g_os_err)
 }
 
+// Directories: made, read, a file moved, taken away (the order of the
+// entries is that of the file system, so they are counted).
+fn directories() {
+    println(os_mkdirs("wrap-d/a/b"))
+    println(os_mkdir("wrap-d/a"))
+    let fd = os_create_new("wrap-d/a/one.txt")
+    println(os_ok(fd))
+    println(os_create_new("wrap-d/a/one.txt"))
+    println(os_lock(fd, OS_LOCK_ALONE | OS_LOCK_NOWAIT))
+    println(os_lock(fd, OS_UNLOCK))
+    println(os_close(fd))
+    println(os_rename("wrap-d/a/one.txt", "wrap-d/a/b/two.txt"))
+    let d = os_dir_open("wrap-d/a")
+    let dirs = 0
+    let files = 0
+    while os_dir_next(d) {
+        if d.kind == OS_KIND_DIR && str_eq(str_from(d.name), "b") { mut dirs = dirs + 1 }
+        if d.kind == OS_KIND_FILE { mut files = files + 1 }
+    }
+    println(dirs)
+    println(files)
+    println(d.err)
+    os_dir_close(d)
+    mut d = os_dir_open("wrap-d/a/b")
+    while os_dir_next(d) { println(str_from(d.name)) }
+    os_dir_close(d)
+    println(os_rmdir("wrap-d/a/b") < 0)
+    println(os_remove("wrap-d/a/b/two.txt"))
+    println(os_rmdir("wrap-d/a/b"))
+    println(os_rmdir("wrap-d/a"))
+    println(os_rmdir("wrap-d"))
+    println(os_dir_open("wrap-d") == 0)
+    println(g_os_err)
+}
+
 fn strings() {
     let s = str_cat("count: ", str_of_int(42))
     println(s)
@@ -124,6 +159,7 @@ fn cost() {
 
 fn main() (r: i64) {
     files()
+    directories()
     strings()
     system()
     cost()

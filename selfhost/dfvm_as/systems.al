@@ -147,9 +147,13 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //      have no such call)
 //   50 setitimer and 51 sigreturn (rt_sigreturn on Linux), for the
 //      samples of a profile (see "Profiles")
-// Linux on aarch64 has no open, unlink and poll: the numbers there are
-// those of openat, unlinkat and ppoll, which take other arguments (see
-// os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
+//   52 mkdir (mkdirat on Linux on aarch64), 53 rename (renameat), 54
+//      rmdir (unlinkat with AT_REMOVEDIR), 55 the entries of a directory:
+//      getdirentries64 (macOS), getdents64 (Linux), getdirentries
+//      (FreeBSD), each in the format of its system, 56 flock
+// Linux on aarch64 has no open, unlink, poll, mkdir, rename and rmdir:
+// the numbers there are those of openat, unlinkat, ppoll, mkdirat,
+// renameat and unlinkat, which take other arguments (see os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
 // ends the whole program, all its threads: on Linux it is exit_group.
 fn os_nr(call: i64) (r: i64)
 {
@@ -205,6 +209,11 @@ fn os_nr(call: i64) (r: i64)
     if call == SYS_PROC_INFO { mut r = os_pick(336, 172, 39, 20) }
     if call == SYS_SETITIMER { mut r = os_pick(83, 103, 38, 83) }
     if call == SYS_SIGRETURN { mut r = os_pick(184, 139, 15, 417) }
+    if call == SYS_MKDIR { mut r = os_pick(136, 34, 83, 136) }
+    if call == SYS_RENAME { mut r = os_pick(128, 38, 82, 128) }
+    if call == SYS_RMDIR { mut r = os_pick(137, 35, 84, 137) }
+    if call == SYS_GETDENTS { mut r = os_pick(344, 61, 217, 554) }
+    if call == SYS_FLOCK { mut r = os_pick(131, 32, 73, 131) }
 }
 
 // A value that the systems do not agree on:
@@ -215,6 +224,8 @@ fn os_nr(call: i64) (r: i64)
 //   4  the first two bytes of the address of an IPv4 socket, as a number:
 //      the family (2) in two bytes on Linux, the length (16) and the
 //      family in one byte each on macOS and FreeBSD
+//   5  the flags of open for a file that must be new
+//      (O_WRONLY | O_CREAT | O_EXCL)
 fn os_value(what: i64) (r: i64)
 {
     mut r = 0
@@ -222,6 +233,7 @@ fn os_value(what: i64) (r: i64)
     if what == 2 { mut r = os_pick(1537, 577, 577, 1537) }
     if what == 3 { mut r = os_pick(4, 2048, 2048, 4) }
     if what == 4 { mut r = os_pick(528, 2, 2, 528) }
+    if what == 5 { mut r = os_pick(2561, 193, 193, 2561) }
 }
 
 // 1 when the kernel of the target reports a failed system call with the
@@ -308,7 +320,7 @@ fn oc_at() (r: i64)
 }
 
 // The system calls that DFVM assembly has by name: the builtins 50 to 67,
-// 74, 76, 77, 169 to 173, 177 to 180, 192 and 193.
+// 74, 76, 77, 169 to 173, 177 to 180 and 192 to 199.
 // Sets how builtin bid is made on the target (g_oc_*) and returns 1, or
 // returns 0 when bid is not one of them.  What each one does is in
 // dfvm/ASSEMBLY.md.
@@ -502,6 +514,53 @@ fn os_call(bid: i64) (r: i64)
     }
     // os_getpid(): getpid
     if bid == BI_OS_GETPID { mut r = oc_plain(SYS_GETPID, 0)  mut r = 1 }
+    if bid == BI_OS_MKDIR {
+        // os_mkdir(path, mode); mkdirat takes the directory in front
+        mut r = oc_plain(SYS_MKDIR, 2)
+        mut r = oc_at()
+        mut r = 1
+    }
+    if bid == BI_OS_RENAME {
+        // os_rename(from, to); renameat(-100, from, -100, to) on Linux on
+        // aarch64, where both paths have a directory in front
+        mut r = oc_plain(SYS_RENAME, 2)
+        if g_os == OS_LINUX {
+            if g_isa == ISA_AARCH64 {
+                mut r = oc_num(0, -100)
+                mut r = oc_arg(1, 0)
+                mut r = oc_num(2, -100)
+                mut r = oc_arg(3, 1)
+            }
+        }
+        mut r = 1
+    }
+    if bid == BI_OS_RMDIR {
+        // os_rmdir(path); unlinkat(-100, path, AT_REMOVEDIR) on Linux on
+        // aarch64, AT_REMOVEDIR being 0x200
+        mut r = oc_plain(SYS_RMDIR, 1)
+        if oc_at() == 1 {
+            mut r = oc_num(2, 512)
+        }
+        mut r = 1
+    }
+    // os_readdir(fd, buffer, size, place): the next entries of the
+    // directory open at fd, as many as fit, in the format of the system
+    // (lib/os.al reads the three): getdirentries64 on macOS and
+    // getdirentries on FreeBSD write the place they got to at the 8
+    // bytes at place, getdents64 of Linux takes three arguments only
+    if bid == BI_OS_READDIR { mut r = oc_plain(SYS_GETDENTS, 4)  mut r = 1 }
+    if bid == BI_OS_CREATE_NEW {
+        // os_create_new(path, mode): open(path, O_WRONLY | O_CREAT |
+        // O_EXCL, mode), which fails when there is a file at path
+        mut r = oc_plain(SYS_OPEN, 2)
+        mut r = oc_num(1, os_value(5))
+        mut r = oc_arg(2, 1)
+        mut r = oc_at()
+        mut r = 1
+    }
+    // os_flock(fd, how): flock; how is 1 shared, 2 alone, 8 none, with 4
+    // for "do not wait", on every system
+    if bid == BI_OS_FLOCK { mut r = oc_plain(SYS_FLOCK, 2)  mut r = 1 }
     if bid == BI_OS_PROC_USAGE {
         // os_proc_usage(pid, address): what the kernel of macOS counts
         // for a process, 296 bytes (rusage_info_v4) at the address:

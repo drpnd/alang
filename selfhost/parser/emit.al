@@ -581,6 +581,15 @@ fn bi_init() (r: i64)
     // cycles of the processor there)
     mut r = bi(BI_OS_GETPID, "__os_getpid", 0, 0)
     mut r = bi(BI_OS_PROC_USAGE, "__os_proc_usage", 2, 0)
+    // 194 to 199: directories and files, system calls by name too: a new
+    // directory, a new name, an empty directory taken away, the entries
+    // of one, a file that must be new, a lock on a file
+    mut r = bi(BI_OS_MKDIR, "__os_mkdir", 2, 0)
+    mut r = bi(BI_OS_RENAME, "__os_rename", 2, 0)
+    mut r = bi(BI_OS_RMDIR, "__os_rmdir", 1, 0)
+    mut r = bi(BI_OS_READDIR, "__os_readdir", 4, 0)
+    mut r = bi(BI_OS_CREATE_NEW, "__os_create_new", 2, 0)
+    mut r = bi(BI_OS_FLOCK, "__os_flock", 2, 0)
     // From 80 on: atomic memory, threads and the parallel loop
     // (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
     // __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).

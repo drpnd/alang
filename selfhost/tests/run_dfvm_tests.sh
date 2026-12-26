@@ -130,7 +130,7 @@ web_check() {
     [ "${DFVM_WEB:-1}" = "0" ] && return 0
     local wasm="$TMPDIR/${name}.wasm"
     local log="$TMPDIR/${name}_web.log"
-    if grep -q -E 'call_builtin (socket_|os_poll|os_set_nonblock|os_mprotect|os_fork|target_|thread_spawn|cpu_count)' "$asm_file"; then
+    if grep -q -E 'call_builtin (socket_|os_poll|os_set_nonblock|os_mprotect|os_fork|os_mkdir|target_|thread_spawn|cpu_count)' "$asm_file"; then
         WEB_SKIP=$((WEB_SKIP + 1))
         return 0
     fi
@@ -4142,6 +4142,55 @@ fn main() (r: i64) {
     mut r = 0
 }" \
     "7 127 15 true -2 -10" 0
+
+# Directories by name: os_mkdir (twice: -17, EEXIST), os_create_new (twice:
+# -17), os_flock alone and without waiting, os_rename into the new
+# directory, os_readdir of it (its entries in the format of the system,
+# where the name of the file is found), os_rmdir of a directory that is
+# not empty (an error whose number differs between the systems) and of
+# one that is.
+dfvm_host_test "dfvm_directories" \
+    "fn has(p: i64, n: i64, w: string) (r: bool) {
+    mut r = false
+    let k = __str_len(w)
+    for i in 0..n - k + 1 {
+        let same = true
+        for j in 0..k {
+            if __byte_load(p, i + j) != __byte_load(w, j) { mut same = false }
+        }
+        if same { mut r = true }
+    }
+}
+
+fn main() (r: i64) {
+    let dir = \"$TMPDIR/dfvm_dir\"
+    let file = \"$TMPDIR/dfvm_dir_file\"
+    let moved = \"$TMPDIR/dfvm_dir/moved_file\"
+    println(__os_mkdir(dir, 493))
+    println(__os_mkdir(dir, 493))
+    let fd = __os_create_new(file, 420)
+    println(fd > 2)
+    println(__os_create_new(file, 420))
+    println(__os_flock(fd, 2 + 4))
+    println(__os_flock(fd, 8))
+    __os_close(fd)
+    println(__os_rename(file, moved))
+    println(__os_open(file, 0))
+    let d = __os_open(dir, 0)
+    let buf = __malloc(8192)
+    let place = __malloc(8)
+    let n = __os_readdir(d, buf, 8192, place)
+    println(n > 0 && has(buf, n, \"moved_file\"))
+    let more = __os_readdir(d, buf, 8192, place)
+    println(more)
+    __os_close(d)
+    println(__os_rmdir(dir) < 0)
+    println(__os_unlink(moved))
+    println(__os_rmdir(dir))
+    println(__os_rmdir(dir))
+    mut r = 0
+}" \
+    "0 -17 true -17 0 0 0 -2 true 0 true 0 0 -2" 0
 
 # The clock writes nothing but its 16 bytes: the system call gettimeofday
 # of macOS writes mach_absolute_time to its third argument when that is

@@ -113,6 +113,10 @@ whether a result is no error.
 | `os_read_file(path)`, `os_write_file(path, bytes)` | a whole file as a new `[u8]` (`g_os_err` when it failed), and back |
 | `os_size(fd)`, `os_seek_to(fd, n)`, `os_seek_by(fd, n)`, `os_seek_end(fd, n)` | the size; the place to read or write next |
 | `os_close(fd)`, `os_sync(fd)`, `os_truncate(fd, n)`, `os_remove(path)` | |
+| `os_create_new(path)`, `os_create_new_mode(path, mode)` | a new file to write only when there is none (-17 when there is) |
+| `os_rename(from, to)`, `os_lock(fd, how)` | a new name in one step; a lock on the whole file (`OS_LOCK_SHARED`, `OS_LOCK_ALONE`, `OS_LOCK_NOWAIT`, `OS_UNLOCK`) |
+| `os_mkdir(path)`, `os_mkdir_mode(path, mode)`, `os_mkdirs(path)`, `os_rmdir(path)` | a directory (0755), one and every one on the way to it; an empty one taken away |
+| `os_dir_open(path)`, `os_dir_next(d)`, `os_dir_close(d)` | the entries of a directory: `d.name` (a `[u8]`) and `d.kind` (`OS_KIND_DIR`, `OS_KIND_FILE`, `OS_KIND_LINK`, `OS_KIND_UNKNOWN`) after each `true`; `d.err` at the end |
 | `os_stdin()`, `os_stdout()`, `os_stderr()`, `os_eprintln(s)`, `os_exit(status)` | the standard streams; a line on the standard error; the end |
 | `os_ok(n)`, `os_again(n)` | no error; a descriptor that does not wait has nothing for now |
 | `str_eq(a, b)` | equal (a `bool`); `str_len`, `str_cmp`, `str_at`, `str_cat` and `str_of_int` need no import ([builtins](builtins.md#for-programs)) |

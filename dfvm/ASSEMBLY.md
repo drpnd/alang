@@ -449,11 +449,13 @@ and the names without `__` that the compiler turns into builtins
 | 184 | `hash_str` | 185 | `catch_set` | 186 | `catch_jump` |
 | 187 | `select` | 188 | `select_try` | 189 | `popcount` |
 | 190 | `clz` | 191 | `ctz` | 192 | `os_getpid` |
-| 193 | `os_proc_usage` | | | | |
+| 193 | `os_proc_usage` | 194 | `os_mkdir` | 195 | `os_rename` |
+| 196 | `os_rmdir` | 197 | `os_readdir` | 198 | `os_create_new` |
+| 199 | `os_flock` | | | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
-one more system call by name; 169 to 173 and 177 to 182 are system calls
-by name too, and 174 to 176 builtins of the runtime made of them (see "System calls
+one more system call by name; 169 to 173, 177 to 182 and 192 to 199 are
+system calls by name too, and 174 to 176 builtins of the runtime made of them (see "System calls
 by name"). The
 builtins from 80 to 99, 140, 143, 144 and 168 are threads, atomic
 memory, the parallel loop, the close of channels, the workers of a
@@ -787,6 +789,12 @@ one more column there.
 | `os_wait` | process, address of 4 bytes | the number of the process that ended | `wait4(process, address, 0, 0)`: waits for the end of the process (-1: any), and writes its status as the kernel gives it: `(status >> 8) & 255` is the status it ended with when `status & 127` is 0, else that is the signal that ended it |
 | `os_dup2` | file, number | the number | `dup2`: the number names the file too, after closing what it named; `dup3` with no flags on aarch64 Linux |
 | `os_getpid` | none | the number of the process | `getpid` |
+| `os_mkdir` | path, permissions | 0 | `mkdir`; `mkdirat` on aarch64 Linux |
+| `os_rename` | path, new path | 0 | `rename`, in one step: what was at the new path is replaced; `renameat` on aarch64 Linux |
+| `os_rmdir` | path | 0 | `rmdir`: an empty directory is gone; `unlinkat` with `AT_REMOVEDIR` (512) on aarch64 Linux |
+| `os_readdir` | directory open to read, address of the room, bytes, address of 8 bytes | the bytes written, 0 at the end | the next entries of the directory, as many as fit, in the `struct dirent` of the system: `getdirentries64` on macOS (the name at +21, its length in 2 bytes at +18, its kind at +20; the room must hold an entry with the longest name, 1048 bytes), `getdents64` on Linux (the name at +19 ended by a zero byte, the kind at +18), `getdirentries` on FreeBSD (the name at +24, its length at +20, the kind at +18); the length of each entry is at +16 on all three, and the kinds are the same (4 a directory, 8 a file, 10 a link, 0 not known). macOS and FreeBSD write where they got to at the 8 bytes. `lib/os.al` reads the three (`os_dir_next`) |
+| `os_create_new` | path, permissions | file | `open` with `O_WRONLY`, `O_CREAT` and `O_EXCL`: a new file, or `-17` (`EEXIST`) when there is one at the path, also when two programs try at once |
+| `os_flock` | file, how (1 shared, 2 alone, 8 none; 4 more: do not wait) | 0 | `flock`, a lock on the whole file; the same numbers on every system |
 | `os_proc_usage` | process, address of 296 bytes | 0 | macOS only: what the kernel counts for the process (`proc_info` with `PROC_INFO_CALL_PIDRUSAGE` and `RUSAGE_INFO_V4`: the `rusage_info_v4` of `proc_pid_rusage`), among it the instructions that the processor ran for the program at +248 and the cycles it took at +256, all its threads together. The other systems have no such call: there the result is not 0 and nothing is written (`lib/perf.al` reads the two numbers) |
 
 Every result is negative when the call failed, as for `syscall`. The
@@ -820,8 +828,11 @@ What the assembler writes for each system:
 | `fork`, `execve`, `wait4`, `dup2` | 2, 59, 7, 90 | 220 (`clone`), 221, 260, 24 (`dup3`) | 57, 59, 61, 33 | 2, 59, 7, 90 |
 | `getpid`, `proc_info` | 20, 336 | 172, | 39, | 20, |
 | `setitimer`, `sigreturn` (for `--profile`) | 83, 184 | 103, (the kernel's own code returns) | 38, 15 (`rt_sigreturn`) | |
+| `mkdir`, `rename`, `rmdir` | 136, 128, 137 | 34 (`mkdirat`), 38 (`renameat`), 35 (`unlinkat`) | 83, 82, 84 | 136, 128, 137 |
+| the entries of a directory, `flock` | 344 (`getdirentries64`), 131 | 61 (`getdents64`), 32 | 217 (`getdents64`), 73 | 554 (`getdirentries`), 131 |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
 | Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
+| Flags of `open` in `os_create_new` | 2561 | 193 | 193 | 2561 |
 | `O_NONBLOCK` | 4 | 2048 | 2048 | 4 |
 | The number in | `x16`, then `svc #0x80` | `x8`, then `svc #0` | `rax`, then `syscall` | `x8` and `svc #0`, or `rax` and `syscall` |
 | A failure is | the carry flag | a negative result | a negative result | the carry flag |
@@ -832,7 +843,10 @@ What the assembler writes for each system:
 `os_truncate` and `os_rusage` are the functions `gettimeofday`,
 `getentropy`, `fcntl`, `ftruncate` and `getrusage`, and those of
 `os_fork`, `os_exec`, `os_wait` and `os_dup2` are `fork`, `execve`,
-`wait4` and `dup2` (iOS does not let an app start processes).
+`wait4` and `dup2` (iOS does not let an app start processes); those of
+`os_mkdir`, `os_rename`, `os_rmdir`, `os_readdir` and `os_flock` are
+`mkdir`, `rename`, `rmdir`, `__getdirentries64` (which `readdir` of the
+C library calls) and `flock`.
 
 Three builtins of the runtime (`selfhost/dfvm_rt.al`) are made of
 these, with the differences between the systems taken away:
@@ -2250,8 +2264,10 @@ ranges keeps for the next `os_alloc`.
   calls has sent a value. The atomic builtins
   work. `thread_wait` for a word that nobody can change any more stops
   the program.
-- Sockets, `os_poll`, `os_set_nonblock`, `os_mprotect` and the
-  processes (`os_fork`, `os_exec`, `os_wait`, `os_dup2`) fail with -38.
+- Sockets, `os_poll`, `os_set_nonblock`, `os_mprotect`, the
+  processes (`os_fork`, `os_exec`, `os_wait`, `os_dup2`) and the
+  directories (`os_mkdir`, `os_rename`, `os_rmdir`, `os_readdir`,
+  `os_create_new`, `os_flock`) fail with -38.
   `os_map_file` reads the file into new memory of `os_alloc`.
 - `syscall` and the vector kernels (101 to 121) are errors. A `.kernel`
   is a function of WebAssembly whose vectors are two locals of type
@@ -2794,7 +2810,8 @@ loop keeps the coroutine and the value in two hidden locals (`__dfvm_w`,
 The file calls (`__os_read`, `__os_write`, `__os_open`, `__os_create`,
 `__os_close`, `__os_unlink`, `__os_seek`, `__os_exit`, `__os_mprotect`),
 the processes (`__os_fork`, `__os_exec`, `__os_wait`, `__os_dup2`),
-the socket builtins, `__poll` and `__fcntl_set_nonblock` are system calls
+the directories (`__os_mkdir`, `__os_rename`, `__os_rmdir`,
+`__os_readdir`, `__os_create_new`, `__os_flock`), the socket builtins, `__poll` and `__fcntl_set_nonblock` are system calls
 by name: the compiler writes `call_builtin` with the name of the call
 and knows no number of any system (see "System calls by name"). A
 program that uses them is the same assembly for macOS, Linux and

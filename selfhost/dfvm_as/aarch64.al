@@ -2297,6 +2297,11 @@ fn os_cname(call: i64) (r: string)
     if call == SYS_WAIT4 { mut r = "wait4" }
     if call == SYS_DUP2 { mut r = "dup2" }
     if call == SYS_GETPID { mut r = "getpid" }
+    if call == SYS_MKDIR { mut r = "mkdir" }
+    if call == SYS_RENAME { mut r = "rename" }
+    if call == SYS_RMDIR { mut r = "rmdir" }
+    if call == SYS_GETDENTS { mut r = "__getdirentries64" }
+    if call == SYS_FLOCK { mut r = "flock" }
     if call == SYS_PROC_INFO {
         mut r = "getpid"
         if g_os == OS_MACOS { mut r = "__proc_info" }
@@ -2315,6 +2320,7 @@ fn os_cint(call: i64) (r: i64)
     if call == SYS_SENDTO { mut r = 0 }
     if call == SYS_RECVFROM { mut r = 0 }
     if call == SYS_WRITEV { mut r = 0 }
+    if call == SYS_GETDENTS { mut r = 0 }
 }
 
 // The number of the function of C named by len bytes at the address

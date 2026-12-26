@@ -90,20 +90,11 @@ fn proc_sockets() (mine: i64, its: i64) {
 
 // A folder for its owner alone (nothing happens when it is there).
 fn proc_mkdir(path: string) (r: i64) {
-    if __target_os() == 1 && __target_cpu() == 0 {
-        // mkdirat, from the working folder (AT_FDCWD -100)
-        mut r = __syscall(34, 0 - 100, path, 448)
-    } else {
-        mut r = __syscall(proc_nr(136, 83, 34, 136), path, 448)
-    }
+    mut r = __os_mkdir(path, 448)
 }
 
 fn proc_rename(from: string, to: string) (r: i64) {
-    if __target_os() == 1 && __target_cpu() == 0 {
-        mut r = __syscall(38, 0 - 100, from, 0 - 100, to)
-    } else {
-        mut r = __syscall(proc_nr(128, 82, 38, 128), from, to)
-    }
+    mut r = __os_rename(from, to)
 }
 
 // No more data goes to or comes from the socket fd; whoever waits for it

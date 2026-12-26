@@ -202,13 +202,20 @@ programs; these work in the interpreter too):
 | `__os_exec(path, argv, envp)` | only an error | the program of the file in place of this one (`execve`); `argv` and `envp` are addresses of 8-byte addresses of strings, 0 at the end |
 | `__os_wait(pid, p)` | `pid` | waits for the end of the process and writes its status in 4 bytes at `p`: `(s >> 8) & 255` is its end status when `s & 127` is 0 |
 | `__os_dup2(fd, n)` | `n` | `n` names the file `fd` too (`dup2`): `__os_dup2(fd, 1)` sends the output to `fd` |
+| `__os_create_new(path, mode)` | descriptor | a new file to write, or -17 when there is one (`O_EXCL`): a name of one's own, a lock |
+| `__os_flock(fd, how)` | 0 | a lock on the whole file: 1 shared, 2 alone, 8 none, with 4 for "do not wait" (`flock`) |
+| `__os_mkdir(path, mode)` | 0 | a new directory; mode 493 is `0755` |
+| `__os_rename(from, to)` | 0 | a new name in one step; what was at `to` is replaced |
+| `__os_rmdir(path)` | 0 | an empty directory is gone |
+| `__os_readdir(fd, p, n, place)` | bytes written, 0 at the end | the next entries of the directory open at `fd`, in the format of the system; `os_dir_next` of `lib/os.al` reads them |
 | `__poll(fds, count, ms)` | how many are ready | `struct pollfd` entries of 8 bytes |
 | `__fcntl_set_nonblock(fd)` | 0 | makes reads and writes not wait |
 | `__syscall(nr, args...)` | what the kernel returns | the numbers of one system; the program then runs only there |
 
 `os_args()` gives the arguments of the program, the slice that `main`
 takes as `args: [string]` ([language](language.md#a-program)).
-There is no builtin for the working folder, the environment or folders.
+There is no builtin for the working folder or the environment;
+folders are read with `__os_readdir`, best through `lib/os.al`.
 The environment follows the vector of the arguments
 ([build and run](build-and-run.md#arguments-input-output-and-status)).
 The four calls of processes above are the parts to start a program and

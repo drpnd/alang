@@ -1400,6 +1400,12 @@ fn builtin_id_par() (r: i64)
     if word_is("os_dup2") == 1 { mut r = BI_OS_DUP2 }
     if word_is("os_getpid") == 1 { mut r = BI_OS_GETPID }
     if word_is("os_proc_usage") == 1 { mut r = BI_OS_PROC_USAGE }
+    if word_is("os_mkdir") == 1 { mut r = BI_OS_MKDIR }
+    if word_is("os_rename") == 1 { mut r = BI_OS_RENAME }
+    if word_is("os_rmdir") == 1 { mut r = BI_OS_RMDIR }
+    if word_is("os_readdir") == 1 { mut r = BI_OS_READDIR }
+    if word_is("os_create_new") == 1 { mut r = BI_OS_CREATE_NEW }
+    if word_is("os_flock") == 1 { mut r = BI_OS_FLOCK }
     if word_is("chan_can_recv") == 1 { mut r = BI_CHAN_CAN_RECV }
     if word_is("chan_wait_recv") == 1 { mut r = BI_CHAN_WAIT_RECV }
     if word_is("alloc_record") == 1 { mut r = BI_ALLOC_RECORD }

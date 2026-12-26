@@ -19,6 +19,20 @@
 //
 // The descriptors 0, 1 and 2 are os_stdin(), os_stdout() and os_stderr();
 // os_env(name) is a variable of the environment.
+//
+// Directories:
+//
+//   os_mkdirs("mail/ann/new")                // every directory on the way
+//   let d = os_dir_open("mail/ann/new")      // 0 when it cannot be read
+//   while os_dir_next(d) {                   // "." and ".." are left out
+//       println(str_from(d.name))            // d.kind: OS_KIND_FILE, ...
+//   }
+//   os_dir_close(d)
+//   os_rename("mail/ann/new/1", "mail/ann/cur/1")   // in one step
+//
+// os_create_new(path) makes a file only when there is none (the way to a
+// name that is one's own, or a lock), os_lock(fd, OS_LOCK_ALONE) waits
+// for the lock of a whole file (flock).
 
 // The standard input, output and error.
 fn os_stdin() (r: i64) { mut r = 0 }
@@ -142,6 +156,168 @@ fn os_write_file(path: string, bytes: [u8]) (n: i64) {
     mut n = os_write_all(fd, bytes)
     let e = __os_close(fd)
     if n >= 0 && e < 0 { mut n = e }
+}
+
+// A new file at path, open to write, 0644, only when there is no file
+// there: the descriptor, or -17 (EEXIST) when there is one.  Two
+// programs that try the same name at once never both get it.
+fn os_create_new(path: string) (fd: i64) { mut fd = __os_create_new(path, 420) }
+
+// As os_create_new, with the permissions mode.
+fn os_create_new_mode(path: string, mode: i64) (fd: i64) { mut fd = __os_create_new(path, mode) }
+
+// The file or directory at from is at to now, in one step (on the same
+// disk): a file at to is replaced, as is an empty directory when from is
+// one.  0, or the error (-18: another disk).
+fn os_rename(from: string, to: string) (r: i64) { mut r = __os_rename(from, to) }
+
+// Locks on a whole open file (flock): shared, for one program alone, or
+// none, with OS_LOCK_NOWAIT added for "do not wait" (then -35 or -11,
+// os_again, when another program holds it).  A lock ends with
+// OS_UNLOCK, os_close, or the end of the program.
+const OS_LOCK_SHARED = 1
+const OS_LOCK_ALONE = 2
+const OS_LOCK_NOWAIT = 4
+const OS_UNLOCK = 8
+fn os_lock(fd: i64, how: i64) (r: i64) { mut r = __os_flock(fd, how) }
+
+// === Directories ===
+
+// A new directory at path that its owner may read, write and enter and
+// others read and enter (0755): 0, or the error (-17: there is one).
+fn os_mkdir(path: string) (r: i64) { mut r = __os_mkdir(path, 493) }
+
+// As os_mkdir, with the permissions mode (0o700 is 448).
+fn os_mkdir_mode(path: string, mode: i64) (r: i64) { mut r = __os_mkdir(path, mode) }
+
+// The directory at path and every one on the way to it that is not there
+// (0755): 0, or the error of the first one that could not be made.
+fn os_mkdirs(path: string) (r: i64) {
+    mut r = 0
+    let n = __str_len(path)
+    let p = __malloc(n + 1)
+    let i = 0
+    while i <= n && r >= 0 {
+        let c = 0
+        if i < n { mut c = __byte_load(path, i) }
+        if (c == '/' || i == n) && i > 0 {
+            __byte_store(p, i, 0)
+            let e = __os_mkdir(p, 493)
+            // -17: it is there (a file there fails at the next step or
+            // at the end)
+            if e < 0 && e != -17 { mut r = e }
+        }
+        __byte_store(p, i, c)
+        mut i = i + 1
+    }
+    __release(p, n + 1)
+}
+
+// The empty directory at path is gone: 0, or the error (-66 on macOS and
+// FreeBSD, -39 on Linux: there is something in it).
+fn os_rmdir(path: string) (r: i64) { mut r = __os_rmdir(path) }
+
+// The kinds of the entries of a directory (the d_type of the system,
+// the same numbers on every one).
+const OS_KIND_UNKNOWN = 0   // the file system does not say
+const OS_KIND_DIR = 4
+const OS_KIND_FILE = 8
+const OS_KIND_LINK = 10
+
+// A directory, read one entry after another.
+struct OsDir {
+    fd: i64,
+    buf: [u8],      // what the system gave
+    len: i64,       // how many bytes of it
+    at: i64,        // where the next entry starts
+    place: i64,     // where the system got to (macOS, FreeBSD)
+    err: i64,       // 0, or the error that ended the reading
+    name: [u8],     // the name of the entry that os_dir_next gave, a view
+                    // that holds until the next call
+    kind: i64       // its kind: OS_KIND_...
+}
+
+// The directory at path, open to read its entries, or 0 when it cannot
+// be (the error in g_os_err).
+fn os_dir_open(path: string) (d: *OsDir) {
+    mut d = 0
+    mut g_os_err = 0
+    let fd = __os_open(path, 0)
+    if fd < 0 {
+        mut g_os_err = fd
+        return
+    }
+    mut d = make(OsDir)
+    mut d.fd = fd
+    // macOS wants room for an entry with the longest name (1048 bytes)
+    mut d.buf = make([u8], 8192)
+}
+
+// The next entry: true and its name and kind in d.name and d.kind, or
+// false at the end (d.err: 0, or the error, -20 when it is no directory).
+// The entries come in the order of the system; "." and ".." are left out.
+fn os_dir_next(d: *OsDir) (ok: bool) {
+    mut ok = false
+    let go = true
+    while go {
+        if d.at >= d.len {
+            let n = __os_readdir(d.fd, d.buf.ptr, d.buf.len, i64(&d.place))
+            mut d.at = 0
+            mut d.len = 0
+            if n < 0 { mut d.err = n }
+            if n > 0 { mut d.len = n }
+        }
+        if d.at >= d.len {
+            mut go = false
+        } else {
+            // struct dirent of each system: the length of the entry at 16;
+            // macOS: the length of the name at 18, the kind at 20, the
+            // name at 21; Linux: the kind at 18, the name at 19, ended by a
+            // zero byte; FreeBSD: the kind at 18, the length of the name
+            // at 20, the name at 24
+            let p = d.buf.ptr + d.at
+            let size = __byte_load(p, 16) | (__byte_load(p, 17) << 8)
+            let os = __target_os()
+            let at = 19
+            let kind = __byte_load(p, 18)
+            let n = 0
+            if os == 0 {
+                mut at = 21
+                mut kind = __byte_load(p, 20)
+                mut n = __byte_load(p, 18) | (__byte_load(p, 19) << 8)
+            } else if os == 2 {
+                mut at = 24
+                mut n = __byte_load(p, 20) | (__byte_load(p, 21) << 8)
+            } else {
+                while at + n < size && __byte_load(p, at + n) != 0 { mut n = n + 1 }
+            }
+            if size < at || d.at + size > d.len || at + n > size {
+                // not an entry of this system: the end
+                mut d.err = -5
+                mut d.at = d.len
+                mut go = false
+            } else {
+                mut d.at = d.at + size
+                mut d.name = view([u8], p + at, n)
+                mut d.kind = kind
+                let dot = n > 0 && __byte_load(p, at) == '.'
+                let dots = dot && (n == 1 || (n == 2 && __byte_load(p, at + 1) == '.'))
+                if !dots {
+                    mut ok = true
+                    mut go = false
+                }
+            }
+        }
+    }
+}
+
+// Close the directory and give its memory back.
+fn os_dir_close(d: *OsDir) {
+    if d != 0 {
+        let e = __os_close(d.fd)
+        free(d.buf)
+        free(d)
+    }
 }
 
 // The value of the variable name of the environment, or 0 when there is

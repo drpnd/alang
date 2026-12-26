@@ -202,6 +202,35 @@ else
     fail "processes - $(cat "$TMPDIR/processes.log" "$TMPDIR/processes.weblog" 2> /dev/null)"
 fi
 
+echo "--- Directories ---"
+
+# The web has no directories: os_mkdir, os_rename, os_rmdir, os_readdir,
+# os_create_new and os_flock fail with -38 as well.
+cat > "$TMPDIR/directories.al" <<'EOF'
+fn main() (r: i64) {
+    let a: i64 = __malloc(64)
+    println(__os_mkdir("d", 493))
+    println(__os_rename("a", "b"))
+    println(__os_rmdir("d"))
+    println(__os_readdir(3, a, 64, a))
+    println(__os_create_new("f", 420))
+    println(__os_flock(3, 2))
+    mut r = 0
+}
+EOF
+if compile_asm "$TMPDIR/directories.al" "$TMPDIR/directories.dfasm" "$TMPDIR/directories.log" \
+    && make_module directories "$TMPDIR/directories.dfasm"; then
+    got=$(limit 60 deno run -A "$ROOT/selfhost/tests/web_run.js" "$TMPDIR/directories.wasm" \
+        < /dev/null 2>&1 | tr '\n' ' ')
+    if [ "$got" = "-38 -38 -38 -38 -38 -38 " ]; then
+        pass "directories"
+    else
+        fail "directories - $got"
+    fi
+else
+    fail "directories - $(cat "$TMPDIR/directories.log" "$TMPDIR/directories.weblog" 2> /dev/null)"
+fi
+
 echo "--- Errors ---"
 
 MAIN='.func @main

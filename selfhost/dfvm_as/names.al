@@ -262,6 +262,11 @@ const SYS_DUP2 = 48
 const SYS_PROC_INFO = 49
 const SYS_SETITIMER = 50
 const SYS_SIGRETURN = 51
+const SYS_MKDIR = 52
+const SYS_RENAME = 53
+const SYS_RMDIR = 54
+const SYS_GETDENTS = 55
+const SYS_FLOCK = 56
 
 // The builtins of DFVM by their numbers (call_builtin; builtin_id has
 // their names in DFVM assembly).  The same numbers as in
@@ -438,6 +443,12 @@ const BI_CLZ = 190           // clz(x): the number of 0 bits above the highest 1
 const BI_CTZ = 191           // ctz(x): the number of 0 bits below the lowest 1 bit of x; 64 for 0
 const BI_OS_GETPID = 192     // os_getpid(): the number of the process
 const BI_OS_PROC_USAGE = 193 // os_proc_usage(pid, address): macOS: what the kernel counts for a process
+const BI_OS_MKDIR = 194      // os_mkdir(path, mode): a new directory
+const BI_OS_RENAME = 195     // os_rename(from, to): a file or directory gets another name, in one step
+const BI_OS_RMDIR = 196      // os_rmdir(path): an empty directory is gone
+const BI_OS_READDIR = 197    // os_readdir(fd, buffer, size, place): the next entries of a directory, as the system writes them
+const BI_OS_CREATE_NEW = 198 // os_create_new(path, mode): a new file to write, and an error when there is one
+const BI_OS_FLOCK = 199      // os_flock(fd, how): flock, a lock on the whole file
 
 // What the result of a kernel function that is not written yet is
 // (g_kpo_op), where it is not an instruction of two operands: of the
