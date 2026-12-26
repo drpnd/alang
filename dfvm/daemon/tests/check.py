@@ -27,8 +27,10 @@ class Daemon:
     def __init__(self, *options, port=port, dir=home):
         self.port, self.dir = port, dir
         self.log = open(os.path.join(work, 'log'), 'a+')
+        # its store of objects is a folder of the test
         self.p = subprocess.Popen([dfvmd, '--dir', dir, '--port', str(port), '--dfvm-as', dfvm_as, *options],
-                                  stderr=self.log, stdin=subprocess.DEVNULL)
+                                  stderr=self.log, stdin=subprocess.DEVNULL,
+                                  env=dict(os.environ, ALANG_STORE=os.path.join(work, 'store')))
         for _ in range(100):
             try:
                 socket.create_connection(('127.0.0.1', port), timeout=5).close()
@@ -195,7 +197,8 @@ try:
     out, _, end, _ = d.run(sha, 'flood', '64')
     check('flood', len(out) == 64 << 20 and end['status'] == 0, (len(out), end))
     out, _, _, _ = d.run(sha, 'setting')
-    check('setting', out.decode() == f'0\n0\n1\n2\n{os.path.realpath(home)}/files\n', out)
+    # one variable in its environment: ALANG_STORE, the store of the daemon
+    check('setting', out.decode() == f'1\n0\n1\n2\n{os.path.realpath(home)}/files\n', out)
     t0 = time.time()
     out, _, end, _ = d.run(sha, 'child')
     check('child', int(out) > 0 and wait_for(lambda: not processes()) and time.time() - t0 < 5, (out, end, processes()))
@@ -418,7 +421,7 @@ try:
         # its answer comes after all of them are taken
         st, _, _ = answer(d.open('GET', '/v1'))
         out, _, _, _ = d.run(sha, 'setting')
-        check('descriptors_above_1023', st == 200 and out.decode() == f'0\n0\n1\n2\n{os.path.realpath(home)}/files\n', out[:300])
+        check('descriptors_above_1023', st == 200 and out.decode() == f'1\n0\n1\n2\n{os.path.realpath(home)}/files\n', out[:300])
         for s in many:
             s.close()
         d.stop()

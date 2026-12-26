@@ -31,8 +31,11 @@ class Daemon:
 
     def start(self):
         self.log = open(os.path.join(work, 'log'), 'a+')
+        # the store of objects of the daemons of a test is a folder of the
+        # test (a daemon with --store has its own)
         self.p = subprocess.Popen([dfvmd, '--dir', self.dir, '--port', str(self.port), '--dfvm-as', dfvm_as, *self.options],
-                                  stderr=self.log, stdin=subprocess.DEVNULL)
+                                  stderr=self.log, stdin=subprocess.DEVNULL,
+                                  env=dict(os.environ, ALANG_STORE=os.path.join(work, 'store')))
         for _ in range(100):
             try:
                 socket.create_connection(('127.0.0.1', self.port), timeout=5).close()

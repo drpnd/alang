@@ -3,7 +3,8 @@
 //   dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
 //         [--silence N] [--wait N] [--record MIB] [--read N]
-//         [--connections N] [--per-address N] [--net | --relay] [--hidden]
+//         [--connections N] [--per-address N] [--store DIR]
+//         [--net | --relay] [--hidden]
 //   dfvmd join CODE [--dir DIR]
 //
 // With --net the daemon is a node of an overlay network that join has
@@ -27,6 +28,13 @@
 //                                   has a standby (standby.al)
 //   GET    /v1/runs                 what runs now
 //   DELETE /v1/runs/N               stop a run
+//   HEAD, GET, PUT /v1/objects/ID   an object of the store, in pieces that
+//                                   are checked against its id (store.al)
+//   GET, PUT /v1/names/NAME         a name of the store, and its swap
+//
+// The daemon has the store of objects of its user (--store, lib/store.al)
+// and gives its folder to the programs it runs; a part of a graph asks
+// it for the objects of the other daemons of the graph (store.al).
 //
 // Every request needs the token in the file DIR/token; a connection from
 // another daemon is encrypted with it (link.al).  A program can do
@@ -50,6 +58,7 @@ import "lib/sha256.al"
 import "lib/spawn.al"
 import "lib/ws.al"
 import "lib/overlay.al"
+import "lib/store.al"
 import "dfvm/daemon/link.al"
 import "dfvm/daemon/graph.al"
 import "dfvm/daemon/again.al"
@@ -57,6 +66,7 @@ import "dfvm/daemon/standby.al"
 import "dfvm/daemon/direct.al"
 import "dfvm/daemon/net.al"
 import "dfvm/daemon/relay.al"
+import "dfvm/daemon/store.al"
 
 let g_hosts: [Host]         // the listening addresses (64 places)
 let g_nhosts: i64 = 0       // how many there are
@@ -84,6 +94,7 @@ let g_runs: [Run]           // the table of runs: g_max_runs records, no 0 is fr
 let g_nruns: i64 = 0        // how many run
 let g_run_no: i64 = 0       // the number of the last run
 let g_kept: *Graph = 0      // a new graph with a standby, for serve
+let g_store_opt: i64 = 0    // --store: the folder of the store, or 0
 
 // Connections from one address that have not shown the token; an IPv6
 // address counts as its network /64.
@@ -343,9 +354,9 @@ fn refuse(c: *Http, status: i64, msg: string) (r: i64) {
 fn allowed(c: *Http) (r: i64) {
     let v: i64 = http_header(c, "authorization")
     mut r = 0
-    if conn_secure(c) != 0 && direct_conn(http_fd(c)) == 0 {
+    if conn_secure(c) != 0 && direct_conn(http_fd(c)) == 0 && obj_conn(http_fd(c)) == 0 {
         // the handshake has shown that the client has it; one with the
-        // secret of a link has not (direct.al)
+        // secret of a link has not (direct.al, store.al)
         mut r = 1
     }
     if v >= 0 && g_http_vlen == g_token.len + 7 {
@@ -705,7 +716,10 @@ fn run_start(c: *Http, id: i64) (r: *Run) {
                 __mem_store(fds + 8 + k * 8, proc_pair_fd(pairs + k * 8, 1))
                 mut k = k + 1
             }
-            let pid: i64 = proc_start(path, args + 8, g_files, fds, seconds)
+            // the program has the store of the daemon
+            let env: i64 = obj_env(0)
+            let pid: i64 = proc_start_env(path, args + 8, env, g_files, fds, seconds)
+            mut e = obj_env_free(env)
             mut e = __os_close(in_fd)
             mut k = 0
             while k < 3 {
@@ -1018,6 +1032,7 @@ const DO_FOLLOW = 6         // this daemon is to follow a graph of another
 const DO_COME_BACK = 7      // the client of a graph comes back
 const DO_LINK = 8           // the link of an edge between two daemons
 const DO_ATTACH = 9         // a node keeps a connection to this relay
+const DO_FETCH = 10         // a part asks for an object of another daemon
 
 // Answer the request of c: DO_NOTHING when the answer is ready, else what
 // serve is to do (DO_...), with the id of the program in the 64 bytes at
@@ -1055,6 +1070,8 @@ fn request(c: *Http, id: i64) (r: i64) {
     if same(p, "/v1/relay/attach") == 1 && g_ovd_relay == 1 && get == 1 && http_header_has(c, "upgrade", "dfvm-relay") == 1 {
         mut what = AT_RELAY
     }
+    // the link of a graph for objects (store.al)
+    let ol: *OStore = obj_conn(http_fd(c))
     // the link of an edge between two daemons (direct.al)
     let dl: *DLink = direct_conn(http_fd(c))
     if dl != 0 && p.len == 42 && post == 1 && http_header_has(c, "upgrade", "dfvm-edge") == 1 {
@@ -1062,13 +1079,21 @@ fn request(c: *Http, id: i64) (r: i64) {
     }
     if http_method_is(c, "OPTIONS") == 1 {
         // a page asks before it sends a request with a token
-        mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
+        mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, HEAD, POST, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
     } else if what == AT_LINK {
         mut r = DO_LINK
     } else if what == AT_RELAY && ovd_peer(c) != 0 {
         mut r = DO_ATTACH
     } else if dl != 0 {
         mut e = refuse(c, 403, "a connection for a link of two daemons takes that link only")
+    } else if ol != 0 {
+        // it may read objects while its graph is there
+        if ol.dead == 1 || obj_request(c, 1) == 0 {
+            mut e = refuse(c, 403, "a connection for the objects of a graph reads objects only, while the graph runs")
+        }
+    } else if same(p, "/v1/store/fetch") == 1 && post == 1 {
+        // a part of a graph, with the key of its graph
+        mut r = DO_FETCH
     } else if what == AT_LINES && get == 1 {
         mut r = DO_COME_BACK
     } else if what == AT_GRAPH_KEY && del == 1 && p.len == 43 {
@@ -1098,6 +1123,9 @@ fn request(c: *Http, id: i64) (r: i64) {
         mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
     } else if ovd_refuses(c, what) == 1 {
         // a node of the network that the policy does not let do it
+        mut r = DO_NOTHING
+    } else if what == AT_NONE && obj_request(c, 0) == 1 {
+        // an object or a name of the store (store.al)
         mut r = DO_NOTHING
     } else if what == AT_NONE {
         mut e = refuse(c, 404, "no such address")
@@ -1461,6 +1489,17 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 mut e = relay_attach_drop(a)
                 mut go = 0
             }
+            if todo == DO_FETCH {
+                // a part asks for an object that another daemon of its
+                // graph has (store.al): the answer when it is here
+                let f: *OFetch = obj_fetch_start(c)
+                if f != 0 {
+                    while f.done == 0 {
+                        mut e = __chan_recv_b(f.wake)
+                    }
+                    mut e = obj_fetch_answer(c, f)
+                }
+            }
             if todo == DO_LINK {
                 // the link of an edge between two daemons (direct.al): it
                 // takes the connection until the link ends
@@ -1724,11 +1763,11 @@ fn options_of(args: [string]) (r: i64) {
         if i + 1 < args.len {
             mut v = i64(args[i + 1])
         }
-        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") + same(o, "--read") + same(o, "--connections") + same(o, "--per-address") == 0 {
+        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") + same(o, "--read") + same(o, "--connections") + same(o, "--per-address") + same(o, "--store") == 0 {
             mut e = say("usage: dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]\n")
             mut e = say("             [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]\n")
             mut e = say("             [--silence N] [--wait N] [--record MIB] [--read N]\n")
-            mut e = say("             [--connections N] [--per-address N]\n")
+            mut e = say("             [--connections N] [--per-address N] [--store DIR]\n")
             mut e = say("  --host      an address to listen on (127.0.0.1), also ADDRESS:PORT\n")
             mut e = say("  --port      the port (3386)\n")
             mut e = say("  --allow, --deny   networks of clients, such as 10.0.0.0/8 or all; the first\n")
@@ -1748,6 +1787,7 @@ fn options_of(args: [string]) (r: i64) {
             mut e = say("  --connections  how many connections may be open at once (128)\n")
             mut e = say("  --per-address  how many of them one address may have that have not shown\n")
             mut e = say("              the token, once half are taken (16)\n")
+            mut e = say("  --store     the folder of the store of objects (ALANG_STORE, else ~/.alang/store)\n")
             mut e = say("  --net       be a node of the overlay network that dfvmd join has joined:\n")
             mut e = say("              nodes of the network come with their certificates, not the token\n")
             mut e = say("  --relay     with --net: also a relay of the network (its role must be relay)\n")
@@ -1826,6 +1866,9 @@ fn options_of(args: [string]) (r: i64) {
             if g_per_address < 1 || g_per_address > 4096 {
                 mut e = die("--per-address: not a number from 1 to 4096: ", v, 0)
             }
+        }
+        if same(o, "--store") == 1 {
+            mut g_store_opt = v
         }
         if same(o, "--record") == 1 {
             mut g_record = number(cs(v)) * 1048576
@@ -1988,6 +2031,11 @@ fn main(args: [string]) (r: i64) {
     }
     mut g_runs = make([Run], g_max_runs)
     mut g_clients = make([Client], g_max_conns)
+    // the store of objects, and where the programs of this machine find
+    // the daemon (store.al)
+    if obj_setup(g_store_opt) == 0 {
+        __os_exit(1)
+    }
     while i < g_nhosts {
         let h: *Host = &g_hosts[i]
         if h.port < 0 {

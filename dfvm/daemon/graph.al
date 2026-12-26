@@ -309,7 +309,8 @@ struct Graph {
     pages_heard: i64,   // when the pages heard of this daemon
     me_no: i64,         // 1 + the number of this daemon in the list,
                         // or 0 when it does not know it
-    spare2: i64,
+    ostore: *OStore,    // store.al: what the graph has of the store of
+                        // objects, or 0
     direct: i64,        // direct.al: 1 when the request asked for edges
                         // directly between daemons
     dlinks: i64,        // the links of the edges that go so (DLink, 64
@@ -635,6 +636,8 @@ fn hub_over_at(g: *Graph, why: string, host: i64) (r: i64) {
     if g.state < 2 {
         let good: i64 = i64(why == 0)
         mut g.state = 2
+        // a fetch that waits for the hub goes on (store.al)
+        mut r = obj_over(g)
         if why != 0 {
             // copies: the texts may belong to a buffer
             mut g.why = cat(why, 0, 0)
@@ -1800,6 +1803,10 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
         if kind == 'Q' {
             mut r = hub_over(g, 0, 0)
         }
+    } else if kind == 'J' && p.kind == 2 {
+        // a daemon that cannot reach the others asks the hub for an
+        // object (store.al)
+        mut r = obj_relay_start(g, p, f, n)
     } else {
         mut top = event_begin(g, 'F', p, 0, view([u8], f, n))
         if p.again != 3 || g.state == 2 {
@@ -2097,7 +2104,11 @@ fn part_start(p: *Part) (r: i64) {
     mut p.how = 256 + 9
     if r == 1 {
         __mem_store(args, name)
-        let pid: i64 = proc_start(path, args, g_files, fds, g.seconds)
+        // the store of the daemon, and whom the part asks for objects
+        // of other daemons (store.al)
+        let env: i64 = obj_env(g)
+        let pid: i64 = proc_start_env(path, args, env, g_files, fds, g.seconds)
+        mut e = obj_env_free(env)
         if pid < 0 {
             mut r = 0
         } else {
@@ -2223,6 +2234,8 @@ fn far_request(p: *Part, step: i64) (r: i64) {
         }
         // the edges that go directly to another daemon (direct.al)
         if g.ndlinks > 0 { mut r = direct_query(g, p, b) }
+        // the link of the run for objects (store.al)
+        mut r = obj_query_for(g, p, b)
     }
     // the token is not sent: the handshake has shown that this side has it
     mut r = buf_str(b, " HTTP/1.1\r\nHost: dfvmd")
@@ -2811,6 +2824,7 @@ fn hub_free(g: *Graph) (r: i64) {
     if g.dlinks != 0 {
         mut r = direct_free(g)
     }
+    mut r = obj_free(g)
     mut r = writer_free(g.writer)
     mut r = buf_free(&g.desc)
     mut r = __release(g, __size_of(Graph))
@@ -3582,6 +3596,11 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
             mut e = hub_key(i64(&g.key))
             mut g.client = http_open(-1, 65536)
         }
+        // the link of the run for objects, with the other daemons
+        // (store.al)
+        if ok == 1 {
+            mut e = obj_plan(g)
+        }
         // edges directly between daemons (direct.al)
         let direct: i64 = json_member(s, tape, 0, "direct")
         if ok == 1 && direct >= 0 {
@@ -3806,7 +3825,18 @@ fn hub_last(g: *Graph, peer: *Peer) (r: i64) {
         }
         mut i = i + 1
     }
-    mut r = buf_str(b, "]}")
+    mut r = buf_byte(b, ']')
+    // the objects that this daemon fetched from the others for its parts
+    // (store.al)
+    if g.ostore != 0 {
+        if g.ostore.asked > 0 {
+            mut r = buf_str(b, ",\"objects\":{")
+            mut r = put_num(b, 1, "asked", g.ostore.asked)
+            mut r = put_num(b, 0, "bytes", g.ostore.fetched)
+            mut r = buf_byte(b, '}')
+        }
+    }
+    mut r = buf_byte(b, '}')
     if g.standby == 1 {
         mut r = hub_say(g, b)
         mut r = lines_last(g)
@@ -3858,6 +3888,7 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     let args: i64 = run_args(q)
     let hosts: i64 = query_find(q, "hosts")
     let direct: i64 = query_find(q, "direct")
+    let store: i64 = query_find(q, "store")
     if file_there(path) == 0 {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
     } else if http_header_has(c, "upgrade", "dfvm-part") == 0 || hosts == 0 {
@@ -3876,6 +3907,11 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
         // edges directly to other daemons (direct.al)
         if direct != 0 {
             if direct_take(r, direct) == 0 { mut r.ndlinks = 0 }
+        }
+        // the link of the run for objects, and the other daemons
+        // (store.al)
+        if store != 0 {
+            mut e = obj_take(r, c, store)
         }
         let j: *Run = run_new(c, id)
         mut r.run = j
@@ -3896,6 +3932,9 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     }
     if direct != 0 {
         mut e = cat_free(direct)
+    }
+    if store != 0 {
+        mut e = cat_free(store)
     }
     if r == 0 && args != 0 {
         mut e = __release(args, __mem_load(args))

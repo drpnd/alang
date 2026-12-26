@@ -340,6 +340,29 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
                 }
             }
         }
+        // the link of a graph for objects: "dfvm-o1\n" and the id of the
+        // link, then the handshake with its secret (store.al)
+        if is == 0 && secure_same(buf_ptr(b), "dfvm-o1\n", 8) == 1 {
+            mut wait = 1
+            if buf_len(b) >= 40 {
+                mut wait = 0
+                let st: *OStore = obj_waiting(buf_ptr(b))
+                if st == 0 || may == 0 {
+                    mut r = -403
+                } else {
+                    mut s = i64(secure_new(0, view([u8], st.key, 32)))
+                    if s != 0 {
+                        mut c.mine = s
+                        mut c.mine2 = i64(link_new(1, http_fd(c), s))
+                        mut e = buf_add(s + 296, buf_view(b)[40..])
+                        mut e = buf_clear(b)
+                        mut c.looked = 0
+                        mut e = secure_read(s, http_fd(c), b)
+                        mut e = obj_conn_add(http_fd(c), st)
+                    }
+                }
+            }
+        }
         // a node of an overlay network (net.al): its hello comes after
         // the handshake
         if is == 0 && secure_greeting2(buf_ptr(b), 8) == 1 {
@@ -433,6 +456,7 @@ fn conn_link(c: *Http) (r: *Link) {
 
 fn conn_plain(c: *Http) (r: i64) {
     mut r = direct_conn_drop(http_fd(c))
+    mut r = obj_conn_drop(http_fd(c))
     mut r = link_drop(conn_link(c))
     mut r = secure_free(conn_secure(c))
     mut c.mine = 0

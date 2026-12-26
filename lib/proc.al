@@ -214,8 +214,15 @@ fn proc_follow() (r: i64) {
 // seconds (0: never) the signal SIGALRM (14) ends the program.  On Linux
 // it also ends when the process that started it ends.
 // The number of the guard's process, or a negative error number.  A
-// program that cannot be started ends with status 127.
+// program that cannot be started ends with status 127.  Its environment
+// is empty.
 fn proc_start(path: string, argv: i64, dir: string, fds: i64, seconds: i64) (r: i64) {
+    mut r = proc_start_env(path, argv, 0, dir, fds, seconds)
+}
+
+// The same with an environment: envp is the address of the variables
+// ("NAME=VALUE", addresses of strings, 0 at the end), or 0 for none.
+fn proc_start_env(path: string, argv: i64, envp: i64, dir: string, fds: i64, seconds: i64) (r: i64) {
     let env: i64 = __alloca(16)
     let timer: i64 = __alloca(32)
     let copy: i64 = __alloca(32)
@@ -224,6 +231,9 @@ fn proc_start(path: string, argv: i64, dir: string, fds: i64, seconds: i64) (r: 
     let i: i64 = 0
     let e: i64 = 0
     __mem_store(env, 0)
+    if envp != 0 {
+        mut env = envp
+    }
     __mem_store(timer, 0)
     __mem_store(timer + 8, 0)
     __mem_store(timer + 16, seconds)
