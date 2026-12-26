@@ -49,7 +49,10 @@
 # server and with slapd of macOS (ldap_check.py),
 # lib/charset.al
 # against the decoders of deno (charset_check.js), lib/mime.al against
-# Python's email package (mime_check.py), both also as WebAssembly, lib/udp.al
+# Python's email package (mime_check.py), both also as WebAssembly,
+# lib/mailtext.al (the dates, fields and texts of mails against Python's
+# email package, pages of HTML, what a mail quotes; mailtext_check.py),
+# lib/udp.al
 # with Python's sockets (udp_check.py), lib/quic.al with itself over a
 # line that loses datagrams, with the QUIC of deno both ways and with the
 # client of OpenSSL (quic_check.py), lib/sse.al against a reader written
@@ -134,7 +137,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -186,6 +189,8 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web >> "$WORK/$t.log" 2>&1; then
             python3 "$ROOT/lib/tests/mime_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
         fi
+    elif [ "$t" = mailtext ]; then
+        python3 "$ROOT/lib/tests/mailtext_check.py" "$WORK/mailtext_test" || failed
     elif [ "$t" = udp ]; then
         python3 "$ROOT/lib/tests/udp_check.py" "$WORK/udp_test" "$((PORT + 20))" || failed
     elif [ "$t" = quic ]; then
