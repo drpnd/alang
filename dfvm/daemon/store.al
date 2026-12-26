@@ -83,6 +83,8 @@ struct OStore {
                         // connection that came for it)
     ended: i64,         // 1: the hub has said that the graph is over,
                         // while a part of it was still here
+    there: i64,         // on the hub: bit k is 1 when the daemon of
+                        // hosts[k] has taken its part, and so the link
     rest: Buf,          // frames from the hub that are not whole yet
     relays: i64,        // the fetches that wait for frames j of the hub:
                         // 16 places of 8 bytes, 0: free
@@ -648,6 +650,20 @@ fn obj_plan(g: *Graph) (r: i64) {
     }
 }
 
+// The hub: the daemon of the part p has taken the part, and with it the
+// link of the run.  It is told when the graph is over (obj_free).
+fn obj_there(g: *Graph, p: *Part) (r: i64) {
+    let st: *OStore = g.ostore
+    mut r = 0
+    if st != 0 && p.url != 0 {
+        for k in 0..st.nhosts {
+            if same(cs(__mem_load(st.hosts + k * 8)), p.url) == 1 {
+                mut st.there = st.there | (1 << k)
+            }
+        }
+    }
+}
+
 // &store=ID.SECRET.PORT.URL_URL... of the request of the part p of the
 // hub's graph g, into b: the link, the port of the hub, and the other
 // daemons.
@@ -824,16 +840,19 @@ fn obj_free(g: *Graph) (r: i64) {
             }
             mut st.expires = __clock_ns() + seconds * 1000000000
         } else {
-            if st.nhosts > 0 && g.only_part == 0 {
-                // the hub
+            if st.there != 0 && g.only_part == 0 {
+                // the hub: the daemons that took a part have the link
                 let x: *OEnd = __malloc(__size_of(OEnd))
                 mut r = buf_copy(i64(&x.id), i64(&st.id), 33)
                 mut x.key = __malloc(32)
                 mut r = buf_copy(x.key, st.key, 32)
                 mut x.hosts = __malloc(32 * 8)
-                mut x.nhosts = st.nhosts
+                mut x.nhosts = 0
                 for k in 0..st.nhosts {
-                    __mem_store(x.hosts + k * 8, cat(__mem_load(st.hosts + k * 8), 0, 0))
+                    if (st.there & (1 << k)) != 0 {
+                        __mem_store(x.hosts + x.nhosts * 8, cat(__mem_load(st.hosts + k * 8), 0, 0))
+                        mut x.nhosts = x.nhosts + 1
+                    }
                 }
                 mut r = spawn(g_q, __coro_create(obj_ender, x))
             }

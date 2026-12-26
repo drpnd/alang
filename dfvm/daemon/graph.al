@@ -2459,6 +2459,11 @@ coro part_far(p: *Part) {
                         if p.kind == 4 {
                             mut e = stand_begin(p)
                             mut e = 1
+                        } else {
+                            // it has the link of the run for objects
+                            // now (store.al)
+                            mut e = obj_there(g, p)
+                            mut e = 1
                         }
                     }
                     if k == 404 && step == 0 && e == 0 {
