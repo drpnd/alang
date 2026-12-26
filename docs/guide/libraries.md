@@ -64,7 +64,7 @@ that before you use one.
 | `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn |
 | `lib/mlx.al` | arrays on Apple's GPU with MLX: operations, reductions, norms, and kernels of Metal Shading Language written in the program (macOS on Apple silicon; built by `tools/mlx/build.sh`, [below](#apples-gpu-mlx-and-metal)) | str, buf |
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
-| `lib/llm/` | language models on the CPU, and on Apple's GPU with MLX (`--backend mlx`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx |
+| `lib/llm/` | language models on the CPU, and on Apple's GPU with MLX (`--backend mlx`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen, Qwen 3.5 from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas; the app's life (a start in the background, remote notifications, background tasks, the network's changes) and its extensions | |
 
@@ -2805,6 +2805,7 @@ host has no function amx_gpu".
 | GLM-4.5 | `glm4_moe` | GLM-4.5, 4.6, 4.7 |
 | Llama, Mistral | `llama`, `mistral` | Llama 2 and 3, SmolLM2, Mistral 7B (Llama 3 with its chat; the others from token numbers) |
 | Qwen | `qwen2`, `qwen3` | Qwen 2, 2.5, 3 |
+| Qwen 3.5 | `qwen3_5` | 0.8B, 2B, 4B, 9B, 27B: linear attention (Gated DeltaNet) in three layers of four, a gate on the attention of the fourth |
 
 - The engine makes 8-bit copies of the matrices at the start (a byte a
   weight; an expert's when a token first takes it) and multiplies them on
@@ -2813,17 +2814,25 @@ host has no function amx_gpu".
   see the table in `examples/llm/README.md`.
 - `--backend mlx` runs the same layers on Apple's GPU with `lib/mlx.al`
   (`lib/llm/mlx_engine.al`): the families without experts and latent
-  attention (Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen; the others
-  are refused with a message). Its matrices are 8-bit too (`mlx_quantize`,
+  attention (Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen, Qwen 3.5;
+  the others are refused with a message). Its matrices are 8-bit too (`mlx_quantize`,
   a scale and a bias for every 64 weights), or `--mlx-bits 4`, or the
   file's with `--bf16`; the vectors, norms, rotations, attention and the
   cache are f32. Gemma 4 E4B on an M5 Max: a prompt of 790 tokens in 0.5
   s (the CPU: 4.9 s), then 20 ms a token (4-bit: 13 ms; the CPU: 21 to
-  24 ms).
+  24 ms). Qwen 3.5 4B: 779 tokens in 0.8 s (the CPU: 5.5 s), then 17 ms
+  a token (4-bit: 11 ms; the CPU: 22 ms).
 - The tokenizer reads `tokenizer.json` (BPE with byte fallback, as
-  Gemma's; byte-level, as GLM's, Qwen's and Llama 3's) and gives the ids
-  of the `tokenizers` library. The chat and the server write the turns of
-  the model: Gemma 4's, GLM's (with `<think>`), ChatML, Llama 3's.
+  Gemma's; byte-level, as GLM's, Qwen's, Qwen 3.5's and Llama 3's) and
+  gives the ids of the `tokenizers` library. The chat and the server
+  write the turns of the model: Gemma 4's, GLM's (with `<think>`),
+  ChatML (Qwen 3.5's with `<think>`; `--think off` for none), Llama 3's.
+- A layer of linear attention (Qwen 3.5) keeps a state of a fixed size
+  instead of the keys and values of every position, so the engine keeps
+  the states at a few positions and the tokens it ran: the server's next
+  request, which shares only the start of the last, goes back to the
+  latest of them before where the two part and runs the tokens from
+  there again (`lib/llm/states.al`).
 - `--serve` is OpenAI's `/v1/chat/completions` (streams, sampling, stop
   strings, an access list, an API key), a graph of coroutines on
   `lib/http.al`. A program in alang asks it with `lib/llmc.al`
@@ -2837,8 +2846,9 @@ host has no function amx_gpu".
   engines are compared with Hugging Face's transformers on tiny models of
   every family's shape, to 2e-5 of every logit (the GPU's too, from f32
   files: to 1e-5; `bash lib/llm/tests/run.sh`, which needs python3 with
-  torch and transformers). Gemma 4 E2B and E4B have run as real models;
-  the others have not yet.
+  torch and transformers). Gemma 4 E2B and E4B and Qwen 3.5 4B have run
+  as real models (Qwen 3.5 4B with `--bf16`: transformers' next token at
+  every position, its logits to 5e-6); the others have not yet.
 
 ## Apple's GPU: MLX and Metal
 

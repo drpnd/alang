@@ -23,7 +23,7 @@ tokenizer, the chat and the server, and since the engine that began here
 was made general, the forward pass too: `cpu/gemma4_fast.al` is the
 library's two engines, the CPU's and the GPU's, with Gemma 4's turns.
 [`..`](../README.md) is the same program for every family of
-models it knows (GLM-5, Llama, Qwen and others).
+models it knows (GLM-5, Llama, Qwen 3.5 and others).
 [`mlx/`](mlx/README.md) is an older program for E2B
 and E4B on Apple's GPU, with its forward pass in C++, and
 [`plain/`](plain/README.md) the plainest engine, in one file, which

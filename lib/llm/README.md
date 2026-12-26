@@ -17,9 +17,10 @@ the program's command line.
 ## The models
 
 The engine reads the model as Hugging Face has it: a folder with
-`config.json`, `model.safetensors` or `model-00001-of-000NN.safetensors`,
-and `tokenizer.json`. `model_type` of `config.json` says which family it
-is.
+`config.json`, `model.safetensors` or `model-00001-of-000NN.safetensors`
+(or `model.safetensors-00001-of-000NN.safetensors`, as Qwen 3.5 names
+its parts), and `tokenizer.json`. `model_type` of `config.json` says
+which family it is.
 
 | Family | `model_type` | Models | What the engine has for it |
 |---|---|---|---|
@@ -30,12 +31,15 @@ is.
 | Llama | `llama` | Llama 2 and 3, SmolLM2, others in its form | the plain decoder; the rotation of Llama 3.1 (`rope_type` `llama3`); an output layer of its own or the embeddings |
 | Mistral | `mistral` | Mistral 7B and its like | the plain decoder with a window in every layer |
 | Qwen | `qwen2`, `qwen3` | Qwen 2, 2.5, 3 | biases (Qwen 2), norms of the heads (Qwen 3), a window from a layer on |
+| Qwen 3.5 | `qwen3_5` | Qwen 3.5 0.8B, 2B, 4B, 9B, 27B | linear attention (Gated DeltaNet) in three layers of four: a state of a fixed size for each head in place of the keys and values of the positions; attention in every fourth layer with a gate on each head's output, norms of the heads and a quarter of a head turned; norms that multiply by 1 + their weights; an output layer of its own or the embeddings |
 
 Only the text model is run: the parts of a model for images and sound
-(Gemma 4's vision and audio towers) are left in the file. Not there:
-GLM-5.3-Flash (`glm5_next`: linear attention and several residual
-streams), rotations of the kind `yarn`, the layer of GLM-5 and DeepSeek
-that predicts a second token, tools in the turns.
+(Gemma 4's vision and audio towers, Qwen 3.5's model of images) are left
+in the file. Not there: GLM-5.3-Flash (`glm5_next`: linear attention of
+another kind and several residual streams), Qwen 3.5's models with
+experts (`qwen3_5_moe`: 35B-A3B and larger), rotations of the kind
+`yarn`, the layer of GLM-5, DeepSeek and Qwen 3.5 that predicts a second
+token, tools in the turns.
 
 **How it is checked.** None of the large models fits the machine this
 was written on, so the engine is checked on tiny models of the same
@@ -44,13 +48,18 @@ model of a family with random weights (hidden size 64, 4 to 10 layers,
 every feature of the family switched on), writes it as the checkpoints
 are written, and says what transformers computes with it. With `--bf16`
 the engine gives the same tokens and the same logits to 2e-5 at every
-position, for all 17 shapes, also from files in parts, f32, f16 and fp8
+position, for all 19 shapes, also from files in parts, f32, f16 and fp8
 files. The names and shapes of the tensors, the settings and the
-tokenizers of the real checkpoints (Gemma 4 12B, 26B-A4B and 31B, GLM-5.3)
-were read from their headers and `config.json` on Hugging Face. Gemma 4
-E2B and E4B ran as real models with the engine before it was made
-general, and it still gives the bytes of that engine on the mock models.
-A real model of the other families has not been run yet.
+tokenizers of the real checkpoints (Gemma 4 12B, 26B-A4B and 31B, GLM-5.3,
+Qwen 3.5 9B and 27B) were read from their headers and `config.json` on
+Hugging Face. Gemma 4 E2B and E4B ran as real models with the engine
+before it was made general, and it still gives the bytes of that engine
+on the mock models. Qwen 3.5 4B ran as a real model: a prompt of 70
+tokens and 20 after it give the tokens of transformers (which computed
+in f32 with the bf16 weights) on both engines, and with `--bf16` on the
+CPU the same next token at all 90 positions, the largest logit of each
+within 5e-6 of transformers' and every logit of the last within 2e-6. A
+real model of the other families has not been run yet.
 
 ## Files
 
@@ -73,12 +82,14 @@ A real model of the other families has not been run yet.
 | `engine.al` | `model_read` reads the model and picks its family (for both engines); `cpu_start` and `cpu_forward`, the backend's start and a block of tokens; the engine's options |
 | `model.al` | the tables the engine computes from: a layer as an attention and a feed-forward part of a kind each, rotations |
 | `team.al` | the matrices of a model (8-bit, bf16 or f32) and the team of workers that multiplies them |
-| `attn.al` | norms, rotations, attention with keys and values per head |
+| `attn.al` | norms, rotations, attention with keys and values per head (and a gate on each head's output) |
 | `mla.al` | latent attention and the index of sparse attention |
+| `linear.al` | linear attention (Gated DeltaNet, Qwen 3.5): the states of its heads, the convolution over the last positions |
+| `states.al` | where a block may start again when the model has layers of linear attention (for both engines) |
 | `ffn.al` | the MLP, experts of two kinds, Gemma 4's per-layer inputs |
 | `gemma4.al`, `glm5.al`, `decoder.al` | the families: the tables from `config.json` and the tensors |
 | `config.al` | `config.json` through `lib/json.al` |
-| `kernels.al` | two kernel functions the engine adds to `lib/kernels.al` |
+| `kernels.al` | three kernel functions the engine adds to `lib/kernels.al` (`kdelta`: a token through the state of a head of linear attention) |
 | | **the engine on Apple's GPU** |
 | `mlx_engine.al` | the layers of `model.al` with the arrays of `lib/mlx.al`: the weights onto the GPU (8-bit, or the file's), the caches, a block of tokens (`mlxe_start`, `mlxe_forward`) |
 | | **templates** |
@@ -203,6 +214,24 @@ takes the greedy token; the server samples from `g_logits`.
   (GLM-5.3: 576 floats, whatever the number of heads) and multiplies the
   query by the key matrix turned over, instead of a key per head and
   position (`mla.al`).
+- **Linear attention** (Qwen 3.5, `linear.al`) keeps for each value head
+  a matrix of 128 x 128 numbers, whatever the number of positions: a
+  token fades it, writes its value along its key and reads it along its
+  query (the gated delta rule, one kernel function for a head and a
+  token, `kdelta`); a task has a row for each head, which takes the
+  tokens of the block one after the other. Qwen 3.5 4B keeps 2.1 MiB of
+  states in each of its 24 such layers, and the keys and values of its 8
+  layers of attention (8 KiB a position in each).
+- **Going back.** A block may start at any position up to the end of the
+  last one (backend.al). A layer of linear attention has only the state
+  after the last position, so the engine keeps the tokens it ran and the
+  states at a few positions (4 slots: where a prompt began, where an
+  answer began, the start of the last block of a prompt), and a block
+  that starts before the end goes back to the latest of them at or
+  before its position and runs the tokens from there again
+  (`states.al`). The server's next request, which shares the start of
+  the last, finds one near where they part; the chat goes on at the
+  end and never goes back but for `/clear`.
 
 | Option | |
 |---|---|
@@ -228,10 +257,11 @@ floats a position and layer).
 `lib/mlx.al` on a Mac with Apple silicon; `mlx_engine.al` describes it.
 It reads the model with the CPU engine's `model_read`, so the families
 fill the same tables, and runs every layer that has attention with keys
-and values per head and an MLP: Gemma 4 E2B, E4B, 12B and 31B, Llama,
-Mistral, Qwen 2 and 3. Experts and latent attention (Gemma 4 26B-A4B,
-GLM-4.5, GLM-5, DeepSeek) are the CPU engine's alone: a model with them is
-refused with a message that says so.
+and values per head or linear attention, and an MLP: Gemma 4 E2B, E4B,
+12B and 31B, Llama, Mistral, Qwen 2, 3 and 3.5. Experts and latent
+attention (Gemma 4 26B-A4B, GLM-4.5, GLM-5, DeepSeek) are the CPU
+engine's alone: a model with them is refused with a message that says
+so.
 
 - **The weights go onto the GPU at the start**, 8-bit by default
   (`mlx_quantize`: a scale and a bias, of the file's type, for every 64
@@ -240,7 +270,14 @@ refused with a message that says so.
   8-bit weights stay f32; with `--bf16` a vector becomes bf16 to multiply
   bf16 weights, as transformers computes a bf16 model. The embeddings and
   Gemma's per-layer inputs stay in the file: the rows of a block's tokens
-  are read there, as on the CPU.
+  are read there, as on the CPU. The two small matrices of linear
+  attention that give a token's beta and fade stay as the file has them.
+- **Linear attention** is a kernel of Metal of its own (`mx_delta`, run
+  through `lib/mlx.al`'s `MlxKernel`): 32 threads for each row of each
+  head's state, which they keep in registers while they take the tokens
+  of the block one after the other. Its states are f32 arrays; a slot of
+  `states.al` keeps the arrays themselves (MLX never changes an array),
+  so going back costs nothing until the states move on.
 - **A block is one computation of the GPU.** Each step (a product, a
   norm, a rotation, the attention, the update of the cache) is an
   operation of MLX; the block is computed when its tokens are read. The
@@ -281,6 +318,22 @@ file takes 15 s.) The GPU holds 4.7 GiB of 8-bit weights for E4B and the
 caches; the CPU engine's 8-bit copies are 4.9 GiB of the program's
 memory.
 
+Qwen 3.5 4B on the same Mac, a prompt of 779 tokens and 128 after it
+(three runs each, with no other model running but other work on the
+machine, a load of 7 to 14):
+
+| | the prompt | a token |
+|---|---|---|
+| CPU, 8-bit (16 workers) | 5.5 to 9.8 s | 22.1 to 22.9 ms |
+| CPU, `--bf16` | 15.4 to 17.7 s | 40 to 44 ms |
+| GPU, 8-bit | 0.78 to 0.93 s | 16.6 to 17.6 ms |
+| GPU, `--mlx-bits 4` | 0.76 s | 11.1 ms |
+| GPU, `--bf16` | 1.3 to 1.5 s | 25 ms |
+
+Its 8-bit weights are 4.4 GiB with the output layer (the embeddings
+themselves stay in the file), and the states of its 24 layers of linear
+attention 50 MiB.
+
 ## Tokenizers
 
 `tk_load` reads a `tokenizer.json` with a BPE model of one of two kinds
@@ -289,7 +342,7 @@ and gives the ids of the `tokenizers` library:
 | Kind | Whose | |
 |---|---|---|
 | with byte fallback | Gemma | spaces as `▁`, the whole text one word, characters that are no token as `<0xHH>` bytes |
-| byte-level | GLM, Qwen, Llama 3, GPT-2 and their like | the text split by the file's regular expression (cl100k's, Qwen's or GPT-2's, which `bytelevel.al` has as code), merges within a piece from its bytes, `ignore_merges` |
+| byte-level | GLM, Qwen, Llama 3, GPT-2 and their like | the text split by the file's regular expression (cl100k's, Qwen's, Qwen 3.5's with the marks of Unicode in words, or GPT-2's, which `bytelevel.al` has as code), merges within a piece from its bytes, `ignore_merges` |
 
 The tokens of `added_tokens` (`<bos>`, `<|user|>`, ...) are found by
 their texts for the turns and are never made from a text that is
@@ -328,6 +381,7 @@ llama3   <|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n{system}
          <|start_header_id|>assistant<|end_header_id|>\n\n{answer}<|eot_id|>...
 chatml   <|im_start|>system\n{system}<|im_end|>\n<|im_start|>user\n{message}<|im_end|>\n
          <|im_start|>assistant\n{answer}<|im_end|>\n...
+         Qwen 3.5: <|im_start|>assistant\n<think>\n{thoughts}</think>\n\n{answer}<|im_end|>\n
 ```
 
 They are the chat templates of the models (GLM-5.3's and Gemma 4's as
@@ -336,7 +390,12 @@ model writes its thoughts, `</think>`, then the answer, and the chat and
 the server give all of it as the answer's text. `--effort low | high |
 max` sets GLM's line of the effort (`none`: no line, for GLM-4.5). Gemma
 4 12B starts an answer with an empty channel of thoughts, as its
-template does.
+template does. Qwen 3.5 starts an answer with `<think>\n` as its
+template does (the engine tells the template so): it thinks first, and
+the answer's text holds its thoughts, `</think>` and the answer;
+`--think off` gives it empty thoughts (`<think>\n\n</think>\n\n`), so it
+answers at once. Its template trims every message, and of an answer
+earlier in the conversation keeps what follows its last `</think>`.
 
 ## What the programs do
 
@@ -387,13 +446,17 @@ engine on the GPU where the program has it (every family it runs, from
 f32 files: every logit; in blocks of 3 and 5; 8-bit: logits near the
 reference; the models it does not run refused), the byte-level
 tokenizer against the `tokenizers` library, the turns of
-`--chat` and the server's answers for GLM, Qwen and Llama 3, and Gemma's
-tokenizer and turns. `selfhost/tests/run_all.sh llm` runs it.
+`--chat` and the server's answers for GLM, Qwen, Qwen 3.5 and Llama 3
+(for Qwen 3.5 also requests that part from the one before at other
+places, which the server must answer as alone: it goes back to where
+they part), and Gemma's tokenizer and turns. `selfhost/tests/run_all.sh
+llm` runs it.
 
 `serve_check.py` checks a program's server with a real model and
 OpenAI's client (needs `pip install openai`; 65 checks: streams, stop
 strings, seeds, the cache, errors, IPv6, access lists, slow clients,
 origins of pages; the options behind the port go to every run of the
-program). `tokenizer_check.py` with a model's `tokenizer.json`
+program: with Qwen 3.5 give it `--think off`, since its thoughts start
+the same way whatever the seed). `tokenizer_check.py` with a model's `tokenizer.json`
 checks the library's tokenizer against the `tokenizers` library on that
 file.

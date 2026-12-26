@@ -2,10 +2,10 @@
 
 `llm` runs a language model as Hugging Face publishes it, on every core
 of the CPU: Gemma 4 (E2B, E4B, 12B, 26B-A4B, 31B), GLM-5 (5, 5.2, 5.3),
-GLM-4.5 to 4.7, DeepSeek-V3 and V3.2, Llama, Mistral and Qwen; or, with
-`--backend mlx`, on the GPU of a Mac with Apple silicon through MLX (the
-families without experts and latent attention: Gemma 4 E2B, E4B, 12B,
-31B, Llama, Mistral, Qwen). It is a program of the LLM library,
+GLM-4.5 to 4.7, DeepSeek-V3 and V3.2, Llama, Mistral, Qwen 2 and 3, and
+Qwen 3.5 (0.8B to 27B); or, with `--backend mlx`, on the GPU of a Mac
+with Apple silicon through MLX (the families without experts and latent
+attention: Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen, Qwen 3.5). It is a program of the LLM library,
 [`lib/llm`](../../lib/llm/README.md): its source, `llm.al`, is three
 imports and a name. The self-hosting compiler and the DFVM assembler
 build it alone (no C compiler, linker or library), and on a Mac with MLX
@@ -42,7 +42,14 @@ DFVM assembler alone, with the CPU engine.
 
 `MODEL` is the folder of a model: its `config.json`, its
 `model.safetensors` (or `model-00001-of-000NN.safetensors` and the other
-parts) and, for the chat and the server, its `tokenizer.json`.
+parts) and, for the chat and the server, its `tokenizer.json`. A folder
+of the cache of Hugging Face does:
+
+```
+M=$(echo ~/.cache/huggingface/hub/models--Qwen--Qwen3.5-4B/snapshots/*)
+/tmp/llm $M --chat --think off
+/tmp/llm $M --chat --backend mlx
+```
 
 ```
 hf download google/gemma-4-12B-it --local-dir ~/models/gemma-4-12B-it
@@ -58,12 +65,14 @@ hf download google/gemma-4-12B-it --local-dir ~/models/gemma-4-12B-it
 | `google/gemma-4-26B-A4B-it` | 52 GB in 2 files | up to 27 GiB, as its experts come into use |
 | `google/gemma-4-31B-it` | 62 GB in 2 files | about 32 GiB |
 | `zai-org/GLM-5.3` | 755 GB in 141 files | about 18 GiB, and 41 MiB for every expert a token takes |
+| `Qwen/Qwen3.5-4B` | 9.3 GB in 2 files (with its model of images, which is not read) | 4.4 GiB, and 50 MiB of states (and up to 4 copies of them, for the server) |
 
 The program maps the files and makes 8-bit copies of the matrices in
 memory of its own (none with `--bf16`, which computes with the weights of
-the file and is slower). The memory of E2B and E4B is measured; that of
-the others follows from the sizes of their matrices, and they have not
-run here: the machine this was written on has room for none of them. What is
+the file and is slower). The memory of E2B, E4B and Qwen 3.5 4B is
+measured; that of the others follows from the sizes of their matrices,
+and they have not run here: the machine this was written on has room for
+none of them. What is
 checked instead, and how, is in the library's
 [README](../../lib/llm/README.md#the-models).
 
@@ -82,7 +91,8 @@ whose special tokens the tokenizer has; `--template NAME` names them).
 either the program runs the token numbers of `--prompt` and prints the N
 tokens that follow. A GLM model first writes its thoughts and
 `</think>`, then its answer; `--effort low | high | max` sets how much it
-is asked to think.
+is asked to think. So does Qwen 3.5, and `--think off` has it answer at
+once, without thoughts.
 
 The models of Llama 2, Mistral and DeepSeek run from token numbers only:
 the library does not have their tokenizers yet.

@@ -481,7 +481,8 @@ writes the same assembly.
 - [DFVM assembly](dfvm/ASSEMBLY.md) and [DFVM instructions](dfvm/Instruction.md)
 - [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)
 - [A library for LLM inference](lib/llm/README.md): Gemma 4, GLM-5, Llama,
-  Qwen and others on the CPU ([the program](examples/llm/README.md))
+  Qwen 3.5 and others on the CPU and on Apple's GPU
+  ([the program](examples/llm/README.md))
 - [Poptrie and Palmtrie](examples/trie/README.md): a routing table and a
   table of ternary keys, with lookups that the assembler interleaves
   when the table is larger than the caches
