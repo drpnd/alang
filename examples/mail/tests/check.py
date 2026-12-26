@@ -180,7 +180,10 @@ rc, out, err = run('ldap_search', '127.0.0.1', ldap_p, 'dc=example,dc=org', '(ui
 check('ldap_search: no password without TLS', rc == 1 and err.startswith('ldap_search: 13 '), (rc, err))
 rc, out, err = run('ldap_search', '127.0.0.1', ldap_p, 'dc=example,dc=org', '(uid=bob')
 check('ldap_search: a filter that is not right', rc == 1 and 'filter' in err, err)
-if shutil.which('ldapmodify'):
+# the ldapmodify of macOS (/usr/bin) has no TLS 1.3, which StartTLS of
+# ldap_server needs
+apple = shutil.which('ldapmodify') and b'AppleInternal' in subprocess.run(['ldapmodify', '-VV'], capture_output=True).stderr
+if shutil.which('ldapmodify') and not apple:
     env = dict(os.environ, LDAPTLS_CACERT=ca)
     p = subprocess.run(['ldapmodify', '-ZZ', '-x', '-H', f'ldap://127.0.0.1:{ldap_p}', '-D', 'cn=admin,dc=example,dc=org', '-w', 'admin pw'],
                        input=b'dn: uid=bob,ou=people,dc=example,dc=org\nchangetype: modify\nadd: mail\nmail: builder@example.org\n',
@@ -189,7 +192,7 @@ if shutil.which('ldapmodify'):
     time.sleep(0.2)
     check('--save wrote the change to the file', 'mail: builder@example.org' in open(users).read())
 else:
-    print('examples/mail: no ldapmodify, the change of the directory left out')
+    print('examples/mail: no ldapmodify with TLS 1.3, the change of the directory left out')
 
 for p in (ldap, smtp, mboxs, imap, imap2, smtps):
     p.terminate()

@@ -691,32 +691,41 @@ srv.terminate()
 # === The clients of OpenLDAP ===
 
 tools = shutil.which('ldapsearch') and shutil.which('ldapwhoami') and shutil.which('ldapcompare') and shutil.which('ldapmodify')
+# the clients that macOS has in /usr/bin speak TLS through SecureTransport,
+# which has no TLS 1.3, the only TLS of lib/tls.al: with them the checks go
+# in plain text to a server without a certificate
+apple = tools and b'AppleInternal' in subprocess.run(['ldapsearch', '-VV'], capture_output=True).stderr
 if tools:
-    srv = serve('starttls', port + 1)
+    zz = [] if apple else ['-ZZ']
+    srv = serve('plain' if apple else 'starttls', port + 1)
     env = dict(os.environ, LDAPTLS_CACERT=ca, LDAPTLS_REQCERT='demand')
     run = lambda *a, inp=None: subprocess.run(list(a), env=env, capture_output=True, timeout=60, input=inp)
     uri = f'ldap://127.0.0.1:{port + 1}'
-    p = run('ldapsearch', '-LLL', '-ZZ', '-x', '-H', uri, '-D', dn_ann, '-w', 'secret', '-b', 'dc=example,dc=org', '(|(uid=ann)(cn=*ert))', 'cn', 'mail', 'uid')
+    p = run('ldapsearch', '-LLL', *zz, '-x', '-H', uri, '-D', dn_ann, '-w', 'secret', '-b', 'dc=example,dc=org', '(|(uid=ann)(cn=*ert))', 'cn', 'mail', 'uid')
     got = parse_ldif(p.stdout.decode())
     want = [(dn, [(n, v) for n, v in avs]) for dn, avs in expect('dc=example,dc=org', 2, '(|(uid=ann)(cn=*ert))', ['cn', 'mail', 'uid'])]
     check('ldapsearch -ZZ', p.returncode == 0 and sorted((d, sorted((n.lower(), v) for n, v in a)) for d, a in got) == sorted(want), (p.returncode, p.stderr[:200], got))
-    p = run('ldapwhoami', '-ZZ', '-x', '-H', uri, '-D', dn_ann, '-w', 'secret')
+    p = run('ldapwhoami', *zz, '-x', '-H', uri, '-D', dn_ann, '-w', 'secret')
     check('ldapwhoami -ZZ', p.stdout.strip() == ('dn:' + dn_ann).encode(), (p.stdout, p.stderr))
-    p = run('ldapwhoami', '-x', '-H', uri, '-D', dn_ann, '-w', 'secret')
-    check('ldapwhoami without TLS: confidentiality required', p.returncode == 13, (p.returncode, p.stderr))
-    p = run('ldapcompare', '-ZZ', '-x', '-H', uri, dn_ann, 'cn:ann example')
+    if not apple:
+        p = run('ldapwhoami', '-x', '-H', uri, '-D', dn_ann, '-w', 'secret')
+        check('ldapwhoami without TLS: confidentiality required', p.returncode == 13, (p.returncode, p.stderr))
+    p = run('ldapcompare', *zz, '-x', '-H', uri, dn_ann, 'cn:ann example')
     check('ldapcompare', p.returncode == 6 and b'TRUE' in p.stdout, (p.returncode, p.stdout))
     change = b'dn: uid=bob,ou=people,dc=example,dc=org\nchangetype: modify\nreplace: mail\nmail: builder@example.net\n'
-    p = run('ldapmodify', '-ZZ', '-x', '-H', uri, '-D', 'cn=admin,dc=example,dc=org', '-w', 'admin secret', inp=change)
-    p2 = run('ldapsearch', '-LLL', '-ZZ', '-x', '-H', uri, '-b', 'uid=bob,ou=people,dc=example,dc=org', '-s', 'base', '(objectClass=*)', 'mail')
+    p = run('ldapmodify', *zz, '-x', '-H', uri, '-D', 'cn=admin,dc=example,dc=org', '-w', 'admin secret', inp=change)
+    p2 = run('ldapsearch', '-LLL', *zz, '-x', '-H', uri, '-b', 'uid=bob,ou=people,dc=example,dc=org', '-s', 'base', '(objectClass=*)', 'mail')
     check('ldapmodify', p.returncode == 0 and b'mail: builder@example.net' in p2.stdout, (p.stderr, p2.stdout))
-    p = run('ldapsearch', '-LLL', '-ZZ', '-x', '-H', uri, '-b', '', '-s', 'base', '(objectClass=*)', 'supportedExtension')
+    p = run('ldapsearch', '-LLL', *zz, '-x', '-H', uri, '-b', '', '-s', 'base', '(objectClass=*)', 'supportedExtension')
     check('ldapsearch of the root DSE', b'1.3.6.1.4.1.1466.20037' in p.stdout, p.stdout)
     srv.terminate()
-    srv = serve('tls', port + 2)
-    p = run('ldapsearch', '-LLL', '-x', '-H', f'ldaps://127.0.0.1:{port + 2}', '-b', 'dc=example,dc=org', '(uid=bob)', 'uid')
-    check('ldapsearch over ldaps', p.returncode == 0 and b'uid: bob' in p.stdout, (p.returncode, p.stderr))
-    srv.terminate()
+    if apple:
+        print('ldap: the clients of OpenLDAP of macOS have no TLS 1.3: checked in plain text, ldaps left out')
+    else:
+        srv = serve('tls', port + 2)
+        p = run('ldapsearch', '-LLL', '-x', '-H', f'ldaps://127.0.0.1:{port + 2}', '-b', 'dc=example,dc=org', '(uid=bob)', 'uid')
+        check('ldapsearch over ldaps', p.returncode == 0 and b'uid: bob' in p.stdout, (p.returncode, p.stderr))
+        srv.terminate()
 else:
     print('ldap: no ldapsearch, the clients of OpenLDAP left out')
 
