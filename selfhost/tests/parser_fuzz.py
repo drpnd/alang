@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 compiler, d, seed, count = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 
-WHERE = ['examples/*.al', 'lib/tests/*.al', 'selfhost/tests/*.al', 'dfvm/daemon/tests/*.al']
+WHERE = ['examples/**/*.al', 'lib/tests/*.al', 'selfhost/tests/*.al', 'dfvm/daemon/tests/*.al']
 TOKEN = re.compile(r'\s+|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\w+'
                    r'|<-|\|>|=>|==|&&|\|\||.', re.S)
 ADD = ('( ) { } [ ] , : | || |> = => .. . @ ? - && < > ; _ 0 "s" /* */ let mut if else match fn coro'
@@ -32,9 +32,7 @@ def sources():
     import glob
     found = []
     for w in WHERE:
-        found += glob.glob(w)
-        if w.startswith('examples'):
-            found += glob.glob('examples/*/*.al')
+        found += glob.glob(w, recursive=True)
     return sorted(f for f in set(found) if os.path.getsize(f) < 12000)
 
 

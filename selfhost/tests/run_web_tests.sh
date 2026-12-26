@@ -12,7 +12,7 @@
 #
 # Needs deno, which runs the modules here, and Python 3.  The modules print
 # what the same programs print as machine code of this machine:
-#   - every program in examples/ that needs no network
+#   - every example of examples.expect that needs no network
 #   - random functions with every kind of branches (web_fuzz.py)
 #   - the memory allocator and files (web_rt.al)
 #   - the compiler and the assembler themselves: as modules they must write
@@ -346,13 +346,14 @@ done
 
 echo "--- Examples ---"
 
-for al_file in examples/*.al examples/web/*.al; do
-    name=$(basename "$al_file" .al)
+for al_file in $(example_programs) examples/web/*.al; do
+    # the name of its files: its path under examples/, _ for /
+    name=$(example_name "$al_file" | tr / _)
     case "$name" in
         # the network
-        http_server | tcp_*) continue ;;
+        lang_sockets_* | lang_graphs_tcp_*) continue ;;
         # run in a page only
-        life | notes) continue ;;
+        web_life | web_notes) continue ;;
     esac
     if compile_asm "$(example_source "$al_file" "$TMPDIR")" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.log"; then
         same_test "$name" "$TMPDIR/$name.dfasm"

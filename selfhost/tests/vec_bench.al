@@ -6,8 +6,9 @@
 // MODE is
 //   setup    make the data and stop (the time the other modes spend
 //            before they start)
-//   loop     the loop of examples/gemma_inference.al: every weight is
-//            loaded, multiplied and added by instructions of alang
+//   loop     the loop of examples/llm/gemma4/plain/gemma_inference.al:
+//            every weight is loaded, multiplied and added by instructions
+//            of alang
 //   kernel   one __vec_dot_bf16_f32 for every row
 //
 // The matrix has ROWS x COLS bf16 weights and the vector has COLS floats
@@ -83,7 +84,7 @@ fn fill_vector(x: i64, cols: i64) (r: i64)
     mut r = 0
 }
 
-// The loop of examples/gemma_inference.al.
+// The loop of examples/llm/gemma4/plain/gemma_inference.al.
 fn matvec_loop(a: i64, x: i64, y: i64, m: i64, k: i64) (r: i64)
 {
     let i: i64 = 0

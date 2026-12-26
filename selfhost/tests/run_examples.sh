@@ -1,12 +1,15 @@
 #!/bin/bash
-# Test all example programs through the self-hosting compiler (L1) and the
-# DFVM assembler: every example is built and started, and its status and
-# output are compared with examples.expect.
+# Test the example programs through the self-hosting compiler (L1) and the
+# DFVM assembler: every program that examples.expect names (the small
+# programs of examples/lang/ and a few others) is built and started, and its
+# status and output are compared with what examples.expect says.  A program
+# of examples/lang/ that examples.expect does not name is a failure.
 #
 # Environment:
 #   ALANG_COMPILER, DFVM_AS, ALANG_LINK   see common.sh
 #   ALANG_EXAMPLES_SKIP   names of examples to leave out, separated by
-#                         spaces (for example "tcp_echo_graph tcp_pipeline",
+#                         spaces, as examples.expect has them or their last
+#                         part (for example "tcp_echo_graph tcp_pipeline",
 #                         which listen on TCP port 9090 while they run)
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -47,21 +50,32 @@ failed() {
     FAILED_LIST="$FAILED_LIST $1"
 }
 
-for al_file in "$ROOT"/examples/*.al; do
-    name=$(basename "$al_file" .al)
+# named NAME   0 when examples.expect has a line for NAME
+named() {
+    awk -v n="$1" '$1 == "==" && $2 == n { found = 1 } END { exit !found }' "$EXPECT"
+}
+
+for al_file in $(example_programs); do
+    name=$(example_name "$al_file")
     case " ${ALANG_EXAMPLES_SKIP:-} " in
-        *" $name "*) continue ;;
+        *" $name "* | *" ${name##*/} "*) continue ;;
     esac
     TOTAL=$((TOTAL + 1))
-    
-    exe_file="$TMPDIR/${name}"
-    
+    if [ ! -f "$al_file" ]; then
+        failed "$name" "no file $al_file"
+        continue
+    fi
+
+    # the files of this example in $TMPDIR: its name with _ for /
+    tag=$(echo "$name" | tr / _)
+    exe_file="$TMPDIR/$tag"
+
     # Build the executable: the compiler writes DFVM assembly and the
     # assembler writes the program (synchronous, no timeout: both should
     # finish quickly).  ALANG_LINK=ld goes through an object file and the
     # system linker instead.  A library gets an empty main for the build
     # (example_source).
-    build_exe "$(example_source "$al_file" "$TMPDIR")" "$exe_file" "$TMPDIR/${name}.log"
+    build_exe "$(example_source "$al_file" "$TMPDIR")" "$exe_file" "$TMPDIR/$tag.log"
     rc=$?
     if [ $rc -ne 0 ]; then
         if [ $rc -eq 2 ]; then failed "$name" "link"; else failed "$name" "compile"; fi
@@ -70,16 +84,12 @@ for al_file in "$ROOT"/examples/*.al; do
     
     # What it has to do (examples.expect)
     want=$(awk -v n="$name" '$1 == "==" && $2 == n { print $3 }' "$EXPECT")
-    if [ -z "$want" ]; then
-        failed "$name" "not in selfhost/tests/examples.expect"
-        continue
-    fi
     awk -v n="$name" '$1 == "==" { on = ($2 == n); next }
         on && /^\| / { print substr($0, 3) }
         on && /^\|$/ { print "" }
-        on && /^\|- / { printf "%s", substr($0, 4) }' "$EXPECT" > "$TMPDIR/$name.want"
+        on && /^\|- / { printf "%s", substr($0, 4) }' "$EXPECT" > "$TMPDIR/$tag.want"
 
-    "$exe_file" < /dev/null > "$TMPDIR/$name.out" 2> "$TMPDIR/$name.err" &
+    "$exe_file" < /dev/null > "$TMPDIR/$tag.out" 2> "$TMPDIR/$tag.err" &
     pid=$!
     # a server runs on; any other program has 20 seconds
     turns=400
@@ -110,12 +120,21 @@ for al_file in "$ROOT"/examples/*.al; do
         esac
     elif [ "$ec" != "$want" ]; then
         failed "$name" "status $ec, not $want"
-    elif ! cmp -s "$TMPDIR/$name.out" "$TMPDIR/$name.want"; then
+    elif ! cmp -s "$TMPDIR/$tag.out" "$TMPDIR/$tag.want"; then
         failed "$name" "other output"
-        diff "$TMPDIR/$name.want" "$TMPDIR/$name.out" | head -10
+        diff "$TMPDIR/$tag.want" "$TMPDIR/$tag.out" | head -10
     else
         echo "PASS: $name"
         PASS=$((PASS + 1))
+    fi
+done
+
+# A program of examples/lang/ that examples.expect does not name
+for al_file in examples/lang/*/*.al; do
+    name=$(example_name "$al_file")
+    if ! named "$name"; then
+        TOTAL=$((TOTAL + 1))
+        failed "$name" "not in selfhost/tests/examples.expect"
     fi
 done
 

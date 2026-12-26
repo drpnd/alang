@@ -1,5 +1,6 @@
 #!/bin/bash
-# Cross-compilation test: every example is built for every target.
+# Cross-compilation test: every example of examples.expect (example_programs
+# in common.sh) is built for every target.
 # The programs are not run, because they are for other systems.  The
 # compiler writes the DFVM assembly of an example once: it is the same for
 # every target.  For each target the test checks that
@@ -12,7 +13,8 @@
 #   ./selfhost/tests/run_cross_compile.sh
 #
 # Environment: ALANG_COMPILER and DFVM_AS as in common.sh (PARSER is the
-# older name of ALANG_COMPILER), EXAMPLES_DIR (default: examples).
+# older name of ALANG_COMPILER), EXAMPLES_DIR (a folder whose .al files are
+# built instead of the examples of examples.expect).
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
@@ -30,7 +32,6 @@ if ! use_dfvm_as "$WORK"; then
     exit 1
 fi
 cd "$ROOT"
-EXAMPLES_DIR=${EXAMPLES_DIR:-examples}
 
 PASS=0
 FAIL=0
@@ -54,8 +55,8 @@ format_ok() {
     esac
 }
 
-# build_for NAME TAG FORMAT FLAGS...   0 when everything is written.  The
-# DFVM assembly of the example is $WORK/NAME.dfasm.
+# build_for KEY TAG FORMAT FLAGS...   0 when everything is written.  The
+# DFVM assembly of the example is $WORK/KEY.dfasm.
 build_for() {
     local name="$1" tag="$2" format="$3"
     shift 3
@@ -67,8 +68,16 @@ build_for() {
     format_ok "$base.o" "$format" && format_ok "$base.x" "$format"
 }
 
-for f in "$EXAMPLES_DIR"/*.al; do
-    name=$(basename "$f" .al)
+if [ -n "${EXAMPLES_DIR:-}" ]; then
+    programs=$(ls "$EXAMPLES_DIR"/*.al)
+else
+    programs=$(example_programs)
+fi
+
+for f in $programs; do
+    name=$(example_name "$f")
+    # the files of this example in $WORK: its name with _ for /
+    key=$(echo "$name" | tr / _)
 
     # a library is built with an empty main (example_source in common.sh)
     src=$(example_source "$f" "$WORK")
@@ -77,13 +86,13 @@ for f in "$EXAMPLES_DIR"/*.al; do
     linux_x64_ok=1
     freebsd_a64_ok=1
     freebsd_x64_ok=1
-    rm -f "$WORK/$name.dfasm"
-    "$COMPILER" "$src" "$WORK/$name.dfasm" > "$WORK/$name.log" 2>&1
-    build_for "$name" macos macho --target=macos --aarch64 || macos_ok=0
-    build_for "$name" linux_a64 elf-aarch64 --target=linux --aarch64 || linux_a64_ok=0
-    build_for "$name" linux_x64 elf-x86-64 --target=linux --x86-64 || linux_x64_ok=0
-    build_for "$name" freebsd_a64 freebsd-aarch64 --target=freebsd --aarch64 || freebsd_a64_ok=0
-    build_for "$name" freebsd_x64 freebsd-x86-64 --target=freebsd --x86-64 || freebsd_x64_ok=0
+    rm -f "$WORK/$key.dfasm"
+    "$COMPILER" "$src" "$WORK/$key.dfasm" > "$WORK/$key.log" 2>&1
+    build_for "$key" macos macho --target=macos --aarch64 || macos_ok=0
+    build_for "$key" linux_a64 elf-aarch64 --target=linux --aarch64 || linux_a64_ok=0
+    build_for "$key" linux_x64 elf-x86-64 --target=linux --x86-64 || linux_x64_ok=0
+    build_for "$key" freebsd_a64 freebsd-aarch64 --target=freebsd --aarch64 || freebsd_a64_ok=0
+    build_for "$key" freebsd_x64 freebsd-x86-64 --target=freebsd --x86-64 || freebsd_x64_ok=0
 
     if [ $macos_ok -eq 1 ] && [ $linux_a64_ok -eq 1 ] && [ $linux_x64_ok -eq 1 ] \
         && [ $freebsd_a64_ok -eq 1 ] && [ $freebsd_x64_ok -eq 1 ]; then

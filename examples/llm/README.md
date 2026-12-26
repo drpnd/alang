@@ -31,7 +31,7 @@ bash examples/llm/build.sh /tmp/llm
 
 The script builds the compiler and the assembler with the seed on the
 way (on macOS; on Linux give `ALANG_COMPILER` and `DFVM_AS`, as for
-[`gemma4_fast`](../gemma4_cpu/README.md#build)). On a Mac with MLX
+[`gemma4_fast`](gemma4/README.md#build)). On a Mac with MLX
 (`bash tools/mlx/install.sh` builds it, once, into `~/.alang/mlx`; no
 Python) it links MLX into the program
 (`lib/llm/build.sh`, `tools/mlx/build.sh`), so `--backend mlx` runs on
@@ -95,7 +95,7 @@ the library does not have their tokenizers yet.
 | `--batch B` | the prompt in blocks of up to B tokens (default 32) |
 
 `lib/llm/engine.al` and `lib/llm/main.al` describe every option;
-[`../gemma4_cpu/fast/README.md`](../gemma4_cpu/fast/README.md) has the
+[`gemma4/cpu/README.md`](gemma4/cpu/README.md) has the
 chat, the tokenizer and the server in detail (they are the same code).
 
 ## Tests

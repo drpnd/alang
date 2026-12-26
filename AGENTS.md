@@ -59,7 +59,10 @@ through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (th
 daemon `dfvmd` in `dfvm/daemon/`, the control plane `dfvm-control` in
 `dfvm/control/` and `dfvm-store`, the store from the shell, in
 `dfvm/store/`), `web/` (JavaScript for pages),
-`ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
+`ios/AlangKit/` (Swift package), `examples/` (their map is
+`examples/README.md`: `lang/`, small programs of the language by topic;
+`llm/`, the programs of `lib/llm`, with `llm/gemma4/`; and the apps:
+`net/`, `mail/`, `agent/`, `web/`, `ios/`, ...), `tools/` (graphview, the
 viewer, editor and live view of the graph of a program; `fuse/`, the
 relay of `lib/fuse.al` on macOS; `mlx/`, the bridge of `lib/mlx.al`), `docs/guide/` (the guide
 for programs in alang outside this repository, with `check_samples.py`,
@@ -118,9 +121,12 @@ every push.
   files with the system linker instead of `--exec`
 - `run_dfvm_tests.sh`: DFVM assembly, bytecode, the interpreter, machine
   code and WebAssembly; it also checks that `rt_text` is up to date
-- `run_examples.sh`, `run_cross_compile.sh`: every program in
-  `examples/`, here and for the other systems. `examples.expect` has the
-  exit status and the output of each; a new example needs its line there
+- `run_examples.sh`, `run_cross_compile.sh`: every program that
+  `examples.expect` names (those of `examples/lang/` and a few others),
+  here and for the other systems. `examples.expect` has the exit status
+  and the output of each, under its path in `examples/`
+  (`lang/basics/arith`); a new program of `examples/lang/` needs its line
+  there
 - `run_verify_tests.sh`: the proofs of contracts (`--emit-vc` and
   `tools/verify/alang-verify`); needs Z3 (`ALANG_SMT`)
 - `run_graph_tests.sh`: the graph of a program (`--emit-graph`), its

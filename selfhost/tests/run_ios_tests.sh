@@ -496,8 +496,10 @@ if [ -n "$DEVICE" ]; then
     echo "============================================"
     echo "  iOS: the examples, macOS and the simulator"
     echo "============================================"
-    for al_file in "$ROOT"/examples/*.al; do
-        name=$(basename "$al_file" .al)
+    for al_file in $(example_programs); do
+        al_file="$ROOT/$al_file"
+        # the name of its files: its path under examples/, _ for /
+        name=$(example_name "$al_file" | tr / _)
         src=$(example_source "$al_file" "$TMPDIR")
         compile_asm "$src" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.log" || continue
         "$DFVM_AS" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.mac" --exec > "$TMPDIR/$name.log" 2>&1 \

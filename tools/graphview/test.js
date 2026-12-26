@@ -209,7 +209,7 @@ for (const ent of Deno.readDirSync(dir)) {
 }
 
 // Coroutines that yield are nodes: their cards say so, and their
-// results are the edges they write (examples/graph_yields.al).
+// results are the edges they write (examples/lang/graphs/graph_yields.al).
 {
     const G = read('graph_yields.json'), M = api.gvModel(G), S = api.gvGraphScene(M, G.graphs[0]);
     const card = t => S.nodes.find(n => n.t == t);
@@ -223,9 +223,10 @@ for (const ent of Deno.readDirSync(dir)) {
         ['small', 'big'].every(b => S.edges.some(e => e.f == card('sizes').id && e.k == 'chan' && (e.lb || '').startsWith(b + ':'))));
 }
 
-// Ports in the signature (examples/graph_ports.al): a coroutine reads its
-// parameters stream<T>, writes its results, and its other parameters are
-// arguments; a graph with ports has them as its port cards.
+// Ports in the signature (examples/lang/graphs/graph_ports.al): a
+// coroutine reads its parameters stream<T>, writes its results, and its
+// other parameters are arguments; a graph with ports has them as its port
+// cards.
 {
     const G = read('graph_ports.json'), M = api.gvModel(G);
     const P = api.gvPorts(M, 'classify');
@@ -242,8 +243,9 @@ for (const ent of Deno.readDirSync(dir)) {
         main.writes.map(c => G.channels[c].name).join() == 's,b', JSON.stringify(main.writes));
 }
 
-// Edges that start with values (examples/graph_loop.al): first: [...] of
-// the declaration and delay(V) are in the label of the edge.
+// Edges that start with values (examples/lang/graphs/graph_loop.al):
+// first: [...] of the declaration and delay(V) are in the label of the
+// edge.
 {
     const G = read('graph_loop.json'), M = api.gvModel(G), S = api.gvGraphScene(M, G.graphs[0]);
     const lbs = S.edges.filter(e => e.k == 'chan').map(e => e.lb);

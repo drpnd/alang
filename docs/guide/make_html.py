@@ -14,7 +14,8 @@ The pages are the chapters of docs/guide (README.md is index.html), the
 README of the project template, of examples/net and of examples/agent, and
 the manual: SYNTAX.md,
 dfvm/ASSEMBLY.md, dfvm/daemon/DAEMON.md and tools/ (the graph viewer and
-alang-verify).  A link
+alang-verify); examples/README.md, the map of the examples, is a page of
+the guide too.  A link
 from one of them to another goes to its page; a link to another file of
 the repository goes to that file, relative to OUT, or under URL with
 --source-url (https://github.com/OWNER/alang/blob/master/, for pages
@@ -60,6 +61,7 @@ PAGES = [
     ("Guide", "docs/guide/distributed.md", "distributed.html", "Distributed graphs"),
     ("Guide", "docs/guide/debugging.md", "debugging.html", "Debugging and testing"),
     ("Guide", "docs/guide/template/README.md", "template.html", "Project template"),
+    ("Guide", "examples/README.md", "examples.html", "Examples"),
     ("Guide", "examples/net/README.md", "net-examples.html", "Network examples"),
     ("Guide", "examples/agent/README.md", "agent-examples.html", "Agents and bots"),
     ("Manual", "SYNTAX.md", "syntax.html", "Syntax"),

@@ -6,9 +6,10 @@
 #     made and who sends and receives; coroutines and threads with where
 #     they start; waits and wakes; a graph block on hosts; parts of the
 #     library, routes, graphs with parameters and graphs as nodes, spawn;
-#   - the graph of every program in examples/ that compiles, of the
-#     compiler, the assembler and dfvmd, and of the tests of lib/graph.al
-#     and of the daemon, is well formed (graph_check.py form);
+#   - the graph of every example of examples.expect that compiles, of
+#     examples/graph, of the compiler, the assembler and dfvmd, and of
+#     the tests of lib/graph.al and of the daemon, is well formed
+#     (graph_check.py form);
 #   - a program with an error gets no graph, and the compiler fails;
 #   - the viewer builds and draws every view of those graphs, and draws
 #     the server of Gemma 4 as docs/design/26-graph-editor.md does, long
@@ -63,12 +64,12 @@ mkdir -p "$TMPDIR/facts" "$TMPDIR/all"
 
 # The examples whose graphs graph_check.py and test.js know.
 ok=1
-for p in examples/channel_coro_pipeline.al \
-         examples/gemma4_cpu/fast/gemma4_fast.al \
-         examples/graph/mandel.al examples/pipeline.al \
-         examples/route_firewall.al examples/graph_records.al \
-         lib/tests/graph_nest_test.al examples/graph_spawn.al \
-         examples/tcp_echo_spawn.al; do
+for p in examples/lang/concurrency/channel_coro_pipeline.al \
+         examples/llm/gemma4/cpu/gemma4_fast.al \
+         examples/graph/mandel.al examples/lang/graphs/pipeline.al \
+         examples/lang/routes/route_firewall.al examples/lang/graphs/graph_records.al \
+         lib/tests/graph_nest_test.al examples/lang/graphs/graph_spawn.al \
+         examples/lang/graphs/tcp_echo_spawn.al; do
     out="$TMPDIR/facts/$(basename "$p" .al).json"
     if ! "$COMPILER" --emit-graph "$p" "$out" > "$TMPDIR/log" 2>&1 \
         || [ ! -s "$out" ]; then
@@ -89,7 +90,7 @@ fi
 # Every program that compiles has a graph.
 n=0
 bad=""
-for p in examples/*.al examples/graph/*.al selfhost/parser.al \
+for p in $(example_programs) examples/graph/*.al selfhost/parser.al \
          selfhost/dfvm_as.al dfvm/daemon/dfvmd.al lib/tests/graph*_test.al \
          dfvm/daemon/tests/*.al; do
     name=$(echo "$p" | tr '/' '_')
@@ -234,9 +235,9 @@ fi
 if command -v deno > /dev/null 2>&1; then
     cp "$TMPDIR/all/dfvm_daemon_dfvmd.al.json" "$TMPDIR/all/selfhost_parser.al.json" \
         "$TMPDIR/facts/" 2> /dev/null
-    cp "$TMPDIR/all/examples_graph_yields.al.json" "$TMPDIR/facts/graph_yields.json" 2> /dev/null
-    cp "$TMPDIR/all/examples_graph_ports.al.json" "$TMPDIR/facts/graph_ports.json" 2> /dev/null
-    cp "$TMPDIR/all/examples_graph_loop.al.json" "$TMPDIR/facts/graph_loop.json" 2> /dev/null
+    cp "$TMPDIR/all/examples_lang_graphs_graph_yields.al.json" "$TMPDIR/facts/graph_yields.json" 2> /dev/null
+    cp "$TMPDIR/all/examples_lang_graphs_graph_ports.al.json" "$TMPDIR/facts/graph_ports.json" 2> /dev/null
+    cp "$TMPDIR/all/examples_lang_graphs_graph_loop.al.json" "$TMPDIR/facts/graph_loop.json" 2> /dev/null
     if deno run --allow-read "$ROOT/tools/graphview/test.js" "$TMPDIR/facts" \
         > "$TMPDIR/log" 2>&1; then
         pass "the viewer: $(tail -1 "$TMPDIR/log")"
@@ -251,7 +252,7 @@ fi
 
 # graphview.sh: one page with everything in it.
 mkdir -p "$TMPDIR/src"
-cp examples/channel_coro_pipeline.al "$TMPDIR/src/ccp.al"
+cp examples/lang/concurrency/channel_coro_pipeline.al "$TMPDIR/src/ccp.al"
 printf '{"alang_layout":1,"views":{"processes:calls":{"main/main":[7,9]}}}\n' \
     > "$TMPDIR/src/ccp.layout.json"
 if (cd "$TMPDIR/src" && ALANG_COMPILER="$COMPILER" \

@@ -2613,7 +2613,8 @@ Not libraries, but code to copy from or import by path:
 
 | Path | |
 |---|---|
-| `examples/llm/`, `examples/gemma4_cpu/`, `examples/gemma4_mlx/` | the programs of `lib/llm`: every family of models, and Gemma 4 alone (`gemma4_fast`), each on the CPU or on Apple's GPU (`--backend mlx`); and Gemma 4 on the GPU through a library in C++ ([language models](#language-models)) |
+| `examples/lang/` | small programs of the language, a folder for each topic: `basics/`, `algorithms/`, `types/`, `memory/`, `concurrency/`, `graphs/`, `sockets/`, `routes/`, `modules/`, `compiler/` ([the map of the examples](../../examples/README.md)) |
+| `examples/llm/`, `examples/llm/gemma4/cpu/`, `examples/llm/gemma4/mlx/` | the programs of `lib/llm`: every family of models, and Gemma 4 alone (`gemma4_fast`), each on the CPU or on Apple's GPU (`--backend mlx`); and Gemma 4 on the GPU through a library in C++ ([language models](#language-models)) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/trie/` | two tables of routers and packet filters: Poptrie (the longest prefix of an IP address, IPv4 and IPv6) and Palmtrie (ternary keys: the rules of a packet filter), each with a lookup of many keys at once that is interleaved when the table is larger than the caches ([its README](../../examples/trie/README.md); [lookups that wait for memory](kernels.md#lookups-that-wait-for-memory)) |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
@@ -2623,7 +2624,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/fuse/` | file systems of `lib/fuse.al`: `hellofs.al` (only reads: a greeting, a clock, files of numbers and a link) and `memfs.al` (a file system in memory: files, directories, new names, links, permissions, times) ([its README](../../examples/fuse/README.md)) |
 | `examples/mail/` | a small mail system: an SMTP server that delivers into Maildirs and mbox files, an IMAP server, an LDAP server of the users, and their clients (`smtp_client.al` writes mail with MIME, `imap_client.al` reads and moves it, `ldap_search.al`) ([its README](../../examples/mail/README.md)) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
-| `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `lib/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
+| `examples/lang/modules/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `lib/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
 
 ## Pairings and BBS
 
@@ -2831,7 +2832,7 @@ host has no function amx_gpu".
 - A program with a forward pass of its own (another machine, another
   library) imports `llm.al` and a template and defines five functions
   (`be_start`, `be_forward`, ...): `lib/llm/README.md`, "The backend";
-  `examples/gemma4_mlx` does it with a library in C++.
+  `examples/llm/gemma4/mlx` does it with a library in C++.
 - What is checked: the large models fit no development machine, so the
   engines are compared with Hugging Face's transformers on tiny models of
   every family's shape, to 2e-5 of every logit (the GPU's too, from f32
@@ -2909,7 +2910,7 @@ too, so a chain is checked once at its end with `mlx_ok()` (and
 `mlx_clear()` forgets the reason). `bash examples/mlx/tests/run.sh` checks
 every operation against NumPy and runs the examples. The engine of
 `lib/llm` on the GPU (`lib/llm/mlx_engine.al`, [language
-models](#language-models)) is written with it; `examples/gemma4_mlx` is
+models](#language-models)) is written with it; `examples/llm/gemma4/mlx` is
 an older way, Gemma 4 through a bridge of its own with the whole forward
 pass in C++.
 

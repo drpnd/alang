@@ -158,12 +158,30 @@ compile_asm() {
     [ -s "$2" ]
 }
 
+# example_programs
+# The programs of the examples that run_examples.sh runs and the other
+# suites build: the names of selfhost/tests/examples.expect, each the path
+# of a program under examples/ without .al.  Prints their paths from the
+# top of the repository, one a line (examples/lang/basics/arith.al).
+example_programs() {
+    awk '$1 == "==" { print "examples/" $2 ".al" }' "$ROOT/selfhost/tests/examples.expect"
+}
+
+# example_name FILE
+# The name of the example FILE in examples.expect: its path under
+# examples/ without .al (lang/basics/arith).
+example_name() {
+    local p="${1#"$ROOT"/}"
+    p="${p#examples/}"
+    echo "${p%.al}"
+}
+
 # example_source FILE DIR
 # Prints the path of the source to build for the example FILE.  A file
 # with no main is a library that other examples import
-# (examples/stdlib.al) and cannot be a program by itself: for it the path
-# is a copy in DIR that ends with an empty main, so that the build still
-# checks every function of the library.
+# (examples/lang/modules/stdlib.al) and cannot be a program by itself: for
+# it the path is a copy in DIR that ends with an empty main, so that the
+# build still checks every function of the library.
 example_source() {
     if grep -q -E '^[[:space:]]*(fn|coro)[[:space:]]+main[[:space:]]*[(<]|^[[:space:]]*graph[[:space:]]+main' "$1"; then
         echo "$1"

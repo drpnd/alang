@@ -34,7 +34,7 @@ SUITES='
 fixed-point|the compiler and the assembler build themselves, three generations|selfhost/tests/run_fixed_point.sh WORK/fp
 language|the language: programs, errors and their messages|selfhost/tests/run_tests.sh
 dfvm|DFVM assembly, bytecode, the interpreter, machine code, WebAssembly|selfhost/tests/run_dfvm_tests.sh
-examples|every program in examples/|selfhost/tests/run_examples.sh
+examples|every program of examples/lang (examples.expect)|selfhost/tests/run_examples.sh
 cross|the examples built for the other systems|selfhost/tests/run_cross_compile.sh
 kernels|kernel functions and register functions|selfhost/tests/run_kernel_tests.sh
 vec|vector kernels|selfhost/tests/run_vec_tests.sh

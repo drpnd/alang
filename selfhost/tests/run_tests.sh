@@ -1015,12 +1015,12 @@ compile_and_run "malloc_inside_an_expression" \
     'fn main() (r: i32) { let s: i64 = 0 mut s = __malloc(24) let a: i64 = 0 mut a = 1000000 + (__malloc(64) & 0) println(a) __mem_store(s + 8, __malloc(64) & 0) __mem_store(s + 16, 7) println(__mem_load(s + 8) + __mem_load(s + 16)) mut r = 0 }' \
     "10000007"
 
-# examples/stdlib.al has no main, so no test ran it.  72 of its memory
-# stores had become loads (nothing was ever written), insertion_sort lost
-# the place of the key, and crc32 read two table entries as one.  This
-# runs its lists, stack, vector, queue, hash maps, tuples, sorts, fat
-# strings, crc32 and str_split.
-compile_and_run "stdlib_data_structures" "$(cat "$ROOT/examples/stdlib.al")"'
+# examples/lang/modules/stdlib.al has no main, so no test ran it.  72 of
+# its memory stores had become loads (nothing was ever written),
+# insertion_sort lost the place of the key, and crc32 read two table
+# entries as one.  This runs its lists, stack, vector, queue, hash maps,
+# tuples, sorts, fat strings, crc32 and str_split.
+compile_and_run "stdlib_data_structures" "$(cat "$ROOT/examples/lang/modules/stdlib.al")"'
 fn main() (r: i32) {
     let h: i64 = 0
     mut h = ll_push(h, 11)
@@ -1188,7 +1188,7 @@ compile_and_run "loop_nested_continue" \
     "3"
 
 # continue in a for loop went to the condition and skipped the increment,
-# so the loop never ended (examples/continue_test.al).
+# so the loop never ended (examples/lang/basics/continue_test.al).
 compile_and_run "for_continue_increments" \
     'fn main() (r: i32) { let s: i64 = 0 for i in 0..6 { if i == 2 { continue } mut s = s + i } println(s) mut r = 0 }' \
     "13"
@@ -1198,8 +1198,9 @@ compile_and_run "loop_break_continue_mixed" \
     "615219"
 
 # loop BLOCK runs until a break.  The self-hosting compiler did not know
-# the keyword and read "loop" as a name (examples/while_break.al); the C
-# bootstrap and SYNTAX.md have it.
+# the keyword and read "loop" as a name
+# (examples/lang/basics/while_break.al); the C bootstrap and SYNTAX.md
+# have it.
 compile_and_run "loop_until_break" \
     'fn main() (r: i32) { let i: i64 = 0 loop { if i == 5 { break } mut i = i + 1 } println(i) let n: i64 = 0 let s: i64 = 0 loop { mut n = n + 1 if n == 3 { continue } if n > 6 { break } let k: i64 = 0 loop { mut k = k + 1 if k == n { break } } mut s = s + k } println(s) mut r = 0 }' \
     "518"
@@ -1220,8 +1221,9 @@ compile_fails "error_undefined_variable" \
     "undefined variable or function: no_such_var"
 
 # A closure parameter may have a type.  The parser used to wait for the
-# closing bar forever when it met one (examples/test_closure2.al), and
-# then for some time a type was an error.
+# closing bar forever when it met one
+# (examples/lang/types/test_closure2.al), and then for some time a type
+# was an error.
 compile_and_run "closure_typed_parameter" \
     'fn main() (r: i64) { let f = |x: i64| x + 1 let g = |a: i64, b| a * b println(f(41)) println(g(6, 7)) mut r = 0 }' \
     "4242"
@@ -1235,7 +1237,8 @@ compile_fails "error_closure_parameter_list" \
 # function that makes it.  Of those variables it gets a copy when it is
 # made: it keeps and changes its copy, and the function does not see that.
 # (They used to be an error, "a closure cannot use a variable of the
-# function around it"; examples/test_closure2.al needs such a closure.)
+# function around it"; examples/lang/types/test_closure2.al needs such a
+# closure.)
 compile_and_run "closure_copies_outer_variable" \
     'fn main() (r: i64) {
     let n: i64 = 10
@@ -1426,9 +1429,9 @@ compile_and_run "closure_forms" \
 }' \
     "42424271000"
 
-# examples/test_closure2.al is the program these closures were built for:
-# a counter that a function returns.  It ends with status 82.
-compile_and_run "example_test_closure2_runs" "$(cat "$ROOT/examples/test_closure2.al")" ""
+# examples/lang/types/test_closure2.al is the program these closures were
+# built for: a counter that a function returns.  It ends with status 82.
+compile_and_run "example_test_closure2_runs" "$(cat "$ROOT/examples/lang/types/test_closure2.al")" ""
 TOTAL=$((TOTAL + 1))
 CL2_RC=0
 "$TMPDIR/example_test_closure2_runs" > /dev/null 2>&1 || CL2_RC=$?
@@ -1544,8 +1547,9 @@ fn main() (r: i64) { println(f(1)) mut r = 0 }' \
 echo "--- Allocators, prefetch and floats in memory (builtins from 37 on) ---"
 # The region and slab allocators, __prefetch and the float loads and
 # stores of 4 and 2 bytes were builtins of the C bootstrap only
-# (examples/test_memory.al, test_prefetch.al and gemma_inference.al did
-# not compile).  The allocators are written in alang (dfvm_rt.al).
+# (examples/lang/memory/test_memory.al, test_prefetch.al and
+# gemma_inference.al did not compile).  The allocators are written in
+# alang (dfvm_rt.al).
 
 # A region hands out pieces that are multiples of 8, one after the other,
 # and 0 when it is full; after a reset it starts again.
@@ -1585,8 +1589,9 @@ compile_and_run "float_memory_bf16" \
     'fn main() (r: i32) { let p = __malloc(16) __mem_store(p, 16416 | (49408 << 16)) let h: f64 = __mem_load_bf16(p) println(__f2i(h * 2.0)) println(__f2i(__mem_load_bf16(p + 2))) __mem_store(p + 8, 1075838976) println(__f2i(__mem_load_f32(p + 8) + __mem_load_bf16(p))) mut r = 0 }' \
     "5-85"
 
-# The argument counts are checked by the compiler (examples/demo_stdlib.al
-# called __region_alloc with a size alone).
+# The argument counts are checked by the compiler
+# (examples/lang/modules/demo_stdlib.al called __region_alloc with a size
+# alone).
 compile_fails "error_region_alloc_one_argument" \
     'fn main() (r: i64) { let p = __region_alloc(24) mut r = 0 }' \
     "wrong number of arguments: __region_alloc"
@@ -7315,8 +7320,8 @@ fn main() (r: i64) { mut r = 0 }' 'line 1: a kernel fn calls no function: format
 echo "--- Patterns ---"
 # Patterns of match, if let, while let and let ... else: a variant with
 # several values, names that take values, |, ranges, guards, struct
-# patterns and patterns inside patterns (examples/patterns.al has the
-# rest); every value has an arm and every arm can run.
+# patterns and patterns inside patterns (examples/lang/types/patterns.al
+# has the rest); every value has an arm and every arm can run.
 compile_and_run "pattern_generic_nested" 'enum Pair<T> { Two(T, T), One(T), Zero }
 enum Shape { Rect(i64, i64), Circle(i64), Dot }
 fn sum<T: Numeric>(p: Pair<T>) (r: T) {
@@ -7453,10 +7458,11 @@ pattern_error literal_type 'match n { "a" => println(1), x if x > 2 => println(0
     'line 7: expected i64, and this is string'
 
 echo "--- Select ---"
-# select waits until one of its arms can go (examples/select.al has more):
-# coroutines on the waiting lists of several channels at once, with and
-# without a time, on 8 workers and on one thread; main waits on its
-# thread; _, after, closed channels, structs on the channels.
+# select waits until one of its arms can go
+# (examples/lang/concurrency/select.al has more): coroutines on the
+# waiting lists of several channels at once, with and without a time, on 8
+# workers and on one thread; main waits on its thread; _, after, closed
+# channels, structs on the channels.
 compile_and_run "select_workers" 'coro prod(c: chan<i64>, n: i64, k: i64, fin: chan<i64>) {
     for i in 0..n { chan_send(c, k) }
     chan_send(fin, 1)

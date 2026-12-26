@@ -1261,8 +1261,8 @@ graph main {
 - A server starts a coroutine for every connection: `connections(8090)
   |> spawn echo`, where `connections` yields the socket of every
   connection and `coro echo(fd: i64)` serves one
-  (`examples/tcp_echo_spawn.al`). The scheduler of the graph waits for
-  all sockets at once.
+  (`examples/lang/graphs/tcp_echo_spawn.al`). The scheduler of the graph
+  waits for all sockets at once.
 - The copies are called `NAME#K`, `steps#3.walk` for a node of the
   fourth copy: in the report of a graph that cannot go on, which lists
   each copy that waits, and in the live view of `tools/graphview`.

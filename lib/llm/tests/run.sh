@@ -5,7 +5,7 @@
 #
 # 1. gemma4_fast on the mock models of Gemma 4 E2B and E4B against the
 #    numpy reference, which also makes 8-bit weights as the kernels do
-#    (examples/gemma4_cpu/fast/test_mock.sh).
+#    (examples/llm/gemma4/cpu/test_mock.sh).
 # 2. The engine against Hugging Face's transformers: hf_model.py makes a
 #    tiny model of every family the engine knows (the shapes of Gemma 4
 #    E2B, E4B, 12B, 26B-A4B and 31B, GLM-5 with and without groups of
@@ -33,7 +33,7 @@
 #    (tokenizer_check.py), the turns of --chat and the server for GLM,
 #    Qwen and Llama 3 (chat_check.py; the server listens on PORT, 18471),
 #    and Gemma's tokenizer and turns
-#    (examples/gemma4_cpu/fast/test_chat.sh).
+#    (examples/llm/gemma4/cpu/test_chat.sh).
 #
 # Needs python3 with numpy, torch, transformers (5.12 or newer) and
 # tokenizers; without them the script says so and ends with 0.
@@ -128,7 +128,7 @@ eight() {
 }
 
 echo "== gemma4_fast on the mock models"
-sub "test_mock.sh" bash "$ROOT/examples/gemma4_cpu/fast/test_mock.sh"
+sub "test_mock.sh" bash "$ROOT/examples/llm/gemma4/cpu/test_mock.sh"
 
 echo "== the engine against transformers"
 for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-26b gemma4-31b glm5 glm5-groups deepseek-v32 deepseek-v3 \
@@ -234,7 +234,7 @@ fi
 echo "== tokenizers and turns"
 sub "tokenizer_check.py" python3 "$T/tokenizer_check.py" "$WORK/llm"
 sub "chat_check.py" python3 "$T/chat_check.py" "$WORK/llm" "$PORT"
-sub "test_chat.sh" bash "$ROOT/examples/gemma4_cpu/fast/test_chat.sh"
+sub "test_chat.sh" bash "$ROOT/examples/llm/gemma4/cpu/test_chat.sh"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

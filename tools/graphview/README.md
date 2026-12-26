@@ -12,7 +12,7 @@ source ([Editing](#editing)), and it runs the program and draws on its
 graph what it does ([The live view](#the-live-view)).
 
 ```bash
-ALANG_COMPILER=/tmp/alang-fp/g1/parser tools/graphview/graphview.sh examples/gemma4_cpu/fast/gemma4_fast.al
+ALANG_COMPILER=/tmp/alang-fp/g1/parser tools/graphview/graphview.sh examples/llm/gemma4/cpu/gemma4_fast.al
 open gemma4_fast.html
 ```
 

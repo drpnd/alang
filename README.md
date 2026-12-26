@@ -82,12 +82,12 @@ library.
 
 ```bash
 # macOS (arm64): signed Mach-O executable
-parser examples/simple1.al program.dfasm
+parser examples/lang/basics/simple1.al program.dfasm
 dfvm-as program.dfasm program --exec
 ./program
 
 # Linux or FreeBSD: static ELF executable for the machine dfvm-as runs on
-parser examples/simple1.al program.dfasm
+parser examples/lang/basics/simple1.al program.dfasm
 dfvm-as program.dfasm program --exec
 
 # For another system: the DFVM assembly is the same for every target,
@@ -360,7 +360,7 @@ every push, on macOS and Linux.
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # the self-hosting fixed point
 ./selfhost/tests/run_tests.sh          # language features
 ./selfhost/tests/run_dfvm_tests.sh     # DFVM: assembly, bytecode, interpreter, machine code, WebAssembly
-./selfhost/tests/run_examples.sh       # every program in examples/, its status and its output
+./selfhost/tests/run_examples.sh       # every program of examples/lang (examples.expect), its status and its output
 ./selfhost/tests/run_cross_compile.sh  # the same for macOS, Linux and FreeBSD, aarch64 and x86-64
 ./selfhost/tests/run_kernel_tests.sh   # kernel functions and register functions (also run_vec_tests.sh: vector kernels)
 ./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)
@@ -394,7 +394,10 @@ alang/
 ├── lib/                # Libraries: buffers, lists and maps, JSON, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
-├── examples/           # 160+ example programs
+├── examples/           # Example programs (examples/README.md is their map)
+│   ├── lang/           #   small programs of the language, by topic: basics, types, concurrency, graphs, ...
+│   ├── llm/            #   language models: llm for every family, gemma4/ (cpu, mlx, plain)
+│   └── net/, mail/, ...#   the apps: net, mail, agent, web, ios, graph, playground, mlx, fuse, trie, zkp
 ├── tools/              # graphview (the graph of a program: viewer, editor and live view), fuse (the relay of lib/fuse.al on macOS), mlx (the bridge of lib/mlx.al to MLX)
 ├── .github/workflows/  # CI: the fixed point and the suites on macOS and Linux
 ├── SYNTAX.md           # EBNF grammar

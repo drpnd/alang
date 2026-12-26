@@ -166,10 +166,15 @@ Optimize: add inter-block constant propagation
 
 ### Test Code
 
-- Place example programs in `examples/`; `selfhost/tests/run_examples.sh`
-  builds and runs every one of them
-- A new example gets its line in `selfhost/tests/examples.expect`: its
-  exit status and its output
+- Place a small example program in the folder of its topic in
+  `examples/lang/` (`examples/README.md` lists them);
+  `selfhost/tests/run_examples.sh` builds and runs every one of them
+- A new example gets its line in `selfhost/tests/examples.expect`, under
+  its path in `examples/` (`lang/basics/arith`): its exit status and its
+  output
+- A larger example (a server, an app, a program with options) gets a
+  folder of its own in `examples/`, with a README and, where it can be
+  checked, `tests/run.sh`
 - Test programs should return 0 on success
 - Include expected output as a comment
 
@@ -182,7 +187,7 @@ Optimize: add inter-block constant propagation
 | `dfvm/` | DFVM format, the daemon `dfvmd` |
 | `lib/` | Libraries in alang |
 | `web/`, `ios/` | Hosts of alang programs in a page and in an iOS app |
-| `examples/` | Example programs (160+) |
+| `examples/` | Example programs: `lang/` (small programs by topic), `llm/`, and the apps (`examples/README.md`) |
 | `tools/` | graphview: the graph of a program, viewer and editor |
 | `.github/workflows/` | CI on macOS and Linux |
 

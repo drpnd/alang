@@ -11,8 +11,8 @@ the program's command line.
 | Program | What |
 |---|---|
 | [`llm`](../../examples/llm/README.md) | every family below, with the turns of the model whose tokenizer it reads (`examples/llm/llm.al`: three imports and a name); on the CPU, or on the GPU with `--backend mlx` |
-| [`gemma4_fast`](../../examples/gemma4_cpu/fast/README.md) | the same engines with Gemma 4's turns only; also reads a Gemma 4 E2B or E4B file without its `config.json` |
-| [`gemma4_mlx`](../../examples/gemma4_mlx/README.md) | Gemma 4 E2B and E4B on Apple's GPU, through a C++ library on MLX with the whole forward pass in C++: another backend under the same command line, from before the engine had the GPU |
+| [`gemma4_fast`](../../examples/llm/gemma4/cpu/README.md) | the same engines with Gemma 4's turns only; also reads a Gemma 4 E2B or E4B file without its `config.json` |
+| [`gemma4_mlx`](../../examples/llm/gemma4/mlx/README.md) | Gemma 4 E2B and E4B on Apple's GPU, through a C++ library on MLX with the whole forward pass in C++: another backend under the same command line, from before the engine had the GPU |
 
 ## The models
 
@@ -150,7 +150,7 @@ fn be_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
 ```
 
 One that calls C (`extern fn`) is made an object file by `dfvm-as
---object` and linked with its library (`examples/gemma4_mlx/build.sh`,
+--object` and linked with its library (`examples/llm/gemma4/mlx/build.sh`,
 which also has the shims that pass the DFVM's arguments to C).
 
 ## The backend
@@ -365,7 +365,7 @@ folder has that path): each tensor is mapped where the store has it,
 and `config.json`, `tokenizer.json` and `generation_config.json` are
 entries of the tree. A file of the model that changes takes its objects
 out of the store, and the program says which file. The top of `main.al` and of `serve.al`
-describe every option; `examples/gemma4_cpu/fast/README.md` has the
+describe every option; `examples/llm/gemma4/cpu/README.md` has the
 chat, the tokenizer and the server in detail.
 
 ## Tests

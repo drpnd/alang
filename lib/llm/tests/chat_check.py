@@ -8,7 +8,7 @@ For the families GLM, Qwen (ChatML), Llama 3 and Gemma 4 12B, PROGRAM
 (examples/llm) answers a few messages with --chat --trace on a tiny model
 of the family (hf_model.py) whose vocabulary is that of a small tokenizer
 (tokenizer_check.py --make; for Gemma the one of
-examples/gemma4_cpu/fast/test_chat.py).  Every token the chat runs must be the
+examples/llm/gemma4/cpu/test_chat.py).  Every token the chat runs must be the
 tokenizers library's tokens of the family's chat template around the
 messages:
 
@@ -55,7 +55,7 @@ FAMILIES = {
 def make_gemma_tokenizer(path):
     """The small tokenizer in Gemma's form of test_chat.py, with the two
     tokens of a channel."""
-    sys.path.insert(0, os.path.join(ROOT, "examples", "gemma4_cpu", "fast"))
+    sys.path.insert(0, os.path.join(ROOT, "examples", "llm", "gemma4", "cpu"))
     import test_chat
     test_chat.make_tokenizer(path)
     j = json.load(open(path, encoding="utf-8"))

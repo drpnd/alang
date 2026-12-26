@@ -1333,7 +1333,7 @@ are the arguments of the node, wherever they stand among the streams:
         (b: ones, a: tens) |> diff |> sink("stdout")
     }
 
-(`examples/graph_ports.al`.)
+(`examples/lang/graphs/graph_ports.al`.)
 
 - A parameter `stream<T>` is a channel that the coroutine only reads
   (`for v in from`, `chan_recv`, `chan_try_recv`, `__chan_wait_recv`); a
@@ -1421,10 +1421,11 @@ after another:
         mut r = 0
     }
 
-(`examples/graph_call.al`). The call gives 0, or ends the program as the
-graph does (`graph_fail`, a graph that cannot go on). `graph_arg(i)` has
-no arguments in such a graph: they come as its parameters. The server of
-`lib/llm` is such a graph (`srv_graph`), which `srv_serve` runs.
+(`examples/lang/graphs/graph_call.al`). The call gives 0, or ends the
+program as the graph does (`graph_fail`, a graph that cannot go on).
+`graph_arg(i)` has no arguments in such a graph: they come as its
+parameters. The server of `lib/llm` is such a graph (`srv_graph`), which
+`srv_serve` runs.
 
 The compiler makes a function from every graph, which describes its nodes
 and edges to `lib/graph.al`; the function of the graph `stage` is
@@ -1448,7 +1449,8 @@ its edge after `V`, which its edge holds when the graph starts:
     back |> delay(0) |> acc
 
 `scan(F, FIRST)` is `reduce` that sends every step: `r = F(v, r)` for every
-value, from `r = FIRST`, and each `r` goes on (`examples/graph_loop.al`).
+value, from `r = FIRST`, and each `r` goes on
+(`examples/lang/graphs/graph_loop.al`).
 
 - `first: [V, ...]` stands behind the size, or alone (`chan<i64>(first:
   [5])`, size 8). The values have the type of the edge; a struct or a slice
@@ -1647,8 +1649,8 @@ the node writes, then the arguments of the node, then the value:
         counts |> reduce(longest, Count { n: 0, steps: 0 - 1 }) |> show
     }
 
-(`examples/graph_spawn.al`). A server that serves every connection with a
-coroutine of its own is a graph of two nodes:
+(`examples/lang/graphs/graph_spawn.al`). A server that serves every
+connection with a coroutine of its own is a graph of two nodes:
 
     coro connections(port: i64) (r: stream<i64>) { ... yield fd ... }
     coro echo(fd: i64) { ... __io_wait(fd, 1) ... }
@@ -1657,7 +1659,7 @@ coroutine of its own is a graph of two nodes:
         connections(8090) |> spawn echo
     }
 
-(`examples/tcp_echo_spawn.al`).
+(`examples/lang/graphs/tcp_echo_spawn.al`).
 
 - A coroutine that `spawn` starts has no results; one that yields can be
   a node of a graph that `spawn` starts. A graph that it starts writes
@@ -2766,10 +2768,10 @@ has for itself.
 `lib/kernels.al` writes the f32, bf16 and q8 kernels of the
 assembler (`__vec_dot_f32`, `__vec_matvec_q8` and others) as kernel
 functions with their order of operations, and
-`examples/kernels_check.al` checks that they give the same bits. Its
-`kmatmul_q8` and `kmatmul_bf16` multiply a matrix by several vectors,
-each with the bits of `__vec_matvec_q8` or `__vec_matvec_bf16_f32`,
-reading each row once for all of them.
+`examples/lang/compiler/kernels_check.al` checks that they give the same
+bits. Its `kmatmul_q8` and `kmatmul_bf16` multiply a matrix by several
+vectors, each with the bits of `__vec_matvec_q8` or
+`__vec_matvec_bf16_f32`, reading each row once for all of them.
 
 ## The result of a function
 

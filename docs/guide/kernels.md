@@ -446,7 +446,8 @@ There is no AVX-512. On aarch64 the option changes nothing; `dot4` is
 - `lib/kernels.al`: the builtins `__vec_dot_f32`, `__vec_matvec_q8`
   and others written as kernel functions with the same bits, and
   `kmatmul_q8`/`kmatmul_bf16`, which multiply a matrix by several vectors
-  at once. `examples/kernels_check.al` checks them against the builtins.
+  at once. `examples/lang/compiler/kernels_check.al` checks them against
+  the builtins.
 - `lib/llm/` (`team.al`, `attn.al`): language models on every core,
   built from these pieces ([libraries](libraries.md#language-models)).
 - `lib/secure.al`: ChaCha20 with `i32x8` (`^`, `rotl`).

@@ -311,7 +311,7 @@ compiler compiles its own 23,480 lines in 39 ms.
   that are written the older way, and why.
 - Where speed matters most, use kernel functions and vector builtins
   ([kernels](kernels.md)) and threads ([concurrency](concurrency.md)):
-  the Gemma engine in `examples/gemma4_cpu/fast` reaches its speed that
+  the Gemma engine in `examples/llm/gemma4/cpu` reaches its speed that
   way.
 
 A small executable is about 33 KiB: the runtime written in alang

@@ -23,7 +23,7 @@
 #     writers make shifts of, against real divisions (kernel_tests.py
 #     pow2);
 #   - the kernels of lib/kernels.al, written in alang, give the bits
-#     of the assembler's kernels (examples/kernels_check.al);
+#     of the assembler's kernels (examples/lang/compiler/kernels_check.al);
 #   - with deno, the same programs of vector instructions, random
 #     functions and loops as WebAssembly modules (--target=web): the same
 #     bits, pairs and output as the machine code;
@@ -105,14 +105,15 @@ if ! compile_asm "$TMPDIR/pow2.al" "$TMPDIR/pow2.dfasm" "$TMPDIR/compile.log"; t
     tail -5 "$TMPDIR/compile.log"
     FAIL=$((FAIL + 1))
 fi
-if ! compile_asm "$ROOT/examples/kernels_check.al" "$TMPDIR/kernels_check.dfasm" "$TMPDIR/compile.log"; then
-    echo "FAIL: examples/kernels_check.al was not compiled"
+if ! compile_asm "$ROOT/examples/lang/compiler/kernels_check.al" "$TMPDIR/kernels_check.dfasm" "$TMPDIR/compile.log"; then
+    echo "FAIL: examples/lang/compiler/kernels_check.al was not compiled"
     tail -5 "$TMPDIR/compile.log"
     FAIL=$((FAIL + 1))
 fi
 
 # verdict NAME KIND OUT: KIND ops (OUT against ops.expect), pairs (the
-# results of the random functions) or check (examples/kernels_check.al)
+# results of the random functions) or check
+# (examples/lang/compiler/kernels_check.al)
 verdict() {
     local ok=1
     case "$2" in

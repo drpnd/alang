@@ -1247,8 +1247,9 @@ not run system calls and the builtins of the machine`.
 
 `selfhost/tests/run_vec_tests.sh` compares every kernel with the
 reference bit for bit, in every form the assembler writes it.
-`examples/gemma_inference_vec.al` is `examples/gemma_inference.al` with
-its inner loops replaced by kernels, and
+`examples/llm/gemma4/plain/gemma_inference_vec.al` is
+`gemma_inference.al` of the same folder with its inner loops replaced by
+kernels, and
 `selfhost/tests/run_vec_bench.sh` measures a matrix times a vector both
 ways.
 
@@ -2818,8 +2819,8 @@ program that uses them is the same assembly for macOS, Linux and
 FreeBSD. An IPv4 socket address starts with `__socket_inet()`, which is
 the one place where the layout differs between the systems. `__poll`
 works on aarch64 Linux as well. Only `__syscall(nr, ...)` still ties a
-program to one system; `examples/stdlib.al` uses it for its time and
-process functions, with the numbers of macOS.
+program to one system; `examples/lang/modules/stdlib.al` uses it for its
+time and process functions, with the numbers of macOS.
 
 The compiler takes no `--target`, `--x86-64` or `--aarch64`: it reports
 `the compiler writes the same DFVM assembly for every system and

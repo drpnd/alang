@@ -22,8 +22,8 @@
 #   the checks of the claims that are proved and keeps the others, stops
 #   at a claim that does not hold (and at one not proved with --strict),
 #   and refuses the answers of another version of the program;
-# - the solver reads every claim that the compiler writes for the programs
-#   of examples/ and for lib/mlkem.al, and a program with an error gives
+# - the solver reads every claim that the compiler writes for the examples
+#   of examples.expect and for lib/mlkem.al, and a program with an error gives
 #   no claims.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -600,8 +600,8 @@ echo "--- What the solver reads ---"
 # solver: no claim that it cannot read.
 bad=""
 n=0
-for f in "$ROOT"/examples/*.al lib/mlkem.al; do
-    case "$f" in lib/*) f="$ROOT/$f" ;; esac
+for f in $(example_programs) lib/mlkem.al; do
+    f="$ROOT/$f"
     rm -f "$TMPDIR/ex.smt2"
     if (cd "$ROOT" && within 60 "$COMPILER" --emit-vc "$f" "$TMPDIR/ex.smt2") > "$TMPDIR/ex.log" 2>&1; then
         n=$((n + 1))

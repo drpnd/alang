@@ -1,8 +1,8 @@
 // Vector kernels written in alang: the f32 and bf16 kernels of the
 // assembler (__vec_dot_f32 and the others) as kernel functions, with the
 // same order of operations, so that they give the same bits.  A library:
-// import "lib/kernels.al"; examples/kernels_check.al compares every
-// one with its builtin.
+// import "lib/kernels.al"; examples/lang/compiler/kernels_check.al
+// compares every one with its builtin.
 //
 // The sums follow the order of the builtins (dfvm/ASSEMBLY.md, "Vector
 // kernels"): 32 partial sums in four f32x8, element i into sum i mod 32;
