@@ -244,11 +244,11 @@ class Handler(socketserver.StreamRequestHandler):
             if not line:
                 return
             o.lines.append(line)
-            cmd = line.strip().decode('latin-1')
+            cmd = line.strip().decode('utf-8', 'surrogateescape')
             up = cmd.upper()
             if up.startswith('EHLO'):
                 o.ehlos.append(cmd[5:])
-                caps = ['python.test', 'SIZE 1000000', '8BITMIME']
+                caps = ['python.test', 'SIZE 1000000', '8BITMIME'] + (['SMTPUTF8'] if o.utf8 else [])
                 if o.starttls and not secure:
                     caps.append('STARTTLS')
                 if o.auth and (secure or o.auth_plain_text):
@@ -310,7 +310,7 @@ class PyServer(socketserver.TCPServer):
     allow_reuse_address = True
 
     def __init__(self, port, **kw):
-        self.starttls = self.tls_first = self.hang_up_at_data = self.auth_plain_text = False
+        self.starttls = self.tls_first = self.hang_up_at_data = self.auth_plain_text = self.utf8 = False
         self.auth = ''
         self.chain = chain
         self.__dict__.update(kw)
@@ -412,6 +412,46 @@ rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test>\r\nRCPT TO:<evil@y.test', m2
 check('addresses that would add commands', rc == 1 and len(out) == 3 and out[0].startswith('failed -2') and out[1].startswith('failed -2') and out[2].startswith('ok 250'), out)
 check('only the good one went out', [m[1] for m in py.messages] == [['<ok@y.test>']], py.messages)
 py.stop()
+
+# addresses of UTF-8: SMTPUTF8 when the server has it, else no message
+py = PyServer(p2, utf8=True)
+rc, out = send(p2, 'plain', ('ännä@x.test', 'bö@y.test', m2), ('a@x.test', 'c@y.test', m2))
+check('SMTPUTF8: sent', rc == 0 and len(out) == 2, out)
+mails = [l for l in py.lines if l.upper().startswith(b'MAIL FROM')]
+check('SMTPUTF8 with an address of UTF-8 only', mails == ['MAIL FROM:<ännä@x.test> SMTPUTF8\r\n'.encode(), b'MAIL FROM:<a@x.test>\r\n'], mails)
+check('SMTPUTF8: what the server got', [m[:2] for m in py.messages][:1] == [('<ännä@x.test> SMTPUTF8', ['<bö@y.test>'])], py.messages[:1])
+py.stop()
+py = PyServer(p2)
+rc, out = send(p2, 'plain', ('ännä@x.test', 'b@y.test', m2), ('a@x.test', 'c@y.test', m2))
+check('no SMTPUTF8 at the server: that message fails, the next goes', rc == 1 and out[0].startswith('failed -2') and out[1].startswith('ok 250') and len(py.messages) == 1, out)
+py.stop()
+
+# the server: SMTPUTF8, the codes of RFC 3463, and the trace fields
+srv = Server(port, 1, cert=False)
+c = smtplib.SMTP('127.0.0.1', port)
+code, hello = c.ehlo('tester.test')
+check('ehlo: SMTPUTF8 and ENHANCEDSTATUSCODES', b'SMTPUTF8' in hello and b'ENHANCEDSTATUSCODES' in hello, hello)
+c.sendmail('ännä@x.test', ['bö@y.test'], 'Subject: ü\r\n\r\nhi\r\n'.encode(), mail_options=['SMTPUTF8'])
+try:
+    c.sendmail('ännä@x.test', ['b@y.test'], b'Subject: no\r\n\r\nhi\r\n')
+    check('an address of UTF-8 without SMTPUTF8 is refused', False)
+except (smtplib.SMTPSenderRefused, smtplib.SMTPNotSupportedError, UnicodeEncodeError):
+    check('an address of UTF-8 without SMTPUTF8 is refused', True)
+c.ehlo('tester.test')
+r = c.sendmail('a@x.test', ['b@y.test', 'c@y.test'], b'Subject: two\r\n\r\nhi\r\n')
+c.quit()
+msgs, out = srv.messages()
+check('the server took the address of UTF-8', [m[:2] for m in msgs][:1] == [('ännä@x.test', ['bö@y.test'])], msgs[:1])
+rec = [l for l in out.split(b'\n') if l.startswith(b'received ')]
+check('two messages, two traces', len(rec) == 2, rec)
+if len(rec) == 2:
+    t0 = rec[0].decode().replace('\r', '')
+    check('Return-Path and Received', t0.startswith('received Return-Path: <ännä@x.test> | Received: from tester.test ([127.0.0.1]) | \tby server.test with UTF8SMTP | \tfor <bö@y.test>; '), t0)
+    t1 = rec[1].decode().replace('\r', '')
+    check('Received with ESMTP and no "for" for two recipients', ' | \tby server.test with ESMTP; ' in t1, t1)
+    import email.utils
+    when = email.utils.parsedate_to_datetime(t1.split('; ')[-1].split(' |')[0])
+    check('the date of Received', abs(when.timestamp() - time.time()) < 120, when)
 
 if fails:
     print(f'smtp: {fails} of {count} checks failed')

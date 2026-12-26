@@ -56,10 +56,18 @@
 // comes with its lines ending in CR LF and without the dots that the
 // client doubled.
 //
+// smtpd_received writes the trace fields Return-Path and Received that a
+// server puts in front of a message it takes in.  Addresses with UTF-8
+// go both ways with SMTPUTF8 (RFC 6531): the client asks for it when an
+// address of the envelope has UTF-8 (and fails the message, -2, at a
+// server that does not offer it); the server takes such addresses after
+// MAIL FROM:<...> SMTPUTF8 (smtpd_utf8).  Its answers have the codes of
+// RFC 3463 (ENHANCEDSTATUSCODES).
+//
 // The checks of who sent a message that came in (SPF, DKIM, DMARC) are
 // lib/mailauth.al.  Not here: sending to the MX records of a domain (the
 // client goes to the server it is given; dns_mx of lib/dns.al gives them),
-// queues and retries, SMTPUTF8, CHUNKING.
+// queues and retries, CHUNKING.
 //
 // Import it as import "lib/smtp.al" (it imports lib/tls.al, lib/dns.al and
 // the libraries they import).
@@ -194,11 +202,59 @@ fn smtp_has(p: [u8], at: i64, w: string) (r: bool) {
 // true when the bytes s can be an address of an envelope: no blank, no
 // control character and no angle bracket, which could end the command.
 fn smtp_addr_ok(s: [u8]) (r: bool) {
+    mut r = smtp_addr_ok8(s, false)
+}
+
+// The same, with the bytes of UTF-8 (SMTPUTF8, RFC 6531) when utf8.
+fn smtp_addr_ok8(s: [u8], utf8: bool) (r: bool) {
     mut r = s.len < 320
     for i in 0..s.len {
         let c: i64 = s[i]
-        if c <= ' ' || c == '<' || c == '>' || c >= 127 { mut r = false }
+        if c <= ' ' || c == '<' || c == '>' || c == 127 { mut r = false }
+        if c > 127 && !utf8 { mut r = false }
     }
+}
+
+// true when the bytes s have one above 127 (an address of UTF-8).
+fn smtp_8bit(s: [u8]) (r: bool) {
+    mut r = false
+    for c in s {
+        if c > 127 { mut r = true }
+    }
+}
+
+// The time t (seconds since 1970) as a date of RFC 5322 in UTC at the end
+// of b: "Fri, 26 Dec 2026 01:02:03 +0000".
+fn smtp_date(b: *Buf, t: i64) {
+    let days = t / 86400
+    let secs = t - days * 86400
+    // the civil date of the days (Howard Hinnant's algorithm)
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = mp + 3
+    if mp >= 10 { mut m = mp - 9 }
+    if m <= 2 { mut y = y + 1 }
+    let wd = (days + 4) % 7
+    buf_add(b, str_bytes("Sun, Mon, Tue, Wed, Thu, Fri, Sat, ")[wd * 5..wd * 5 + 5])
+    buf_num(b, d)
+    buf_byte(b, ' ')
+    buf_add(b, str_bytes("JanFebMarAprMayJunJulAugSepOctNovDec")[(m - 1) * 3..m * 3])
+    buf_byte(b, ' ')
+    buf_num(b, y)
+    buf_byte(b, ' ')
+    let parts = [secs / 3600, (secs / 60) % 60, secs % 60]
+    for k in 0..3 {
+        if k > 0 { buf_byte(b, ':') }
+        if parts[k] < 10 { buf_byte(b, '0') }
+        buf_num(b, parts[k])
+    }
+    buf_str(b, " +0000")
 }
 
 fn smtp_b64_digit(v: i64) (r: i64) {
@@ -283,6 +339,7 @@ const SMTP_AT_CLOSED = 16       // the connection has ended for good
 const SMTP_CAN_STARTTLS = 1
 const SMTP_CAN_PLAIN = 2
 const SMTP_CAN_LOGIN = 4
+const SMTP_CAN_UTF8 = 8         // SMTPUTF8 (RFC 6531)
 
 struct SmtpMsg {
     from: Buf,          // the sender of the envelope
@@ -294,6 +351,7 @@ struct SmtpMsg {
     done: i64,          // 0 waits or goes out, 1 the server took it, 2 failed
     code: i64,          // the number of the server's last answer about it
     text: Buf,          // and its text
+    utf8: bool,         // an address of the envelope has UTF-8: SMTPUTF8
     next: *SmtpMsg
 }
 
@@ -398,7 +456,8 @@ fn smtp_mail(c: *Smtp, from: string, to: string, text: [u8]) (r: *SmtpMsg) {
     mut e = buf_init(&m.rcpts, 128)
     mut e = buf_init(&m.data, text.len + text.len / 32 + 64)
     mut e = buf_init(&m.text, 128)
-    let ok: bool = smtp_addr_ok(str_bytes(from))
+    mut m.utf8 = smtp_8bit(str_bytes(from)) || smtp_8bit(str_bytes(to))
+    let ok: bool = smtp_addr_ok8(str_bytes(from), m.utf8)
     mut e = buf_str(&m.from, from)
     let t: [u8] = str_bytes(to)
     let a: i64 = 0
@@ -410,7 +469,7 @@ fn smtp_mail(c: *Smtp, from: string, to: string, text: [u8]) (r: *SmtpMsg) {
             while lo < hi && t[lo] == ' ' { mut lo = lo + 1 }
             while hi > lo && t[hi - 1] == ' ' { mut hi = hi - 1 }
             if hi > lo {
-                if !smtp_addr_ok(t[lo..hi]) { mut ok = false }
+                if !smtp_addr_ok8(t[lo..hi], m.utf8) { mut ok = false }
                 mut e = buf_add(&m.rcpts, t[lo..hi])
                 mut e = buf_byte(&m.rcpts, 0)
                 mut m.count = m.count + 1
@@ -539,11 +598,24 @@ fn smtp_next(c: *Smtp) (r: i64) {
     mut r = 0
     mut c.at = SMTP_AT_READY
     let m: *SmtpMsg = smtp_waiting(c)
-    if m != 0 {
+    if m != 0 && m.utf8 && c.can & SMTP_CAN_UTF8 == 0 {
+        // an address of UTF-8 to a server without SMTPUTF8: this message
+        // cannot go
+        mut m.done = 2
+        mut m.code = 0 - 2
+        mut r = buf_clear(&m.text)
+        mut r = buf_str(&m.text, "the server has no SMTPUTF8 for an address of UTF-8")
+        mut g_smtp_err = "the server has no SMTPUTF8 for an address of UTF-8"
+        mut r = smtp_next(c)
+    } else if m != 0 {
         mut c.cur = m
         mut m.at = 0
         mut m.taken = 0
-        mut r = smtp_cmd(c, "MAIL FROM:<", buf_view(&m.from), ">")
+        if m.utf8 {
+            mut r = smtp_cmd(c, "MAIL FROM:<", buf_view(&m.from), "> SMTPUTF8")
+        } else {
+            mut r = smtp_cmd(c, "MAIL FROM:<", buf_view(&m.from), ">")
+        }
         mut c.at = SMTP_AT_MAIL
     } else if c.quit == 1 {
         mut r = buf_str(&c.io.out, "QUIT\r\n")
@@ -611,6 +683,7 @@ fn smtp_ehlo_lines(c: *Smtp) (r: i64) {
     for i in 0..p.len + 1 {
         if i == p.len || p[i] == '\n' {
             if smtp_has(p, a, "starttls") { mut c.can = c.can | SMTP_CAN_STARTTLS }
+            if smtp_has(p, a, "smtputf8") { mut c.can = c.can | SMTP_CAN_UTF8 }
             if smtp_has(p, a, "auth") {
                 let k: i64 = a + 4
                 while k < i {
@@ -914,6 +987,7 @@ struct Smtpd {
     hello: Buf,         // what the client called itself
     from: Buf,          // the sender of the envelope
     has_from: i64,
+    utf8: bool,         // MAIL had SMTPUTF8: addresses of UTF-8 are taken
     rcpts: Buf,         // the recipients, each ended by a zero byte
     count: i64,
     data: Buf,          // the text of the message
@@ -1013,6 +1087,63 @@ fn smtpd_data(s: *Smtpd) (r: [u8]) {
     mut r = buf_view(&s.data)
 }
 
+// true when the message came with SMTPUTF8: its addresses may have UTF-8.
+fn smtpd_utf8(s: *Smtpd) (r: bool) {
+    mut r = s.utf8
+}
+
+// The address of the client as text ("192.0.2.1", "2001:db8::1") at the
+// end of b; nothing when it is not known.
+fn smtpd_peer(s: *Smtpd, b: *Buf) (r: i64) {
+    let a = make(NetIp)
+    mut r = net_peer(s.io.fd, a)
+    if r >= 0 {
+        let t: [u8] = make([u8], 64)
+        let n: i64 = net_ip_text(a, t)
+        if n > 0 { mut r = buf_add(b, t[0..n]) }
+        free(t)
+    }
+    free(a)
+}
+
+// The trace fields that a server puts in front of a message it takes in
+// (RFC 5321, 4.4), at the end of b, lines in CR LF:
+//
+//   Return-Path: <ann@example.org>
+//   Received: from client.example.org ([192.0.2.1])
+//       by mail.example.org with ESMTPS; Fri, 26 Dec 2026 01:02:03 +0000
+//
+// ESMTP, ESMTPS with TLS, ESMTPA after a login, ESMTPSA with both (RFC
+// 3848), UTF8SMTP... for a message with SMTPUTF8 (RFC 6531); "for
+// <address>" when it has one recipient.
+fn smtpd_received(s: *Smtpd, b: *Buf) (r: i64) {
+    mut r = buf_str(b, "Return-Path: <")
+    mut r = buf_add(b, buf_view(&s.from))
+    mut r = buf_str(b, ">\r\nReceived: from ")
+    let h: [u8] = buf_view(&s.hello)
+    if h.len == 0 { mut r = buf_str(b, "unknown") }
+    for c in h {
+        // the name the client gave, without what could break the field
+        if c > ' ' && c != '(' && c != ')' && c != 127 { mut r = buf_byte(b, c) }
+    }
+    mut r = buf_str(b, " ([")
+    mut r = smtpd_peer(s, b)
+    mut r = buf_str(b, "])\r\n\tby ")
+    mut r = buf_str(b, s.name)
+    mut r = buf_str(b, " with ")
+    if s.utf8 { mut r = buf_str(b, "UTF8SMTP") } else { mut r = buf_str(b, "ESMTP") }
+    if s.secure == 1 { mut r = buf_byte(b, 'S') }
+    if s.authed == 1 { mut r = buf_byte(b, 'A') }
+    if s.count == 1 {
+        mut r = buf_str(b, "\r\n\tfor <")
+        mut r = buf_add(b, smtpd_rcpt(s, 0))
+        mut r = buf_byte(b, '>')
+    }
+    mut r = buf_str(b, "; ")
+    smtp_date(b, __time_ns() / 1000000000)
+    mut r = buf_str(b, "\r\n")
+}
+
 // 1 when the connection has TLS, 1 when the client has logged in.
 fn smtpd_secure(s: *Smtpd) (r: bool) {
     mut r = s.secure == 1
@@ -1032,6 +1163,7 @@ fn smtpd_say(s: *Smtpd, code: i64, text: string) (r: i64) {
 
 // Forget the message that was being given.
 fn smtpd_reset(s: *Smtpd) (r: i64) {
+    mut s.utf8 = false
     mut r = buf_clear(&s.from)
     mut r = buf_clear(&s.rcpts)
     mut r = buf_clear(&s.data)
@@ -1044,7 +1176,7 @@ fn smtpd_reset(s: *Smtpd) (r: i64) {
 fn smtpd_accept(s: *Smtpd) (r: i64) {
     mut r = 0
     if s.at == SMTPD_AT_ANSWER {
-        mut r = smtpd_say(s, 250, "OK")
+        mut r = smtpd_say(s, 250, "2.0.0 OK")
         mut r = smtpd_reset(s)
         mut s.at = SMTPD_AT_COMMAND
     }
@@ -1076,7 +1208,7 @@ fn smtpd_close(s: *Smtpd) (r: i64) {
 
 // The address of MAIL FROM:<a> or RCPT TO:<a> in the line p from at on,
 // at the end of b: 1, or 0 when there is none.
-fn smtpd_path(p: [u8], at: i64, b: *Buf) (r: i64) {
+fn smtpd_path(p: [u8], at: i64, b: *Buf, utf8: bool) (r: i64) {
     let i: i64 = at
     while i < p.len && p[i] == ' ' { mut i = i + 1 }
     mut r = 0
@@ -1089,7 +1221,7 @@ fn smtpd_path(p: [u8], at: i64, b: *Buf) (r: i64) {
             for k in i + 1..e {
                 if p[k] == ':' { mut a = k + 1 }
             }
-            if smtp_addr_ok(p[a..e]) {
+            if smtp_addr_ok8(p[a..e], utf8) {
                 mut r = buf_add(b, p[a..e])
                 mut r = 1
             }
@@ -1118,7 +1250,7 @@ fn smtpd_ehlo(s: *Smtpd) (r: i64) {
     mut r = buf_str(o, s.name)
     mut r = buf_str(o, "\r\n250-SIZE ")
     mut r = buf_num(o, s.max)
-    mut r = buf_str(o, "\r\n250-8BITMIME\r\n250-PIPELINING\r\n")
+    mut r = buf_str(o, "\r\n250-8BITMIME\r\n250-PIPELINING\r\n250-SMTPUTF8\r\n250-ENHANCEDSTATUSCODES\r\n")
     if s.cfg != 0 && s.secure == 0 { mut r = buf_str(o, "250-STARTTLS\r\n") }
     if s.on_auth != 0 && s.secure == 1 { mut r = buf_str(o, "250-AUTH PLAIN LOGIN\r\n") }
     mut r = buf_str(o, "250 HELP\r\n")
@@ -1205,12 +1337,17 @@ fn smtpd_command(s: *Smtpd, p: [u8]) (r: i64) {
             mut r = smtpd_say(s, 552, "5.3.4 the message is larger than this server takes")
         } else {
             mut r = buf_clear(&s.from)
+            // the parameter SMTPUTF8 lets the addresses have UTF-8
+            mut s.utf8 = false
+            for k in 10..p.len {
+                if smtp_has(p, k, " smtputf8") && (k + 9 == p.len || p[k + 9] == ' ') { mut s.utf8 = true }
+            }
             // <> is the sender of a report: no address
             let e: i64 = 10
             while e < p.len && p[e] == ' ' { mut e = e + 1 }
             if e + 1 < p.len && p[e] == '<' && p[e + 1] == '>' {
                 mut s.has_from = 1
-            } else if smtpd_path(p, 10, &s.from) == 1 {
+            } else if smtpd_path(p, 10, &s.from, s.utf8) == 1 {
                 mut s.has_from = 1
             }
             if s.has_from == 1 {
@@ -1228,7 +1365,7 @@ fn smtpd_command(s: *Smtpd, p: [u8]) (r: i64) {
             mut r = smtpd_say(s, 452, "4.5.3 too many recipients")
         } else {
             let before: i64 = buf_len(&s.rcpts)
-            if smtpd_path(p, 8, &s.rcpts) == 1 {
+            if smtpd_path(p, 8, &s.rcpts, s.utf8) == 1 {
                 mut r = buf_byte(&s.rcpts, 0)
                 let take: i64 = 1
                 if s.on_rcpt != 0 { mut take = __call_fn(s.on_rcpt, buf_ptr(&s.rcpts) + before) }

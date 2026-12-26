@@ -14,7 +14,8 @@
 //       tls: TLS from the first byte.  A recipient that starts with "no"
 //       is refused; a message whose text has "REFUSE" gets 550, one with
 //       "LATER" 451.  For each message it prints
-//       "message FROM RCPT,RCPT BYTES" and the text, then "end".
+//       "message FROM RCPT,RCPT BYTES" and the text, then "end", then
+//       "received " and its trace fields (smtpd_received) on one line.
 
 import "lib/smtp.al"
 import "lib/os.al"
@@ -187,6 +188,14 @@ fn serve(args: [string]) (r: i64) {
                     put("\n")
                     put_bytes(smtpd_data(s))
                     put("end\n")
+                    let tr = make(Buf)
+                    let e0: i64 = buf_init(tr, 256)
+                    let e1: i64 = smtpd_received(s, tr)
+                    put("received ")
+                    put_line(buf_view(tr))
+                    put("\n")
+                    buf_free(tr)
+                    free(tr)
                     if has(smtpd_data(s), "REFUSE") {
                         let e: i64 = smtpd_reject(s, 550, "5.7.1 this text is not taken")
                     } else if has(smtpd_data(s), "LATER") {

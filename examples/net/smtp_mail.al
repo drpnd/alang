@@ -16,7 +16,7 @@
 //
 //   $ ./smtp_mail serve 2525 &
 //   $ echo 'At one?' | ./smtp_mail send 127.0.0.1 2525 plain ann@example.org bob@example.net Lunch
-//   sent: 250 OK
+//   sent: 250 2.0.0 OK
 //
 // A real server wants more than this: a Date and a Message-ID in the
 // message (here the server that takes it is trusted to add them), and for
