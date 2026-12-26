@@ -20,7 +20,9 @@
 # implementation on both groups (zkp_check.py), lib/blake2b.al
 # against hashlib (blake2b_check.py), lib/blake3.al against the official
 # test vectors and a second implementation with its trees and proofs of
-# ranges (blake3_check.py, blake3_ref.py), lib/vec.al, lib/map.al and
+# ranges (blake3_check.py, blake3_ref.py), lib/store.al and the tool
+# dfvm-store against a second reader and writer of the store's folder
+# (store_check.py), lib/vec.al, lib/map.al and
 # lib/set.al against Python's list and dict (collections_check.py; also in
 # the interpreter of the compiler), lib/argon2.al against RFC 9106, a
 # second implementation in Python (argon2_ref.py) and openssl
@@ -132,7 +134,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -218,6 +220,16 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         # and as WebAssembly
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
             python3 "$ROOT/lib/tests/${t}_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
+        fi
+    elif [ "$t" = store ]; then
+        # with the tool dfvm-store (dfvm/store/store.al)
+        if (cd "$ROOT" && "$COMPILER" dfvm/store/store.al "$WORK/dfvm-store.dfasm") > "$WORK/dfvm-store.log" 2>&1 \
+            && "$DFVM_AS" "$WORK/dfvm-store.dfasm" "$WORK/dfvm-store" --exec $TARGET_FLAGS >> "$WORK/dfvm-store.log" 2>&1; then
+            python3 "$ROOT/lib/tests/store_check.py" "$WORK/store_test" "$WORK/dfvm-store" || failed
+        else
+            cat "$WORK/dfvm-store.log"
+            echo "FAIL: dfvm/store/store.al does not build"
+            fails=$((fails + 1))
         fi
     elif [ "$t" = secure ]; then
         web=()

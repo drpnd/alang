@@ -6,7 +6,8 @@
 #
 # PREFIX/bin gets the compiler (parser), the DFVM assembler (dfvm-as),
 # the daemon (dfvmd), the control plane of an overlay network of daemons
-# (dfvm-control) and the prover of contracts (alang-verify, a script
+# (dfvm-control), the tool of the store of objects (dfvm-store,
+# lib/store.al) and the prover of contracts (alang-verify, a script
 # that needs Z3), on a Mac with macFUSE or FUSE-T also the relay of
 # lib/fuse.al (alang-fuse-relay), and PREFIX/env.sh the variables that the guide, the
 # scripts of the repository and a new project use:
@@ -26,7 +27,7 @@
 #
 #   bash docs/guide/install.sh OUT --target=linux --x86-64
 #
-# With --target=... (and --aarch64 or --x86-64) it writes the three
+# With --target=... (and --aarch64 or --x86-64) it writes the
 # programs for that system instead, with the tools of this machine.  Copy
 # OUT/bin to the other machine and run this script there with
 # ALANG_COMPILER=OUT/bin/parser DFVM_AS=OUT/bin/dfvm-as.
@@ -63,13 +64,13 @@ fail() {
 cd "$ROOT" || exit 1
 
 # build_with COMPILER ASSEMBLER DIR [TARGET...]
-# Compile parser.al, dfvm_as.al, dfvmd.al and control.al with COMPILER and assemble
-# them with ASSEMBLER into DIR.
+# Compile parser.al, dfvm_as.al, dfvmd.al, control.al and store.al with
+# COMPILER and assemble them with ASSEMBLER into DIR.
 build_with() {
     local c="$1" a="$2" dir="$3"
     shift 3
     mkdir -p "$dir" || return 1
-    for part in selfhost/parser.al:parser selfhost/dfvm_as.al:dfvm-as dfvm/daemon/dfvmd.al:dfvmd dfvm/control/control.al:dfvm-control; do
+    for part in selfhost/parser.al:parser selfhost/dfvm_as.al:dfvm-as dfvm/daemon/dfvmd.al:dfvmd dfvm/control/control.al:dfvm-control dfvm/store/store.al:dfvm-store; do
         local src="${part%:*}" name="${part#*:}"
         "$c" "$src" "$dir/$name.dfasm" > "$dir/$name.log" 2>&1 \
             || { cat "$dir/$name.log" >&2; return 1; }
@@ -99,10 +100,10 @@ if [ ${#TARGET[@]} -gt 0 ]; then
         A="$BUILD/fp/g1/dfvm-as"
     fi
     build_with "$C" "$A" "$BUILD/cross" "${TARGET[@]}" || fail "the build failed"
-    for p in parser dfvm-as dfvmd dfvm-control; do
+    for p in parser dfvm-as dfvmd dfvm-control dfvm-store; do
         cp "$BUILD/cross/$p" "$PREFIX/bin/$p" || exit 1
     done
-    echo "$PREFIX/bin: parser, dfvm-as, dfvmd and dfvm-control for ${TARGET[*]}"
+    echo "$PREFIX/bin: parser, dfvm-as, dfvmd, dfvm-control and dfvm-store for ${TARGET[*]}"
     exit 0
 fi
 
@@ -119,7 +120,7 @@ else
     OUT="$BUILD/r2"
 fi
 
-for p in parser dfvm-as dfvmd dfvm-control; do
+for p in parser dfvm-as dfvmd dfvm-control dfvm-store; do
     rm -f "$PREFIX/bin/$p"
     cp "$OUT/$p" "$PREFIX/bin/$p" || exit 1
 done
@@ -166,5 +167,5 @@ if [ "$(uname -s)" = Darwin ] && [ -f /usr/local/include/fuse/fuse.h ]; then
         echo "install.sh: alang-fuse-relay was not built (see $BUILD/fuse.log)" >&2
     fi
 fi
-echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd, dfvm-control, alang-verify ($(cat "$PREFIX/VERSION"))"
+echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd, dfvm-control, dfvm-store, alang-verify ($(cat "$PREFIX/VERSION"))"
 echo "use it with:  . \"$PREFIX/env.sh\""
