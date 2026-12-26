@@ -68,6 +68,8 @@
 // (LITERAL+ when the server has it); what the server sends of mailbox
 // names, flags and texts comes back as it is.
 //
+// The server side of IMAP is lib/imapd.al.
+//
 // Import it as import "lib/imap.al" (it imports lib/tls.al, lib/dns.al,
 // lib/base64.al and the libraries they import).
 

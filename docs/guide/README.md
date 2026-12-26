@@ -39,6 +39,7 @@ Then, as the work needs it:
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript |
 | [Debugging and testing](debugging.md) | messages, slice checks, the reports of crashes and lldb, the DFVM text, the graph viewer, `--graph-stats`, `--graph-record` and `--graph-replay`, timing, `test fn` and `parser --test` |
 | [Network examples](../../examples/net/README.md) | servers and clients of UDP, QUIC, SMTP and HTTP, and a notes server with a page and an iOS app |
+| [Mail examples](../../examples/mail/README.md) | a small mail system: SMTP, IMAP and LDAP servers and their clients, over Maildirs |
 | [Agents and bots](../../examples/agent/README.md) | programs with a language model: one question, an assistant with tools on the terminal, a bot with a chat page, two agents as a graph |
 
 The references behind the guide, in this repository: `SYNTAX.md` (the

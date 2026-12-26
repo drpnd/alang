@@ -197,7 +197,9 @@ write), `net` (TCP for coroutines, IPv6, access lists), `udp`, `dns`
 server), `httpc` (HTTP/2 and HTTP/1.1 client, with `hpack`), `quic`
 (QUIC, client and server), `sse` (server-sent events), `proc` (start
 programs), `spawn` (coroutines that free their memory), `msg` and `graph`
-(graphs); mail: `smtp` (client and server), `imap` (client), `mail`
+(graphs); mail: `smtp` (client and server), `imap` (client), `imapd`
+(server, over Maildir), `mailbox` (mbox, Maildir, MH), `ldap` (client,
+server, filters, LDIF, a directory in memory), `mail`
 (header fields, addresses), `mime` (the parts of a mail), `charset` (mail
 and web character sets to UTF-8), `base64`, `spf`, `dkim` (checks, and
 signing), `dmarc`, `mailauth` (all three, Authentication-Results);

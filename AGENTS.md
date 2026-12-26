@@ -44,7 +44,8 @@ alang is a data flow programming language with a self-hosting compiler.
     `~/.cache/alang/seed` (`ALANG_SEED_DIR`).
 
 Other directories: `lib/` (libraries in alang: buffers, lists and maps,
-JSON, sockets, datagrams, HTTP, WebSocket, mail, TLS, QUIC, encrypted
+JSON, sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
+servers, mailboxes on the disk), directories (LDAP), TLS, QUIC, encrypted
 connections, clients of language models, agents and bots, processes,
 file systems in user space (`lib/fuse.al`: FUSE on Linux and FreeBSD by
 its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
@@ -150,6 +151,9 @@ every push.
   (`lib/tests/mlx_test.al`, every operation against NumPy with
   `mlx_check.py`) and `examples/mlx` (needs a Mac with Apple silicon and
   the Python package mlx; `run_all.sh mlx`)
+- `examples/mail/tests/run.sh`: the mail system of `examples/mail` (an
+  SMTP server that delivers into Maildirs, an IMAP server, an LDAP server
+  of the users, their clients) with Python's smtplib, imaplib and mailbox
 - `examples/agent/tests/run.sh`: the agents and the bot of
   `examples/agent` with a server that plays the model
   (`lib/tests/llm_mock.py`, which the tests of `lib/llmc.al`,

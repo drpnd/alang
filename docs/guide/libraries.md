@@ -83,8 +83,11 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Lists, maps and sets](#lists-maps-and-sets) · [JSON](#json) ·
 [Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) ·
 [Reading a mailbox: IMAP](#reading-a-mailbox-imap) ·
+[Serving mailboxes: IMAP](#serving-mailboxes-imap) ·
+[Mailboxes on the disk: mbox, Maildir, MH](#mailboxes-on-the-disk-mbox-maildir-mh) ·
 [A mail and its parts: MIME](#a-mail-and-its-parts-mime) ·
-[The checks of a mail's sender](#the-checks-of-a-mails-sender) · [QUIC](#quic) ·
+[The checks of a mail's sender](#the-checks-of-a-mails-sender) ·
+[Directories: LDAP](#directories-ldap) · [QUIC](#quic) ·
 [Agents and bots](#agents-and-bots) · [Processes](#processes) ·
 [File systems in user space (FUSE)](#file-systems-in-user-space-fuse) ·
 [Messages and graphs](#messages-and-graphs) ·
@@ -678,12 +681,24 @@ ann@example.org to bob@example.net: bytes 77
 taken, 250
 ```
 
+Addresses with UTF-8 go both ways with SMTPUTF8 (RFC 6531): the client
+asks for it when an address of the envelope has UTF-8, and fails such a
+message (-2) at a server that does not offer it; the server offers it
+and takes such addresses after `MAIL FROM:<...> SMTPUTF8`
+(`smtpd_utf8(s)`). Its answers have the codes of RFC 3463
+(ENHANCEDSTATUSCODES). Before a server delivers a message,
+`smtpd_received(s, b)` writes the trace fields of RFC 5321 at the end of
+the buffer `b`, `Return-Path` and `Received` (with the name the client
+gave, its address from `smtpd_peer(s, b)`, ESMTP, ESMTPS with TLS, ESMTPA
+after a login, "for" one recipient, and the date of `smtp_date(b, t)`).
+
 Not there: sending to the MX records of a domain (the client goes to
-the server it is given; `dns_mx` gives them), queues and retries,
-SMTPUTF8 and CHUNKING. `lib/tests/smtp_check.py` checks the server with
-Python's `smtplib` and the client with a server in Python, in all three
-modes; `examples/net/smtp_mail.al` is a program that sends a mail and one
-that takes mail in.
+the server it is given; `dns_mx` gives them), queues and retries, and
+CHUNKING. `lib/tests/smtp_check.py` checks the server with Python's
+`smtplib` and the client with a server in Python, in all three modes;
+`examples/net/smtp_mail.al` is a program that sends a mail and one that
+takes mail in, and `examples/mail/smtp_server.al` a server that delivers
+into the mailboxes of the users of a directory.
 
 ### Reading a mailbox: IMAP
 
@@ -751,6 +766,185 @@ login, literals and LITERAL+, SEARCH, FETCH in pieces and whole, STORE,
 MOVE and its fallbacks, LIST in modified UTF-7, IDLE, commands given
 together, and servers that are wrong; with `IMAP_WORLD=1` it also greets
 the servers of Gmail and Outlook.
+
+### Serving mailboxes: IMAP
+
+`lib/imapd.al` is the server side of IMAP (RFC 3501), over the Maildirs of
+`lib/mailbox.al` (below). It takes one connection as `smtpd` does, plain,
+with STARTTLS or over TLS from the first byte, and never blocks:
+`imapd_open(fd, cfg, name)` gives an `*Imapd` (`cfg` a `*TlsConfig` with a
+certificate, or 0; with one a password is taken only over TLS, unless
+`imapd_need_tls(s, false)`), `imapd_tls_now(s)` starts TLS before the
+greeting (993). `imapd_step(s)` goes on as far as it can and says
+`IMAPD_MORE` (wait for `imapd_fd(s)` as `imapd_events(s)` says, at most
+`imapd_due(s)` milliseconds), `IMAPD_CLOSED` (then `imapd_close(s)`) or
+`IMAPD_LOGIN`: a client gave a name and a password (`imapd_user(s)`,
+`imapd_password(s)`), and the program checks them, with a file, a
+directory of LDAP or anything else, and answers `imapd_allow(s, root)`
+with the Maildir of the user, or `imapd_deny(s)`.
+
+A user's mailboxes are that Maildir (INBOX) and its folders of Maildir++
+("Sent" is the directory `.Sent`, "Lists.alang" `.Lists.alang`; the
+delimiter of names is `.`; names are UTF-8 on the disk and modified UTF-7
+on the wire). The flags are those of Maildir (`\Seen` S, `\Answered` R,
+`\Flagged` F, `\Deleted` T, `\Draft` D); a message that a connection
+finds in `new/` is `\Recent` for it. The UIDs are those of `maildir_sync`,
+so several connections and other programs (the SMTP server that
+delivers, a mail program on the files) may use a Maildir at once: what
+they change is told at the next command, and every two seconds to a
+client in IDLE.
+
+The commands are those of IMAP4rev1 and of LITERAL+, SASL-IR, IDLE,
+NAMESPACE, UNSELECT, UIDPLUS, MOVE, ID, ENABLE, CHILDREN and SPECIAL-USE
+(Sent, Drafts, Trash, Junk and Archive by their names): FETCH with every
+item (ENVELOPE, BODYSTRUCTURE, sections with part numbers, HEADER.FIELDS,
+MIME, partial ones), each message with CR LF at the ends of its lines
+whatever the file has; SEARCH with every key (texts in any case of ASCII,
+as they are and with their encoded words and charsets decoded); STORE,
+COPY, MOVE, EXPUNGE, APPEND, the mailboxes and subscriptions. A command is
+at most 64 MiB with its literals (`imapd_max(s, n)`).
+
+<!-- check: compile -->
+```alang
+import "lib/imapd.al"
+import "lib/spawn.al"
+
+coro conn(fd: i64) {
+    let s = imapd_open(fd, 0, "mail.example.org")
+    let go = true
+    while go {
+        let k = imapd_step(s)
+        if k == IMAPD_LOGIN {
+            if str_eq(str_from(imapd_password(s)), "secret") {
+                imapd_allow(s, "/tmp/mail/ann")
+            } else {
+                imapd_deny(s)
+            }
+        } else if k == IMAPD_CLOSED {
+            mut go = false
+        } else if imapd_events(s) == 4 {
+            io_wait_write(fd)
+        } else {
+            io_wait_read_for(fd, imapd_due(s))
+        }
+    }
+    imapd_close(s)
+}
+
+coro listener(q: i64, sfd: i64) {
+    while true {
+        io_wait_read(sfd)
+        let fd = net_accept(sfd)
+        while fd >= 0 {
+            spawn(q, coro_new(conn, fd))
+            mut fd = net_accept(sfd)
+        }
+    }
+}
+
+fn main() (r: i64) {
+    let sfd = net_listen(net_ipv4("127.0.0.1"), 1143, 64)
+    let q = sched_new()
+    sched_spawn(q, coro_new(listener, q, sfd))
+    sched_run(q)
+    mut r = 0
+}
+```
+
+`lib/tests/imapd_check.py` checks it with Python's `imaplib`, with a
+client of raw lines, ENVELOPE and BODYSTRUCTURE against Python's `email`,
+IDLE while other connections and Python's `mailbox` change the Maildir,
+and with the client of `lib/imap.al`; `examples/mail/imap_server.al` is a
+server whose users log in with a bind to an LDAP server.
+
+### Mailboxes on the disk: mbox, Maildir, MH
+
+`lib/mailbox.al` keeps mail in files the way other programs on the same
+files do it (mutt, Dovecot, procmail, nmh, Python's `mailbox`), so that
+they can go on with them.
+
+mbox is one file, a line `From SENDER DATE` in front of each message and
+an empty line after it. A line of a message that starts with `From ` gets
+a `>` in front, and how a reader takes it away again is the kind of the
+file: `MBOX_RD` (mboxrd: every message comes back as it was), `MBOX_O`
+(mboxo, Python's), `MBOX_CL` (mboxcl2: a field Content-Length, nothing
+quoted) and `MBOX_MMDF` (MMDF: lines of four bytes 1 around each).
+`mbox_append(path, kind, sender, t, msg)` adds a message under the lock
+file `PATH.lock` and `flock`; `mbox_load(path, kind)` reads one
+(`mbox_count`, `mbox_message(m, i, b)` with the quotes taken away,
+`mbox_sender`, `mbox_time`); `mbox_save(path, m, keep)` writes it again
+with the messages of `keep`.
+
+Maildir is a directory with `tmp/`, `new/` and `cur/` and a file for each
+message: `maildir_deliver(path, msg, flags)` writes it into `tmp/` under a
+unique name (`SECONDS.MMICROSECONDSPPROCESSQCOUNT.HOST,S=SIZE,W=CRLFSIZE`)
+and moves it into `new/`, or into `cur/` with flags, in one step.
+`maildir_scan(path)` lists the messages in the order of their delivery,
+`maildir_sync(path)` the same with their UIDs (`maildir_uid`), which stay
+and grow as a server of IMAP needs them (the file `alang-uidlist`, under
+`flock`). For message `i`: `maildir_name`, `maildir_flags`,
+`maildir_read`, `maildir_vsize`, `maildir_time`, `maildir_is_new`,
+`maildir_set_flags`, `maildir_add_flag`, `maildir_remove_flag`,
+`maildir_keep` (to `cur/`), `maildir_remove`, `maildir_copy`. Folders are
+those of Maildir++: `maildir_folder(root, "Sent")` is the path
+`root/.Sent`, with `maildir_make_folder`, `maildir_folders`,
+`maildir_rename_folder` and `maildir_remove_folder`. `maildir_clean(path)`
+takes away files of `tmp/` older than 36 hours.
+
+MH is a directory with a file for each message, named by its number:
+`mh_add`, `mh_list`, `mh_read`, `mh_remove`, `mh_folders`, and the lists
+of numbers of `.mh_sequences` (`mh_seq`, `mh_seq_add`, `mh_seq_remove`).
+
+<!-- check: run -->
+```alang
+import "lib/mailbox.al"
+
+fn main() (r: i64) {
+    let box = "tmp-guide-maildir"
+    maildir_make(box)
+    let a = maildir_deliver(box, str_bytes("Subject: one\n\nFirst.\n"), "")
+    let b = maildir_deliver(box, str_bytes("Subject: two\n\nSecond.\n"), "S")
+    let md = maildir_sync(box)
+    for i in 0..maildir_count(md) {
+        println(format("uid {} flags '{}' new {} size {}", maildir_uid(md, i), str_from(maildir_flags(md, i)), maildir_is_new(md, i), maildir_vsize(md, i)))
+    }
+    maildir_add_flag(md, 0, 'F')
+    println(str_from(maildir_flags(md, 0)))
+    // the files go again: the messages, the list of UIDs, the directories
+    for i in 0..maildir_count(md) { maildir_remove(md, i) }
+    maildir_free(md)
+    for f in ["alang-uidlist", "alang-uidlist.lock", "tmp", "new", "cur"] {
+        let p = mb_join_str(box, f)
+        os_remove(p)
+        os_rmdir(p)
+    }
+    os_rmdir(box)
+    mbox_append("tmp-guide.mbox", MBOX_RD, str_bytes("ann@example.org"), 0, str_bytes("Subject: hi\n\nFrom here on.\n"))
+    let m = mbox_load("tmp-guide.mbox", MBOX_RD)
+    let text = make(Buf)
+    buf_init(text, 64)
+    mbox_message(m, 0, text)
+    print(str_from(mbox_sender(m, 0)))
+    print(" ")
+    println(mbox_time(m, 0))
+    print(str_from(buf_view(text)))
+    os_remove("tmp-guide.mbox")
+    mut r = 0
+}
+```
+
+```output
+uid 1 flags '' new true size 24
+uid 2 flags 'S' new false size 25
+F
+ann@example.org 0
+Subject: hi
+
+From here on.
+```
+
+`lib/tests/mailbox_check.py` checks every kind against Python's `mailbox`
+module, both ways, with locks, UIDs, folders and sequences.
 
 ### A mail and its parts: MIME
 
@@ -1025,6 +1219,122 @@ list of public suffixes; the field; RSA signatures against those of the
 openssl command (1024 to 4096 bits, SHA-256, -384 and -512, PKCS #8 and
 PKCS #1); signatures of DKIM made here, checked by the second
 implementation and by `lib/dkim.al`; and messages damaged at random.
+
+## Directories: LDAP
+
+`lib/ldap.al` speaks LDAP, version 3 (RFC 4511), the protocol of the
+directories that keep users, their addresses and their passwords: a
+client, the server side, search filters (RFC 4515), entries and LDIF (RFC
+2849), and a directory in memory that answers by itself.
+
+The client is `ldap_new(cfg, host, port, mode)` (`LDAP_TLS` for ldaps,
+636; `LDAP_STARTTLS`, 389; `LDAP_PLAIN`), and works as the clients of
+SMTP and IMAP: each call gives an `*LdapOp`, they go out one after the
+other, and the program waits with `ldap_wait(c, ms)` or in a coroutine for
+`ldap_fd(c)` as `ldap_events(c)` says, with `ldap_step(c)`.
+
+| Call | |
+|---|---|
+| `ldap_bind(c, dn, password)` | a simple bind (`""` and `""`: anonymous); a password only over TLS unless the mode is `LDAP_PLAIN` |
+| `ldap_search(c, base, scope, filter, attrs)` | `LDAP_BASE`, `LDAP_ONE`, `LDAP_SUB`; `attrs` names with blanks or commas between them, `""` all; `ldap_count(op)`, `ldap_entry(op, i)`, `ldap_ref(op, i)` |
+| `ldap_compare(c, dn, attr, value)` | `LDAP_COMPARE_TRUE` or `LDAP_COMPARE_FALSE` |
+| `ldap_add(c, entry)`, `ldap_modify(c, dn, mods)`, `ldap_delete(c, dn)`, `ldap_rename(c, dn, newrdn, deleteold, newsuperior)` | changes: `ldap_mods_new()` and `ldap_mod(m, LDAP_MOD_ADD, attr, value)` (`LDAP_MOD_DELETE`, `LDAP_MOD_REPLACE`) |
+| `ldap_whoami(c)`, `ldap_extended(c, oid, value)` | "Who am I?" (RFC 4532: `ldap_value(op)` is `dn:...`), another extended operation |
+| `ldap_limits(c, size, secs)`, `ldap_unbind(c)`, `ldap_free(c)` | the limits that searches ask for; the end |
+
+`ldap_status(op)` is the result code of the server (`LDAP_SUCCESS`,
+`LDAP_INVALID_CREDENTIALS`, `LDAP_NO_SUCH_OBJECT`, ...), or below 0: -1 the
+connection ended, -2 a filter that is not right, -3 no connection, -4 no
+TLS; `ldap_text(op)` the server's message. An entry (`*LdapEntry`) has its
+`dn` and attributes: `ldap_entry_first(e, "mail")`,
+`ldap_entry_count(e, name)`, `ldap_entry_value(e, name, k)`, and
+`ldap_entry_new(dn)`, `ldap_entry_str(e, name, value)` to make one.
+
+The server side takes one connection, as `smtpd` and `imapd` do:
+`ldapd_open(fd, cfg)`, `ldapd_tls_now(s)`, `ldapd_step(s)`. The library
+answers anonymous binds, StartTLS, "Who am I?", Unbind and Abandon itself,
+refuses a password before TLS (with a certificate) and critical controls
+it does not know; every other request comes to the program as
+`LDAPD_REQUEST` (`ldapd_op`, `ldapd_dn`, `ldapd_password`, `ldapd_scope`,
+`ldapd_filter`, ...), which sends entries with `ldapd_send(s, e)` (only the
+attributes that the search asked for, and never `userPassword`) and ends
+with `ldapd_done(s, code, text)`. `ldap_dir_answer(dir, s)` answers it
+from an `*LdapDir`, a directory in memory: `ldap_dir_load(path)` reads an
+LDIF file; binds check `userPassword` as it is or as `{SHA256}`,
+`{SSHA256}`, `{SHA512}`, `{SSHA512}` or `{ARGON2}` (`ldap_password_hash`
+makes `{SSHA256}` ones); `ldap_dir_admin(dir, dn, password)` names who may
+change it, and `ldap_dir_save(dir, path)` writes it back.
+`ldap_dir_search(dir, base, scope, filter)` finds entries without a
+connection.
+
+Filters: `ldap_filter(b, text)` writes the BER of a filter
+(`(&(objectClass=person)(mail=a*))`; the outer parentheses may be left
+out, `\XX` in values), `ldap_filter_text(b, f, 0)` its text again,
+`ldap_match(e, f)` tests an entry. LDIF: `ldap_ldif_parse(text)` and
+`ldap_ldif_put(b, e)`.
+
+<!-- check: run -->
+```alang
+import "lib/ldap.al"
+
+fn main() (r: i64) {
+    let ldif = "dn: dc=example,dc=org\nobjectClass: domain\ndc: example\n\ndn: uid=ann,dc=example,dc=org\nobjectClass: person\nuid: ann\ncn: Ann Example\nmail: ann@example.org\n\ndn: uid=bob,dc=example,dc=org\nobjectClass: person\nuid: bob\ncn: Bob Builder\nmail: bob@example.net\n"
+    let dir = ldap_dir_ldif(str_bytes(ldif))
+    let f = make(Buf)
+    buf_init(f, 64)
+    ldap_filter(f, str_bytes("(&(objectClass=person)(mail=*@example.org))"))
+    let found = ldap_dir_search(dir, str_bytes("dc=example,dc=org"), LDAP_SUB, buf_view(f))
+    for i in found.items() {
+        let e = dir.entries.get(i)
+        println(format("{}: {}", str_from(e.dn), str_from(ldap_entry_first(e, "cn"))))
+    }
+    let out = make(Buf)
+    buf_init(out, 256)
+    ldap_ldif_put(out, dir.entries.get(2))
+    print(str_from(buf_view(out)))
+    mut r = 0
+}
+```
+
+```output
+uid=ann,dc=example,dc=org: Ann Example
+dn: uid=bob,dc=example,dc=org
+objectClass: person
+uid: bob
+cn: Bob Builder
+mail: bob@example.net
+
+```
+
+<!-- check: compile -->
+```alang
+import "lib/ldap.al"
+
+fn main() (r: i64) {
+    let cfg: *TlsConfig = tls_config()
+    let n: i64 = tls_config_system_roots(cfg)
+    let c: *Ldap = ldap_new(cfg, "ldap.example.org", 389, LDAP_STARTTLS)
+    let b: *LdapOp = ldap_bind(c, "uid=ann,ou=people,dc=example,dc=org", "secret")
+    let s: *LdapOp = ldap_search(c, "dc=example,dc=org", LDAP_SUB, "(mail=bob@example.org)", "cn mail")
+    ldap_unbind(c)
+    while !ldap_closed(c) && ldap_wait(c, 10000) { }
+    if !ldap_ok(b) { println(format("bind: {}", ldap_status(b))) }
+    for i in 0..ldap_count(s) {
+        let e: *LdapEntry = ldap_entry(s, i)
+        println(format("{}: {}", str_from(e.dn), str_from(ldap_entry_first(e, "cn"))))
+    }
+    ldap_free(c)
+    mut r = 0
+}
+```
+
+Not there: SASL binds, referrals that are followed, paged results and
+other controls. `lib/tests/ldap_check.py` checks the filters, the matching,
+LDIF and the passwords against implementations in Python, the server with
+a client of raw BER and with `ldapsearch`, `ldapwhoami`, `ldapcompare` and
+`ldapmodify` of OpenLDAP, and the client with the server and with the
+`slapd` of macOS. `examples/mail/ldap_server.al` serves an LDIF file, and
+`examples/mail/ldap_search.al` searches.
 
 ## QUIC
 
@@ -2110,6 +2420,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/agent/` | programs with language models: `ask.al` (one question, the answer as it comes), `assistant.al` (an agent on the terminal with a clock, a calculator, a folder to read and notes), `server.al` (a bot with its chat page), `pipeline.al` (two agents as nodes of a graph), and `tools.al`, the tools they share ([its README](../../examples/agent/README.md)) |
 | `examples/mlx/` | programs of `lib/mlx.al` on Apple's GPU: `matmul.al` (the product of matrices and its speed, in f32 and TF32), `mandelbrot.al` (a kernel of Metal written in the program), `attention.al` (a transformer's attention), each checked against alang on the CPU ([its README](../../examples/mlx/README.md)) |
 | `examples/fuse/` | file systems of `lib/fuse.al`: `hellofs.al` (only reads: a greeting, a clock, files of numbers and a link) and `memfs.al` (a file system in memory: files, directories, new names, links, permissions, times) ([its README](../../examples/fuse/README.md)) |
+| `examples/mail/` | a small mail system: an SMTP server that delivers into Maildirs and mbox files, an IMAP server, an LDAP server of the users, and their clients (`smtp_client.al` writes mail with MIME, `imap_client.al` reads and moves it, `ldap_search.al`) ([its README](../../examples/mail/README.md)) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
 | `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `lib/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
 
@@ -2389,6 +2700,7 @@ Write these yourself, or ask for them in the repository:
   `lib/tests/http_test.al`); the text of numbers is `format`
   ([language](language.md#formatting));
 - dates (`time_now_ns()` of `lib/time.al` is the time since 1970, with no
-  calendar on it), and the list of the files in a folder (`proc_mkdir`
-  makes one). Environment variables are there: `os_env(name)` of
-  `lib/os.al` ([build and run](build-and-run.md#arguments-input-output-and-status)).
+  calendar on it; `smtp_date` of `lib/smtp.al` and `mime_date` of
+  `lib/mime.al` write the dates of mail). The files of a folder are there:
+  `os_dir_open` of `lib/os.al`, and environment variables: `os_env(name)`
+  ([build and run](build-and-run.md#arguments-input-output-and-status)).
