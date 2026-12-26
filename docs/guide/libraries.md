@@ -32,6 +32,8 @@ that before you use one.
 | `lib/sha256.al`, `lib/sha512.al`, `lib/sha3.al` | SHA-256 (also in pieces), HMAC-SHA256 and HKDF-SHA256; SHA-512, SHA-384 and HMAC-SHA384; SHA-3 and SHAKE | |
 | `lib/aes.al` | AES (128, 192 and 256 bits) and AES-GCM, in constant time | |
 | `lib/blake2b.al` | BLAKE2b, with a key or without, at once or in pieces | |
+| `lib/blake3.al` | BLAKE3: plain, with a key, as a key derivation; any length of output; large inputs on every processor; the tree of an input and proofs of its ranges | |
+| `lib/store.al` | the store: objects that never change, named by the hash of their bytes (blobs, trees), references of five numbers, names that swap, pins, a collector ([below](#the-store-objects-and-names)) | blake3, os, str, buf, set |
 | `lib/argon2.al` | Argon2id: a key from a password, with as much memory as you say | blake2b |
 | `lib/bls12381.al` | the curve BLS12-381: its fields, the groups G1 and G2, the pairing, hashing to G1 (RFC 9380) | sha256 |
 | `lib/bbs.al` | BBS signatures and their proofs that show some messages and hide the rest | bls12381 |
@@ -90,6 +92,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Directories: LDAP](#directories-ldap) · [QUIC](#quic) ·
 [Agents and bots](#agents-and-bots) · [Processes](#processes) ·
 [File systems in user space (FUSE)](#file-systems-in-user-space-fuse) ·
+[The store: objects and names](#the-store-objects-and-names) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pairings and BBS](#pairings-and-bbs) ·
@@ -2051,6 +2054,196 @@ file system in memory); `bash examples/fuse/tests/run.sh` tests the
 library without a mount and, where FUSE is there, `memfs` against a plain
 directory through the kernel.
 
+## The store: objects and names
+
+`lib/store.al` keeps data as **objects** that never change. An object is
+named by the BLAKE3 hash of its bytes, its id, so the same bytes are one
+object wherever they are put, a reference to it is five numbers, and
+whoever has the id can check the bytes. A **blob** is any bytes (the
+elements of a slice, a file); a **tree** is a list of named references to
+blobs and trees: a folder, a set of tensors, the results of a run. A
+**name** is the one thing that changes: it holds one object and moves to
+another only by compare-and-swap.
+
+A machine has one store for its user, the folder `~/.alang/store`
+(`ALANG_STORE` in the environment, or `store_open(dir)`, names another).
+Every program of the user reads and writes it, so they share objects
+without a request. A blob is a plain file there, which `view()` maps
+read-only: a tensor of several GiB costs no memory until it is touched.
+
+| Call | Gives | |
+|---|---|---|
+| `store_put(xs)` | `Result<Ref<T>, string>` | the elements of the slice `xs: [T]` as a blob: hashed (large ones on every processor) and written once; nothing is written when the object is there |
+| `store_writer()`, `w.write(bytes)`, `w.finish()` | a `Ref<u8>` | a blob of bytes that come in pieces, hashed while they are written (`w.cancel()` gives the writer up) |
+| `r.view()` | `Result<[T], string>` | the whole blob, mapped read-only; a write through it stops the program |
+| `r.range(a, b)` | `Result<[T], string>` | the elements `a` to `b - 1` only |
+| `r.has()`, `r.done()`, `r.hex()` | | whether the blob is on this machine; one view or range given back (what it gave is not used after the last one); the id in hex |
+| `r.obj()`, `r.obj_as("[f32]")`, `tree_obj(t)` | a `StoreObj` | a reference as an object of any kind (the id, the length, the kind, a type id), for a tree, a name or a pin |
+| `o.blob()`, `o.tree()`, `o.expect("[f32]")` | | an object as a `Ref<T>` (the place of the result names `T`) or a `Ref<Tree>`; `expect` gives the object itself when it has that type, else an `Err` |
+| `tree_new()`, `t.add(name, o)`, `t.finish()` | a `Ref<Tree>` | a tree, entry by entry in their order (names need not differ) |
+| `tree_read(t)`, `t.count()`, `t.at(i)`, `t.get(name)`, `t.free()` | a `TreeEntry` (`name`, `obj`) | a tree read into memory |
+| `name_get(name)` | a `StoreName` | what the name holds: `obj`, `version` (0: never set), `time`, `by`; an `obj` of the kind `STORE_NONE` when it was taken away |
+| `name_swap(name, old, o)` | `Result<bool, string>` | the name holds `o` when it still held what `old` (of `name_get`) says: `true`; `false` when another writer moved it meanwhile. `store_nothing()` for `o` takes the name away |
+| `name_log(name)`, `name_list()` | | the versions of a name, the oldest first; the names |
+| `store_pin(o)`, `store_unpin(o)`, `store_pins()` | | an object, and what it reaches when it is a tree, stays when the collector runs |
+| `store_gc(days, grace, dry)` | a `StoreGc` | takes away what no name holds, or held in the last `days` days, and no pin holds, directly or through trees, when it is older than `grace` seconds; `dry` only counts |
+| `store_linker(path)`, `lk.link(off, len)`, `lk.close()`; `store_link(path)` | a `StoreObj` | a linked object: a range of a file outside the store (the whole file), hashed but not copied; the path is the whole path from `/` |
+| `store_find(text)`, `store_check(o)` | | the object of an id in hex, a name, or a name and the way to an entry below its tree (`models/demo/config.json`); whether the bytes on this machine have the id |
+
+`Ref<T>` is a struct of five numbers (the id in four `u64`, and the
+length in bytes), so it stands in any struct that crosses hosts in a
+graph ([distributed](distributed.md)). `T` is the type of the elements: a
+number, a `bool` or a struct of those; the bytes of a string are a
+`Ref<u8>`. A struct with an address or a string in it is stored as its
+bytes, which mean nothing in another program: the library cannot see
+that, so do not put one. A tree is a `Ref<Tree>`.
+
+The type of a blob is not in its bytes: the same bytes are one object
+under any type. A tree entry and a name may hold a **type id** beside
+the reference, the hash of a text that spells the type as the program
+chooses (`"[f32]"`, `"[f32; 262144 x 1536]"`, `"struct{id:i64,price:f64}"`),
+and `o.expect(text)` refuses an object of another type, or of none,
+before a byte of it is read.
+
+<!-- check: run env="ALANG_STORE=tmp/guide-store" -->
+```alang
+import "lib/store.al"
+
+struct Tile { row: i64, pixels: Ref<f32> }     // six numbers: it crosses hosts
+
+fn run() (r: Result<i64, string>) {
+    let px: [f32] = make([f32], 4096)
+    for i in 0..px.len {
+        mut px[i] = i
+    }
+    let t = Tile { row: 7, pixels: store_put(px)? }     // hashed, written once
+    free(px)
+    println(t.pixels.hex())
+    println(t.pixels.len)
+
+    let back: [f32] = t.pixels.view()?          // the object, mapped read-only
+    println(back[4095])
+    let part: [f32] = t.pixels.range(100, 104)? // four of its floats
+    println(part[0])
+    t.pixels.done()
+    t.pixels.done()
+
+    // a tree: the floats with their type, and a blob that came in pieces
+    let w = store_writer()?
+    w.write(str_bytes("row 7, "))?
+    w.write(str_bytes("4096 floats\n"))?
+    let notes: Ref<u8> = w.finish()?
+    let tree = tree_new()
+    tree.add("pixels", t.pixels.obj_as("[f32]"))
+    tree.add("notes.txt", notes.obj())
+    let dir: Ref<Tree> = tree.finish()?
+    println(dir.len)
+
+    // the name holds the tree when nobody moved it since name_get
+    let old = name_get("guide/tiles")?
+    println(name_swap("guide/tiles", old, tree_obj(dir))?)
+    println(name_swap("guide/tiles", old, tree_obj(dir))?)
+
+    // another program: from the name to the floats, with their type
+    let now = name_get("guide/tiles")?
+    let rd = tree_read(now.obj.tree())?
+    let e = rd.get("pixels")?
+    let again: Ref<f32> = e.obj.expect("[f32]")?.blob()
+    println(again.len / 4)
+    match e.obj.expect("[i64]") {
+        Ok(o) => println("an [i64]"),
+        Err(msg) => println("not an [i64]")
+    }
+    rd.free()
+    Ok(0)
+}
+
+fn main() (r: i64) {
+    match run() {
+        Ok(v) => mut r = 0,
+        Err(e) => {
+            println(e)
+            mut r = 1
+        }
+    }
+}
+```
+
+```output
+5fea5d1456eea10919ef39f585781bdfe1db27be1c59c4cfa459f4f2f4ed3513
+16384
+4095.0
+100.0
+2
+true
+false
+4096
+not an [i64]
+```
+
+(The sample's store is the folder `tmp/guide-store`.) A second run prints
+the same: the objects are there already, and the first swap wins again,
+from the version that the run before left.
+
+- **Names.** `name_swap` is the only way a name changes, and there are
+  no locks: a writer that gets `false` reads the name again and decides.
+  Everything a name reaches never changes, so a reader that has read the
+  name once has a whole, fixed version, whatever is written meanwhile.
+  The versions of a name are files `names/NAME/1`, `2`, ...: its history,
+  which `name_log` gives and `dfvm-store name --log NAME` prints.
+- **The collector.** Nothing is deleted while it is in use by a name, an
+  old version of a name of the last `days` days, or a pin. What was just
+  put and has no name yet is protected by the grace time (an hour in
+  `dfvm-store gc`). A daemon does not run the collector by itself yet.
+- **Linked objects.** A model of 16 GB must not fill the disk twice:
+  `dfvm-store put --link` hashes the files where they are and notes the
+  path, the range, and the size and the time of the file. `view()` maps
+  that file. When the file has changed, the object is not in this store
+  any more (`has()` is `false`, `view()` an `Err` that names the file),
+  so no other bytes are ever given under the id.
+- **Large trees.** A list of more than 4096 entries is stored in parts;
+  `at(i)` and `get(name)` read through them.
+- **Threads.** Several threads may use the store at once; call
+  `store_open("")` once before they start.
+- A reference to an object that is on another machine cannot be read
+  yet (`has()` is `false`); a table of results that need not be computed
+  again, `source("store:NAME")` in a graph and a limit for the disk are
+  not built.
+
+`dfvm-store` is the store from the shell (`docs/guide/install.sh` puts it
+into `~/.alang/bin`):
+
+```bash
+dfvm-store put results/ --name runs/today      # a folder as a tree: "tree ID ENTRIES"
+dfvm-store ls                                  # the names and what they hold
+dfvm-store ls runs/today                       # the entries of a tree
+dfvm-store get runs/today/report.txt out.txt   # an entry by its way; a tree as a folder
+dfvm-store name runs/best runs/today           # another name for the same object
+dfvm-store name --log runs/today               # its versions
+dfvm-store pin ID                              # keep an object without a name
+dfvm-store gc --dry-run                        # what the collector would take
+dfvm-store check                               # read every named object and compare
+dfvm-store hash big.bin                        # the id of a file, and the speed
+
+# a model of the cache of Hugging Face, without a second copy
+dfvm-store put --link ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/* \
+    --name models/gemma4-e4b-it
+gemma4_fast store:models/gemma4-e4b-it --chat
+```
+
+With `--link`, a safetensors file becomes a tree with one linked object
+for each tensor (each with its type, `[bf16; 262144 x 2560]`), so that a
+program maps the tensors it needs and a new version of a model shares
+every tensor that did not change. Gemma 4 E4B (16 GB, 2130 tensors) is
+linked in 2 to 5 seconds on an M5 Max and takes 23 MB in the store;
+`lib/llm` runs it from the name ([below](#language-models)).
+
+BLAKE3 (`lib/blake3.al`) hashes 1.8 GB a second on one processor of an M5
+Max and 20 to 27 GB a second on all of them. `lib/tests/store_check.py`
+checks the library and the tool against a second reader and writer of
+the folder in Python, and `lib/tests/blake3_check.py` the hash against
+the official test vectors.
+
 ## Messages and graphs
 
 `lib/msg.al` gives messages, blocks of bytes whose address travels
@@ -2084,6 +2277,8 @@ machine and [distributed](distributed.md) over several.
 | `aes_key(ctx, key)`, `aes_gcm_seal(ctx, iv, aad, src, n, dst, tag)`, `aes_gcm_open(...)`, `aes_wipe(ctx)` | AES-GCM with a key of 16, 24 or 32 bytes and a nonce of 12 (`ctx` of `aes_size()` bytes); `open` gives 1 and decrypts only when the tag is right. Bitsliced, so no table is read at an index that depends on a secret; about 70 MB/s on an M-series Mac |
 | `sha3_256(data, d)`, `sha3_512(data, d)`, `shake256(data, out)` | SHA-3, SHAKE |
 | `blake2b(d, key, data)`; `blake2b_init(st, outlen, key, kn)`, `blake2b_add(st, p, n)`, `blake2b_end(st, out)` (`blake2b_size()`) | BLAKE2b (RFC 7693): `d.len` bytes (1 to 64) of the hash, with a key of 0 to 64 bytes (an empty one: none); 0, or -1 for lengths outside these. The key is marked `secret`; `blake2b_end` wipes the state |
+| `blake3(d, data)`, `blake3_keyed(d, key, data)`, `blake3_derive_key(d, context, material)`; `blake3_init(st)`, `blake3_init_keyed(st, key)`, `blake3_init_derive(st, context)`, `blake3_add(st, p, n)`, `blake3_end(st, d)` (`blake3_size()`) | BLAKE3: `d.len` bytes of the hash (any length; 32 is the usual one), plain, with a key of 32 bytes (-1 for another length), or as a key for a context (a text that names the use) from key material; in pieces through a state, which may go on after its end. Eight chunks at a time go through a vector kernel |
+| `blake3_tree(id, outboard, p, n, key, flags)`, `blake3_proof(to, outboard, g, ga, gb)`, `blake3_range_ok(id, len, ga, gb, nodes, data, key, flags)`; `blake3_stream_new(key, flags)`, `_add`, `_end`; `blake3_mode_plain(key)`, `_keyed`, `_derive` | the tree of BLAKE3, for a store: the hash of a large input on every processor with its outboard (the inner nodes from groups of 64 KiB up, `blake3_outboard_size(n)` bytes), the nodes that prove a range of groups, and the check of such a range against the hash alone; the same hash and outboard for bytes that come in pieces; the 8 words of key and the flags of a mode |
 | `argon2id(tag, pass, salt, secret, ad, m, t, p, work)`, `argon2_work(m, p)` | Argon2id (RFC 9106, version 0x13): `tag.len` bytes (4 or more) from a password and a salt (8 bytes or more), with `m` KiB of memory, `t` passes and `p` lanes, in `work` that you give (`argon2_work(m, p)` bytes) and that is wiped before it returns; `secret` and `ad` may be empty. 0, or a negative number for a parameter out of bounds: -1 the tag, -2 the salt, -3 `p`, -4 `m` (below 8 `p`), -5 `t`, -6 `work` too short, -7 an input of 4 GiB or more |
 | `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` | ML-KEM-768 (FIPS 203) |
 | `x25519(out, k, u)` | X25519 (RFC 7748) |
@@ -2579,6 +2774,13 @@ bash examples/llm/build.sh /tmp/llm
 /tmp/llm ~/models/gemma-4-12B-it --serve --port 8080
 /tmp/llm ~/models/gemma-4-12B-it --prompt 2,818,5279 --tokens 20
 ```
+
+The model may be one of the store ([above](#the-store-objects-and-names)):
+`/tmp/llm store:models/gemma4-e4b-it --chat` reads the tree that
+`dfvm-store put --link FOLDER --name models/gemma4-e4b-it` made of the
+model's folder, each tensor where the store has it, and `config.json`
+and `tokenizer.json` as entries of the tree. The name alone
+(`models/gemma4-e4b-it`) does when no file or folder has that path.
 
 `lib/llm/cpu.al` in place of `cpu_mlx.al` is the CPU engine alone.
 `lib/llm/build.sh PROGRAM.al OUT` (which `examples/llm/build.sh` calls)

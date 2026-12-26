@@ -62,7 +62,7 @@ A real model of the other families has not been run yet.
 | `chat.al` | `--chat`: a conversation, one message per line, the answer as it comes; the tokens of a turn (`tt_add`, `seg_*`); `--encode`, `--decode` |
 | `serve.al` | `--serve`: OpenAI's chat completions over HTTP/1.1 on `lib/http.al`, `lib/json.al` and `lib/net.al`, with sampling (`temperature`, `top_p`, `top_k`, `seed`) and stop strings; the server is a graph, `srv_graph`: listeners, `spawn srv_conn` for every connection, the model |
 | `tokenizer.al`, `bytelevel.al`, `unicode.al` | a `tokenizer.json` of Hugging Face's tokenizers with a BPE model: with byte fallback (Gemma), or byte-level with the text split by a regular expression (GLM, Qwen, Llama 3, GPT-2): the same ids as the `tokenizers` library; tokens written as UTF-8 text |
-| `safetensors.al` | `st_open` maps a model's file or all its parts and reads the headers; tensors by name (a hash), of the types bf16, f32, f16, fp8 and f64 |
+| `safetensors.al` | `st_open` maps a model's file or all its parts and reads the headers; tensors by name (a hash), of the types bf16, f32, f16, fp8 and f64. A model of the store (`lib/store.al`): `st_open_store` maps every tensor where the store has it, and `st_file` gives the file of an entry beside the model |
 | `vec.al` | vectors of f32 as slices (each step a vector kernel of the DFVM), `exp64` and `sincos` |
 | `text.al` | printing, `fail`, texts as slices, numbers in text, arguments |
 | | **the backends** |
@@ -348,7 +348,22 @@ PROGRAM MODEL --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]..
 PROGRAM --tokenizer FILE --encode TEXTS | --decode
 ```
 
-and the backend's options. The top of `main.al` and of `serve.al`
+and the backend's options. MODEL is the folder of a model, its
+safetensors file (one of its parts), or a model of the store: with
+
+```bash
+dfvm-store put --link ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/* --name models/gemma4-e4b-it
+```
+
+the folder is a tree of the store (`lib/store.al`; `docs/guide/libraries.md`,
+"The store: objects and names") whose safetensors files are trees with
+one linked object for each tensor: nothing is copied, and the 16 GB of
+Gemma 4 E4B are hashed in 2 to 5 seconds. `PROGRAM store:models/gemma4-e4b-it`
+then reads the model by that name (the name alone does when no file or
+folder has that path): each tensor is mapped where the store has it,
+and `config.json`, `tokenizer.json` and `generation_config.json` are
+entries of the tree. A file of the model that changes takes its objects
+out of the store, and the program says which file. The top of `main.al` and of `serve.al`
 describe every option; `examples/gemma4_cpu/fast/README.md` has the
 chat, the tokenizer and the server in detail.
 

@@ -44,7 +44,8 @@ alang is a data flow programming language with a self-hosting compiler.
     `~/.cache/alang/seed` (`ALANG_SEED_DIR`).
 
 Other directories: `lib/` (libraries in alang: buffers, lists and maps,
-JSON, sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
+JSON, a store of objects named by their BLAKE3 hash (`lib/store.al`,
+`lib/blake3.al`; its tool `dfvm-store` is `dfvm/store/store.al`), sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
 servers, mailboxes on the disk), directories (LDAP), TLS, QUIC, encrypted
 connections, clients of language models, agents and bots, processes,
 file systems in user space (`lib/fuse.al`: FUSE on Linux and FreeBSD by
@@ -53,8 +54,10 @@ its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
 `tools/mlx/alang_mlx.cpp`, programs built by `tools/mlx/build.sh`),
 graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
 language models on the CPU and, with `--backend mlx`, on Apple's GPU
-through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format and the
-daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
+through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format, the
+daemon `dfvmd` in `dfvm/daemon/`, the control plane `dfvm-control` in
+`dfvm/control/` and `dfvm-store`, the store from the shell, in
+`dfvm/store/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
 viewer, editor and live view of the graph of a program; `fuse/`, the
 relay of `lib/fuse.al` on macOS; `mlx/`, the bridge of `lib/mlx.al`), `docs/guide/` (the guide

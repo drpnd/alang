@@ -203,6 +203,10 @@ server, filters, LDIF, a directory in memory), `mail`
 (header fields, addresses), `mime` (the parts of a mail), `charset` (mail
 and web character sets to UTF-8), `base64`, `spf`, `dkim` (checks, and
 signing), `dmarc`, `mailauth` (all three, Authentication-Results);
+`store` (objects named by their hash: `store_put(xs)` gives a `Ref<T>`
+of five numbers, `r.view()` maps it; trees, names that swap, pins, a
+collector; `dfvm-store` in the shell), `blake3` (also large inputs on
+every processor, and proofs of ranges);
 `sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `blake2b`,
 `argon2` (Argon2id, for passwords), `aes` (AES-GCM), `mlkem`, `secure`
 (encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`

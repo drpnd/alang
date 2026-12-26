@@ -240,6 +240,24 @@ Whoever has the token can run programs on the machine of the daemon; read
 [dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md) before you let it listen on
 a network.
 
+### Keep Data as Objects
+
+`lib/store.al` is a store of objects that never change, each named by
+the BLAKE3 hash of its bytes: a blob (the elements of a slice, a file)
+or a tree of named references. A reference is five numbers, `view()`
+maps an object read-only, and a name moves from one object to another
+only by compare-and-swap. `dfvm-store` is the store from the shell; with
+`--link` it takes a model of 16 GB in without a second copy, and
+`lib/llm` runs it by its name
+([the guide](docs/guide/libraries.md#the-store-objects-and-names)).
+
+```bash
+dfvm-store put results/ --name runs/today      # a folder as a tree
+dfvm-store ls runs/today
+dfvm-store put --link ~/models/gemma-4-E4B-it --name models/gemma4-e4b-it
+gemma4_fast store:models/gemma4-e4b-it --chat
+```
+
 ### Mount a File System
 
 `lib/fuse.al` makes a program a file system in user space (FUSE): what
@@ -340,7 +358,7 @@ every push, on macOS and Linux.
 ./selfhost/tests/run_kernel_tests.sh   # kernel functions and register functions (also run_vec_tests.sh: vector kernels)
 ./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)
 ./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
-bash lib/tests/run.sh                  # the libraries
+bash lib/tests/run.sh                  # the libraries (among them BLAKE3 and the store, with dfvm-store)
 bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
 bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python
 bash examples/fuse/tests/run.sh        # lib/fuse.al without a mount, and memfs and hellofs mounted where FUSE is there
@@ -363,8 +381,10 @@ alang/
 │   └── tests/          # Self-hosting tests (run_all.sh runs all suites)
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
-│   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP
-├── lib/                # Libraries: buffers, lists and maps, JSON, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
+│   ├── daemon/         # dfvmd: runs DFVM programs that come over HTTP
+│   ├── control/        # dfvm-control: the control plane of an overlay network of daemons
+│   └── store/          # dfvm-store: the store of objects from the shell
+├── lib/                # Libraries: buffers, lists and maps, JSON, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # 160+ example programs
