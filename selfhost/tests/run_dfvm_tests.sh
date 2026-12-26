@@ -4192,6 +4192,28 @@ fn main() (r: i64) {
 }" \
     "0 -17 true -17 0 0 0 -2 true 0 true 0 0 -2" 0
 
+# The same with the C library (macOS: --object --libc), where each of
+# these calls is a function of C behind a small routine that the
+# assembler writes (os_stub).  The routines of the calls with the highest
+# numbers were not written once, and such a call went to the start of the
+# program.
+if [ "$(uname -s)" = Darwin ] && [ -z "$OBJ_FLAGS" ] && [ "${DFVM_NATIVE:-1}" != "0" ] \
+    && [ -f "$TMPDIR/dfvm_directories.dfasm" ]; then
+    TOTAL=$((TOTAL + 1))
+    if "$DFVM_AS" "$TMPDIR/dfvm_directories.dfasm" "$TMPDIR/dfvm_directories_libc.o" --object --libc \
+            > "$TMPDIR/dfvm_directories_libc.log" 2>&1 \
+        && link_object "$TMPDIR/dfvm_directories_libc" "$TMPDIR/dfvm_directories_libc.o" \
+            >> "$TMPDIR/dfvm_directories_libc.log" 2>&1 \
+        && [ "$(within 10 "$TMPDIR/dfvm_directories_libc" | head -20 | tr '\n' ' ')" = "0 -17 true -17 0 0 0 -2 true 0 true 0 0 -2 " ]; then
+        echo "PASS: dfvm_directories_libc"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: dfvm_directories_libc - the directories with the C library (--object --libc)"
+        cat "$TMPDIR/dfvm_directories_libc.log"
+        FAIL=$((FAIL + 1))
+    fi
+fi
+
 # The clock writes nothing but its 16 bytes: the system call gettimeofday
 # of macOS writes mach_absolute_time to its third argument when that is
 # not 0, and before the fix the register held what a call before left

@@ -267,6 +267,7 @@ const SYS_RENAME = 53
 const SYS_RMDIR = 54
 const SYS_GETDENTS = 55
 const SYS_FLOCK = 56
+const SYS_COUNT = 57        // one more than the highest of them
 
 // The builtins of DFVM by their numbers (call_builtin; builtin_id has
 // their names in DFVM assembly).  The same numbers as in

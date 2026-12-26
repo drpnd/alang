@@ -2516,7 +2516,7 @@ fn os_stubs() (r: i64)
 {
     let i: i64 = 0
     mut i = 1
-    while i < 49 {
+    while i < SYS_COUNT {
         if __mem_load(g_os_use + i * 8) == 1 {
             __mem_store(g_os_off + i * 8, g_code_pos)
             mut r = os_stub(i)
