@@ -1019,10 +1019,26 @@ fn md_read_dirs(md: *Maildir) {
     }
 }
 
-// true when a comes before b: by the time, then by the name.
+// The microseconds of a unique name (SECONDS.MMICROS...), or -1.
+fn md_micros(name: [u8]) (r: i64) {
+    mut r = -1
+    let i = 0
+    while i < name.len && name[i] != '.' { mut i = i + 1 }
+    if i + 2 < name.len && name[i + 1] == 'M' { mut r = mb_number(name, i + 2) }
+}
+
+// true when a comes before b: by the time, then by the microseconds of
+// the name (written without zeros in front, so not by its text), then by
+// the name.
 fn md_before(a: MdMsg, b: MdMsg) (r: bool) {
     if a.time != b.time {
         mut r = a.time < b.time
+        return
+    }
+    let ua = md_micros(a.name)
+    let ub = md_micros(b.name)
+    if ua != ub {
+        mut r = ua < ub
         return
     }
     let n = a.name.len
