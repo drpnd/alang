@@ -16,6 +16,7 @@ Contents: [A graph for several hosts](#a-graph-for-several-hosts) ·
 [Groups and lost hosts](#groups-and-lost-hosts) ·
 [A copy for every value on a group](#a-copy-for-every-value-on-a-group) ·
 [A graph that outlives its daemon](#a-graph-that-outlives-its-daemon) ·
+[Large data: references to objects](#large-data-references-to-objects) ·
 [Speed](#speed) · [Limits](#limits)
 
 ## A graph for several hosts
@@ -292,6 +293,113 @@ and it takes part again when it is back.
 answer, what is still lost and what it costs; setting it up is in
 [install](install.md#dfvmd-a-standby).
 
+## Large data: references to objects
+
+A message has at most 256 MiB, and every value between hosts passes the
+hub. Data that is large, or that a node reads only a part of, travels as
+a **reference** instead: the node that makes it puts it into the store
+of its machine ([libraries](libraries.md#the-store-objects-and-names)),
+and sends a `Ref<T>`, the id and the length, five numbers. Nothing else
+moves when the reference arrives. When a node on another host calls
+`view()` or `range(a, b)`, its daemon fetches the bytes from the daemon
+that has them, straight from the one to the other, checks them against
+the id, and the node maps them.
+
+<!-- check: run env="ALANG_STORE=tmp/guide-store" -->
+```alang
+import "lib/store.al"
+
+struct Tile { row: i64, pixels: Ref<f32> }      // six numbers on the edge
+
+coro rows(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if chan_send(out, i) != 1 { break }
+    }
+}
+
+coro render(from: chan<i64>, to: chan<Tile>) {
+    for row in from {
+        let px: [f32] = make([f32], 65536)
+        for i in 0..px.len {
+            mut px[i] = row * 1000 + i % 7
+        }
+        match store_put(px) {                   // into the store of this host
+            Ok(r) => {
+                let e: i64 = chan_send(to, Tile { row: row, pixels: r })
+            },
+            Err(why) => {
+                let e: i64 = graph_fail(why)
+            }
+        }
+        free(px)
+    }
+}
+
+coro brightness(from: chan<Tile>) {
+    let total: f64 = 0.0
+    for t in from {
+        // 16 of the 65536 floats: the daemon fetches the group that has them
+        match t.pixels.range(0, 16) {
+            Ok(px) => {
+                for v in px { mut total = total + v }
+                t.pixels.done()
+            },
+            Err(why) => println(why)
+        }
+    }
+    println(total)
+}
+
+graph main {
+    jobs = chan<i64>(8)
+    tiles = chan<Tile>(8)
+    rows(graph_num(0, 4)) |> jobs
+    jobs |> @workers/render |> tiles
+    tiles |> brightness
+}
+```
+
+```output
+96172.0
+```
+
+Run as one program, as here, every node has the same store, and the
+range is a map of a file that is there. On daemons, `render` runs on the
+host `workers` and puts each row of 256 KiB into the store of that
+machine; `brightness` on the hub gets 48 bytes for each tile, and for
+each `range(0, 16)` its daemon fetches one group of 64 KiB, the unit in
+which objects travel and are checked. `view()` fetches the whole object;
+after that it is an object of the reading machine too.
+
+- **What a node gets.** `range` and `view` give an `Err` when no daemon
+  of the graph has the object, when none can be reached, or when the
+  bytes that came do not have the id (`the bytes do not have the id ...:
+  a piece of it is refused`): no other bytes are ever given under a
+  reference. `r.has()` says whether the whole object is on this machine,
+  without a fetch.
+- **Small reads move little.** Bytes travel in groups of 64 KiB with
+  the nodes of the hash tree that prove them, at most 4 MiB a request. A
+  node that read a hundredth of a blob of 272 MiB moved 1.01% of its
+  bytes (two daemons on one M5 Max, 0.3 s with making the blob), and a
+  second read of the same part moves nothing: the groups stay in the
+  store of the reading daemon.
+- **The call waits.** A node that reads an object of another machine
+  waits for the daemon, and holds its thread meanwhile: the other nodes
+  of that part wait with it unless the part has more threads.
+- **Who must reach whom.** The reading daemon dials the one that has
+  the object, at the address that the hub has for it, with a secret that
+  the hub made for this run; when it cannot reach it, the bytes come
+  through the hub, which only passes them on. The daemons need a store
+  folder each (`dfvmd --store DIR`, else `~/.alang/store`); two daemons
+  of one user on one machine share a store, and then nothing is fetched.
+- **How long an object stays.** A reference does not keep its object:
+  the collector (`dfvm-store gc`, run by hand) takes what no name and no
+  pin holds and is older than an hour. Give what must stay a name
+  (`name_swap`) or a pin.
+- A page cannot read objects yet, and a group does not give a value to
+  the host that already has its data (`DAEMON.md`, "The store", has what
+  is not there yet).
+
 ## Speed
 
 Values travel through the hub (a star): only the hub must reach the other
@@ -313,7 +421,8 @@ at about 310 MB/s between two daemons of one M5 Max.
 ## Limits
 
 - 32 hosts, 1024 nodes and edges, 4096 copies of a node, 256 MiB for a
-  message.
+  message (a reference to an object of any size is 40 bytes:
+  [above](#large-data-references-to-objects)).
 - A run that outlives its client (a graph with a standby waits `--wait`
   seconds for it), input while a program runs, and calls
   of `export fn`s on a daemon are not there yet.

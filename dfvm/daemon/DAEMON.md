@@ -33,7 +33,8 @@ where its token is, and a line for every program and run.
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
       [--silence N] [--wait N] [--record MIB] [--read N]
-      [--connections N] [--per-address N] [--net | --relay] [--hidden]
+      [--connections N] [--per-address N] [--store DIR]
+      [--net | --relay] [--hidden]
 dfvmd join CODE [--dir DIR]
 ```
 
@@ -52,6 +53,7 @@ dfvmd join CODE [--dir DIR]
 | `--read` | 10 | in how many seconds a request must come (1 to 3600), see "Limits" |
 | `--connections` | 128 | how many connections may be open at once (2 to 4096) |
 | `--per-address` | 16 | how many of them one address may have that have not shown the token, once half of them are open (1 to 4096) |
+| `--store` | `ALANG_STORE`, else `~/.alang/store` | the folder of the store of objects, which the programs of the daemon share with it (see "The store") |
 | `--net` | | be a node of the overlay network that `dfvmd join` has joined (see "The overlay network") |
 | `--relay` | | `--net`, and a relay of the network too (its certificate needs the role `relay`) |
 | `--hidden` | | give the map of the network no address: other nodes come through a relay |
@@ -123,6 +125,7 @@ on.
 | `GET /v1/graphs/KEY/lines?from=N`, `DELETE /v1/graphs/KEY` | for a graph with a standby: goes on with its answer, and stops it; see "A graph that outlives its daemon" |
 | `GET /v1/runs` | `{"runs":[{"run":7,"program":ID,"ms":1200}]}` |
 | `DELETE /v1/runs/N` | stops the run N |
+| `HEAD`, `GET`, `PUT /v1/objects/ID`; `GET`, `PUT /v1/names/NAME` | the objects and the names of the store, see "The store" |
 
 The ID is the SHA-256 of the text. A program is translated once; the
 daemon has it also after it was started again. Another version of the
@@ -157,7 +160,10 @@ curl -N -H "$T" -X POST "http://127.0.0.1:3386/v1/programs/ID/run?arg=5"
 
 Every run is a process of its own, so a crash ends that run and nothing
 else. The program gets the name `program` and the arguments, its input, an
-empty environment, no other open files (not the connections of other
+environment with one variable (`ALANG_STORE`, the folder of the daemon's
+store of objects; a part of a graph also has the address of the daemon
+and a key, by which it asks for objects of other daemons: "The store"),
+no other open files (not the connections of other
 clients either, also when the daemon has more than 1024 descriptors), and
 the folder `DIR/files`.
 
@@ -620,6 +626,101 @@ from the other daemon`), also when both daemons still answer the hub. When
 the graph is over, each side sends what is left and ends its half; a
 daemon that does not answer then is given up after `--silence` seconds.
 
+### The store
+
+The daemon has the store of objects of its user (`lib/store.al`;
+`docs/guide/libraries.md`, "The store: objects and names"): the folder
+`~/.alang/store`, the one that `ALANG_STORE` names, or `--store DIR`.
+A program that the daemon runs gets that folder in its environment, so
+the daemon and its programs put and map the same objects.
+
+| Request | |
+|---|---|
+| `HEAD /v1/objects/ID` | 200 with `X-Object-Kind` (`blob`, `tree`) and `X-Object-Length` when the object is whole in the store of this daemon, else 404 |
+| `GET /v1/objects/ID?from=A&to=B` | a **piece**: the groups of 64 KiB that hold the bytes `A` to `B - 1` of the object (at most 64 of them, 4 MiB, from the first; without `from` and `to`, from the start), with the nodes of its hash tree that prove them against `ID`; 404 when the object is not here, 416 for a range outside it |
+| `PUT /v1/objects/ID` with a piece as the body | the piece is checked against `ID`, and its groups are in the store: 201 `{"whole":true}` when the object is whole here now, 202 `{"whole":false}` when groups are still missing, 400 when the bytes do not have that id |
+| `GET /v1/names/NAME` | `{"name":"runs/one","version":2,"kind":"blob","id":ID,"len":300000,"time":...}`, with `"type"` when the name has a type id; 404 when the store has no such name |
+| `PUT /v1/names/NAME?old=ID&id=ID&kind=K&len=N` | the name holds the object `id` (`kind` `blob` or `tree`, `len` its bytes or entries, `type=HEX` its type id) when it still held `old`: 200 `{"version":N}`; 412 when it held another object. `old=none` is "the name is not there", `id=none` takes it away |
+
+`kind=tree` in the query says that `ID` is the id of a tree; a tree
+comes and goes whole. They need the token, like the other requests. A
+piece is 8 bytes `alpiece1`, then four numbers of 8 bytes (the bytes of
+the whole object, the first group of the piece, one more than its last,
+the bytes of its nodes), the nodes, and the bytes of the groups; a piece
+that is the whole object has no nodes, its bytes are hashed
+(`lib/store.al`, "Objects between machines"; `lib/blake3.al` has the
+tree). Whoever gets a piece trusts nothing but the id.
+
+```sh
+curl -H "$T" -I http://127.0.0.1:3386/v1/objects/5fea5d14...3513
+curl -H "$T" "http://127.0.0.1:3386/v1/objects/5fea5d14...3513?from=0&to=65536" -o piece
+curl -H "$T" http://127.0.0.1:3386/v1/names/runs/today
+```
+
+**References between daemons.** A `Ref<T>` on an edge is five numbers,
+40 bytes, and crosses hosts like any struct of numbers; nothing else
+moves when it arrives. The object may be larger than a message may be
+(256 MiB). When a node calls `view()`, `range(a, b)` or `tree_read` and
+the object is not in the store of its machine, the library asks the
+daemon that runs the part, and the daemon fetches the groups that hold
+the bytes that are asked for:
+
+1. The part asks its daemon (`POST /v1/store/fetch` with the key of its
+   graph, which only the parts of that graph on this daemon have, in
+   their environment).
+2. The daemon asks the other daemons of the graph for the object, one
+   after the other, the one that had the last object first, over a
+   connection of their own (below). The one that has it sends pieces.
+3. Each piece is checked against the id and written into the store of
+   the reading daemon: into a file of the whole length of which only
+   those groups are there (`objects/ab/cd....part`, with `.have`, a byte
+   for each group). The node then maps that file. When every group has
+   come, the file is hashed once more and is an object like any other.
+
+So a node that reads a hundredth of a blob moves a hundredth of its
+bytes, and a second read of the same part moves nothing. On one Mac (M5
+Max, two daemons): a blob of 272 MiB made, passed as a reference and a
+hundredth of it read in 0.3 s; 44 of its 4352 groups came (2.9 MB, 1.01%
+of its bytes, with 3 KB of nodes), and the whole blob as a view took 1.2
+s. The last line of the answer of the hub says what the hub fetched for
+its own parts: `"objects":{"asked":1,"bytes":2886952}`.
+
+**Who may read.** An id alone opens nothing. The daemons of a graph
+reach each other's objects by a link that the hub makes for the run: an
+id and a secret of 32 random bytes, which every daemon gets with the
+request of its part, over the hub's encrypted connection, together with
+the addresses of the other daemons. A daemon that fetches dials the
+other one, sends `dfvm-o1`, a line end and the id, makes the encrypted
+connection of "Between daemons" with the secret of the link in the place
+of the token, and asks `GET /v1/objects/ID`. A connection that came so
+may read objects and nothing else, also no names. A node may read an
+object long after the part that made it has ended, so on a daemon that
+ran a part the link lives on: it ends when the hub tells that daemon
+that the graph is over (at its end), or, when the hub cannot, after the
+time that the graph may take (`seconds`; 7 days for a graph without a
+limit). The policy of an overlay network has no say on objects yet.
+
+**Through the hub.** For values, only the hub must reach every daemon.
+A daemon that cannot reach the one that has an object asks through the
+hub, on the connection that it has: the hub takes the pieces from its
+own store, or fetches them from the other daemons, and passes them on.
+It keeps nothing of them, and the daemon that asked checks them as it
+checks every piece. A daemon that cannot be reached is tried for
+`--read` seconds (10) first.
+
+**What is refused.** A piece whose bytes do not have the id is not
+written, whoever sent it: `the bytes do not have the id ...: a piece of
+it is refused` is the `Err` that the node gets. So a daemon or a relay
+on the way can hold bytes back and cannot change them. The connections
+are encrypted as all between daemons; a byte changed on the line ends
+the connection, and the fetch with it.
+
+Not there yet: a table on the hub of which daemon has which object
+(a daemon asks the others in turn and remembers who had the last
+object), work given to the host that has its data, replicas, objects for
+pages, a limit for the disk, and the collector inside the daemon
+(`dfvm-store gc` is run by hand).
+
 ### The overlay network
 
 Daemons can also be nodes of an overlay network of their own, in which
@@ -796,6 +897,9 @@ the same machine is connected by a socket pair, another daemon by an
 encrypted connection (`lib/secure.al`) with an HTTP request that both use as
 a plain one after its first answer, a page by a WebSocket (`lib/ws.al`).
 `direct.al` has the links of edges between two daemons (`DLink`).
+`store.al` has the store: the requests for objects and names, the link
+of a graph for objects, and the fetch of an object for a part (`OStore`,
+`OFetch`; a coroutine of its own for every fetch, `obj_fetcher`).
 `net.al` makes the daemon a node of an overlay network: `join`, the
 connection to the control plane (`ovd_link`), the hellos of other nodes
 and the policy (`dfvm/control/control.al` is the control plane).

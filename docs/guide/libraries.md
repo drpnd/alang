@@ -2075,9 +2075,9 @@ read-only: a tensor of several GiB costs no memory until it is touched.
 |---|---|---|
 | `store_put(xs)` | `Result<Ref<T>, string>` | the elements of the slice `xs: [T]` as a blob: hashed (large ones on every processor) and written once; nothing is written when the object is there |
 | `store_writer()`, `w.write(bytes)`, `w.finish()` | a `Ref<u8>` | a blob of bytes that come in pieces, hashed while they are written (`w.cancel()` gives the writer up) |
-| `r.view()` | `Result<[T], string>` | the whole blob, mapped read-only; a write through it stops the program |
-| `r.range(a, b)` | `Result<[T], string>` | the elements `a` to `b - 1` only |
-| `r.has()`, `r.done()`, `r.hex()` | | whether the blob is on this machine; one view or range given back (what it gave is not used after the last one); the id in hex |
+| `r.view()` | `Result<[T], string>` | the whole blob, mapped read-only; a write through it stops the program. In a graph over daemons, a blob of another machine is fetched first |
+| `r.range(a, b)` | `Result<[T], string>` | the elements `a` to `b - 1` only; of a blob of another machine, only the groups of 64 KiB that hold them are fetched |
+| `r.has()`, `r.done()`, `r.hex()` | | whether the whole blob is on this machine (nothing is fetched); one view or range given back (what it gave is not used after the last one); the id in hex |
 | `r.obj()`, `r.obj_as("[f32]")`, `tree_obj(t)` | a `StoreObj` | a reference as an object of any kind (the id, the length, the kind, a type id), for a tree, a name or a pin |
 | `o.blob()`, `o.tree()`, `o.expect("[f32]")` | | an object as a `Ref<T>` (the place of the result names `T`) or a `Ref<Tree>`; `expect` gives the object itself when it has that type, else an `Err` |
 | `tree_new()`, `t.add(name, o)`, `t.finish()` | a `Ref<Tree>` | a tree, entry by entry in their order (names need not differ) |
@@ -2205,10 +2205,16 @@ from the version that the run before left.
   `at(i)` and `get(name)` read through them.
 - **Threads.** Several threads may use the store at once; call
   `store_open("")` once before they start.
-- A reference to an object that is on another machine cannot be read
-  yet (`has()` is `false`); a table of results that need not be computed
-  again, `source("store:NAME")` in a graph and a limit for the disk are
-  not built.
+- **Other machines.** In a graph over daemons a reference crosses hosts
+  as its five numbers, and `view()`, `range()` and `tree_read` fetch
+  what is not on this machine from the daemon that has it, checked
+  against the id ([distributed](distributed.md#large-data-references-to-objects)).
+  A program that no daemon runs has the objects of its machine only.
+  `dfvmd` also takes and gives objects and names over HTTP
+  (`dfvm/daemon/DAEMON.md`, "The store").
+- A table of results that need not be computed again,
+  `source("store:NAME")` in a graph and a limit for the disk are not
+  built.
 
 `dfvm-store` is the store from the shell (`docs/guide/install.sh` puts it
 into `~/.alang/bin`):

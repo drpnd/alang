@@ -249,7 +249,11 @@ maps an object read-only, and a name moves from one object to another
 only by compare-and-swap. `dfvm-store` is the store from the shell; with
 `--link` it takes a model of 16 GB in without a second copy, and
 `lib/llm` runs it by its name
-([the guide](docs/guide/libraries.md#the-store-objects-and-names)).
+([the guide](docs/guide/libraries.md#the-store-objects-and-names)). In a
+graph over daemons a reference crosses hosts as 40 bytes, and the bytes
+move from daemon to daemon when a node reads them, only the part it
+reads, checked against the id
+([references to objects](docs/guide/distributed.md#large-data-references-to-objects)).
 
 ```bash
 dfvm-store put results/ --name runs/today      # a folder as a tree

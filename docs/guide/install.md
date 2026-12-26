@@ -281,7 +281,7 @@ same is `web/dfvm.js` (`connect(url, token)`) in JavaScript; see
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
       [--silence N] [--wait N] [--record MIB] [--read N]
-      [--connections N] [--per-address N]
+      [--connections N] [--per-address N] [--store DIR]
 ```
 
 | Option | Default | |
@@ -299,6 +299,7 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--read` | 10 | seconds in which a request must come: its head from when the daemon waits for it, and its body without a pause that long (1 to 3600); an idle connection closes after it too |
 | `--connections` | 128 | connections open at once (2 to 4096); the system's limit of open files must allow them and the runs |
 | `--per-address` | 16 | connections of one address that have not shown the token yet, once half of `--connections` are open (1 to 4096); an IPv6 address counts as its `/64` |
+| `--store` | `ALANG_STORE`, else `~/.alang/store` | the folder of the store of objects ([the store](libraries.md#the-store-objects-and-names)), which the daemon makes at its start and shares with the programs it runs; needed when there is no `HOME` and no `ALANG_STORE` (a service) |
 
 The folder:
 
@@ -311,7 +312,8 @@ The folder:
 | `DIR/tmp/` | files of the assembler while it works |
 
 Every run is a process of its own with the arguments of the request, the
-body of the request as its standard input, an empty environment, and
+body of the request as its standard input, an environment with
+`ALANG_STORE` alone (the store of the daemon), and
 `DIR/files` as its working folder. It runs as the user of the daemon, with
 everything that user may do.
 
