@@ -354,6 +354,16 @@ fn fuse_cstr(p: i64, end: i64) (s: string, next: i64) {
     return
 }
 
+// true when the last part of a name or a path is longer than a name may be.
+fn fuse_too_long(name: string) (yes: bool) {
+    let n = str_len(name)
+    let i = n
+    while i > 0 && __byte_load(name, i - 1) != '/' {
+        mut i = i - 1
+    }
+    mut yes = n - i > FUSE_NAME_MAX
+}
+
 fn fuse_op_name(op: i64) (r: string) {
     mut r = "OP"
     match op {
@@ -781,7 +791,7 @@ impl Fuse {
 
     fn on_lookup(self: *Fuse, unique: i64, parent: i64, body: i64, end: i64) {
         let (name, next) = fuse_cstr(body, end)
-        if str_len(name) > FUSE_NAME_MAX {
+        if fuse_too_long(name) {
             self.answer(unique, fuse_enametoolong(), 0)
         } else {
             let path = self.entry_path(parent, name)
@@ -888,7 +898,9 @@ impl Fuse {
         let (target, after) = fuse_cstr(next, end)
         let path = self.entry_path(parent, name)
         let e = fuse_enosys()
-        if self.symlink != 0 {
+        if fuse_too_long(name) {
+            mut e = fuse_enametoolong()
+        } else if self.symlink != 0 {
             let f = self.symlink
             mut e = f(target, path)
         }
@@ -904,7 +916,9 @@ impl Fuse {
         let (name, next) = fuse_cstr(body + fixed, end)
         let path = self.entry_path(parent, name)
         let e = fuse_enosys()
-        if dir == 1 {
+        if fuse_too_long(name) {
+            mut e = fuse_enametoolong()
+        } else if dir == 1 {
             if self.mkdir != 0 {
                 let f = self.mkdir
                 mut e = f(path, mode & 4095)
@@ -928,7 +942,9 @@ impl Fuse {
         let (name, next) = fuse_cstr(body + 16, end)
         let path = self.entry_path(parent, name)
         let fh = fuse_enosys()
-        if self.create != 0 {
+        if fuse_too_long(name) {
+            mut fh = fuse_enametoolong()
+        } else if self.create != 0 {
             let f = self.create
             mut fh = f(path, mode & 4095)
         }
@@ -978,7 +994,9 @@ impl Fuse {
         let from = self.entry_path(parent, name)
         let to = self.entry_path(to_parent, to_name)
         let e = fuse_enosys()
-        if self.rename != 0 {
+        if fuse_too_long(to_name) {
+            mut e = fuse_enametoolong()
+        } else if self.rename != 0 {
             let f = self.rename
             mut e = f(from, to)
         }
@@ -1173,7 +1191,8 @@ impl Fuse {
     // Mount the file system at the directory mountpoint: 0, or a
     // negative error number (with a line on the standard error).
     fn mount(self: *Fuse, mountpoint: string) (r: i64) {
-        mut self.mountpoint = str_from(str_bytes(mountpoint))
+        // a path from the top: fusermount3 unmounts from another folder
+        mut self.mountpoint = fuse_absolute(mountpoint)
         mut self.stopped = false
         if __target_os() == 1 {
             mut r = self.mount_linux()
@@ -1225,7 +1244,7 @@ impl Fuse {
         buf_str(first, self.name)
         buf_str(first, ",subtype=")
         buf_str(first, self.name)
-        buf_str(first, ",default_permissions,auto_unmount")
+        buf_str(first, ",default_permissions")
         let opts = self.mount_options(str_from(buf_view(first)))
         buf_free(first)
         free(first)
@@ -1248,10 +1267,16 @@ impl Fuse {
             if r == 0 { mut r = FUSE_EIO }
             return
         }
-        // fusermount3 stays until this socket closes, and then unmounts
-        mut self.keep = mine
-        mut self.pid = pid
+        let st = __malloc(16)
+        let w = __os_wait(pid, st)
+        __release(st, 16)
+        mut e = __os_close(mine)
         mut self.fd = fd
+        // fusermount3's own auto_unmount checks the mount in a way that
+        // AppArmor refuses on Ubuntu: a process of the library unmounts
+        let (guard, keep) = fuse_guard(self.mountpoint, prog)
+        mut self.guard = guard
+        mut self.keep = keep
         mut r = 0
     }
 
@@ -1305,7 +1330,7 @@ impl Fuse {
         }
         mut self.pid = pid
         mut self.fd = fd
-        let (guard, keep) = fuse_guard(self.mountpoint)
+        let (guard, keep) = fuse_guard(self.mountpoint, "")
         mut self.guard = guard
         mut self.keep = keep
     }
@@ -1438,8 +1463,15 @@ impl Fuse {
             mut self.fd = -1
         }
         if self.keep >= 0 {
+            // the guard unmounts (when nothing else did) and ends
             let e = __os_close(self.keep)
             mut self.keep = -1
+        }
+        if self.guard > 0 {
+            let st = __malloc(16)
+            let w = __os_wait(self.guard, st)
+            __release(st, 16)
+            mut self.guard = 0
         }
         if self.relay && self.pid > 0 {
             let st = __malloc(16)
@@ -1507,6 +1539,33 @@ impl Fuse {
 }
 
 // === Processes ===
+
+// The path from the top of the folder path (one that begins with "/" as
+// it is, another after the working folder), a new string.
+fn fuse_absolute(path: string) (r: string) {
+    if str_len(path) > 0 && __byte_load(path, 0) == '/' {
+        mut r = str_from(str_bytes(path))
+        return
+    }
+    let cwd = __malloc(1024)
+    if proc_cwd(cwd) == 0 {
+        __release(cwd, 1024)
+        mut r = str_from(str_bytes(path))
+        return
+    }
+    let b = make(Buf)
+    buf_str(b, cwd)
+    if b.len > 1 { buf_byte(b, '/') }
+    let p = path
+    // "./x" is "x"
+    while __byte_load(p, 0) == '.' && __byte_load(p, 1) == '/' { mut p = p + 2 }
+    if !str_eq(p, ".") { buf_str(b, p) }
+    while b.len > 1 && __byte_load(b.ptr, b.len - 1) == '/' { mut b.len = b.len - 1 }
+    mut r = str_from(buf_view(b))
+    buf_free(b)
+    free(b)
+    __release(cwd, 1024)
+}
 
 // The first of the paths that is a file there, or 0.
 fn fuse_find(paths: [string]) (r: string) {
@@ -1610,10 +1669,11 @@ fn fuse_recv_fd(fd: i64) (r: i64) {
     }
 }
 
-// FreeBSD: a process that unmounts mountpoint when this one ends: it
-// waits for the end of a socket whose other side, keep, only this process
-// holds.  Its number and keep, or 0 and -1.
-fn fuse_guard(mountpoint: string) (r: i64, keep: i64) {
+// A process that unmounts mountpoint when this one ends: it waits for the
+// end of a socket whose other side, keep, only this process holds, and
+// then runs prog -u -q -z (fusermount3, Linux) or unmounts itself
+// (FreeBSD).  Its number and keep, or 0 and -1.
+fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
     let b: i64 = __alloca(16)
     let pair = __malloc(16)
     mut keep = -1
@@ -1626,10 +1686,18 @@ fn fuse_guard(mountpoint: string) (r: i64, keep: i64) {
     let mine = __mem_load(pair) & 4294967295
     let its = (__mem_load(pair) >> 32) & 4294967295
     __release(pair, 16)
+    let av = fuse_vector([prog, "-u", "-q", "-z", mountpoint])
+    let ev = fuse_vector(make([string], 0))
     mut r = __os_fork()
     if r == 0 {
-        // the device stays this process's only, or the kernel would not
-        // see that the file system ended
+        // a session of its own, which Ctrl-C at the terminal does not
+        // reach, and on Linux a name of its own (PR_SET_NAME)
+        mut e = __syscall(proc_nr(147, 112, 157, 147))
+        if __target_os() == 1 {
+            mut e = __syscall(proc_nr(0, 157, 167, 0), 15, "fuse-guard", 0, 0, 0)
+        }
+        // the device is the file system's process's only, or the kernel
+        // would not see that it ended
         mut e = __os_dup2(its, 3)
         mut e = proc_close_from(4, -1)
         mut e = __os_close(0)
@@ -1637,12 +1705,16 @@ fn fuse_guard(mountpoint: string) (r: i64, keep: i64) {
         while __os_read(3, b, 8) != 0 {
             mut e = 0
         }
-        // unmount, then by force (MNT_FORCE)
-        if __syscall(22, mountpoint, 0) < 0 {
+        if str_len(prog) > 0 {
+            mut e = __os_exec(prog, av, ev)
+        } else if __syscall(22, mountpoint, 0) < 0 {
+            // unmount, then by force (MNT_FORCE)
             mut e = __syscall(22, mountpoint, 524288)
         }
         __os_exit(0)
     }
+    __release(av, 48)
+    __release(ev, 8)
     mut e = __os_close(its)
     mut keep = mine
     if r < 0 {
