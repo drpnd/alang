@@ -67,7 +67,7 @@ fn cfg_load(model: i64) (r: i64) {
     mut r = 0
     mut g_cfg_on = 0
     let p: [u8] = path_next_to(model, "config.json")
-    mut g_cfg = file_bytes(p.ptr)
+    mut g_cfg = file_bytes(st_file(i64(p.ptr)))
     if g_cfg.len > 0 {
         mut g_cfg_tape = make([i64], json_tape_words(g_cfg.len))
         if json_parse(g_cfg, g_cfg_tape) < 1 {

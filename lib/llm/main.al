@@ -232,7 +232,8 @@ fn main(args: [string]) (r: i64) {
             let tp: [u8] = make([u8], mv.len + 64)
             mut r = mem_copy(tp, mv[..sl])
             mut r = mem_copy(tp[sl..], view([u8], "tokenizer.json", 15))
-            mut tokenizer = tp.ptr
+            // (of a model of the store: the file the store has for it)
+            mut tokenizer = st_file(i64(tp.ptr))
         }
         let tt0: i64 = __clock_ns()
         mut r = tk_load(tokenizer)

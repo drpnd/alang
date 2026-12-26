@@ -21,6 +21,8 @@
 #    of the prompt within 50% of the reference (the rounding to 8 bits
 #    moves the logits of a model of 64 numbers a token that far; a wrong
 #    matrix moves them much further).
+#    And from the store (lib/store.al): the folder of a model linked into
+#    one with dfvm-store put --link, and copied into one, read by its name.
 # 4. The engine on Apple's GPU (--backend mlx), when the program has it
 #    (macOS with MLX: lib/llm/build.sh): every family it runs on its tiny
 #    model in f32 files with --bf16, whose products stay f32, against
@@ -87,10 +89,11 @@ make() {
 }
 
 # exact LABEL [options of the program]: --bf16 against the reference in $M
+# (the model is $M, or what MODEL names)
 exact() {
     local label="$1"
     shift
-    if ! "$WORK/llm" "$M" --bf16 --trace --tokens 10 --prompt "$PROMPT" --logits "$M/got.f32" "$@" > "$M/got.txt" 2> "$M/got.err"; then
+    if ! "$WORK/llm" "${MODEL:-$M}" --bf16 --trace --tokens 10 --prompt "$PROMPT" --logits "$M/got.f32" "$@" > "$M/got.txt" 2> "$M/got.err"; then
         fail "$label - $(tail -1 "$M/got.err")"
         return
     fi
@@ -151,6 +154,46 @@ for p in glm5 glm5-groups glm4 deepseek-v32; do
     exact "$p, fp8 with the scales of its blocks, an expert a tensor, 4 files"
     eight "$p, fp8"
 done
+
+echo "== models of the store"
+# The folder of a model linked into a store (dfvm-store put --link: every
+# tensor a linked object, nothing copied) and copied into one, read by
+# its name: the same numbers as from the files.
+if ( . "$ROOT/selfhost/tests/common.sh"
+     use_compiler && use_dfvm_as "$WORK" || exit 1
+     case "$COMPILER" in /*) ;; *) COMPILER="$PWD/$COMPILER" ;; esac
+     case "$DFVM_AS" in /*) ;; *) DFVM_AS="$PWD/$DFVM_AS" ;; esac
+     cd "$ROOT" && "$COMPILER" dfvm/store/store.al "$WORK/dfvm-store.dfasm" \
+         && "$DFVM_AS" "$WORK/dfvm-store.dfasm" "$WORK/dfvm-store" --exec $TARGET_FLAGS ) > "$WORK/store.log" 2>&1; then
+    export ALANG_STORE="$WORK/store"
+    for p in gemma4-e2b qwen3; do
+        make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
+        if "$WORK/dfvm-store" put --link "$M" --name "models/$p" > "$WORK/store.log" 2>&1; then
+            MODEL="store:models/$p" exact "$p, linked into the store"
+            MODEL="models/$p" exact "$p, by its name alone, blocks of 5" --batch 5
+        else
+            fail "$p - dfvm-store put --link: $(tail -1 "$WORK/store.log")"
+        fi
+        make "$p" "$WORK/$p" --parts 3 --f32 || { fail "$p - hf_model.py"; continue; }
+        if "$WORK/dfvm-store" put --link "$M" --name "models/$p-parts" > "$WORK/store.log" 2>&1 \
+            && "$WORK/dfvm-store" put "$M" --name "models/$p-copy" >> "$WORK/store.log" 2>&1; then
+            MODEL="store:models/$p-parts" exact "$p, f32 in 3 files, linked into the store"
+            MODEL="store:models/$p-copy" exact "$p, f32 in 3 files, copied into the store"
+        else
+            fail "$p - dfvm-store put: $(tail -1 "$WORK/store.log")"
+        fi
+    done
+    if "$WORK/llm" store:models/nothing --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/store.err" \
+        || ! grep -q "the store has no name models/nothing" "$WORK/store.err"; then
+        fail "a name that the store does not have - $(tail -1 "$WORK/store.err")"
+    else
+        pass "a name that the store does not have - $(tail -1 "$WORK/store.err")"
+    fi
+    unset ALANG_STORE
+else
+    cat "$WORK/store.log"
+    fail "dfvm-store does not build"
+fi
 
 echo "== the engine on the GPU (--backend mlx) against transformers"
 make llama "$WORK/llama" || fail "llama - hf_model.py"

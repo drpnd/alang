@@ -16,7 +16,16 @@
 //
 // path is a model.safetensors, one part of a model in parts
 // (model-00001-of-00002.safetensors: every part is mapped), or the folder
-// of either.
+// of either.  It may also name a model of the store (lib/store.al):
+// "store:WHAT", or WHAT alone when no file or folder has that path, WHAT
+// being a name of the store, a name and the way to an entry below its
+// tree, or an id.  The object is the tree of a folder (dfvm-store put
+// --link FOLDER --name models/NAME) or of one safetensors file; each
+// tensor is an object of the store, mapped where its bytes are, and the
+// files beside the model (config.json, tokenizer.json) are entries of
+// the folder's tree (st_file).
+
+import "lib/store.al"
 
 // === The safetensors file ===
 //
@@ -605,6 +614,185 @@ fn st_part_path(stem: [u8], k: i64, n: i64, w: i64) (r: [u8]) {
     mut r = path_with(stem, 0, g_nm[..g_nm_len])
 }
 
+// === A model of the store ===
+
+// 1 when the path (a C string) begins with "store:".
+fn st_is_store(path: i64) (r: i64) {
+    let p: [u8] = cs(path)
+    mut r = 0
+    if p.len > 6 && same(p[..6], cs("store:")) == 1 {
+        mut r = 1
+    }
+}
+
+// What a call of the store gave, or the end of the program with its
+// message.
+fn st_need<T>(x: Result<T, string>) (r: T) {
+    match x {
+        Ok(v) => mut r = v,
+        Err(e) => {
+            let n: i64 = fail(e)
+        }
+    }
+}
+
+// The file to open for path (a C string): path itself, or for
+// "store:WHAT" the file in which the store keeps that blob, a C string in
+// new memory.  When the store has no such blob, or keeps it as a part of
+// a larger file, the result is path, which no file has.
+fn st_file(path: i64) (r: i64) {
+    mut r = path
+    if st_is_store(path) == 0 {
+        return
+    }
+    let what: string = path + 6
+    if let Ok(o) = store_find(what) {
+        if o.kind == STORE_BLOB {
+            if let Ok(at) = store_locate(o, false) {
+                let fd: i64 = __os_open(at.path, 0)
+                if fd >= 0 {
+                    if at.off == 0 && __os_seek(fd, 0, 2) == o.len {
+                        mut r = i64(at.path)
+                    }
+                    let e: i64 = __os_close(fd)
+                }
+            }
+        }
+    }
+}
+
+// The tensors of one safetensors file that the store keeps as a tree
+// (dfvm-store put --link): entry 0 is the first bytes of the file, the
+// length of its header and the header; the others are its tensors in the
+// order of the file.  Each is mapped where the store has it, and the
+// table gets its address.
+fn st_add_tree(o: StoreObj, what: i64) (r: i64) {
+    let t: *Tree = st_need(store_tree_read(o))
+    let n: i64 = t.count()
+    if n < 1 {
+        mut r = fail_about(what, ": the tree of a safetensors file has no header")
+    }
+    let he: TreeEntry = st_need(t.at(0))
+    let hp: i64 = st_need(store_view_bytes(he.obj, 0, he.obj.len))
+    let hlen: i64 = __mem_load(hp)
+    if he.obj.len < 8 || hlen <= 0 || hlen != he.obj.len - 8 {
+        mut r = fail_about(what, ": the tree of a safetensors file starts with something else than its header")
+    }
+    let first: i64 = g_ntab
+    // with the tensors at 0, the table has the place of each in the file
+    mut r = parse_header(view([u8], hp + 8, hlen), 0)
+    // the entries of the tree by their place in the file
+    let starts: [i64] = make([i64], n)
+    let at: i64 = 0
+    for i in 1..n {
+        let e: TreeEntry = st_need(t.at(i))
+        mut starts[i] = at
+        mut at = at + e.obj.len
+    }
+    for row in first..g_ntab {
+        let k: i64 = row * ST_WORDS
+        let off: i64 = g_tab[k + 2]
+        // the first entry that starts there (the lowest i with starts[i]
+        // >= off), then the one of the same place with the name
+        let lo: i64 = 1
+        let hi: i64 = n
+        while lo < hi {
+            let mid: i64 = (lo + hi) / 2
+            if starts[mid] < off {
+                mut lo = mid + 1
+            } else {
+                mut hi = mid
+            }
+        }
+        let found: i64 = 0
+        while lo < n && starts[lo] == off && found == 0 {
+            let e: TreeEntry = st_need(t.at(lo))
+            if same(cs(e.name), st_name(k)) == 1 && e.obj.len == g_tab[k + 3] {
+                mut found = 1
+                mut g_tab[k + 2] = st_need(store_view_bytes(e.obj, 0, e.obj.len))
+            }
+            mut lo = lo + 1
+        }
+        if found == 0 {
+            mut r = fail_about(what, ": the tree and the header of a safetensors file name other tensors")
+        }
+    }
+    mut g_st_parts = g_st_parts + 1
+    mut g_st_bytes = g_st_bytes + at + 8 + hlen
+    free(starts)
+    t.free()
+    mut r = g_ntab
+}
+
+// The model that "store:WHAT" names (path, a C string): the tree of a
+// folder with model.safetensors or the parts of a model, or the tree of
+// one safetensors file.  Returns the path of the (first) file as the
+// library writes it: "store:WHAT/model.safetensors", next to which the
+// other files of the model are found (st_file).
+fn st_open_store(path: i64) (r: i64) {
+    let what: string = path + 6
+    let o: StoreObj = st_need(store_find(what))
+    if o.kind != STORE_TREE {
+        mut r = fail_about(path, ": a model of the store is a tree (dfvm-store put --link FOLDER --name NAME)")
+    }
+    let t: *Tree = st_need(store_tree_read(o))
+    let suffix: [u8] = cs(".safetensors")
+    // the files of the folder: model.safetensors, or model-K-of-N in the
+    // order of their names; a tree with a header first is a file itself
+    let files: i64 = 0
+    let total: i64 = 0
+    let first: string = 0
+    for i in 0..t.count() {
+        let e: TreeEntry = st_need(t.at(i))
+        let name: [u8] = cs(e.name)
+        if name.len > suffix.len && same(name[name.len - suffix.len..], suffix) == 1 {
+            mut files = files + 1
+            mut total = total + e.obj.len
+            if first == 0 {
+                mut first = e.name
+            }
+        }
+    }
+    if files == 0 {
+        // one safetensors file
+        mut g_tab = make([i64], (o.len + 64) * ST_WORDS)
+        mut r = st_add_tree(o, path)
+        mut r = st_index()
+        t.free()
+        return path
+    }
+    mut g_tab = make([i64], (total + 64) * ST_WORDS)
+    for i in 0..t.count() {
+        let e: TreeEntry = st_need(t.at(i))
+        let name: [u8] = cs(e.name)
+        if name.len > suffix.len && same(name[name.len - suffix.len..], suffix) == 1 {
+            if e.obj.kind == STORE_TREE {
+                mut r = st_add_tree(e.obj, path)
+            } else {
+                // a file that the store keeps whole
+                let at: StoreAt = st_need(store_locate(e.obj, false))
+                if at.off != 0 {
+                    mut r = fail_about(path, ": a safetensors file inside another file")
+                }
+                // room for its tensors: a tensor takes more than 32 bytes
+                // of a header
+                let hs: i64 = st_header_size(i64(at.path))
+                let more: [i64] = make([i64], g_tab.len + (hs / 32 + 64) * ST_WORDS)
+                for k in 0..g_ntab * ST_WORDS {
+                    mut more[k] = g_tab[k]
+                }
+                mut g_tab = more
+                mut r = st_add_file(i64(at.path))
+            }
+        }
+    }
+    mut r = st_index()
+    let full: [u8] = path_with(cs(path), 0, cs("/"))
+    mut full = path_with(full, 0, cs(first))
+    t.free()
+    mut r = i64(full.ptr)
+}
+
 // Map the model at path (a C string) and read its tensors into g_tab:
 // a model.safetensors, a part of a model in parts, or the folder of
 // either.  Returns the path of the file (of the first part).  The
@@ -617,7 +805,27 @@ fn st_open(path: i64) (r: i64) {
     if g_fp8.len == 0 {
         mut r = fp8_table()
     }
+    if st_is_store(path) == 1 {
+        mut r = st_open_store(path)
+        mut g_nm_len = 0
+        mut g_nm[0] = 0
+        return
+    }
     let pv: [u8] = cs(path)
+    // no file and no folder at the path, and the store has that name: the
+    // model of the store
+    let there: i64 = __os_open(path, 0)
+    if there >= 0 {
+        mut r = __os_close(there)
+    } else {
+        let name: string = path
+        if let Ok(o) = store_find(name) {
+            mut r = st_open_store(i64(path_with(cs("store:"), 0, pv).ptr))
+            mut g_nm_len = 0
+            mut g_nm[0] = 0
+            return
+        }
+    }
     let suffix: [u8] = cs(".safetensors")
     let file: [u8] = pv     // the file, or the first part
     let parts: i64 = 0      // 0: one file; else the number of parts

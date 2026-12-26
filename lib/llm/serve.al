@@ -482,7 +482,7 @@ fn srv_read_config(model: i64) (r: i64) {
     let path: [u8] = make([u8], e + 32)
     mut r = mem_copy(path, m[..e])
     mut r = mem_copy(path[e..], view([u8], "generation_config.json", 23))
-    let fd: i64 = __os_open(path.ptr, 0)
+    let fd: i64 = __os_open(st_file(i64(path.ptr)), 0)
     if fd >= 0 {
         let size: i64 = __os_seek(fd, 0, 2)
         if size > 0 && size < 1048576 {
