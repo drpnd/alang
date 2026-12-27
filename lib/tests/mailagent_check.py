@@ -15,6 +15,7 @@ OpenAI's and in Anthropic's form.
 
     mailagent_check.py PROGRAM PORT"""
 import datetime, json, os, re, stat, subprocess, sys, tempfile
+import atexit, shutil
 from email.message import EmailMessage
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,6 +24,7 @@ from llm_mock import *
 prog, port = sys.argv[1], int(sys.argv[2])
 fails = count = 0
 work = tempfile.mkdtemp(prefix='mailagent-')
+atexit.register(shutil.rmtree, work, ignore_errors=True)
 h = lambda b: (b.encode() if isinstance(b, str) else b).hex() or '-'
 unh = lambda s: '' if s == '-' else bytes.fromhex(s).decode()
 BASE = {k: v for k, v in os.environ.items() if not k.startswith(('ANTHROPIC_', 'OPENAI_', 'LLM_'))}

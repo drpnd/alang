@@ -14,6 +14,7 @@ roots.
 
 CLIENT is tls_client_test, SERVER tls_test (the server of lib/tls.al)."""
 import os, random, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
+import atexit
 
 client, server, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 here = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +24,7 @@ if not tool or 'X25519MLKEM768' not in subprocess.run([tool, 'list', '-tls-group
     print('tls_client: no openssl with post-quantum groups, its checks left out')
     tool = None
 work = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, work, ignore_errors=True)
 n_serial = [10]
 
 

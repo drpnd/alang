@@ -43,6 +43,7 @@ GPU).
 Needs python3 with torch, transformers and tokenizers.
 """
 import http.client
+import atexit, shutil
 import json
 import os
 import subprocess
@@ -292,6 +293,7 @@ def main():
     exe = sys.argv[1]
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 18471
     work = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
     fails = 0
     if len(sys.argv) > 3 and sys.argv[3] == "--back":
         extra = sys.argv[4:]

@@ -13,6 +13,7 @@ ES256 made here.
 
     httpc_check.py PROGRAM PORT"""
 import os, shutil, socket, subprocess, sys, time
+import atexit
 
 prog, port = sys.argv[1], int(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))
@@ -174,6 +175,7 @@ openssl = shutil.which('openssl')
 if openssl:
     import base64, json, tempfile
     work = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
     key, pub, sig, msg = (os.path.join(work, x) for x in ('k.p8', 'pub.pem', 'sig.der', 'msg'))
     subprocess.run([openssl, 'genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256', '-out', key], check=True)
     subprocess.run([openssl, 'pkey', '-in', key, '-pubout', '-out', pub], check=True)

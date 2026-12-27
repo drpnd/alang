@@ -25,6 +25,7 @@ the accent behind it become one character).  The library takes the text
 as it is, so the texts of the check for that style are in NFC already.
 """
 import json
+import atexit, shutil
 import os
 import random
 import subprocess
@@ -134,6 +135,7 @@ def check(exe, tok_path, label):
     from tokenizers import Tokenizer
     tok = Tokenizer.from_file(tok_path)
     work = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
     ts = texts()
     if json.load(open(tok_path, encoding="utf-8")).get("normalizer"):
         ts = [t for t in ts if unicodedata.normalize("NFC", t) == t]
@@ -192,6 +194,7 @@ def main():
             fails += check(exe, path, path)
     else:
         work = tempfile.mkdtemp()
+        atexit.register(shutil.rmtree, work, ignore_errors=True)
         for style in ("glm", "llama3", "qwen", "qwen35", "gpt2"):
             path = os.path.join(work, style + ".json")
             make_tokenizer(path, style)

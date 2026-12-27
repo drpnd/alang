@@ -32,6 +32,7 @@ with it (Gemma's own tokenizer.json) the mock model gets its 262,144
 ids.  Needs python3 with numpy and tokenizers.
 """
 import json
+import atexit, shutil
 import os
 import random
 import subprocess
@@ -300,6 +301,7 @@ def main():
     from tokenizers import Tokenizer
     exe = sys.argv[1]
     work = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
     tok_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(work, "tokenizer.json")
     if len(sys.argv) <= 2:
         make_tokenizer(tok_path)

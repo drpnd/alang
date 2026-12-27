@@ -11,6 +11,7 @@ pipeline passes every line through two agents.
                                         the one above it)
 """
 import http.client, json, os, re, subprocess, sys, tempfile, time
+import atexit, shutil
 
 work, port, lib_tests = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 sys.path.insert(0, lib_tests)
@@ -22,6 +23,7 @@ MODEL = f'http://127.0.0.1:{port + 1}/v1'
 BASE = {k: v for k, v in os.environ.items() if not k.startswith(('ANTHROPIC_', 'OPENAI_', 'LLM_', 'BOT_'))}
 ENV = dict(BASE, LLM_URL=MODEL, LLM_MODEL='mock-model')
 folder = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, folder, ignore_errors=True)
 
 
 def check(name, ok, more=''):

@@ -10,12 +10,14 @@ that hangs up, a certificate of another name).
     smtp_check.py SMTP_TEST PORT        (PORT and the two above it)
 """
 import base64, os, smtplib, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time
+import atexit, shutil
 
 prog, port = sys.argv[1], int(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))
 chain, key, ca = (os.path.join(here, 'tls', f) for f in ('ec-chain.pem', 'ec.key', 'ec-ca.pem'))
 fails = count = 0
 work = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, work, ignore_errors=True)
 
 
 def check(name, ok, more=''):

@@ -12,6 +12,7 @@ coroutines, an agent in a graph, and tools as text.
     agent_check.py AGENT_TEST PORT
 """
 import json, os, subprocess, sys, tempfile, threading, time
+import atexit, shutil
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
@@ -21,6 +22,7 @@ prog, port = sys.argv[1], int(sys.argv[2])
 fails = count = 0
 URL = f'http://127.0.0.1:{port}/v1'
 work = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, work, ignore_errors=True)
 
 
 def check(name, ok, more=''):

@@ -13,12 +13,14 @@ random, which must give a tree and no crash.
     mime_check.py PROGRAM [ARGUMENTS...]     (deno run -A web_run.js mime.wasm
                                               for the web)"""
 import base64, email, email.header, email.policy, email.utils, os, quopri, random, re, subprocess, sys, tempfile
+import atexit, shutil
 from email.message import EmailMessage
 
 prog = sys.argv[1:]
 fails = count = 0
 rnd = random.Random(2045)
 work = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, work, ignore_errors=True)
 h = lambda b: (b.encode() if isinstance(b, str) else b).hex() or '-'
 unh = lambda s: b'' if s == '-' else bytes.fromhex(s)
 

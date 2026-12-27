@@ -9,6 +9,7 @@ were changed; and the roots of the system.
 
     x509_check.py PROGRAM [ARGUMENTS OF A RUNNER...]"""
 import os, random, shutil, subprocess, sys, tempfile, time
+import atexit
 
 cmd = sys.argv[1:]
 fails = count = 0
@@ -17,6 +18,7 @@ if not tool:
     print('x509: no openssl command, its checks left out')
     sys.exit(0)
 work = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, work, ignore_errors=True)
 serial = [100]
 rnd = random.Random(int(os.environ.get('X509_SEED', '5280')))
 

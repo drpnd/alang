@@ -7,6 +7,7 @@ with http_get, with Python's own client of HTTP, and with a WebSocket.
                                     above it; TLS: lib/tests/tls
 """
 import base64, http.client, json, os, socket, struct, subprocess, sys, tempfile
+import atexit, shutil
 
 folder, port, tls = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 fails = count = 0
@@ -85,6 +86,7 @@ check('smtp_mail: no server', rc == 1 and out.startswith('not sent: '), f'{rc} {
 # --- the notes server ---
 
 site = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, site, ignore_errors=True)
 with open(os.path.join(site, 'index.html'), 'w') as f:
     f.write('<p>the page</p>\n')
 with open(os.path.join(site, 'app.wasm'), 'wb') as f:

@@ -7,6 +7,7 @@ digests and keys changed, which must fail.
 
     pubkey_check.py PROGRAM [ARGUMENTS OF A RUNNER...]"""
 import hashlib, os, random, shutil, subprocess, sys, tempfile
+import atexit
 
 cmd = sys.argv[1:]
 fails = count = 0
@@ -67,6 +68,7 @@ if not tool:
     print('pubkey: no openssl command, the signatures left out')
 else:
     work = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
     asks, want, names = [], [], []
 
     def ask(line, answer, name):
