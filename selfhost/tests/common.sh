@@ -68,7 +68,7 @@ hex_bytes() {
 # this machine (selfhost/seed.sh, which builds it the first time).
 use_seed() {
     local dir
-    dir="$("$ROOT/selfhost/seed.sh")" || return 1
+    dir="$(bash "$ROOT/selfhost/seed.sh")" || return 1
     SEED_C="$dir/parser"
     SEED_AS="$dir/dfvm-as"
 }

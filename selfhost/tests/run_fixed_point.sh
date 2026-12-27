@@ -71,7 +71,7 @@ fail() {
 if [ -n "${ALANG_COMPILER:-}" ] && [ -n "${DFVM_AS:-}" ]; then
     C1="$ALANG_COMPILER"
     A1="$DFVM_AS"
-elif [ "$HOST" = "Darwin/arm64" ] || "$ROOT/selfhost/seed.sh" > /dev/null 2>&1; then
+elif [ "$HOST" = "Darwin/arm64" ] || bash "$ROOT/selfhost/seed.sh" > /dev/null 2>&1; then
     rm -f "$WORK/L1" "$WORK/A1"
     ensure_l1 "$WORK/L1" || fail "could not build L1 with the seed" "$WORK/L1.log"
     ensure_a1 "$WORK/A1" || fail "could not build A1 with the seed" "$WORK/A1.log"
