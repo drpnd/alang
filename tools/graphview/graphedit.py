@@ -36,6 +36,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -475,6 +476,10 @@ def serve(prog, port, compiler, assembler, open_page, verify=False):
     print('graphedit: %s, open %s' % (prog, url), flush=True)
     if open_page:
         webbrowser.open(url)
+    # kill ends the server as Ctrl-C does, by an exception, so that the
+    # program of the last run is stopped and its folder removed (atexit;
+    # a signal that ends Python at once runs none of that)
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

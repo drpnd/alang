@@ -8,8 +8,9 @@ Run from the root of the repository. It starts the server on a program in
 DIR and makes edits as the page does: one that compiles is written, one
 that does not compile or that was made on old text changes nothing; undo
 and redo; the layout file; Run, the live view and Stop; a change of the
-file on disk; and requests without the key, or for another host, are
-refused."""
+file on disk; requests without the key, or for another host, are
+refused; and the server, ended while a program runs, leaves no program
+and nothing in its temp folder."""
 
 import http.client
 import json
@@ -55,7 +56,10 @@ def expect(what, ok, more=''):
         print('FAIL: %s %s' % (what, more))
 
 
-env = dict(os.environ, ALANG_COMPILER=compiler)
+# the temp folder of the server is one of this test, to see what it leaves
+tmp = os.path.join(d, 'tmp')
+os.makedirs(tmp, exist_ok=True)
+env = dict(os.environ, ALANG_COMPILER=compiler, TMPDIR=tmp)
 srv = subprocess.Popen([sys.executable, os.path.join(HERE, 'graphedit.py'), prog, '--port', '0'],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
 try:
@@ -199,9 +203,31 @@ try:
     expect('no edit while the program does not compile', not r['ok'] and 'does not compile' in r['error'], r)
     st, r = req('POST', '/undo', {})
     expect('undo is refused when the file changed since', not r['ok'] and 'changed since' in r['error'], r)
+
+    # a program that runs when the server is ended
+    with open(prog, 'w', encoding='utf-8') as f:
+        f.write(t)
+    st, r = req('POST', '/run', {'args': ['100000000']})
+    time.sleep(0.5)
+    st, r = req('GET', '/live')
+    expect('a program runs when the server is ended', r['running'] and len(os.listdir(tmp)) == 1, (r, os.listdir(tmp)))
 finally:
     srv.terminate()
     srv.wait()
+
+
+def programs():
+    """the programs of runs of this server that still go"""
+    ps = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
+    return [l.strip() for l in ps.splitlines() if tmp in l]
+
+
+for _ in range(40):
+    if not programs():
+        break
+    time.sleep(0.05)
+expect('no program of the server that was ended runs on', not programs(), programs())
+expect('and nothing is left in its temp folder', os.listdir(tmp) == [], os.listdir(tmp))
 
 print('%d of %d checks of graphedit.py' % (checks - fails, checks))
 sys.exit(1 if fails else 0)
