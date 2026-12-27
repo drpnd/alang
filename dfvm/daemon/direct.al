@@ -143,9 +143,13 @@ fn direct_link_of(g: *Graph, a: i64, b: i64) (r: i64) {
             mut l.port = b
             mut l.fd = a
         }
+        // the id and the key of the link: without random bytes both
+        // daemons would share a key that anybody knows
         let e: i64 = hub_key(i64(&l.id))
         mut l.key = __malloc(32)
-        mut e = secure_random(l.key, 32)
+        if e == 0 || secure_random(l.key, 32) == 0 {
+            mut e = die("the kernel gives no random bytes for the key of a direct edge", 0, 0)
+        }
         mut g.ndlinks = g.ndlinks + 1
     }
 }

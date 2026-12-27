@@ -465,7 +465,13 @@ fn bbs_proof_gen(c: i64, proof: [u8], pk: [u8], sig: [u8], header: [u8], ph: [u8
     let rs: i64 = bls_mem((5 + u) * BLS_FR)
     let rb: [u8] = make([u8], 48 * (5 + u))
     if rand.len == 0 {
-        let ok: i64 = __random(rb.ptr, rb.len)
+        // a proof made with numbers that are not random gives away the
+        // signature: no proof then
+        if __random(rb.ptr, rb.len) != 0 {
+            let text: string = "error: the kernel gives no random bytes for a proof (lib/bbs.al)\n"
+            mut r = __os_write(2, text, __str_len(text))
+            __os_exit(101)
+        }
     } else {
         for i in 0..rb.len { mut rb[i] = rand[i] }
     }

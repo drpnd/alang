@@ -474,7 +474,9 @@ struct Tls {
                         //   application's), and which are there (bits)
     qhave: i64,
     qparams: Buf,       // QUIC: the transport parameters of this side
-    qpeer: Buf          // ... and of the other side
+    qpeer: Buf,         // ... and of the other side
+    norandom: i64       // 1 when the kernel gave no random bytes for this
+                        // connection (tls_random): its handshake fails
 }
 
 // The secrets at t.mem (2304 bytes):
@@ -489,6 +491,18 @@ struct Tls {
 //   688   the state of SHA-384 of the transcript (1488 bytes): both hashes
 //         run until the cipher suite says which one counts
 //   2176  the client: the random of its ClientHello (32)
+
+// n random bytes of the kernel at p, for the connection t.  When the
+// kernel gives none, the connection is marked, and its handshake fails
+// where it is checked: a key or a nonce of bytes that are not random is
+// one that others can know.
+fn tls_random(t: *Tls, p: i64, n: i64) (r: i64) {
+    mut r = __random(p, n)
+    if r != 0 {
+        mut t.norandom = 1
+        mut g_tls_err = "the kernel gives no random bytes"
+    }
+}
 
 fn tls_new(cfg: *TlsConfig) (r: *Tls) {
     let t = make(Tls)
@@ -1077,7 +1091,7 @@ fn tls_server_hello(t: *Tls, b: *Buf, h: *TlsHello, hrr: i64, ks: i64, n: i64) (
         let m: i64 = buf_ptr(b) + buf_len(b)
         mut r = buf_bytes(b, "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c", 32)
     } else {
-        let e: i64 = __random(buf_ptr(b) + buf_len(b), 32)
+        let e: i64 = tls_random(t, buf_ptr(b) + buf_len(b), 32)
         mut b.len = b.len + 32
     }
     mut r = tls_w8(b, t.sid)
@@ -1435,7 +1449,7 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
         // ML-DSA-65 of the content itself, with no context and random rnd
         let msig: i64 = __malloc(3309)
         let rnd: i64 = __alloca(32)
-        mut e = __random(rnd, 32)
+        mut e = tls_random(t, rnd, 32)
         mut e = mldsa_sign(view([u8], msig, 3309), view([u8], cfg.ml_key, 4032), view([u8], content, cn), view([u8], rnd, 0), view([u8], rnd, 32))
         mut e = tls_w16(b, 0x0905)
         mut t.sig = 0x0905
@@ -1482,8 +1496,14 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
     mut e = sha256_wipe(t.mem + 560, 48)
     mut e = sha256_wipe(early, 48)
     mut e = sha256_wipe(derived, 48)
-    mut t.state = 2
     buf_free(b)
+    if t.norandom == 1 {
+        // the random of the hello or of the signature was none: an
+        // internal error
+        mut r = 80
+        return
+    }
+    mut t.state = 2
     mut r = 1
 }
 
@@ -1821,10 +1841,16 @@ fn tls_client(cfg: *TlsConfig, host: string) (r: *Tls) {
     let e: i64 = buf_init(&t.certs, 8192)
     mut t.kx = __malloc(2560)
     mut t.sid = 32
-    mut e = __random(t.mem + 608, 32)
+    mut e = tls_random(t, t.mem + 608, 32)
     let b: *Buf = __alloca(64)
     mut e = buf_init(b, 4096)
     mut e = tls_client_hello(t, b, 0, 0, 0)
+    if t.norandom == 1 {
+        // no keys without random bytes
+        buf_free(b)
+        tls_free(t)
+        return
+    }
     mut e = tls_msg(t, buf_ptr(b), buf_len(b))
     mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
     buf_free(b)
@@ -1858,12 +1884,12 @@ fn tls_client_share(t: *Tls, b: *Buf, g: i64, keep: i64) (r: i64) {
     let xp: i64 = __alloca(32)
     if g == 0x11ec || g == 0x11eb || g == 0x0201 {
         let seed: i64 = __alloca(64)
-        mut e = __random(seed, 64)
+        mut e = tls_random(t, seed, 64)
         mut e = mlkem_keys(view([u8], seed, 64), public(view([u8], ek, 1184)), view([u8], kx + 64, 2400))
         mut e = sha256_wipe(seed, 64)
     }
     if g == 0x11ec || g == 0x001d {
-        if keep == 0 { mut e = __random(kx, 32) }
+        if keep == 0 { mut e = tls_random(t, kx, 32) }
         mut e = x25519(public(view([u8], xp, 32)), view([u8], kx, 32), nine)
     }
     if g == 0x11eb || g == 0x0017 {
@@ -1906,7 +1932,7 @@ fn tls_client_hello(t: *Tls, b: *Buf, g: i64, cookie: i64, n: i64) (r: i64) {
     let at: i64 = buf_len(b)
     mut r = tls_w16(b, 0x0303)
     // the random: the same in the ClientHello after a HelloRetryRequest
-    if g == 0 { mut r = __random(t.mem + 2176, 32) }
+    if g == 0 { mut r = tls_random(t, t.mem + 2176, 32) }
     mut r = buf_bytes(b, public(t.mem + 2176), 32)
     // a session id, for boxes in the middle that expect TLS 1.2 (none in
     // QUIC)
@@ -2149,6 +2175,13 @@ fn tls_client_server_hello(t: *Tls, p: i64, n: i64, msg: i64, mn: i64) (r: i64) 
         let b: *Buf = __alloca(64)
         mut e = buf_init(b, 2048)
         mut e = tls_client_hello(t, b, g, cookie, cn)
+        if t.norandom == 1 {
+            // no keys without random bytes: an internal error
+            buf_free(b)
+            mut r = 80
+            mut g_tls_err = "the kernel gives no random bytes"
+            return
+        }
         mut e = tls_msg(t, buf_ptr(b), buf_len(b))
         mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
         buf_free(b)
@@ -2585,6 +2618,12 @@ fn tls_quic_client(cfg: *TlsConfig, host: string, params: [u8]) (r: *Tls) {
     let b: *Buf = __alloca(64)
     mut e = buf_init(b, 4096)
     mut e = tls_client_hello(t, b, 0, 0, 0)
+    if t.norandom == 1 {
+        // no keys without random bytes
+        buf_free(b)
+        tls_free(t)
+        return
+    }
     mut e = tls_msg(t, buf_ptr(b), buf_len(b))
     mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
     buf_free(b)

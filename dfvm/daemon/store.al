@@ -570,10 +570,14 @@ fn obj_new(g: *Graph, hub: i64) (r: *OStore) {
     for k in 0..16 { __mem_store(r.relays + k * 8, 0) }
     mut r.holder = -1
     let e: i64 = buf_init(&r.rest, 4096)
-    mut e = hub_key(i64(&r.part))
+    // the keys of the link of the run: without random bytes they would
+    // be keys that anybody knows
+    let got: i64 = hub_key(i64(&r.part))
     if hub == 1 {
-        mut e = hub_key(i64(&r.id))
-        mut e = secure_random(r.key, 32)
+        if hub_key(i64(&r.id)) == 0 || secure_random(r.key, 32) == 0 { mut got = 0 }
+    }
+    if got == 0 {
+        mut e = die("the kernel gives no random bytes for the keys of the store", 0, 0)
     }
     mut g.ostore = r
     // into the list of them all, where a link that is over leaves room

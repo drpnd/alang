@@ -148,13 +148,17 @@ fn bot_id_ok(t: [u8]) (r: bool) {
     }
 }
 
-// A new id that nobody can guess: 32 digits of hexadecimal.
+// A new id that nobody can guess: 32 digits of hexadecimal.  "" when the
+// kernel gives no random bytes: an id that others can guess would let
+// them into the conversation, and "" is no id (bot_id_ok), so the
+// request that wanted a new one is refused.
 fn bot_new_id() (r: string) {
     let bytes: [u8] = make([u8], 16)
     let b = make(Buf)
-    __random(bytes.ptr, 16)
-    for c in bytes {
-        buf_hex(b, c, 2)
+    if __random(bytes.ptr, 16) == 0 {
+        for c in bytes {
+            buf_hex(b, c, 2)
+        }
     }
     mut r = llm_string(buf_view(b))
     buf_free(b)

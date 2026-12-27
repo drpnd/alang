@@ -197,10 +197,21 @@ fn load() (r: i64) {
 
 // --- sessions ---
 
+// Random bytes into bytes.  A token or a user handle that is not random
+// is one that others can guess, so the server ends when the kernel gives
+// none (it gave some when the server started, or no challenge could be
+// made).
+fn random_or_end(bytes: [u8]) {
+    if !sys_random(bytes) {
+        os_eprintln("server: the kernel gives no random bytes")
+        os_exit(1)
+    }
+}
+
 // A new session of the account u: its token.
 fn session_new(u: i64) (token: string) {
     let bytes: [u8] = make([u8], 32)
-    sys_random(bytes)
+    random_or_end(bytes)
     let b = make(Buf)
     buf_init(b, 64)
     b64url_put(b, bytes)
@@ -304,7 +315,7 @@ fn register_options(c: *Http) {
         free(w.handle)
         str_free(w.name)
         mut w.handle = make([u8], 16)
-        sys_random(w.handle)
+        random_or_end(w.handle)
         mut w.name = name
         mut g_next_waiting = g_next_waiting + 1
         let none: [[u8]] = make([[u8]], 0)

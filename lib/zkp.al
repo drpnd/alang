@@ -256,12 +256,22 @@ fn zs_write(z: i64, out: i64, f: i64) (r: i64) {
     if zg_r255(z) { mut r = r255_sc_to_bytes(__mem_load(z + 8), out, f) } else { mut r = bls_fr_to_bytes(__mem_load(z + 8), out, f) }
 }
 
+// The kernel gave no random bytes: the program ends (status 101) and
+// says so.  A proof made with numbers that are not random gives away
+// what it is to keep secret, and the functions that make proofs have no
+// way to say that they made none.
+fn zkp_no_random() {
+    let text: string = "error: the kernel gives no random bytes for a proof (lib/zkp.al)\n"
+    let e: i64 = __os_write(2, text, __str_len(text))
+    __os_exit(101)
+}
+
 // n random scalars from ks on: from rand (64 bytes each) or the system
 fn zs_random(z: i64, ks: i64, n: i64, rand: [u8]) (r: i64) secret rand {
     let b: i64 = __alloca(64)
     for i in 0..n {
         if rand.len == 0 {
-            mut r = __random(b, 64)
+            if __random(b, 64) != 0 { zkp_no_random() }
         } else {
             for k in 0..64 { __byte_store(b, k, rand[64 * i + k]) }
         }
