@@ -7,8 +7,10 @@
 #   FreeBSD: /dev/fuse, mount_fusefs and vfs.usermount=1 or root; macOS:
 #   macFUSE or FUSE-T, for which the relay is built here), memfs and
 #   hellofs mounted for real: fs_check.py runs the same operations in
-#   memfs and in a plain directory, and reads hellofs; and a file system
-#   whose program is killed goes away.
+#   memfs and in a plain directory, and reads hellofs; a file system
+#   whose program is killed goes away, also when the process of the
+#   library that unmounts is killed with it; and a program whose mount
+#   has ended leaves alone the next mount at the same place.
 #
 #   bash examples/fuse/tests/run.sh
 #
@@ -103,7 +105,9 @@ unmount_it() {
 }
 
 # is_mounted SECONDS WANT: within SECONDS the mount is there (WANT 1) or
-# gone (WANT 0)
+# gone (WANT 0).  A mount whose program has ended and that nothing
+# unmounted is there too: the mount point gives an error (ENOTCONN on
+# Linux, ENXIO on FreeBSD), which os.path.ismount takes for no mount.
 is_mounted() {
     python3 - "$MNT" "$1" "$2" << 'EOF'
 import os, sys, time
@@ -111,6 +115,7 @@ end = time.time() + float(sys.argv[2])
 want = sys.argv[3] == "1"
 while True:
     try:
+        os.lstat(sys.argv[1])
         got = os.path.ismount(sys.argv[1])
     except OSError:
         got = True
@@ -170,6 +175,70 @@ elif [ "$fails" = 0 ]; then
         else
             fail "memfs was killed and its file system stayed"
             unmount_it
+        fi
+    fi
+    if [ "$OS" != Darwin ]; then
+        # the program and the process of the library that unmounts are
+        # killed together (pkill NAME, which on FreeBSD names both,
+        # timeout(1), a service manager): the file system goes away
+        if serve memfs; then
+            kill -TERM "$PID" $(pgrep -P "$PID")
+            wait "$PID" 2> /dev/null
+            PID=""
+            if is_mounted 10 0; then
+                echo "killed with its guard: unmounted"
+            else
+                fail "memfs and its guard were killed and the file system stayed"
+                unmount_it
+            fi
+        fi
+        # a program whose mount has ended leaves alone the file system
+        # that is at its mount point now (it ends after its unmount)
+        if [ "$OS" = Linux ] && serve memfs; then
+            # Linux unmounts without asking the program, which is
+            # stopped meanwhile; hellofs is mounted at the same place
+            OLD=$PID
+            kill -STOP "$OLD"
+            unmount_it
+            if serve hellofs; then
+                kill -CONT "$OLD"
+                wait "$OLD" || fail "memfs ended with status $?"
+                if [ -e "$MNT/hello" ]; then
+                    echo "mounted again before the old program ended: the new mount stays"
+                else
+                    fail "memfs ended after its unmount and unmounted hellofs, mounted after it"
+                fi
+                finish hellofs
+            else
+                kill -CONT "$OLD"
+                wait "$OLD"
+            fi
+        elif [ "$OS" = FreeBSD ] && serve memfs; then
+            # FreeBSD asks the program (DESTROY) before an unmount ends,
+            # and mounts over a mount: hellofs over memfs, unmounted
+            BELOW=$PID
+            echo below > "$MNT/below"
+            "$WORK/hellofs" "$MNT" > "$WORK/hellofs.out" 2>&1 &
+            PID=$!
+            for _ in $(seq 100); do
+                [ -e "$MNT/hello" ] && break
+                sleep 0.1
+            done
+            if [ -e "$MNT/hello" ]; then
+                finish hellofs
+            else
+                cat "$WORK/hellofs.out"
+                fail "hellofs did not mount over memfs"
+                kill -TERM "$PID" 2> /dev/null
+                wait "$PID" 2> /dev/null
+            fi
+            PID=$BELOW
+            if [ "$(cat "$MNT/below" 2> /dev/null)" = below ]; then
+                echo "mounted over and unmounted: the mount below stays"
+            else
+                fail "hellofs was mounted over memfs and unmounted, and memfs went too"
+            fi
+            finish memfs
         fi
     fi
 fi

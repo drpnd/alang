@@ -4,8 +4,9 @@ Two file systems written with [`lib/fuse.al`](../../lib/fuse.al): each
 is a program that, while it runs, answers for every file under its mount
 point. They run on Linux (`/dev/fuse` and `fusermount3`, the package
 `fuse3`), on macOS (macFUSE or FUSE-T, and the relay that
-`docs/guide/install.sh` or `tools/fuse/build.sh` builds) and, as written,
-on FreeBSD (`kldload fusefs`; not run there yet).
+`docs/guide/install.sh` or `tools/fuse/build.sh` builds) and on FreeBSD
+(`kldload fusefs`, and `sysctl vfs.usermount=1` for a user who is not
+root).
 [The guide](../../docs/guide/libraries.md#file-systems-in-user-space-fuse)
 explains the library.
 
@@ -43,6 +44,9 @@ directory moves every path below it. The checks that a disk's file system
 makes are there too: a name in a directory that is not there, a directory
 that is not empty, a file renamed over a directory and the other way,
 a directory moved into itself.
+A file removed while it is open is gone at once: reads and writes of
+the open file give ENOENT, where a disk's file system keeps it until it
+is closed (the same on every system).
 
 ## Tests
 
@@ -55,6 +59,11 @@ relay of macOS send them and reads the answers field by field (66 checks;
 no mount, so it runs everywhere). Where a mount is possible, `memfs` and
 a plain directory get the same 48 operations through the kernel and give
 the same results and errors, the same tree, sizes, bytes and permissions
-(208 checks); `hellofs` is read (14); and a `memfs` that is killed leaves
-no mount behind. Run on macOS 27 with macFUSE 5.5.0 and on Ubuntu 26.04
-(x86-64) with fuse3 3.18.2.
+(208 checks); `hellofs` is read (14); a `memfs` that is killed leaves
+no mount behind, also when the process of the library that unmounts is
+killed with it; and a program whose file system was unmounted before it
+ended leaves alone the next one at the same place (on Linux one mounted
+while the old program is stopped, on FreeBSD one mounted over it). Run
+on macOS 27 with macFUSE 5.5.0, on Ubuntu 26.04 (x86-64) with fuse3
+3.18.2, and on FreeBSD 15.1 (amd64 and arm64, in QEMU), as root and as a
+user (`vfs.usermount=1`).

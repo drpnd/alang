@@ -70,12 +70,14 @@
 // How it reaches the kernel:
 //
 // - Linux: /dev/fuse, mounted by fusermount3 (fuse3), which every user
-//   may run; it passes the open device back over a socket, and stays to
-//   unmount when the program ends (auto_unmount).
+//   may run; it passes the open device back over a socket.
 // - FreeBSD: /dev/fuse (kldload fusefs), mounted by mount_fusefs; users
 //   who are not root need the sysctl vfs.usermount=1 and access to the
-//   device.  A small process of the library unmounts when the program
-//   ends.
+//   device.
+//   On both a small process of the library (fuse_guard) unmounts when
+//   the program ends, also when it is killed together with the program
+//   (only SIGKILL ends it first), and leaves alone a mount that the
+//   kernel ended before the program did.
 // - macOS: macFUSE or FUSE-T, whose only interface is their C library
 //   (libfuse).  A small relay of C (tools/fuse/alang-fuse-relay.c, built
 //   by tools/fuse/build.sh and docs/guide/install.sh) mounts with it and
@@ -213,6 +215,7 @@ struct Fuse {
     guard: i64,             // the process that unmounts on FreeBSD; 0: none
     relay: bool,            // requests come from the relay (macOS)
     stopped: bool,
+    gone: bool,             // the kernel ended the mount (DESTROY, ENODEV)
     minor: i64,             // the minor version of the protocol in use
 
     uid: i64,
@@ -751,6 +754,7 @@ impl Fuse {
             FUSE_OP_INTERRUPT => {}
             FUSE_OP_DESTROY => {
                 mut self.stopped = true
+                mut self.gone = true
                 self.answer(unique, 0, 0)
             }
             _ => { self.answer(unique, fuse_enosys(), 0) }
@@ -1194,6 +1198,7 @@ impl Fuse {
         // a path from the top: fusermount3 unmounts from another folder
         mut self.mountpoint = fuse_absolute(mountpoint)
         mut self.stopped = false
+        mut self.gone = false
         if __target_os() == 1 {
             mut r = self.mount_linux()
         } else if __target_os() == 2 {
@@ -1324,6 +1329,23 @@ impl Fuse {
                 }
             }
         }
+        if r == 0 && pid > 0 {
+            // The INIT is the last step of the mount in the kernel
+            // (fuse_vfsop_mount): mount_fusefs ends at once.  Waited for
+            // here, it is no zombie while the file system is mounted.
+            __mem_store(st, 0)
+            let w = __syscall(7, pid, st, 0, 0)
+            while w == -4 {
+                mut w = __syscall(7, pid, st, 0, 0)
+            }
+            if w == pid {
+                let s = __mem_load(st) & 65535
+                if (s & 127) != 0 || ((s >> 8) & 255) != 0 {
+                    mut r = FUSE_EIO
+                }
+            }
+            mut pid = 0
+        }
         if r < 0 {
             let e = __os_close(fd)
             return
@@ -1414,11 +1436,13 @@ impl Fuse {
             let n = self.next()
             if n == 0 {
                 mut self.stopped = true
+                mut self.gone = true
             } else if n < 0 {
                 // EINTR, EAGAIN, and ENOENT for a request that was taken
                 // back, are no end; ENODEV is the unmount
                 if n == -19 {
                     mut self.stopped = true
+                    mut self.gone = true
                 } else if n != -4 && n != -11 && n != -35 && n != FUSE_ENOENT {
                     mut r = n
                     mut self.stopped = true
@@ -1458,12 +1482,19 @@ impl Fuse {
 
     // After serve(): the descriptors and processes of the mount.
     fn close(self: *Fuse) {
+        let one: i64 = __alloca(16)
         if self.fd >= 0 {
             let e = __os_close(self.fd)
             mut self.fd = -1
         }
         if self.keep >= 0 {
-            // the guard unmounts (when nothing else did) and ends
+            // the guard unmounts (when nothing else did) and ends; a
+            // byte first when the mount is gone: the path may already
+            // be another mount's (one mounted over it, or a new one)
+            if self.gone {
+                __mem_store(one, 1)
+                let w = __os_write(self.keep, one, 1)
+            }
             let e = __os_close(self.keep)
             mut self.keep = -1
         }
@@ -1672,9 +1703,11 @@ fn fuse_recv_fd(fd: i64) (r: i64) {
 // A process that unmounts mountpoint when this one ends: it waits for the
 // end of a socket whose other side, keep, only this process holds, and
 // then runs prog -u -q -z (fusermount3, Linux) or unmounts itself
-// (FreeBSD).  Its number and keep, or 0 and -1.
+// (FreeBSD), unless a byte came first (close: the kernel already ended
+// the mount).  Its number and keep, or 0 and -1.
 fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
     let b: i64 = __alloca(16)
+    let all: i64 = __alloca(16)
     let pair = __malloc(16)
     mut keep = -1
     let e = __socket_pair(1, 1, 0, pair)
@@ -1690,6 +1723,20 @@ fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
     let ev = fuse_vector(make([string], 0))
     mut r = __os_fork()
     if r == 0 {
+        // Every signal blocked, as in the process of fusermount3's
+        // auto_unmount: only SIGKILL ends it before the unmount.  On
+        // FreeBSD it has the program's name, so pkill NAME reaches it
+        // too, as do kills of every process of a program (timeout(1),
+        // a service manager): the file system's process ends, and this
+        // one still unmounts.  sigprocmask(SIG_BLOCK), rt_sigprocmask on
+        // Linux, whose SIG_BLOCK is 0.
+        __mem_store(all, -1)
+        __mem_store(all + 8, -1)
+        if __target_os() == 1 {
+            mut e = __syscall(proc_nr(48, 14, 135, 340), 0, all, 0, 8)
+        } else {
+            mut e = __syscall(proc_nr(48, 14, 135, 340), 1, all, 0)
+        }
         // a session of its own, which Ctrl-C at the terminal does not
         // reach, and on Linux a name of its own (PR_SET_NAME)
         mut e = __syscall(proc_nr(147, 112, 157, 147))
@@ -1702,10 +1749,17 @@ fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
         mut e = proc_close_from(4, -1)
         mut e = __os_close(0)
         mut e = __os_close(1)
-        while __os_read(3, b, 8) != 0 {
-            mut e = 0
+        // a byte before the end: the file system was unmounted, and
+        // whatever is at mountpoint now is not this one's
+        let told = false
+        let n = __os_read(3, b, 8)
+        while n != 0 {
+            if n > 0 { mut told = true }
+            mut n = __os_read(3, b, 8)
         }
-        if str_len(prog) > 0 {
+        if told {
+            mut e = 0
+        } else if str_len(prog) > 0 {
             mut e = __os_exec(prog, av, ev)
         } else if __syscall(22, mountpoint, 0) < 0 {
             // unmount, then by force (MNT_FORCE)

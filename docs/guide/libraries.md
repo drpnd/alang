@@ -2247,8 +2247,8 @@ How it reaches the kernel:
   needs no C library: it is built with `--exec` like any other.
 - **FreeBSD**: the same protocol on `/dev/fuse` (`kldload fusefs`),
   mounted by `mount_fusefs`; a user who is not root needs `sysctl
-  vfs.usermount=1` and access to the device. This path is written after
-  the code of libfuse and FreeBSD but has not run on FreeBSD yet.
+  vfs.usermount=1` and access to the device. Run on FreeBSD 15.1 (amd64
+  and arm64), as root and as a user.
 - **macOS**: [macFUSE](https://macfuse.github.io) or
   [FUSE-T](https://www.fuse-t.org), whose only interface is their C
   library. A small relay, `alang-fuse-relay`, mounts with it and passes
@@ -2264,7 +2264,13 @@ How it reaches the kernel:
 When the program ends, also by Ctrl-C or `kill`, its file system is
 unmounted: on Linux and FreeBSD a small process of the library waits for
 that (fusermount3's own `auto_unmount` is refused by AppArmor on
-Ubuntu), on macOS the relay. `examples/fuse/` has `hellofs` (only reads:
+Ubuntu), on macOS the relay. That process blocks every signal, as
+fusermount3's does, so a kill of the program and of it at once (`pkill
+NAME`, which on FreeBSD names both, `timeout`, a service manager) still
+unmounts; only `kill -9` of it leaves the mount, which `umount` then
+removes. When the file system was unmounted before the program ended, it
+unmounts nothing: a file system mounted at the same place since then
+stays. `examples/fuse/` has `hellofs` (only reads:
 files that are made when they are read, a link) and `memfs` (a whole
 file system in memory); `bash examples/fuse/tests/run.sh` tests the
 library without a mount and, where FUSE is there, `memfs` against a plain
