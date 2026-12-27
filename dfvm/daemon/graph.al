@@ -315,8 +315,12 @@ struct Graph {
                         // directly between daemons
     dlinks: i64,        // the links of the edges that go so (DLink, 64
     ndlinks: i64,       //   at most), and how many
-    droles: i64         // on a part for another daemon: for each edge
+    droles: i64,        // on a part for another daemon: for each edge
                         // what it is (direct_role), 8 bytes each
+    nwait: i64,         // how many parts wait with names of the store
+                        // that they swap when the graph has ended well
+                        // (the frame N; hub_names)
+    named: i64          // 1 when they have been told to (the frame W)
 }
 
 // A part.  The fields from again on are for a graph with a standby.
@@ -334,9 +338,10 @@ struct Part {
     bits: i64,          // bits: 1 it has sent its description, 2 it is
                         // ready, 4 its nodes have finished, 8 it has
                         // ended, 16 a page has joined, 32 it is lost,
-                        // 64 for good; a client: 0 it is there, 1 it
-                        // has been sent all, 2 it is gone or another
-                        // connection has come for it
+                        // 64 for good, 128 it waits with names of the
+                        // store to swap (hub_names); a client: 0 it is
+                        // there, 1 it has been sent all, 2 it is gone or
+                        // another connection has come for it
     key: Key40,         // a page: its key, 32 digits and a zero byte
     ip: NetIp,          // a daemon: its address
     port: i64,          // its port
@@ -693,10 +698,37 @@ fn part_over(p: *Part) (r: i64) {
     let g: *Graph = p.gr
     mut r = 0
     if (p.bits & 8) == 0 {
+        if (p.bits & 128) != 0 {
+            mut g.nwait = g.nwait - 1
+        }
         mut p.bits = p.bits | 8
         mut g.nended = g.nended + 1
         if g.nended == g.nparts {
             mut r = hub_over(g, 0, 0)
+        } else {
+            mut r = hub_names(g)
+        }
+    }
+}
+
+// A part whose graph has a sink("store:NAME") (lib/graph_store.al) does
+// not end when its nodes have finished: it says N and waits, with the
+// objects that its sinks made.  When every other part has ended well, the
+// graph has ended well but for the names: the parts that wait get the word
+// W, swap their names, each in the store of the daemon that runs it, and
+// end.  A graph that fails or is stopped before stops them, and no name
+// has changed.
+fn hub_names(g: *Graph) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    if g.nwait > 0 && g.named == 0 && g.state < 2 && g.nended + g.nwait == g.nparts {
+        mut g.named = 1
+        while i < g.nparts {
+            let p: *Part = hub_part(g, i)
+            if (p.bits & 136) == 128 {
+                mut r = hub_send(g, i, 'W', 0, 0)
+            }
+            mut i = i + 1
         }
     }
 }
@@ -1878,6 +1910,22 @@ fn hub_step(g: *Graph, p: *Part, f: i64, n: i64) (r: i64) {
                 // a page lives on
                 mut r = hub_ended(g, p, 0, view([u8], "", 0))
             }
+        }
+        if kind == 'N' && (bits & 6) == 2 && hub_done(g, p) == 1 && p.kind != 3 && p.group == 0 {
+            // its nodes have finished, and it waits with names of the
+            // store (hub_names)
+            mut ok = 1
+            if g.standby == 1 {
+                mut r = hub_over(g, "sink(\"store:NAME\") gives its name when the graph has ended well, which a graph with a standby cannot say yet: run it without a standby", p)
+            } else {
+                mut p.bits = bits | 4 | 128
+                mut g.nwait = g.nwait + 1
+                mut r = hub_names(g)
+            }
+        }
+        if kind == 'Z' && (bits & 128) != 0 && g.named == 1 {
+            // it has swapped its names: its end follows
+            mut ok = 1
         }
         if ok == 0 {
             mut ok = hub_about_edge(g, p, kind, e, count, s)
