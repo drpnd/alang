@@ -21,9 +21,7 @@
 
 import "lib/mime.al"
 import "lib/str.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
+import "lib/tests/input.al"
 
 fn word_of(v: [u8], at: i64) (r: [u8]) {
     let i: i64 = at
@@ -39,16 +37,6 @@ fn word_of(v: [u8], at: i64) (r: [u8]) {
 }
 
 let g_wend: i64 = 0
-
-fn word() (r: [u8]) {
-    mut r = word_of(g_in, g_at)
-    mut g_at = g_wend
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
 
 fn unhex(w: [u8]) (r: [u8]) {
     let n: i64 = w.len / 2
@@ -80,10 +68,6 @@ fn hex(p: [u8]) {
     for i in 0..p.len {
         mut e = buf_hex(g_out, p[i], 2)
     }
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = mail_is(w, s)
 }
 
 fn file(p: [u8]) (r: [u8]) {
@@ -163,34 +147,34 @@ fn write(spec: [u8]) {
         let k: [u8] = word_of(line, 0)
         let at: i64 = g_wend
         // the addresses of one field go out when another line comes
-        if na > 0 && (!is(k, "to") || !mail_same(word_of(line, at), field)) {
+        if na > 0 && (!mail_is(k, "to") || !mail_same(word_of(line, at), field)) {
             let fname: string = str_from(field)
             mime_set_addrs(w, fname, addrs, na)
             str_free(fname)
             mut na = 0
         }
-        if is(k, "set") {
+        if mail_is(k, "set") {
             let name: string = str_from(word_of(line, at))
             let v: [u8] = unhex(word_of(line, g_wend))
             mime_set(w, name, v)
-        } else if is(k, "to") {
+        } else if mail_is(k, "to") {
             mut field = word_of(line, at)
             let nm: [u8] = unhex(word_of(line, g_wend))
             let local: [u8] = word_of(line, g_wend)
             let dom: [u8] = word_of(line, g_wend)
             mut addrs[na] = MailAddr { name: nm, local: local, domain: dom, group: 0 }
             mut na = na + 1
-        } else if is(k, "text") {
+        } else if mail_is(k, "text") {
             let sub: string = str_from(word_of(line, at))
             mime_add_text(w, sub, unhex(word_of(line, g_wend)))
-        } else if is(k, "alt") {
+        } else if mail_is(k, "alt") {
             let plain: [u8] = unhex(word_of(line, at))
             mime_add_alt(w, plain, unhex(word_of(line, g_wend)))
-        } else if is(k, "file") || is(k, "inline") {
+        } else if mail_is(k, "file") || mail_is(k, "inline") {
             let ty: string = str_from(word_of(line, at))
             let nm: [u8] = unhex(word_of(line, g_wend))
             let data: [u8] = unhex(word_of(line, g_wend))
-            if is(k, "file") { mime_add_file(w, ty, nm, data) } else { mime_add_inline(w, ty, nm, data) }
+            if mail_is(k, "file") { mime_add_file(w, ty, nm, data) } else { mime_add_inline(w, ty, nm, data) }
         }
         mut i = e + 1
     }
@@ -202,28 +186,20 @@ fn write(spec: [u8]) {
 }
 
 fn main() (r: i64) {
-    let cap: i64 = 1 << 24
-    mut g_in = make([u8], cap)
-    let n: i64 = 0
-    let k: i64 = 1
-    while k > 0 && n < cap {
-        mut k = __os_read(0, g_in.ptr + n, cap - n)
-        if k > 0 { mut n = n + k }
-    }
-    mut g_in = g_in[0..n]
+    input_read(1 << 24)
     mut g_out = make(Buf)
     let e: i64 = buf_init(g_out, 1 << 20)
     let b = make(Buf)
     while g_at < g_in.len {
         let w: [u8] = word()
         mut e = buf_clear(b)
-        if is(w, "parse") {
+        if mail_is(w, "parse") {
             let m: [u8] = file(word())
             let t: *MimeTree = mime_parse(m)
             tree(t)
             mime_free(t)
             free(m)
-        } else if is(w, "parsemax") {
+        } else if mail_is(w, "parsemax") {
             let m: [u8] = file(word())
             let w1: [u8] = word()
             let parts: i64 = 0
@@ -239,7 +215,7 @@ fn main() (r: i64) {
             tree(t)
             mime_free(t)
             free(m)
-        } else if is(w, "field") {
+        } else if mail_is(w, "field") {
             let m: [u8] = file(word())
             let h: *MailHead = mail_head(m, 1000)
             let name: string = str_from(word())
@@ -248,36 +224,36 @@ fn main() (r: i64) {
             hex(buf_view(b))
             put("\n")
             mail_head_free(h)
-        } else if is(w, "words") {
+        } else if mail_is(w, "words") {
             put_num(mime_words(b, unhex(word())))
             put(" ")
             hex(buf_view(b))
             put("\n")
-        } else if is(w, "param") {
+        } else if mail_is(w, "param") {
             let v: [u8] = unhex(word())
             let name: string = str_from(word())
             put_num(mime_param(v, name, b))
             put(" ")
             hex(buf_view(b))
             put("\n")
-        } else if is(w, "names") {
+        } else if mail_is(w, "names") {
             put_num(mime_names(b, unhex(word())))
             put(" ")
             hex(buf_view(b))
             put("\n")
-        } else if is(w, "qp") {
+        } else if mail_is(w, "qp") {
             put_num(mime_qp(b, unhex(word())))
             put(" ")
             hex(buf_view(b))
             put("\n")
-        } else if is(w, "b64") {
+        } else if mail_is(w, "b64") {
             put_num(mime_base64(b, unhex(word())))
             put(" ")
             hex(buf_view(b))
             put("\n")
-        } else if is(w, "write") {
+        } else if mail_is(w, "write") {
             write(file(word()))
-        } else if is(w, "date") {
+        } else if mail_is(w, "date") {
             let w1: [u8] = word()
             let t: i64 = 0
             for j in 0..w1.len {

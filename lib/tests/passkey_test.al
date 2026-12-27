@@ -28,56 +28,11 @@
 
 import "lib/passkey.al"
 import "lib/str.al"
+import "lib/tests/input.al"
 
-let g_in: [u8]
-let g_at: i64 = 0
 let g_rp: *PasskeyRp
 let g_creds: [PasskeyCred]
 let g_count: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
-
-fn bytes() (r: [u8]) {
-    let w: [u8] = word()
-    if w.len == 1 && w[0] == '-' { mut w = w[0..0] }
-    mut r = make([u8], w.len / 2)
-    for i in 0..r.len {
-        mut r[i] = u8(digit(w[2 * i]) * 16 + digit(w[2 * i + 1]))
-    }
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = w.len == __str_len(s)
-    for i in 0..w.len {
-        if r && w[i] != __str_at(s, i) { mut r = false }
-    }
-}
-
-fn num(w: [u8]) (r: i64) {
-    mut r = 0
-    let neg: bool = w.len > 0 && w[0] == '-'
-    let i: i64 = 0
-    if neg { mut i = 1 }
-    while i < w.len {
-        mut r = r * 10 + w[i] - '0'
-        mut i = i + 1
-    }
-    if neg { mut r = -r }
-}
 
 fn hex(b: *Buf, p: [u8]) {
     if p.len == 0 { buf_byte(b, '-') }
@@ -245,8 +200,8 @@ fn main() (r: i64) {
         if is(c, "rp") {
             let id: string = str_from(word())
             let origin: string = str_from(word())
-            let v: i64 = num(word())
-            let att: i64 = num(word())
+            let v: i64 = num_of(word())
+            let att: i64 = num_of(word())
             mut g_rp = passkey_rp(id, "Example", origin)
             mut g_rp.verify = v
             mut g_rp.attestation = att
@@ -262,7 +217,7 @@ fn main() (r: i64) {
             let m: i64 = 0
             let w: [u8] = word()
             while w.len > 0 && m < 8 {
-                mut list[m] = num(w)
+                mut list[m] = num_of(w)
                 mut m = m + 1
                 mut w = word()
             }
@@ -321,7 +276,7 @@ fn main() (r: i64) {
         } else if is(c, "login") {
             login(b, bytes())
         } else if is(c, "keep") {
-            keep(b, num(word()))
+            keep(b, num_of(word()))
         } else if is(c, "apple") {
             let apps: [string] = make([string], 4)
             let m: i64 = 0

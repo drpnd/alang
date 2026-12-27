@@ -16,52 +16,7 @@
 import "lib/bbs.al"
 import "lib/os.al"
 import "lib/time.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 87 }
-}
-
-fn bytes() (r: [u8]) {
-    let w: [u8] = word()
-    mut r = make([u8], w.len / 2)
-    for i in 0..r.len {
-        mut r[i] = digit(w[2 * i]) * 16 + digit(w[2 * i + 1])
-    }
-}
-
-fn line(p: [u8]) (r: i64) {
-    let out: [u8] = make([u8], p.len * 2 + 2)
-    for i in 0..p.len {
-        let v: i64 = p[i]
-        mut out[i * 2] = (v >> 4) + 48 + ((v >> 4) / 10) * 39
-        mut out[i * 2 + 1] = (v & 15) + 48 + ((v & 15) / 10) * 39
-    }
-    __print_str_ln(out.ptr)
-    free(out)
-    mut r = 0
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = w.len == __str_len(s)
-    for i in 0..w.len {
-        if r && w[i] != __str_at(s, i) { mut r = false }
-    }
-}
+import "lib/tests/input.al"
 
 // the indexes of a word as 0,2,4 ("-": none)
 fn indexes() (r: [i64]) {

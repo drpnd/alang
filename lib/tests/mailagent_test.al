@@ -29,25 +29,7 @@
 //   error               ma.error(), in hex
 
 import "lib/mailagent.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
+import "lib/tests/input.al"
 
 // The bytes of a word in hex as a new string.
 fn unhex() (r: string) {
@@ -62,25 +44,11 @@ fn unhex() (r: string) {
     free(t)
 }
 
-fn num() (r: i64) {
-    let w: [u8] = word()
-    let neg: bool = w.len > 0 && w[0] == '-'
-    mut r = 0
-    for c in w {
-        if c >= '0' && c <= '9' { mut r = r * 10 + c - '0' }
-    }
-    if neg { mut r = 0 - r }
-}
-
 fn hex(b: *Buf, p: [u8]) {
     if p.len == 0 { buf_byte(b, '-') }
     for c in p {
         buf_hex(b, c, 2)
     }
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = llm_same(w, s)
 }
 
 fn flag(b: *Buf, v: bool) {
@@ -121,42 +89,42 @@ fn main(args: [string]) (r: i64) {
         let w: [u8] = word()
         buf_clear(out)
         buf_clear(t)
-        if is(w, "object") {
+        if llm_same(w, "object") {
             let s: string = unhex()
             hex(out, mailagent_object(llm_lit(s)))
             str_free(s)
-        } else if is(w, "alike") {
+        } else if llm_same(w, "alike") {
             let a: string = unhex()
             let b: string = unhex()
             flag(out, mailagent_alike(a, b))
             str_free(a)
             str_free(b)
-        } else if is(w, "notask") {
+        } else if llm_same(w, "notask") {
             let s: string = unhex()
             flag(out, mailagent_no_task(s))
             str_free(s)
-        } else if is(w, "names") {
+        } else if llm_same(w, "names") {
             let s: string = unhex()
             flag(out, mailagent_names_task(s, num()))
             str_free(s)
-        } else if is(w, "reader") {
+        } else if llm_same(w, "reader") {
             let s: string = unhex()
             ma.reader(s)
             hex(out, llm_lit(ma.me_addr))
             str_free(s)
-        } else if is(w, "speak") {
+        } else if llm_same(w, "speak") {
             let s: string = unhex()
             ma.speak(s)
             buf_str(out, "ok")
             str_free(s)
-        } else if is(w, "set") {
+        } else if llm_same(w, "set") {
             let name: [u8] = word()
             let v: i64 = num()
-            if is(name, "text") { mut ma.max_text = v }
-            if is(name, "keep") { mut ma.keep = v }
-            if is(name, "zone") { mut ma.zone = v }
+            if llm_same(name, "text") { mut ma.max_text = v }
+            if llm_same(name, "keep") { mut ma.keep = v }
+            if llm_same(name, "zone") { mut ma.zone = v }
             buf_str(out, "ok")
-        } else if is(w, "read") {
+        } else if llm_same(w, "read") {
             let file: string = llm_string(word())
             let msg: [u8] = os_read_file(file)
             match ma.read(msg) {
@@ -168,46 +136,46 @@ fn main(args: [string]) (r: i64) {
             }
             if msg.len > 0 { free(msg) }
             str_free(file)
-        } else if is(w, "add") {
+        } else if llm_same(w, "add") {
             let task: string = unhex()
             let due: string = unhex()
             buf_num(out, ma.add_action(task, due, num()))
             str_free(task)
             str_free(due)
-        } else if is(w, "state") {
+        } else if llm_same(w, "state") {
             let id: i64 = num()
             let state: i64 = num()
             flag(out, ma.set_state(id, state, num()))
-        } else if is(w, "due") {
+        } else if llm_same(w, "due") {
             let id: i64 = num()
             let s: string = unhex()
             flag(out, ma.set_due(id, s))
             str_free(s)
-        } else if is(w, "task") {
+        } else if llm_same(w, "task") {
             let id: i64 = num()
             let s: string = unhex()
             flag(out, ma.set_task(id, s))
             str_free(s)
-        } else if is(w, "actions") {
+        } else if llm_same(w, "actions") {
             buf_num(out, ma.put_actions(t, num()))
             buf_byte(out, ' ')
             hex(out, buf_view(t))
-        } else if is(w, "mail") {
+        } else if llm_same(w, "mail") {
             let s: string = unhex()
             buf_num(out, ma.put_mail(t, s, num()))
             buf_byte(out, ' ')
             hex(out, buf_view(t))
             str_free(s)
-        } else if is(w, "shown") {
+        } else if llm_same(w, "shown") {
             ma.put_read(t, num())
             hex(out, buf_view(t))
-        } else if is(w, "count") {
+        } else if llm_same(w, "count") {
             buf_num(out, ma.count(num()))
-        } else if is(w, "save") {
+        } else if llm_same(w, "save") {
             flag(out, ma.save())
-        } else if is(w, "requests") {
+        } else if llm_same(w, "requests") {
             buf_num(out, ma.requests)
-        } else if is(w, "brief") {
+        } else if llm_same(w, "brief") {
             match ma.brief(0) {
                 Ok(text) => {
                     buf_str(out, "ok ")
@@ -216,9 +184,9 @@ fn main(args: [string]) (r: i64) {
                 }
                 Err(e) => put_error(out, e),
             }
-        } else if is(w, "bad") {
+        } else if llm_same(w, "bad") {
             flag(out, ma.bad_store)
-        } else if is(w, "error") {
+        } else if llm_same(w, "error") {
             hex(out, llm_lit(ma.error()))
         } else {
             buf_str(out, "unknown")

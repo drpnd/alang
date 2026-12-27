@@ -30,36 +30,7 @@
 //                     checks: the numbers are for a person)
 
 import "lib/blake3.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 87 }
-}
-
-fn bytes() (r: [u8]) {
-    let w: [u8] = word()
-    if w.len == 1 && w[0] == '-' {
-        return make([u8], 0)
-    }
-    mut r = make([u8], w.len / 2)
-    for i in 0..r.len {
-        mut r[i] = digit(w[2 * i]) * 16 + digit(w[2 * i + 1])
-    }
-}
+import "lib/tests/input.al"
 
 fn hex_of(p: [u8]) (out: [u8]) {
     mut out = make([u8], p.len * 2 + 1)
@@ -67,31 +38,6 @@ fn hex_of(p: [u8]) (out: [u8]) {
         let v: i64 = p[i]
         mut out[i * 2] = (v >> 4) + 48 + ((v >> 4) / 10) * 39
         mut out[i * 2 + 1] = (v & 15) + 48 + ((v & 15) / 10) * 39
-    }
-}
-
-fn line(p: [u8]) {
-    if p.len == 0 {
-        println("-")
-        return
-    }
-    let out: [u8] = hex_of(p)
-    println(string(i64(out.ptr)))
-    free(out)
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = w.len == __str_len(s)
-    for i in 0..w.len {
-        if r && w[i] != __str_at(s, i) { mut r = false }
-    }
-}
-
-fn num() (r: i64) {
-    let w: [u8] = word()
-    mut r = 0
-    for c in w {
-        mut r = r * 10 + c - '0'
     }
 }
 
@@ -237,7 +183,7 @@ fn do_vec() {
         } else if outlen >= 32 && !same(out[..32], id) {
             println("stream differs")
         } else {
-            line(out)
+            line_dash(out)
         }
     }
     free(msg)
@@ -256,7 +202,7 @@ fn do_msg() {
     once(out, m, arg, msg)
     pieces(two, m, arg, msg, 0)
     if same(out, two) {
-        line(out)
+        line_dash(out)
     } else {
         println("pieces differ")
     }
@@ -283,8 +229,8 @@ fn do_tree() {
         free(ob2)
     }
     if fine {
-        line(id)
-        line(ob)
+        line_dash(id)
+        line_dash(ob)
     } else {
         println("stream differs")
         println("-")
@@ -376,7 +322,7 @@ fn do_speed() {
     print("a state: ")
     print(n * 1000 / (__clock_ns() - t1))
     println(" MB/s")
-    line(id)
+    line_dash(id)
 }
 
 fn main() (r: i64) {

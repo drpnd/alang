@@ -20,44 +20,15 @@
 //   deny TEXT CERT NOW          1 when the deny list has the certificate
 
 import "lib/cert.al"
+import "lib/tests/input.al"
 
-let g_in: [u8]
-let g_at: i64 = 0
 let g_keys: [i64]
 let g_nkeys: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn bytes() (r: [u8]) {
-    let w: [u8] = word()
-    mut r = make([u8], w.len / 2)
-    if w.len == 1 { mut r = make([u8], 0) }
-    let e: bool = cert_unhex(w[0..r.len * 2], r)
-}
 
 fn text() (r: [u8]) {
     let w: [u8] = word()
     mut r = w
     if w.len == 1 && w[0] == '-' { mut r = w[0..0] }
-}
-
-fn num() (r: i64) {
-    let w: [u8] = word()
-    mut r = 0
-    let neg: bool = w.len > 0 && w[0] == '-'
-    for i in 0..w.len {
-        if w[i] >= '0' && w[i] <= '9' { mut r = r * 10 + w[i] - '0' }
-    }
-    if neg { mut r = 0 - r }
 }
 
 fn hex_line(p: [u8]) (r: i64) {

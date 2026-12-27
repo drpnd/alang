@@ -29,25 +29,7 @@
 
 import "lib/ldap.al"
 import "lib/spawn.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
+import "lib/tests/input.al"
 
 fn unhex() (r: [u8]) {
     let w = word()
@@ -65,14 +47,6 @@ fn unhex_str() (r: string) {
     free(b)
 }
 
-fn num() (r: i64) {
-    let w = word()
-    mut r = 0
-    for c in w {
-        mut r = r * 10 + c - '0'
-    }
-}
-
 fn hex(p: [u8]) {
     if p.len == 0 {
         print("-")
@@ -86,13 +60,6 @@ fn hex(p: [u8]) {
     print(str_from(buf_view(b)))
     buf_free(b)
     free(b)
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = w.len == str_len(s)
-    for i in 0..w.len {
-        if r && w[i] != str_at(s, i) { mut r = false }
-    }
 }
 
 fn read_input() {

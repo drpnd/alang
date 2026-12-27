@@ -28,30 +28,12 @@
 
 import "lib/mailauth.al"
 import "lib/base64.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
+import "lib/tests/input.al"
 
 // A word, or nothing for "-".
 fn opt() (r: [u8]) {
     mut r = word()
     if r.len == 1 && r[0] == '-' { mut r = r[0..0] }
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
 }
 
 fn unhex(w: [u8]) (r: [u8]) {
@@ -75,17 +57,6 @@ fn hex(p: [u8]) {
     print(str_from(buf_view(b)))
     mut e = buf_free(b)
     free(b)
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = mail_is(w, s)
-}
-
-fn num(w: [u8]) (r: i64) {
-    mut r = 0
-    for i in 0..w.len {
-        mut r = r * 10 + w[i] - '0'
-    }
 }
 
 // The bytes of the file at the path p, a new slice.
@@ -131,20 +102,12 @@ fn bars(t: [u8]) {
 }
 
 fn main() (r: i64) {
-    let cap: i64 = 1 << 22
-    mut g_in = make([u8], cap)
-    let n: i64 = 0
-    let k: i64 = 1
-    while k > 0 && n < cap {
-        mut k = __os_read(0, g_in.ptr + n, cap - n)
-        if k > 0 { mut n = n + k }
-    }
-    mut g_in = g_in[0..n]
+    input_read(1 << 22)
     let c: *DnsConf = dns_conf()
     let psl: *DmarcPsl = 0
     while g_at < g_in.len {
         let w: [u8] = word()
-        if is(w, "conf") {
+        if mail_is(w, "conf") {
             let s: i64 = g_at
             while g_at < g_in.len && g_in[g_at] != '\n' {
                 if g_in[g_at] == '|' { mut g_in[g_at] = '\n' }
@@ -154,25 +117,25 @@ fn main() (r: i64) {
             println(c.count)
             mut g_at = g_at - 1
             mut g_in[g_at] = ' '
-        } else if is(w, "psl") {
+        } else if mail_is(w, "psl") {
             let t: [u8] = file(word())
             mut psl = dmarc_psl(t)
             println(psl.rules.len())
-        } else if is(w, "nopsl") {
+        } else if mail_is(w, "nopsl") {
             mut psl = 0
             println("0")
-        } else if is(w, "b64") {
+        } else if mail_is(w, "b64") {
             let t: [u8] = unhex(word())
             let out: [u8] = make([u8], b64_size(t))
             let got: i64 = b64_into(out, t)
             if got < 0 { print("-1") } else { hex(out[0..got]) }
             println("")
-        } else if is(w, "b64put") {
+        } else if mail_is(w, "b64put") {
             let t: [u8] = unhex(word())
             let b = make(Buf)
             let e: i64 = b64_put(b, t)
             println(str_from(buf_view(b)))
-        } else if is(w, "addrs") {
+        } else if mail_is(w, "addrs") {
             let t: [u8] = unhex(word())
             let out: [MailAddr] = make([MailAddr], 16)
             let got: i64 = mail_addrs(t, out)
@@ -194,7 +157,7 @@ fn main() (r: i64) {
             }
             println("")
             if got > 0 { mail_addrs_free(out, got) }
-        } else if is(w, "head") {
+        } else if mail_is(w, "head") {
             let m: [u8] = file(word())
             let h: *MailHead = mail_head(m, 1000)
             print(h.count)
@@ -208,18 +171,18 @@ fn main() (r: i64) {
             }
             println("")
             mail_head_free(h)
-        } else if is(w, "org") {
+        } else if mail_is(w, "org") {
             let b = make(Buf)
             let e: i64 = dmarc_org(psl, word(), b)
             hex(buf_view(b))
             println("")
-        } else if is(w, "spf") || is(w, "helo") {
+        } else if mail_is(w, "spf") || mail_is(w, "helo") {
             let ip = make(NetIp)
             let e: i64 = net_ip_parse(word(), ip)
             let helo: [u8] = opt()
             let res = make(SpfResult)
             let got: i64 = 0
-            if is(w, "spf") {
+            if mail_is(w, "spf") {
                 mut got = spf_check(c, ip, helo, opt(), mail_text("mx.receiver.test"), res)
             } else {
                 mut got = spf_helo(c, ip, helo, mail_text("mx.receiver.test"), res)
@@ -235,10 +198,10 @@ fn main() (r: i64) {
             hex(res.exp)
             println("")
             spf_result_free(res)
-        } else if is(w, "dkim") {
+        } else if mail_is(w, "dkim") {
             let m: [u8] = file(word())
-            let now: i64 = num(word())
-            let max: i64 = num(word())
+            let now: i64 = num_of(word())
+            let max: i64 = num_of(word())
             let res: [DkimResult] = make([DkimResult], max)
             let got: i64 = dkim_verify_at(c, m, res, now)
             print(got)
@@ -266,7 +229,7 @@ fn main() (r: i64) {
             dkim_results_free(res, got)
             free(res)
             free(m)
-        } else if is(w, "auth") {
+        } else if mail_is(w, "auth") {
             let m: [u8] = file(word())
             let ip = make(NetIp)
             let e: i64 = net_ip_parse(word(), ip)
@@ -297,11 +260,11 @@ fn main() (r: i64) {
             mut e = buf_free(b)
             free(b)
             free(m)
-        } else if is(w, "sign") {
+        } else if mail_is(w, "sign") {
             let pem: [u8] = file(word())
             let dom: string = str_from(word())
             let sel: string = str_from(word())
-            let now: i64 = num(word())
+            let now: i64 = num_of(word())
             let m: [u8] = file(word())
             let signer: *DkimSigner = dkim_signer(pem, dom, sel)
             if signer == 0 {
@@ -316,9 +279,9 @@ fn main() (r: i64) {
                 dkim_signer_free(signer)
             }
             println("")
-        } else if is(w, "rsasign") {
+        } else if mail_is(w, "rsasign") {
             let pem: [u8] = file(word())
-            let hash: i64 = num(word())
+            let hash: i64 = num_of(word())
             let digest: [u8] = unhex(word())
             let key = make(RsaKey)
             let got: i64 = rsa_key_pem(pem, key)
@@ -337,7 +300,7 @@ fn main() (r: i64) {
             if got == 0 { hex(sig) } else { print("-") }
             println("")
             rsa_key_free(key)
-        } else if is(w, "strip") {
+        } else if mail_is(w, "strip") {
             let m: [u8] = file(word())
             let b = make(Buf)
             let got: i64 = mailauth_strip(m, word(), b)

@@ -33,27 +33,10 @@
 import "lib/imap.al"
 import "lib/os.al"
 import "lib/sha256.al"
+import "lib/tests/input.al"
 
-let g_in: [u8]
-let g_at: i64 = 0
 let g_c: *Imap = 0
 let g_forget: bool = false      // forgetting 1: every command is given back when it was reported
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
 
 // The bytes of a word in hex ("-" for none) as a new string.
 fn unhex() (r: string) {
@@ -73,14 +56,6 @@ fn unhex_bytes() (r: [u8]) {
     mut r = view([u8], s, str_len(s))
 }
 
-fn num() (r: i64) {
-    let w: [u8] = word()
-    mut r = 0
-    for i in 0..w.len {
-        mut r = r * 10 + w[i] - '0'
-    }
-}
-
 fn hex(p: [u8]) {
     if p.len == 0 {
         print("-")
@@ -94,13 +69,6 @@ fn hex(p: [u8]) {
     print(str_from(buf_view(b)))
     mut e = buf_free(b)
     free(b)
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = w.len == str_len(s)
-    for i in 0..w.len {
-        if r && w[i] != str_at(s, i) { mut r = false }
-    }
 }
 
 // Wait until the command m is done (or the client stops).
@@ -225,15 +193,7 @@ fn step(w: [u8]) (r: *ImapCmd) {
 }
 
 fn main(args: [string]) (r: i64) {
-    let cap: i64 = 1 << 20
-    mut g_in = make([u8], cap)
-    let n: i64 = 0
-    let k: i64 = 1
-    while k > 0 && n < cap {
-        mut k = __os_read(0, g_in.ptr + n, cap - n)
-        if k > 0 { mut n = n + k }
-    }
-    mut g_in = g_in[0..n]
+    input_read(1 << 20)
     let mode: i64 = IMAP_PLAIN
     if str_eq(args[3], "starttls") { mut mode = IMAP_STARTTLS }
     if str_eq(args[3], "tls") { mut mode = IMAP_TLS }

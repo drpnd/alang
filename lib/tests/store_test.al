@@ -42,20 +42,7 @@
 
 import "lib/store.al"
 import "lib/vec.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
+import "lib/tests/input.al"
 
 fn more() (r: bool) {
     while g_at < g_in.len && g_in[g_at] == ' ' {
@@ -66,17 +53,6 @@ fn more() (r: bool) {
 
 fn text() (s: string) {
     mut s = str_from(word())
-}
-
-fn num() (r: i64) {
-    mut r = store_num(word())
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = w.len == str_len(s)
-    for i in 0..w.len {
-        if r && w[i] != str_at(s, i) { mut r = false }
-    }
 }
 
 // n bytes made from the seed, as lib/tests/blake3_test.al makes them.
@@ -200,12 +176,12 @@ fn threads(n: i64) (r: Result<i64, string>) {
 fn command(w: [u8]) (r: Result<i64, string>) {
     mut r = Ok(0)
     if is(w, "put") {
-        let n: i64 = num()
-        let data: [u8] = made(n, num())
+        let n: i64 = store_num(word())
+        let data: [u8] = made(n, store_num(word()))
         let a: Ref<u8> = store_put(data)?
         println(a.hex())
     } else if is(w, "putf32") {
-        let n: i64 = num()
+        let n: i64 = store_num(word())
         let xs: [f32] = make([f32], n)
         for i in 0..n {
             mut xs[i] = i
@@ -214,8 +190,8 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         let hex: string = a.hex()
         println(format("{hex} {a.len}"))
     } else if is(w, "writer") {
-        let n: i64 = num()
-        let data: [u8] = made(n, num())
+        let n: i64 = store_num(word())
+        let data: [u8] = made(n, store_num(word()))
         let wr = store_writer()?
         let sizes: [i64] = [1, 70000, 65536, 0, 5, 131072, 100]
         let at: i64 = 0
@@ -233,8 +209,8 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         println(a.hex())
     } else if is(w, "view") {
         let o: StoreObj = obj()?
-        let a: i64 = num()
-        let b: i64 = num()
+        let a: i64 = store_num(word())
+        let b: i64 = store_num(word())
         let ref: Ref<u8> = o.blob()
         if a == 0 && b == 0 {
             let v: [u8] = ref.view()?
@@ -246,7 +222,7 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         ref.done()
     } else if is(w, "f32") {
         let o: StoreObj = obj()?
-        let i: i64 = num()
+        let i: i64 = store_num(word())
         let ref: Ref<f32> = o.blob()
         let v: [f32] = ref.range(i, i + 1)?
         println(v[0])
@@ -275,7 +251,7 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         let hex: string = d.hex()
         println(format("{hex} {d.len}"))
     } else if is(w, "wide") {
-        let n: i64 = num()
+        let n: i64 = store_num(word())
         let o: StoreObj = obj()?
         let t = tree_new()
         for i in 0..n {
@@ -294,7 +270,7 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         t.free()
     } else if is(w, "at") {
         let t: *Tree = store_tree_read(obj()?)?
-        show_entry(t.at(num())?)
+        show_entry(t.at(store_num(word()))?)
         t.free()
     } else if is(w, "find") {
         let t: *Tree = store_tree_read(obj()?)?
@@ -310,7 +286,7 @@ fn command(w: [u8]) (r: Result<i64, string>) {
     } else if is(w, "swap") {
         let name: string = text()
         let old: StoreName
-        mut old.version = num()
+        mut old.version = store_num(word())
         println(name_swap(name, old, obj()?)?)
     } else if is(w, "log") {
         let log: [StoreName] = name_log(text())?
@@ -344,23 +320,23 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         }
     } else if is(w, "link") {
         let path: string = text()
-        let off: i64 = num()
-        let len: i64 = num()
+        let off: i64 = store_num(word())
+        let len: i64 = store_num(word())
         let lk = store_linker(path)?
         let o: StoreObj = lk.link(off, len)?
         lk.close()
         println(store_hex(o))
     } else if is(w, "replace") {
         let path: string = text()
-        let n: i64 = num()
-        let data: [u8] = made(n, num())
+        let n: i64 = store_num(word())
+        let data: [u8] = made(n, store_num(word()))
         let tmp: string = str_cat(path, ".new")
         os_write_file(tmp, data)
         println(os_rename(tmp, path))
     } else if is(w, "piece") {
         let o: StoreObj = obj()?
-        let ga: i64 = num()
-        let gb: i64 = num()
+        let ga: i64 = store_num(word())
+        let gb: i64 = store_num(word())
         let piece: [u8] = store_piece(o, ga, gb)?
         println(os_write_file(text(), piece))
     } else if is(w, "take") {
@@ -369,12 +345,12 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         println(store_take_piece(o, piece)?)
     } else if is(w, "groups") {
         let o: StoreObj = obj()?
-        let ga: i64 = num()
-        println(store_has_groups(o, ga, num()))
+        let ga: i64 = store_num(word())
+        println(store_has_groups(o, ga, store_num(word())))
     } else if is(w, "gc") {
-        let days: i64 = num()
-        let grace: i64 = num()
-        let g: StoreGc = store_gc(days, grace, num() == 1)?
+        let days: i64 = store_num(word())
+        let grace: i64 = store_num(word())
+        let g: StoreGc = store_gc(days, grace, store_num(word()) == 1)?
         println(format("{g.kept} {g.removed} {g.bytes} {g.versions}"))
     } else if is(w, "check") {
         println(store_check(obj()?)?)
@@ -384,7 +360,7 @@ fn command(w: [u8]) (r: Result<i64, string>) {
         let hex: string = store_hex(o)
         println(format("{kind} {hex} {o.len}"))
     } else if is(w, "threads") {
-        threads(num())?
+        threads(store_num(word()))?
     } else if w.len > 0 {
         return Err("no such command")
     }

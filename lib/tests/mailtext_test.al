@@ -17,25 +17,7 @@
 import "lib/mailtext.al"
 import "lib/json.al"
 import "lib/os.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
+import "lib/tests/input.al"
 
 // The bytes of a word in hex, a new slice.
 fn unhex() (r: [u8]) {
@@ -49,25 +31,11 @@ fn unhex() (r: [u8]) {
     mut r = t[0..n]
 }
 
-fn num() (r: i64) {
-    let w: [u8] = word()
-    let neg: bool = w.len > 0 && w[0] == '-'
-    mut r = 0
-    for c in w {
-        if c >= '0' && c <= '9' { mut r = r * 10 + c - '0' }
-    }
-    if neg { mut r = 0 - r }
-}
-
 fn hex(b: *Buf, p: [u8]) {
     if p.len == 0 { buf_byte(b, '-') }
     for c in p {
         buf_hex(b, c, 2)
     }
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = mail_is(w, s)
 }
 
 fn member(b: *Buf, name: string, v: string) {
@@ -97,7 +65,7 @@ fn main() (r: i64) {
     while g_at < g_in.len {
         let w: [u8] = word()
         buf_clear(out)
-        if is(w, "read") {
+        if mail_is(w, "read") {
             let msg: [u8] = unhex()
             let m: *MailText = mailtext_read(msg, num())
             buf_byte(out, '{')
@@ -126,12 +94,12 @@ fn main() (r: i64) {
             buf_byte(out, '}')
             mailtext_free(m)
             free(msg)
-        } else if is(w, "html") || is(w, "tidy") || is(w, "line") {
+        } else if mail_is(w, "html") || mail_is(w, "tidy") || mail_is(w, "line") {
             let v: [u8] = unhex()
             let b = make(Buf)
-            if is(w, "html") {
+            if mail_is(w, "html") {
                 mailtext_html(b, v)
-            } else if is(w, "tidy") {
+            } else if mail_is(w, "tidy") {
                 mailtext_tidy(b, v)
             } else {
                 mailtext_line(b, v)
@@ -140,7 +108,7 @@ fn main() (r: i64) {
             buf_free(b)
             free(b)
             free(v)
-        } else if is(w, "unquote") {
+        } else if mail_is(w, "unquote") {
             let v: [u8] = unhex()
             let body = make(Buf)
             let quote = make(Buf)
@@ -154,7 +122,7 @@ fn main() (r: i64) {
             buf_free(quote)
             free(quote)
             free(v)
-        } else if is(w, "key") {
+        } else if mail_is(w, "key") {
             let v: [u8] = unhex()
             let b = make(Buf)
             let forward: bool = mailtext_subject_key(b, v)
@@ -164,26 +132,26 @@ fn main() (r: i64) {
             buf_free(b)
             free(b)
             free(v)
-        } else if is(w, "date") {
+        } else if mail_is(w, "date") {
             let v: [u8] = unhex()
             let (t, zone) = mailtext_date(v)
             buf_num(out, t)
             buf_byte(out, ' ')
             buf_num(out, zone)
             free(v)
-        } else if is(w, "day") {
+        } else if mail_is(w, "day") {
             let v: [u8] = unhex()
             buf_num(out, mailtext_day(v))
             free(v)
-        } else if is(w, "putday") {
+        } else if mail_is(w, "putday") {
             let days: i64 = num()
             mailtext_put_day(out, days)
             buf_byte(out, ' ')
             buf_str(out, mailtext_weekday(days))
-        } else if is(w, "puttime") {
+        } else if mail_is(w, "puttime") {
             let t: i64 = num()
             mailtext_put_time(out, t, num())
-        } else if is(w, "fit") {
+        } else if mail_is(w, "fit") {
             let v: [u8] = unhex()
             buf_num(out, mailtext_fit(v, num()))
             free(v)

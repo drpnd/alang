@@ -7,36 +7,10 @@
 
 import "lib/charset.al"
 import "lib/str.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
+import "lib/tests/input.al"
 
 fn main() (r: i64) {
-    let cap: i64 = 1 << 26
-    mut g_in = make([u8], cap)
-    let n: i64 = 0
-    let k: i64 = 1
-    while k > 0 && n < cap {
-        mut k = __os_read(0, g_in.ptr + n, cap - n)
-        if k > 0 { mut n = n + k }
-    }
-    mut g_in = g_in[0..n]
+    input_read(1 << 26)
     let out = make(Buf)
     let e: i64 = buf_init(out, 1 << 20)
     let b = make(Buf)

@@ -29,25 +29,7 @@
 //   host NAME                    maildir_host
 
 import "lib/mailbox.al"
-
-let g_in: [u8]
-let g_at: i64 = 0
-
-fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == ' ' {
-        mut g_at = g_at + 1
-    }
-    let start = g_at
-    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
-        mut g_at = g_at + 1
-    }
-    mut r = g_in[start..g_at]
-}
-
-fn digit(c: i64) (r: i64) {
-    mut r = c - '0'
-    if c >= 'a' { mut r = c - 'a' + 10 }
-}
+import "lib/tests/input.al"
 
 // The bytes of a word in hex ("-" for none): a new slice.
 fn unhex() (r: [u8]) {
@@ -70,16 +52,6 @@ fn text() (r: string) {
     mut r = str_from(word())
 }
 
-fn num() (r: i64) {
-    let w = word()
-    mut r = 0
-    let neg = w.len > 0 && w[0] == '-'
-    for i in 0..w.len {
-        if w[i] != '-' { mut r = r * 10 + w[i] - '0' }
-    }
-    if neg { mut r = 0 - r }
-}
-
 fn hex(p: [u8]) {
     if p.len == 0 {
         print("-")
@@ -93,13 +65,6 @@ fn hex(p: [u8]) {
     print(str_from(buf_view(b)))
     buf_free(b)
     free(b)
-}
-
-fn is(w: [u8], s: string) (r: bool) {
-    mut r = w.len == str_len(s)
-    for i in 0..w.len {
-        if r && w[i] != str_at(s, i) { mut r = false }
-    }
 }
 
 fn kind() (r: i64) {
