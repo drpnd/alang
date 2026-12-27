@@ -452,7 +452,6 @@ cases = [
     ('crossOrigin', lambda p: p.update(cdj=p['cdj'].replace(b'"crossOrigin":false', b'"crossOrigin":true')), ORIGIN),
     ('the type of sign-in', lambda p: p.update(cdj=p['cdj'].replace(b'webauthn.create', b'webauthn.get')), TYPE),
     ('another challenge', lambda p: p.update(cdj=client_data('webauthn.create', b'\x01' * 32)), CHALLENGE),
-    ('a challenge of base64', lambda p: p.update(cdj=p['cdj'].replace(b'_', b'/').replace(b'-', b'+')), None),
     ('another RP ID', lambda p: p.update(rp='example.com'), RP),
     ('not present', lambda p: p.update(flags=0x44), USER),
     ('BS without BE', lambda p: p.update(flags=0x55), BAD),
@@ -475,18 +474,11 @@ cases = [
     ('a format not read here', lambda p: p.update(fmt='tpm', stmt={'ver': '2.0'}), OK),
     ('an attestation object cut', lambda p: p.update(ao=lambda a: a[:-1]), BAD),
     ('an attestation object with more', lambda p: p.update(ao=lambda a: a + b'\x00'), BAD),
-    ('UV not set and required', None, None),
 ]
 for name, change, code in cases:
-    if change is None:
-        continue
     key, cred, user, got, o = make(ES256, change=change)
     c, rest = result(got)
-    if code is None:
-        # base64 in place of base64url: no challenge of the server
-        check(f'registration, {name}', c in (CHALLENGE, BAD), got)
-    else:
-        check(f'registration, {name}', c == code, got)
+    check(f'registration, {name}', c == code, got)
 
 # a challenge is answered once, and not after its time
 key = Key(ES256)
@@ -511,6 +503,24 @@ o, ch = options('register', b'\x42')
 cdj = ('{"type":"webauthn.create","challenge":"%s","origin":"https:\\/\\/example\\u002eorg"}' % b64u(ch)).encode()
 js = reg_json(b'\x36' * 16, cdj, cb({'fmt': 'none', 'attStmt': {}, 'authData': auth_data(flags=0x45, cred=b'\x36' * 16, key=key.cose)}))
 check('registration with escapes in the client data', result(s.ask(f'register {js.hex()}'))[0] == OK)
+# the challenge in base64 (+ and / for - and _) is no text of base64url.
+# About one challenge in four has neither - nor _ in base64url, which
+# would leave nothing to change: new options until one has.
+for _ in range(64):
+    o, ch = options('register', b'\x42')
+    if '-' in b64u(ch) or '_' in b64u(ch):
+        break
+check('a challenge with - or _ in base64url', '-' in b64u(ch) or '_' in b64u(ch), b64u(ch))
+ad = auth_data(flags=0x45, cred=b'\x37' * 16, key=key.cose)
+cdj = client_data('webauthn.create', ch)
+bad = cdj.replace(b'_', b'/').replace(b'-', b'+')
+js = reg_json(b'\x37' * 16, bad, cb({'fmt': 'none', 'attStmt': {}, 'authData': ad}))
+got = s.ask(f'register {js.hex()}')
+check('registration with the challenge in base64', result(got)[0] == BAD, got)
+# which did not use the challenge up
+js = reg_json(b'\x37' * 16, cdj, cb({'fmt': 'none', 'attStmt': {}, 'authData': ad}))
+got = s.ask(f'register {js.hex()}')
+check('registration with the challenge in base64url after it', result(got)[0] == OK, got)
 for bad in (b'', b'{', b'[]', b'{"id":1}', b'{"id":"AA","rawId":"AA","type":"public-key","response":{}}', b'\xff\xfe'):
     check(f'registration of {bad!r}', result(s.ask(f'register {h(bad)}'))[0] == BAD)
 
