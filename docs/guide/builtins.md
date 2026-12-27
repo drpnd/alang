@@ -82,7 +82,7 @@ is written with one system call, so lines of two threads never mix.
 | `make(T)`, `free(p)` | one `T`, all 0, from the heap, as a `*T`; gives it back ([language](language.md#addresses)) |
 | `__heap_alloc(n)` | `n` new bytes from the heap, all 0, at a multiple of 16; 0 when there is none |
 | `__heap_free(p, n)` | gives back the `n` bytes at `p` that `__heap_alloc(n)` gave; the same `n` |
-| `__alloca(n)` | `n` bytes in the frame of the function, gone when it returns; call it as `let p: i64 = __alloca(n)` with nothing else on the stack |
+| `__alloca(n)` | `n` bytes in the frame of the function, gone when it returns; call it as `let p: i64 = __alloca(n)` with nothing else on the stack. Every run of the call takes new bytes, so it stands before a loop, not in it |
 | `__mem_load(p)`, `__mem_store(p, v)` | 8 bytes at `p` |
 | `__byte_load(p, i)`, `__byte_store(p, i, v)` | the byte at `p + i` (0 to 255) |
 | `__mem_load_f32(p)`, `__mem_store_f32(p, x)` | a float of 4 bytes at `p`, as a float of 8 |

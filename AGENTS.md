@@ -43,7 +43,9 @@ alang is a data flow programming language with a self-hosting compiler.
     only. `seed.sh` builds a seed once and keeps it in
     `~/.cache/alang/seed` (`ALANG_SEED_DIR`).
 
-Other directories: `lib/` (libraries in alang: buffers, lists and maps,
+Other directories: `lib/` (libraries in alang; `lib/README.md` is their
+map by family, and a long library keeps its parts in a folder of its
+name, as `lib/graph.al` does in `lib/graph/`: buffers, lists and maps,
 JSON, a line editor for the terminal (`lib/lineedit.al`, the keys of a
 shell for the chats, on `lib/term.al`; `lib/term_width.al` is written by
 `lib/tests/term_width.py`), a store of objects named by their BLAKE3 hash (`lib/store.al`,
@@ -146,7 +148,9 @@ every push.
   its values in registers, against `--registers=0`); `run_web_tests.sh`
   (needs deno); `run_ios_tests.sh` (macOS); `run_gemma_check.sh`;
   `run_qemu_tests.sh`
-- `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
+- `lib/tests/run.sh` (libraries; `lib/tests/run.sh [PORT] json tls` runs
+  the tests named; the test programs read their commands with
+  `lib/tests/input.al`), `dfvm/daemon/tests/run.sh` (dfvmd)
 - `lib/llm/tests/run.sh`: the LLM library: its engines (the CPU's, and
   the GPU's where MLX is) on a tiny model of every family against
   Hugging Face's transformers, its tokenizers
@@ -210,6 +214,17 @@ every push.
   Follow that style next to such code. The self-hosting compiler checks
   their types: a parameter that is a text is a `string`, and `s + 0` is
   its address. Text is compared with `__str_eq` or by its bytes.
+- The libraries, the daemon and the examples follow the same rules as
+  far as they can: `-1`, `else if`, a character as a character literal
+  (`c == '\n'`), the systems and processors by the names of
+  `lib/target.al` (`__target_os() == TARGET_LINUX`), a wait for a
+  descriptor as `io_wait_read(fd)` or `io_wait_write(fd)`. A library
+  that reads what comes from outside bounds what it does with it: how
+  deep a function calls itself (a filter in a filter), how often a search
+  tries again, how much it keeps. `__random` and `buf_room` can fail: a
+  key is not made of bytes that did not come, and nothing is written
+  behind a buffer that did not grow (`buf_need`). `__alloca` stands
+  before a loop, not in it.
 - A number that means something is a constant: the kinds of tokens,
   nodes, instructions and builtins are in `selfhost/parser/names.al` and
   `selfhost/dfvm_as/names.al` (`TK_`, `KW_`, `OP_`, `ND_`, `INS_`, `BI_`,

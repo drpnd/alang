@@ -168,6 +168,15 @@ each is an error with its line:
   region. A function the region calls takes the heap, not the region.
 - `__region_create` and its friends are fixed-size regions of the
   runtime, unrelated to `region { }`, and not safe across threads.
+- `__alloca(n)` takes `n` new bytes of the stack every time the call
+  runs, and gives them back only when the function returns: in a loop it
+  takes them for every turn. Call it once, before the loop.
+- A function that calls itself for something inside something (a filter
+  in a filter, a list in a list) needs a bound when its input comes from
+  outside: the stack has 8 MiB, and a text of a few kilobytes, `((((...`,
+  can use them up and end the program. The libraries count the depth
+  and refuse beyond a bound (`json_parse` 64, MIME parts, the filters of
+  LDAP 100, the keys of an IMAP SEARCH 32).
 - `__release(p, n)` needs the `n` that `__malloc(n)` had: with another
   size the piece goes to the wrong list of the heap and is handed out
   twice later. A mapped file goes back with `__os_release`, not

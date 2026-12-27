@@ -142,7 +142,7 @@ whether a result is no error.
 | `str_from(bytes)`, `str_part(s, a, b)` | new strings, which `str_free(s)` gives back, as those of `str_cat`, `str_of_int` and `format` |
 | `str_bytes(s)`, `str_starts(s, t)`, `str_ends(s, t)`, `str_find(s, t, from)` | the bytes as a `[u8]` without a copy; tests and search |
 | `time_clock_ns()`, `time_now_ns()`, `time_now_s()` | a clock that never goes back; the time of day (UTC) |
-| `sys_os()`, `sys_cpu()`, `sys_cpus()` | `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`; `SysAarch64`, `SysX86_64`, `SysWasm`; processors |
+| `sys_os()`, `sys_cpu()`, `sys_cpus()` | `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`; `SysAarch64`, `SysX86_64`, `SysWasm`; processors (the libraries compare the builtins with the constants of `lib/target.al` instead: `__target_os() == TARGET_LINUX`) |
 | `sys_random(buf)`, `sys_random_u64()`, `sys_mem_peak()` | random bytes of the kernel (true when it gave them), the most memory held |
 
 <!-- check: run -->
@@ -192,6 +192,7 @@ The functions take its address, a `*Buf`. Every function that adds gives
 | `buf_format(b, "n = {n:>6}")` | add the text of `format` ([language](language.md#formatting)), with no string between; the compiler knows it, and `b` is a `*Buf` |
 | `buf_ptr(b)`, `buf_len(b)`, `buf_view(b)` | the bytes, their number, a `[u8]` of them (valid until the buffer grows) |
 | `buf_drop(b, n)`, `buf_cut(b, n)`, `buf_clear(b)` | drop the first `n` bytes, keep the first `n`, empty it |
+| `buf_room(b, n)`, `buf_need(b, n)` | room for `n` more bytes, for a caller that writes them itself at `buf_ptr(b) + buf_len(b)` (a read from a socket) and then adds `n` to `b.len`: `buf_room` gives 0 without memory, and then nothing may be written; `buf_need` ends the program with status 101 instead, as `make([T], n)` does |
 | `buf_copy(d, s, n)`, `buf_cstr_len(s)` | copy bytes; the length of a C string |
 
 Build output in a buffer and write it with one `os_write(os_stdout(),
