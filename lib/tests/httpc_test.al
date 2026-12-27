@@ -7,6 +7,8 @@
 //   plain PORT WANT         the same over plain TCP
 //   req METHOD PATH BODY [NAME VALUE]...   a request (BODY in hex, "-" for
 //                           none; a header value "-" for empty)
+//   reqx METHOD PATH NAME VALUE   a request without a body whose path and
+//                           one header are given in hex ("-" for none)
 //   wait                    wait (hc_wait) until every request is done, and
 //                           print one line for each, in their order:
 //                           NUMBER STATUS ERROR LENGTH FNV X-ECHO X-LENGTH
@@ -183,6 +185,19 @@ fn main() (r: i64) {
             mut g_reqs[g_n] = q
             mut g_n = g_n + 1
             mut e = hc_send(g_c, q, body)
+        }
+        if is(c, "reqx") {
+            // a request whose path and one field are given in hex, so
+            // that they can hold what words cannot: spaces, line breaks
+            let method: string = str_from(word())
+            let path: string = str_from(bytes())
+            let name: string = str_from(bytes())
+            let value: string = str_from(bytes())
+            let q: *HcReq = hc_request(g_c, method, path)
+            if str_len(name) > 0 { hc_add(q, name, value) }
+            mut g_reqs[g_n] = q
+            mut g_n = g_n + 1
+            mut e = hc_send(g_c, q, g_in[0..0])
         }
         if is(c, "wait") {
             let guard: i64 = 0

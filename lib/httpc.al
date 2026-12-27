@@ -200,9 +200,51 @@ fn hc_add(q: *HcReq, name: string, value: string) {
     mut e = buf_byte(&q.head, 0)
 }
 
+// true when no byte of s could end a line of a request or begin another
+// field: no control character (CR, LF, tab only in a value), and in a
+// method, a path or the name of a field no space either.
+fn hc_plain(s: [u8], value: bool) (r: bool) {
+    mut r = s.len > 0 || value
+    for ch in s {
+        if ch < ' ' && !(value && ch == '\t') { mut r = false }
+        if ch == 127 { mut r = false }
+        if ch == ' ' && !value { mut r = false }
+    }
+}
+
+// true when the method, the path and the fields of the request are such
+// (hc_plain): a path or a value that came from outside, "/x HTTP/1.1"
+// CR LF "host: other" ..., would else be more lines of the request, or a
+// second request, as the server reads it.
+fn hc_request_ok(q: *HcReq) (r: bool) {
+    mut r = hc_plain(str_bytes(q.method), false) && hc_plain(str_bytes(q.path), false)
+    let p: [u8] = buf_view(&q.head)
+    let i: i64 = 0
+    while i < p.len && r {
+        let s: i64 = i
+        while i < p.len && p[i] != 0 {
+            mut i = i + 1
+        }
+        let vs: i64 = i + 1
+        let ve: i64 = vs
+        while ve < p.len && p[ve] != 0 {
+            mut ve = ve + 1
+        }
+        if !hc_plain(p[s..i], false) || !hc_plain(p[vs..ve], true) { mut r = false }
+        mut i = ve + 1
+    }
+}
+
 // The request with the body (copied; empty for none) after those that
-// wait; the connection opens when there is none.  0.
+// wait; the connection opens when there is none.  0.  A request whose
+// method, path or fields have a line break or another byte that may not
+// be there is not sent: it has failed at once (hc_error -5).
 fn hc_send(c: *Hc, q: *HcReq, body: [u8]) (r: i64) {
+    if !hc_request_ok(q) {
+        mut r = hc_fail(q, -5)
+        mut g_hc_err = "a request with a line break, a space or a control character in its method, its path or a field"
+        return
+    }
     let e: i64 = buf_add(&q.body, body)
     mut q.state = 0
     mut q.next = 0
@@ -226,7 +268,8 @@ fn hc_status(q: *HcReq) (r: i64) {
 
 // 0, an error code of HTTP/2 that the server gave (RST_STREAM), -1 the
 // connection ended before the answer, -2 no connection, -3 an answer that
-// is not HTTP, -4 the request was given up (hc_cancel).
+// is not HTTP, -4 the request was given up (hc_cancel), -5 the request
+// was not sent: its method, its path or a field is not right (hc_send).
 fn hc_error(q: *HcReq) (r: i64) {
     mut r = q.error
 }

@@ -125,6 +125,22 @@ try:
     out, code = run([f'plain {port + 1} 1', 'req GET /hello -', 'req POST /echo 616263 x-echo p', 'req GET /stream?n=3 -', 'wait', 'proto'])
     check('plain HTTP/1.1', out == [line(0, 200, b'hello'), line(1, 200, b'abc', 'p', '3'),
                                     line(2, 200, b'A' * 1000 + b'B' * 1000 + b'C' * 1000), '1'], str(out))
+    # a path or a field with a line break in it would be more lines of the
+    # request, or a second request, as a server of HTTP/1.1 reads it: such
+    # a request is not sent (error -5), and what follows goes on
+    evil_path = b'/hello HTTP/1.1\r\nx-echo: smuggled\r\n\r\nGET /echo'
+    hx = lambda t: t.hex()
+    out, code = run([f'plain {port + 1} 1', f'reqx GET {hx(evil_path)} - -', 'reqx GET ' + hx(b'/hello') + ' ' + hx(b'x-echo') + ' ' + hx(b'a\r\nx-length: 9'),
+                     'reqx GET ' + hx(b'/he llo') + ' - -', 'reqx GET ' + hx(b'/hello') + ' ' + hx(b'x echo') + ' ' + hx(b'v'),
+                     'reqx GET ' + hx(b'/hello') + ' ' + hx(b'x-echo') + ' ' + hx(b'two words'), 'wait'])
+    refused = [l.split(' ')[1:3] for l in out[:4]]
+    check('HTTP/1.1: a path with a line break in it is not sent', refused[:1] == [['0', '-5']], str(out[:1]))
+    check('HTTP/1.1: nor a field whose value has one', refused[1:2] == [['0', '-5']], str(out[1:2]))
+    check('HTTP/1.1: nor a path with a space, nor a name with one', refused[2:4] == [['0', '-5'], ['0', '-5']], str(out[2:4]))
+    check('HTTP/1.1: a value of two words goes', out[4:5] == [line(4, 200, b'hello')], str(out[4:5]))
+    for want in (2,):
+        out, code = run([f'new {port} {want} {ca}', f'reqx GET {evil_path.hex()} - -', 'req GET /hello -', 'wait'])
+        check('HTTP/2: the same', len(out) == 2 and out[0].split(' ')[1:3] == ['0', '-5'] and out[1] == line(1, 200, b'hello'), str(out))
 finally:
     pass
 
