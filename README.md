@@ -173,7 +173,7 @@ The Xcode project compiles the program, links it with the package and
 is signed by Xcode with your team (a free Personal Team is enough for
 your own iPhone). `bash examples/ios/build.sh --app gallery` starts the
 example Gallery in the booted simulator (`--device`: on the connected
-iPhone); `--app notes` is an app that talks to a server
+iPhone; `--upload`: to App Store Connect, for TestFlight); `--app notes` is an app that talks to a server
 ([examples/net](examples/net/README.md)). A program also gets the events
 of the app's life (started in the background for a remote notification,
 background tasks, the network's changes), and a notification service

@@ -411,7 +411,8 @@ xcrun simctl launch booted org.alang.counter
 `AlangApp.swift` (or the Swift files given after `out`). Its options:
 `--name NAME`, `--id BUNDLE_ID`, `--root DIR` (where the imports are
 found), `--local` ([requests](#requests-and-websocket)), `--plist` and
-`--entitlements` ([keys and entitlements](#infoplist-keys-entitlements-and-capabilities)).
+`--entitlements` ([keys and entitlements](#infoplist-keys-entitlements-and-capabilities)),
+`--assets` (the icon, below).
 
 On an iPhone or iPad, with Xcode, which signs the app:
 
@@ -434,9 +435,16 @@ open Counter.xcodeproj
 - The first time on a device: turn on Developer Mode (Settings, Privacy
   & Security), and for a Personal Team trust the developer (Settings,
   General, VPN & Device Management).
+- The app has the icon of alang (`ios/app/Assets.xcassets`), or that of
+  its own asset catalog: `--assets Counter.xcassets` after the app (of
+  `alang-app.sh` too), with
+  the icon as `AppIcon` (`AppIcon.appiconset`, one picture of 1024 by
+  1024 pixels without transparency) and the pictures the app shows.
 - `examples/ios/build.sh` builds the examples `life.al`, `gallery.al`
   and `notes.al` (`--app gallery`, `--app notes`) these ways: in the simulator, with `--xcode`, and on
-  the connected device with `--device` (`IOS_TEAM`, `IOS_BUNDLE_ID`).
+  the connected device with `--device` (`IOS_TEAM`, `IOS_BUNDLE_ID`);
+  `--archive` and `--upload` build it for the App Store
+  ([TestFlight](#testflight-and-the-app-store)).
 
 ### Views, events and screens
 
@@ -744,6 +752,68 @@ life of an app with its extension (`lib/tests/ios_wake.al`: events, a
 start in the background by `xcrun simctl push`, the network on a
 thread), `lib/udp.al`, `lib/quic.al` and the timed waits, and programs in
 the simulator.
+
+### TestFlight and the App Store
+
+An app goes to testers with TestFlight, and to everyone with the App
+Store, from App Store Connect. That needs a paid membership of the Apple
+Developer Program; Xcode signs the app for it with automatic signing, as
+for a device.
+
+1. In App Store Connect (appstoreconnect.apple.com), Apps, +, New App:
+   iOS, a name that no other app of the App Store has (it is not the name
+   under the icon, `CFBundleDisplayName`), the language, the bundle ID
+   of the app (Xcode registered it when the app first ran on a device;
+   else register it under Certificates, Identifiers & Profiles), and a
+   SKU of your own. Only the account holder or an admin of the team can.
+2. Build it for the App Store and send it:
+
+   ```bash
+   bash $ALANG_HOME/examples/ios/build.sh --app gallery --upload /tmp/gallery
+   ```
+
+   For an app of your own project, the two commands that `build.sh`
+   runs, in its directory:
+
+   ```bash
+   xcodebuild -project Counter.xcodeproj -scheme Counter -configuration Release \
+       -destination generic/platform=iOS -archivePath out/Counter.xcarchive \
+       -allowProvisioningUpdates archive CURRENT_PROJECT_VERSION=20261227.930
+   xcodebuild -exportArchive -archivePath out/Counter.xcarchive -exportPath out/export \
+       -exportOptionsPlist ExportOptions.plist -allowProvisioningUpdates
+   ```
+
+   with `method` `app-store-connect` and `destination` `upload` in
+   `ExportOptions.plist` (`build.sh` writes one;
+   `destination` `export` writes `Counter.ipa` instead, for the
+   Transporter app). The first time, Xcode makes the team's distribution
+   certificate (Apple Distribution) and a profile for the App Store.
+3. In TestFlight of App Store Connect, once Apple has processed the
+   build (a quarter of an hour or so): Internal Testing, a group with
+   yourself and the members of the team; they install the app with the
+   TestFlight app. Testers outside the team (External Testing) need a
+   review of the build by Apple first, and the app's test information.
+
+What App Store Connect wants of a build:
+
+- A build number (`CFBundleVersion`, `CURRENT_PROJECT_VERSION`) higher
+  than the last one of the same version (`MARKETING_VERSION`, 1.0):
+  `build.sh` takes the date and the time, `YYYYMMDD.HMM`, or `IOS_BUILD`.
+- An icon: the asset catalog of the app (above).
+- A privacy manifest, which says why the app calls the APIs that Apple
+  asks a reason for: AlangCore has its own
+  (`ios/AlangKit/Sources/AlangCore/PrivacyInfo.xcprivacy`: the time since
+  the start for timers, `UserDefaults` for `ios_save` and `ios_load`).
+  Swift code of the app's own that calls more of them (the dates of
+  files, the free space of the disk) needs a `PrivacyInfo.xcprivacy` of
+  the app with those reasons (in Xcode: the target's Copy Bundle
+  Resources).
+- The export of encryption: an app that encrypts nothing itself (TLS of
+  the system's requests is exempt) says so with `--plist`, a file with
+  `ITSAppUsesNonExemptEncryption` `false` (as `examples/ios/gallery.plist`),
+  and App Store Connect asks no more for each build. An app with
+  `lib/tls.al`, `lib/secure.al` or `lib/quic.al` answers Apple's
+  questions about its encryption instead.
 
 ## C on macOS
 

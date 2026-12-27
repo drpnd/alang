@@ -3,7 +3,8 @@
 # Xcode's project files.
 #
 #   ios/alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local]
-#                    [--plist FILE] [--entitlements FILE] SOURCE.al OUT [SWIFT...]
+#                    [--plist FILE] [--entitlements FILE] [--assets DIR]
+#                    SOURCE.al OUT [SWIFT...]
 #
 # OUT gets NAME.app (NAME: the name of SOURCE with a capital letter,
 # life.al -> Life; BUNDLE_ID: org.alang.NAME in small letters, with "-"
@@ -29,6 +30,10 @@
 # for the simulator: app groups, keychain access groups, aps-environment.
 # The simulator checks no profile, so any team's entitlements work there.
 #
+# --assets gives the app an asset catalog of its own (DIR.xcassets, with
+# the icon AppIcon) in place of ios/app/Assets.xcassets, the icon of
+# alang; actool compiles it into the app, as Xcode does.
+#
 # The program is compiled in the current directory, or in DIR, where its
 # imports are found (ios/alang-object.sh).  For an iPhone or iPad build
 # with Xcode, which signs the app: ios/alang-xcode.py writes a project.
@@ -40,6 +45,7 @@ ID=""
 LOCAL=0
 PLIST=""
 ENTS=""
+ASSETS="$KIT/app/Assets.xcassets"
 ROOT_ARGS=()
 ARGS=()
 while [ $# -gt 0 ]; do
@@ -50,13 +56,14 @@ while [ $# -gt 0 ]; do
         --local) LOCAL=1 ;;
         --plist) PLIST="$2"; shift ;;
         --entitlements) ENTS="$2"; shift ;;
+        --assets) ASSETS="$2"; shift ;;
         -*) echo "alang-app.sh: unknown option $1" >&2; exit 2 ;;
         *) ARGS+=("$1") ;;
     esac
     shift
 done
 if [ ${#ARGS[@]} -lt 2 ]; then
-    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] [--plist FILE] [--entitlements FILE] SOURCE.al OUT [SWIFT...]" >&2
+    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] [--plist FILE] [--entitlements FILE] [--assets DIR] SOURCE.al OUT [SWIFT...]" >&2
     exit 2
 fi
 fail() {
@@ -76,6 +83,8 @@ fi
 for f in "$PLIST" "$ENTS"; do
     [ -z "$f" ] || plutil -lint -s "$f" || fail "$f is no property list"
 done
+[ -f "$ASSETS/AppIcon.appiconset/Contents.json" ] \
+    || fail "$ASSETS is no asset catalog with an icon AppIcon (AppIcon.appiconset)"
 SDK="$(xcrun --sdk iphonesimulator --show-sdk-path 2> /dev/null)"
 [ -n "$SDK" ] || fail "no iOS simulator SDK: install Xcode and its iOS platform"
 
@@ -128,9 +137,9 @@ if [ $LOCAL = 1 ]; then
     set_key NSAppTransportSecurity -json '{"NSAllowsLocalNetworking": true}'
     set_key NSLocalNetworkUsageDescription -string "$NAME talks to a server on your network."
 fi
-if [ -n "$PLIST" ]; then
-    # its keys over those above
-    python3 - "$APP/Info.plist" "$PLIST" << 'EOF' || fail "the keys of $PLIST did not go in"
+# the keys of the property list $1 over those of the Info.plist
+add_keys() {
+    python3 - "$APP/Info.plist" "$1" << 'EOF' || fail "the keys of $1 did not go in"
 import plistlib, sys
 with open(sys.argv[1], "rb") as f:
     info = plistlib.load(f)
@@ -139,7 +148,17 @@ with open(sys.argv[2], "rb") as f:
 with open(sys.argv[1], "wb") as f:
     plistlib.dump(info, f)
 EOF
-fi
+}
+# the icon: the asset catalog compiled into the app (Assets.car and the
+# pictures of the icon), with the keys that name them
+xcrun actool "$ASSETS" --compile "$APP" --platform iphonesimulator \
+    --minimum-deployment-target 18.0 --app-icon AppIcon \
+    --target-device iphone --target-device ipad \
+    --output-partial-info-plist "$WORK/assets.plist" > "$WORK/actool.txt" 2>&1
+[ -f "$APP/Assets.car" ] && [ -f "$WORK/assets.plist" ] \
+    || { cat "$WORK/actool.txt" >&2; fail "actool could not compile $ASSETS"; }
+add_keys "$WORK/assets.plist"
+[ -z "$PLIST" ] || add_keys "$PLIST"
 
 codesign --force --sign - "$APP" 2> /dev/null || fail "codesign failed"
 echo "$APP ($ID)"

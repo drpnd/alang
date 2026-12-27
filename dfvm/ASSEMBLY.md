@@ -2330,14 +2330,17 @@ notification service extension. Three scripts in `ios/` build apps:
 | Script | What it does |
 |---|---|
 | `ios/alang-object.sh [--target=...] [--root DIR] p.al p.o` | compiles and assembles a program for an app; in a Run Script phase of Xcode the target follows the platform being built (`PLATFORM_NAME`) |
-| `ios/alang-app.sh [--local] [--plist F] [--entitlements F] p.al OUT [SWIFT...]` | an app for the simulator without an Xcode project: the object file, AlangKit and `ios/app/AlangApp.swift` (or the Swift files given) linked by `swiftc`; `--local`: the app may talk to servers of the local network without TLS; `--plist`: keys for its Info.plist; `--entitlements`: its entitlements, in the program as the simulator reads them |
-| `ios/alang-xcode.py [--team TEAM] OUT p.al[:NAME[:BUNDLE_ID[:local]]] [OPTION...]...` | an Xcode project with a target for each program: it compiles the program before the Swift sources, links it with the package AlangKit, and is signed by Xcode (automatic signing) for iPhones and iPads. After an app: `--plist F`, `--entitlements F`, `--swift F` (its own Swift files), and `--extension e.al[:NAME[:BUNDLE_ID]]`, a notification service extension with a program of its own, linked with `AlangCore` only and embedded in the app (the options after it are the extension's) |
+| `ios/alang-app.sh [--local] [--plist F] [--entitlements F] [--assets D] p.al OUT [SWIFT...]` | an app for the simulator without an Xcode project: the object file, AlangKit and `ios/app/AlangApp.swift` (or the Swift files given) linked by `swiftc`, and the icon of the asset catalog `ios/app/Assets.xcassets` (or `--assets D.xcassets`) compiled by `actool`; `--local`: the app may talk to servers of the local network without TLS; `--plist`: keys for its Info.plist; `--entitlements`: its entitlements, in the program as the simulator reads them |
+| `ios/alang-xcode.py [--team TEAM] OUT p.al[:NAME[:BUNDLE_ID[:local]]] [OPTION...]...` | an Xcode project with a target for each program: it compiles the program before the Swift sources, links it with the package AlangKit, and is signed by Xcode (automatic signing) for iPhones and iPads. An app has the icon of `ios/app/Assets.xcassets` (`AppIcon`), or of its own asset catalog. After an app: `--assets D.xcassets`, `--plist F`, `--entitlements F`, `--swift F` (its own Swift files), and `--extension e.al[:NAME[:BUNDLE_ID]]`, a notification service extension with a program of its own, linked with `AlangCore` only and embedded in the app (the options after it are the extension's) |
 
 `examples/ios/` has three apps, Life, Gallery (every view of
 `lib/ios.al`) and Notes (requests and a WebSocket to the server
 `examples/net/notes_server.al`), their project `Examples.xcodeproj` (which
 `ios/alang-xcode.py` writes), and `build.sh`, which builds them for the
-simulator, with Xcode, or for the connected device.
+simulator, with Xcode, or for the connected device, and for the App
+Store: `--archive` (an archive and an `.ipa` signed for the App Store)
+and `--upload` (sent to App Store Connect, for TestFlight;
+`docs/guide/hosts.md`, "TestFlight and the App Store").
 
 The object file is a Mach-O file whose `LC_BUILD_VERSION` names the
 platform (2 iOS, 7 the iOS simulator), iOS 18.0 as the oldest system and

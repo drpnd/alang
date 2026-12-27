@@ -7,7 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0106D6DCC42E92D0705056EF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7674E42D6B2C1E2CB1089263 /* Assets.xcassets */; };
 		0ECFFB533D1E5BA8647DECF7 /* AlangKit in Frameworks */ = {isa = PBXBuildFile; productRef = 37C4CBDA18BA090C5F9A28B0 /* AlangKit */; };
+		52B6645CA2E51B9E4C9383D0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7674E42D6B2C1E2CB1089263 /* Assets.xcassets */; };
+		575FAA3514E2821B82167A3B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7674E42D6B2C1E2CB1089263 /* Assets.xcassets */; };
 		6B9B300329A59759E871DCCA /* AlangApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C37D654889EB02BAA2394DA1 /* AlangApp.swift */; };
 		78D064FD326352D776ACAEEB /* AlangKit in Frameworks */ = {isa = PBXBuildFile; productRef = DC5D651FF6ED3BF23BDFD15E /* AlangKit */; };
 		8D1EF595619D56072A17D810 /* AlangKit in Frameworks */ = {isa = PBXBuildFile; productRef = 629742889D17AA07CC265CCA /* AlangKit */; };
@@ -16,9 +19,11 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		36F2EFDFDC6586F2C1D20579 /* gallery.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = gallery.plist; path = gallery.plist; sourceTree = SOURCE_ROOT; };
 		3FA5E95D4AA9D39E75EFCE07 /* notes.al */ = {isa = PBXFileReference; lastKnownFileType = text; name = notes.al; path = notes.al; sourceTree = SOURCE_ROOT; };
 		592ED64F1BCCEE8A7D3F030A /* Gallery.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Gallery.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5FE859CDD08D24D73CB52063 /* gallery.al */ = {isa = PBXFileReference; lastKnownFileType = text; name = gallery.al; path = gallery.al; sourceTree = SOURCE_ROOT; };
+		7674E42D6B2C1E2CB1089263 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = ../../ios/app/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		7C31F9432A1ED3868E038241 /* life.al */ = {isa = PBXFileReference; lastKnownFileType = text; name = life.al; path = life.al; sourceTree = SOURCE_ROOT; };
 		A3CDFF0B06E2DD855E853FD2 /* Life.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Life.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C37D654889EB02BAA2394DA1 /* AlangApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AlangApp.swift; path = ../../ios/app/AlangApp.swift; sourceTree = SOURCE_ROOT; };
@@ -33,7 +38,7 @@
 
 /* Begin PBXGroup section */
 		5D7920499EF5CD67DCE18A48 /* Products */ = {isa = PBXGroup; children = (A3CDFF0B06E2DD855E853FD2 /* Life.app */, 592ED64F1BCCEE8A7D3F030A /* Gallery.app */, F79A6997ED2BE05A2B3F481B /* Notes.app */, ); name = Products; sourceTree = "<group>"; };
-		A725300F8C7F757EEBA26AF0 = {isa = PBXGroup; children = (7C31F9432A1ED3868E038241 /* life.al */, 5FE859CDD08D24D73CB52063 /* gallery.al */, 3FA5E95D4AA9D39E75EFCE07 /* notes.al */, C37D654889EB02BAA2394DA1 /* AlangApp.swift */, 5D7920499EF5CD67DCE18A48 /* Products */, ); sourceTree = "<group>"; };
+		A725300F8C7F757EEBA26AF0 = {isa = PBXGroup; children = (7C31F9432A1ED3868E038241 /* life.al */, 5FE859CDD08D24D73CB52063 /* gallery.al */, 3FA5E95D4AA9D39E75EFCE07 /* notes.al */, C37D654889EB02BAA2394DA1 /* AlangApp.swift */, 7674E42D6B2C1E2CB1089263 /* Assets.xcassets */, 36F2EFDFDC6586F2C1D20579 /* gallery.plist */, 5D7920499EF5CD67DCE18A48 /* Products */, ); sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -47,9 +52,9 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		0C512DA2A4335DFCB05D80DD /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		37DE52B588E2551AB5BF14B3 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		39966007926D1088AACA40C7 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		0C512DA2A4335DFCB05D80DD /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (0106D6DCC42E92D0705056EF /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		37DE52B588E2551AB5BF14B3 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (575FAA3514E2821B82167A3B /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		39966007926D1088AACA40C7 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (52B6645CA2E51B9E4C9383D0 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -68,10 +73,12 @@
 		112DC713DB6A7B71599972FA /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = gallery.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Gallery;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -96,6 +103,7 @@
 		3DA435F2B47C435F14ADFE2C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -124,6 +132,7 @@
 		4B25611FB07BB28D54701F96 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -194,6 +203,7 @@
 		BF997349AF6349BDEC93FCCF /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -224,6 +234,7 @@
 		C70CB9A94DB7ADA8B8B6F7F2 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -252,10 +263,12 @@
 		ED1387070D01B1820A75FF99 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = gallery.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Gallery;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

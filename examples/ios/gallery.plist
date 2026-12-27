@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Keys of Gallery's Info.plist beside those that Xcode makes: Gallery
+     encrypts nothing, so App Store Connect need not ask about the export
+     of encryption for each build (docs/guide/hosts.md, "TestFlight"). -->
+<dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>

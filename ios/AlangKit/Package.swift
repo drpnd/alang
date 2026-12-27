@@ -37,8 +37,12 @@ let package = Package(
     targets: [
         // the functions that the program of alang gives (alang.h)
         .target(name: "CAlang"),
-        // the host without a screen: for an app and its extensions
-        .target(name: "AlangCore", dependencies: ["CAlang"]),
+        // the host without a screen: for an app and its extensions.  Its
+        // privacy manifest says why it asks for the time since the start
+        // (systemUptime, for timers) and keeps texts in UserDefaults
+        // (ios_save, ios_load), as App Store Connect wants of an app.
+        .target(name: "AlangCore", dependencies: ["CAlang"],
+                resources: [.copy("PrivacyInfo.xcprivacy")]),
         // the screen, and what only an app has
         .target(name: "AlangKit", dependencies: ["AlangCore", "CAlang"]),
     ]

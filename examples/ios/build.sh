@@ -30,6 +30,18 @@
 #               own, like com.example.life, when that one is taken);
 #               IOS_PHONE the device (a name or UDID of xcrun devicectl
 #               list devices; default: the first one connected)
+#   --archive   build with Examples.xcodeproj for the App Store (Release),
+#               signed for distribution by Xcode (automatic signing, which
+#               makes the team's distribution certificate the first time),
+#               into OUT/NAME.xcarchive, and export it as OUT/export/NAME.ipa.
+#               IOS_TEAM and IOS_BUNDLE_ID as for --device; IOS_BUILD the
+#               build number (default: the date and the time, YYYYMMDD.HMM,
+#               which grows with each build, as App Store Connect wants)
+#   --upload    as --archive, but send the app to App Store Connect, where
+#               it becomes a build of TestFlight.  Its app record must be
+#               there first, with the same bundle ID; Xcode sends it with
+#               the Apple ID of its accounts (docs/guide/hosts.md,
+#               "TestFlight")
 #   --project   write Examples.xcodeproj again (ios/alang-xcode.py)
 #
 # ALANG_COMPILER and DFVM_AS name the tools of alang; without them
@@ -48,9 +60,11 @@ while [ $# -gt 0 ]; do
         --no-run) RUN=0 ;;
         --xcode) MODE=xcode ;;
         --device) MODE=device ;;
+        --archive) MODE=archive ;;
+        --upload) MODE=upload ;;
         --project)
             exec python3 "$ROOT/ios/alang-xcode.py" --project Examples --root "$ROOT" "$HERE" \
-                "$HERE/life.al" "$HERE/gallery.al" "$HERE/notes.al:::local" ;;
+                "$HERE/life.al" "$HERE/gallery.al" --plist "$HERE/gallery.plist" "$HERE/notes.al:::local" ;;
         -*) echo "build.sh: unknown option $1" >&2; exit 2 ;;
         *) OUT="$1" ;;
     esac
@@ -151,6 +165,48 @@ case "$MODE" in
             DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$ID" ${TOOLS[@]+"${TOOLS[@]}"} \
             || fail "xcodebuild failed"
         BUNDLE="$OUT/xcode/Build/Products/Debug-iphoneos/$NAME.app"
+        ;;
+    archive|upload)
+        TEAM="${IOS_TEAM:-$(xcode_team)}"
+        [ -n "$TEAM" ] || fail "no team: add your Apple ID in Xcode (Settings, Accounts) or set IOS_TEAM"
+        ID="${IOS_BUNDLE_ID:-org.alang.$APP}"
+        NOW="$(date +%Y%m%d%H%M)"
+        BUILD="${IOS_BUILD:-${NOW:0:8}.$((10#${NOW:8}))}"
+        ARCHIVE="$OUT/$NAME.xcarchive"
+        echo "Archiving $NAME $BUILD with team $TEAM, bundle ID $ID"
+        rm -rf "$ARCHIVE"
+        xcodebuild -project "$HERE/Examples.xcodeproj" -scheme "$NAME" -configuration Release \
+            -destination "generic/platform=iOS" -archivePath "$ARCHIVE" -derivedDataPath "$OUT/xcode" \
+            -allowProvisioningUpdates -quiet archive \
+            DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$ID" CURRENT_PROJECT_VERSION="$BUILD" \
+            ${TOOLS[@]+"${TOOLS[@]}"} || fail "xcodebuild archive failed"
+        DEST=export
+        [ "$MODE" = upload ] && DEST=upload
+        # the build number stays the one given here
+        cat > "$OUT/ExportOptions.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>method</key><string>app-store-connect</string>
+    <key>destination</key><string>$DEST</string>
+    <key>teamID</key><string>$TEAM</string>
+    <key>signingStyle</key><string>automatic</string>
+    <key>uploadSymbols</key><true/>
+    <key>manageAppVersionAndBuildNumber</key><false/>
+</dict>
+</plist>
+EOF
+        rm -rf "$OUT/export"
+        xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$OUT/export" \
+            -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates \
+            || fail "xcodebuild -exportArchive failed"
+        if [ "$MODE" = upload ]; then
+            echo "$NAME $BUILD ($ID) went to App Store Connect: TestFlight shows it once Apple has processed it"
+        else
+            echo "$OUT/export/$NAME.ipa ($ID, build $BUILD)"
+        fi
+        exit 0
         ;;
 esac
 echo "$BUNDLE ($ID)"

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The icon of an app in alang (ios/app/Assets.xcassets): two values
+       flow into a node, which sends one on.  Its picture there is
+       ios/app/make-icon.sh. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b3fb8"/>
+      <stop offset="1" stop-color="#0b8a9e"/>
+    </linearGradient>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse"
+            markerWidth="72" markerHeight="72" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#ffffff"/>
+    </marker>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g stroke="#ffffff" stroke-width="34" fill="none">
+    <path d="M330 320 C 430 320, 460 410, 500 436" marker-end="url(#head)"/>
+    <path d="M330 704 C 430 704, 460 614, 500 588" marker-end="url(#head)"/>
+    <path d="M750 512 L 870 512" marker-end="url(#head)"/>
+  </g>
+  <circle cx="270" cy="320" r="76" fill="#ffffff"/>
+  <circle cx="270" cy="704" r="76" fill="#ffffff"/>
+  <circle cx="630" cy="512" r="110" fill="#ffd35c" stroke="#ffffff" stroke-width="22"/>
+</svg>

@@ -31,6 +31,11 @@ for that extension:
                        ios/app/AlangApp.swift (of an extension:
                        ios/app/NotificationService.swift); once for each
                        file.
+  --assets DIR         an asset catalog of an app's own (DIR.xcassets), in
+                       place of ios/app/Assets.xcassets, the icon of alang;
+                       it has the app's icon as AppIcon (AppIcon.appiconset
+                       with one picture of 1024 by 1024 pixels without
+                       transparency), and the pictures that the app shows.
   --extension SOURCE.al[:NAME[:BUNDLE_ID]]
                        a notification service extension of the app, which
                        runs the program SOURCE.al without a screen before
@@ -55,6 +60,8 @@ target for each extension, and a shared scheme for each app.  A target:
     files;
   - is signed by Xcode (automatic signing) with the team of --team, or the
     one that is chosen in Xcode under Signing & Capabilities;
+  - an app has the icon AppIcon of its asset catalog (ios/app/Assets.xcassets
+    unless --assets): App Store Connect takes no app without an icon;
   - runs on iOS 18.0 and later, on iPhone and iPad.
 
 An app embeds its extensions and builds them before itself.  The paths to
@@ -234,9 +241,18 @@ def project(name, out, root, team, apps):
         add("PBXFrameworksBuildPhase", fw_ph, "Frameworks",
             "{isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; "
             f"files = ({kit_bf} /* {kit} in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; }}")
+        resources = ""
+        if not extension:
+            assets = a["assets"] or os.path.join(KIT, "app", "Assets.xcassets")
+            assets_ref = file_ref(assets, "folder.assetcatalog")
+            assets_base = os.path.basename(assets)
+            assets_bf = ident(name, tname, "assets in Resources")
+            add("PBXBuildFile", assets_bf, assets_base + " in Resources",
+                f"{{isa = PBXBuildFile; fileRef = {assets_ref} /* {assets_base} */; }}")
+            resources = f"{assets_bf} /* {assets_base} in Resources */, "
         add("PBXResourcesBuildPhase", res_ph, "Resources",
-            "{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); "
-            "runOnlyForDeploymentPostprocessing = 0; }")
+            "{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; "
+            f"files = ({resources}); runOnlyForDeploymentPostprocessing = 0; }}")
         phases = [(script_ph, "Compile"), (sources_ph, "Sources"), (fw_ph, "Frameworks"), (res_ph, "Resources")]
         deps = []
         if not extension and a["extensions"]:
@@ -298,6 +314,7 @@ def project(name, out, root, team, apps):
             common["SKIP_INSTALL"] = "YES"
             common["INFOPLIST_FILE"] = path_from(out, a["plist"] or os.path.join(ROOT, "ios", "app", "NotificationService.plist"))
         else:
+            common["ASSETCATALOG_COMPILER_APPICON_NAME"] = "AppIcon"
             common["INFOPLIST_KEY_UIApplicationSceneManifest_Generation"] = "YES"
             common["INFOPLIST_KEY_UILaunchScreen_Generation"] = "YES"
             common["INFOPLIST_KEY_UISupportedInterfaceOrientations"] = "UIInterfaceOrientationPortrait"
@@ -497,6 +514,15 @@ def main(argv):
             check = True
             i += 1
             continue
+        if a == "--assets":
+            if not any(last is x for x in apps):
+                fail("--assets comes after the app it is for")
+            path = os.path.abspath(value())
+            if not os.path.isfile(os.path.join(path, "AppIcon.appiconset", "Contents.json")):
+                fail(f"{argv[i + 1]} is no asset catalog with an icon AppIcon (AppIcon.appiconset)")
+            last["assets"] = path
+            i += 2
+            continue
         if a in ("--entitlements", "--plist", "--swift"):
             if last is None:
                 fail(f"{a} comes after the app or the extension it is for")
@@ -528,7 +554,7 @@ def main(argv):
                 fail(f"the bundle ID of an extension begins with the app's and a dot: {bundle}")
             last = {"source": source, "name": ename, "bundle": bundle, "local": False,
                     "swift": [os.path.join(KIT, "app", "NotificationService.swift")], "own_swift": False,
-                    "entitlements": "", "plist": "", "extensions": []}
+                    "entitlements": "", "plist": "", "assets": "", "extensions": []}
             app["extensions"].append(last)
             i += 2
             continue
@@ -549,7 +575,7 @@ def main(argv):
         last = {"source": source, "name": app, "bundle": bundle,
                 "local": len(parts) > 3 and parts[3] == "local",
                 "swift": [os.path.join(KIT, "app", "AlangApp.swift")], "own_swift": False,
-                "entitlements": "", "plist": "", "extensions": []}
+                "entitlements": "", "plist": "", "assets": "", "extensions": []}
         apps.append(last)
         i += 1
     if out is None or not apps:
