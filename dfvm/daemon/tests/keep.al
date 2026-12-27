@@ -37,7 +37,7 @@ fn broken(how: i64) (r: i64) {
     // another process is not the same
     if how == 5 { mut r = proc_self() }
     if how == 6 { println(0 - proc_self()) }
-    if how == 7 { for i in 0..20000 { println(0 - 1 - i) } }
+    if how == 7 { for i in 0..20000 { println(-1 - i) } }
 }
 
 fn pause(ms: i64) (r: i64) {
@@ -50,7 +50,7 @@ coro change(from: chan<i64>, to: chan<i64>, ms: i64, how: i64, which: i64) {
         let e: i64 = pause(ms)
         let more: i64 = 0
         if v == which { mut more = broken(how) }
-        if v % 8 == 0 { println(0 - 1 - v) }
+        if v % 8 == 0 { println(-1 - v) }
         if __chan_send_b(to, v + more) != 1 { break }
     }
 }

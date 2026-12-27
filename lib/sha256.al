@@ -311,7 +311,7 @@ fn hkdf_sha256(salt: [u8], ikm: [u8], info: [u8], out: [u8]) (r: i64) {
     let st: i64 = __alloca(736)
     let done: i64 = 0
     let i: i64 = 1
-    mut r = 0 - 1
+    mut r = -1
     if out.len <= 8160 {
         // extract: PRK = HMAC(salt, IKM); expand: T(i) = HMAC(PRK, T(i - 1)
         // || info || i)

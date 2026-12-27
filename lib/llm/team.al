@@ -542,15 +542,15 @@ fn job_piece(job: i64, v: i64) (r: i64) {
 // Take the next piece of job generation gen: the result is its first
 // row times 2^24 plus its number of rows, or -1 when nothing is left.
 fn job_take(job: i64, gen: i64) (r: i64) {
-    mut r = 0 - 2
-    while r == 0 - 2 {
+    mut r = -2
+    while r == -2 {
         let c: i64 = __atomic_load(job)
         if c / JOB_GEN != gen {
-            mut r = 0 - 1
+            mut r = -1
         } else {
             let v: i64 = c % JOB_GEN
             if v >= __mem_load(job + 8) {
-                mut r = 0 - 1
+                mut r = -1
             } else {
                 // c holds rows of this generation, so the job is complete
                 // unless the thread that runs it has moved on to the next
@@ -789,7 +789,7 @@ fn team_worker(k: i64) (r: i64) {
                 // count after it has stored the generation)
                 mut r = __atomic_add(g_team + 8, 1)
                 mut r = __thread_wait(g_team, seen)
-                mut r = __atomic_add(g_team + 8, 0 - 1)
+                mut r = __atomic_add(g_team + 8, -1)
                 mut n = 0
             }
             mut g = __atomic_load(g_team)

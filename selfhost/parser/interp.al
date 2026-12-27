@@ -1884,7 +1884,7 @@ fn rt_num_cmp(a: i64, m: i64, b: i64) (r: i64)
         mut c = d >> 32
         mut d = d & 4294967295
         if i <= __mem_load(b) { mut d = d - __mem_load(b + i * 8) }
-        if d < 0 { mut r = 0 - 1 }
+        if d < 0 { mut r = -1 }
         if d > 0 { mut r = 1 }
         mut i = i + 1
     }
@@ -2073,10 +2073,10 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
             }
             mut e = e - 1075
             // the lowest exponent, and the bits of m in an f32
-            mut low = 0 - 1074
+            mut low = -1074
             mut n = 52
             if kind == 2 {
-                mut low = 0 - 149
+                mut low = -149
                 mut n = 23
             }
             if m == 0 {
@@ -2089,7 +2089,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
             if m == (1 << n) && e > low { mut near = 1 }
             // the digits at t, 0.DIGITS * 10^k
             mut t = buf + 32
-            if e <= 0 && e >= 0 - 52 && (m & ((1 << (0 - e)) - 1)) == 0 {
+            if e <= 0 && e >= -52 && (m & ((1 << (0 - e)) - 1)) == 0 {
                 // a whole number that fits: all its digits
                 mut n = rt_num_whole(t, m >> (0 - e))
                 mut k = n
@@ -2104,7 +2104,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 mut n = rt_num_digits(t, buf + 64, m, e, near)
                 mut k = __mem_load(buf + 64)
             }
-            if k > 0 - 5 && k <= 16 {
+            if k > -5 && k <= 16 {
                 // 0.000DIGITS, DIG.ITS or DIGITS000.0
                 mut i = k
                 if i <= 0 {
@@ -2116,7 +2116,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                         mut p = p + 1
                         mut i = i + 1
                     }
-                    mut k = 0 - 1
+                    mut k = -1
                 }
                 mut i = 0
                 while i < n || i < k {

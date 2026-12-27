@@ -37,15 +37,15 @@ let g_net_step: i64 = 0     // what net_listen did last: 1 socket, 2 bind, 3 lis
 // (35 on macOS and FreeBSD, 11 on Linux) or EINTR (4).
 fn net_again(k: i64) (r: i64) {
     mut r = 0
-    if k == 0 - 4 {
+    if k == -4 {
         mut r = 1
     }
     if __target_os() == 1 {
-        if k == 0 - 11 {
+        if k == -11 {
             mut r = 1
         }
     } else {
-        if k == 0 - 35 {
+        if k == -35 {
             mut r = 1
         }
     }
@@ -86,7 +86,7 @@ fn net_ipv4(s: string) (r: i64) {
     }
     mut r = part
     if ok == 0 || parts != 4 {
-        mut r = 0 - 1
+        mut r = -1
     }
 }
 
@@ -199,7 +199,7 @@ fn net_connect(a: *NetIp, port: i64) (r: i64) {
         }
         mut k = __socket_connect(r, sa, n)
         // EINPROGRESS: 36 on macOS and FreeBSD, 115 on Linux
-        if k < 0 && k != 0 - 36 && k != 0 - 115 && net_again(k) == 0 {
+        if k < 0 && k != -36 && k != -115 && net_again(k) == 0 {
             mut r = __os_close(r)
             mut r = k
         }
@@ -295,7 +295,7 @@ fn net_time() (r: i64) {
 // The byte at i of s, or -1 outside of s, so that a test of a byte needs
 // no test of i beside it.
 fn net_at(s: [u8], i: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if i >= 0 && i < s.len {
         mut r = s[i]
     }
@@ -303,7 +303,7 @@ fn net_at(s: [u8], i: i64) (r: i64) {
 
 // The value of a hex digit, -1 for another byte.
 fn net_hex(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= '0' && c <= '9' {
         mut r = c - '0'
     }
@@ -395,7 +395,7 @@ fn net_ip6_bytes(s: [u8], p: [u8]) (r: i64) {
     let g: [i64] = view([i64], __alloca(64), 8)
     let q: [u8] = view([u8], __alloca(8), 4)
     let n: i64 = 0
-    let dc: i64 = 0 - 1
+    let dc: i64 = -1
     let i: i64 = 0
     let go: i64 = 1
     mut r = 1
@@ -508,7 +508,7 @@ fn net_ip_parse(s: [u8], a: *NetIp) (r: i64) {
         mut p[k] = 0
         mut k = k + 1
     }
-    mut r = 0 - 1
+    mut r = -1
     if colon == 1 {
         if net_ip6_bytes(s, p) == 1 {
             mut r = 6
@@ -568,9 +568,9 @@ fn net_ip_text(a: *NetIp, out: [u8]) (r: i64) {
             mut i = i + 1
         }
     } else {
-        let best: i64 = 0 - 1
+        let best: i64 = -1
         let bestn: i64 = 1
-        let run: i64 = 0 - 1
+        let run: i64 = -1
         while i < 8 {
             if p[i * 2] == 0 && p[i * 2 + 1] == 0 {
                 if run < 0 {
@@ -581,7 +581,7 @@ fn net_ip_text(a: *NetIp, out: [u8]) (r: i64) {
                     mut bestn = i - run + 1
                 }
             } else {
-                mut run = 0 - 1
+                mut run = -1
             }
             mut i = i + 1
         }
@@ -677,7 +677,7 @@ fn net_peer(fd: i64, a: *NetIp) (r: i64) {
         if __target_os() == 1 {
             mut fam = sa[0] | (sa[1] << 8)
         }
-        mut r = 0 - 1
+        mut r = -1
         if fam == 2 {
             mut p[10] = 255
             mut p[11] = 255
@@ -710,11 +710,11 @@ fn net_peer(fd: i64, a: *NetIp) (r: i64) {
 // cleared; the result is the number of bits that count of the 128 (96 + n
 // for an IPv4 network of n bits), or -1 when s is none of these.
 fn net_cidr_parse(s: [u8], a: *NetIp) (r: i64) {
-    let k: i64 = 0 - 1
+    let k: i64 = -1
     let i: i64 = 0
     let kind: i64 = 0
     let n: i64 = 128
-    mut r = 0 - 1
+    mut r = -1
     while i < s.len {
         if s[i] == '/' && k < 0 {
             mut k = i
@@ -733,7 +733,7 @@ fn net_cidr_parse(s: [u8], a: *NetIp) (r: i64) {
         } else {
             mut kind = net_ip_parse(s[..k], a)
             // the bits: one to three digits
-            mut n = 0 - 1
+            mut n = -1
             if s.len - k - 1 >= 1 && s.len - k - 1 <= 3 {
                 mut n = 0
                 mut i = k + 1
@@ -741,7 +741,7 @@ fn net_cidr_parse(s: [u8], a: *NetIp) (r: i64) {
                     if s[i] >= '0' && s[i] <= '9' {
                         mut n = n * 10 + s[i] - '0'
                     } else {
-                        mut n = 0 - 1000
+                        mut n = -1000
                     }
                     mut i = i + 1
                 }
@@ -750,7 +750,7 @@ fn net_cidr_parse(s: [u8], a: *NetIp) (r: i64) {
                 if n >= 0 && n <= 32 {
                     mut n = n + 96
                 } else {
-                    mut n = 0 - 1
+                    mut n = -1
                 }
             }
         }
@@ -843,7 +843,7 @@ fn net_acl_add(acl: *NetAcl, allow: i64, s: [u8]) (r: i64) {
         mut pass = pass + 1
     }
     if bad == 1 {
-        mut r = 0 - 1
+        mut r = -1
     }
 }
 

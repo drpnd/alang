@@ -122,7 +122,7 @@ fn same(a: [u8], b: [u8]) (r: i64) {
 // zero byte) starts, or -1.
 fn find_text(s: [u8], p: i64, pat: string) (r: i64) {
     let t: [u8] = cs(pat)
-    mut r = 0 - 1
+    mut r = -1
     while p + t.len <= s.len {
         if s[p] == t[0] {
             if same(s[p..p + t.len], t) == 1 {
@@ -136,7 +136,7 @@ fn find_text(s: [u8], p: i64, pat: string) (r: i64) {
 
 // The first place at or after p in s that holds the byte c, or -1.
 fn find_byte(s: [u8], p: i64, c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     while p < s.len {
         if s[p] == c {
             mut r = p

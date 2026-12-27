@@ -327,7 +327,7 @@ fn cert_unhex(h: [u8], out: [u8]) (r: bool) {
             let v: i64 = 0
             for j in 0..2 {
                 let c: i64 = h[2 * i + j]
-                let d: i64 = 0 - 1
+                let d: i64 = -1
                 if c >= '0' && c <= '9' {
                     mut d = c - '0'
                 } else if c >= 'a' && c <= 'f' {
@@ -510,7 +510,7 @@ fn cert_issue(out: *Buf, t: *CertTpl, ed: [u8], ml: [u8], k: *CertKey) (r: i64) 
 // order.  Each field of tag t: where its bytes start, its length; -1 when
 // the bytes are not right.
 fn cert_next(p: [u8], at: i64, last: i64) (tag: i64, len: i64, start: i64) {
-    mut tag = 0 - 1
+    mut tag = -1
     mut len = 0
     mut start = 0
     if at + 3 <= p.len {
@@ -741,7 +741,7 @@ fn cert_roles_of(list: [u8]) (r: i64) {
             if i > from {
                 let bit: i64 = cert_role_bit(list[from..i])
                 if bit == 0 || r < 0 {
-                    mut r = 0 - 1
+                    mut r = -1
                 } else {
                     mut r = r | bit
                 }

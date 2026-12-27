@@ -89,7 +89,7 @@ fn test_views()
     check("first child", ios_child(a, 0) == b)
     check("second child", ios_child(a, 1) == c)
     check("no third child", ios_child(a, 2) == 0)
-    check("no child -1", ios_child(a, 0 - 1) == 0)
+    check("no child -1", ios_child(a, -1) == 0)
     check("a text has no children", ios_count(b) == 0)
     check("an unknown view has none", ios_count(9999) == 0)
 
@@ -231,7 +231,7 @@ fn test_events()
 // --- screens ---
 
 let g_closed: i64 = 0
-let g_answer: i64 = 0 - 1
+let g_answer: i64 = -1
 
 fn test_screens()
 {

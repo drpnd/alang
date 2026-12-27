@@ -166,7 +166,7 @@ fn parse_header(h: [u8], data: i64) (r: i64) {
     while p < h.len {
         if h[p] == 34 {
             let ke: i64 = find_byte(h, p + 1, 34)
-            let vs: i64 = 0 - 1
+            let vs: i64 = -1
             if ke >= 0 {
                 mut vs = find_text(h, ke, "{")
             }
@@ -275,7 +275,7 @@ fn st_index() (r: i64) {
 fn find_tensor() (r: i64) {
     let name: [u8] = g_nm[..g_nm_len]
     let s: i64 = st_name_hash(name) & g_st_mask
-    mut r = 0 - 1
+    mut r = -1
     while g_st_hash[s] != 0 {
         let t: i64 = (g_st_hash[s] - 1) * ST_WORDS
         if same(st_name(t), name) == 1 {
@@ -441,7 +441,7 @@ fn f16_value(h: i64) (r: f64) {
     let e: i64 = (h >> 10) & 31
     let m: f64 = h & 1023
     if e == 0 {
-        mut r = m / 1024.0 * pow2(0 - 14)
+        mut r = m / 1024.0 * pow2(-14)
     } else if e == 31 {
         // infinity (and NaN), which no weight is
         mut r = 3.0e38
@@ -473,7 +473,7 @@ fn fp8_table() (r: i64) {
         let m: f64 = b & 7
         let x: f64 = 0.0
         if e == 0 {
-            mut x = m / 8.0 * pow2(0 - 6)
+            mut x = m / 8.0 * pow2(-6)
         } else {
             mut x = (1.0 + m / 8.0) * pow2(e - 7)
         }
@@ -537,7 +537,7 @@ let g_st_of: i64 = 0
 let g_st_digits: i64 = 0
 
 fn st_part_name(path: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let suffix: [u8] = cs(".safetensors")
     if path.len < suffix.len + 8 {
         return

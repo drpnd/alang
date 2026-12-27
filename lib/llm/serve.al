@@ -159,7 +159,7 @@ let g_srv_hp: [f64]
 // The byte at i of s, or -1 outside of s, so that a test of a byte needs
 // no test of i beside it.
 fn srv_at(s: [u8], i: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if i >= 0 && i < s.len {
         mut r = s[i]
     }
@@ -189,18 +189,18 @@ fn srv_port_num(s: [u8]) (r: i64) {
     let i: i64 = 0
     mut r = 0
     if s.len == 0 || s.len > 5 {
-        mut r = 0 - 1
+        mut r = -1
     }
     while i < s.len && r >= 0 {
         if s[i] >= '0' && s[i] <= '9' {
             mut r = r * 10 + s[i] - '0'
         } else {
-            mut r = 0 - 1
+            mut r = -1
         }
         mut i = i + 1
     }
     if r < 1 || r > 65535 {
-        mut r = 0 - 1
+        mut r = -1
     }
 }
 
@@ -208,9 +208,9 @@ fn srv_port_num(s: [u8]) (r: i64) {
 // "[::1]", "[::1]:8081".  1 when it is one (it is added), else 0.
 fn srv_host_add(t: [u8]) (r: i64) {
     let a: [u8] = t
-    let port: i64 = 0 - 1
+    let port: i64 = -1
     let colons: i64 = 0
-    let last: i64 = 0 - 1
+    let last: i64 = -1
     let i: i64 = 0
     mut r = 1
     while i < t.len {
@@ -556,7 +556,7 @@ fn srv_job_new() (r: *SrvJob) {
 
 // Give the job back when the other side is done with it too.
 fn srv_job_release(j: *SrvJob) (r: i64) {
-    if __atomic_add(&j.refs, 0 - 1) == 1 {
+    if __atomic_add(&j.refs, -1) == 1 {
         if j.prompt.len > 0 {
             __release(j.prompt.ptr, j.prompt.len * 8)
         }
@@ -808,7 +808,7 @@ fn srv_text_token(j: *SrvJob, id: i64) (r: i64) {
 fn srv_stop_check(j: *SrvJob, from: i64) (r: i64) {
     let t: [u8] = buf_view(&j.text)
     let hold: i64 = 0
-    let cut: i64 = 0 - 1
+    let cut: i64 = -1
     let k: i64 = 0
     mut r = 0
     while k < j.stops.len {
@@ -1198,12 +1198,12 @@ fn srv_param(c: *Http, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, 
         }
         if r < lo || r > hi {
             mut r = srv_bad(c, "a number is out of range", name)
-            mut r = 0 - 1
+            mut r = -1
         }
     } else {
         if kind != 0 && kind != 1 {
             mut r = srv_bad(c, "a number is expected", name)
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }
@@ -1218,7 +1218,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     let text = make(Buf)
     let ok: i64 = buf_init(text, 4096)
     let j: *SrvJob = 0
-    let n: i64 = 0 - 1
+    let n: i64 = -1
     mut r = 0
     if mem < 4096 || ok == 0 {
         // a body of 16 MiB needs a tape of 256 MiB
@@ -1232,7 +1232,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
             mut ok = 0
         }
     }
-    let msgs: i64 = 0 - 1
+    let msgs: i64 = -1
     if ok == 1 {
         mut msgs = json_member(s, tape, 0, "messages")
         if json_kind(tape, msgs) != 6 || json_count(tape, msgs) == 0 {
@@ -1286,22 +1286,22 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     if ok == 1 {
         // the numbers
         // (each only while there was no error: one error is sent)
-        let mt: i64 = srv_param(c, s, tape, "max_completion_tokens", 1, 1, 1000000000, 0 - 2)
-        if mt == 0 - 2 {
+        let mt: i64 = srv_param(c, s, tape, "max_completion_tokens", 1, 1, 1000000000, -2)
+        if mt == -2 {
             mut mt = srv_param(c, s, tape, "max_tokens", 1, 1, 1000000000, g_srv_reply)
         }
         mut j.max_tokens = mt
-        let t: i64 = 0 - 1
+        let t: i64 = -1
         if mt >= 0 {
             mut t = srv_param(c, s, tape, "temperature", 0, 0, 2000000, g_srv_temp)
         }
         mut j.temp = t
-        let tp: i64 = 0 - 1
+        let tp: i64 = -1
         if t >= 0 {
             mut tp = srv_param(c, s, tape, "top_p", 0, 1, 1000000, g_srv_top_p)
         }
         mut j.top_p = tp
-        let tk: i64 = 0 - 1
+        let tk: i64 = -1
         if tp >= 0 {
             mut tk = srv_param(c, s, tape, "top_k", 1, 0, 1000000000, g_srv_top_k)
         }
@@ -1679,11 +1679,11 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
                 }
                 mut e = __io_wait(fd, 1)
                 mut e = http_recv(c)
-                if e == 0 || e == 0 - 2 {
-                    mut k = 0 - 1
+                if e == 0 || e == -2 {
+                    mut k = -1
                 } else {
-                    if e == 0 - 3 {
-                        mut k = 0 - 413
+                    if e == -3 {
+                        mut k = -413
                     } else {
                         if e > 0 && c.hold == 2 {
                             // the body goes on
@@ -1696,7 +1696,7 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
         }
         mut e = srv_due(peer, 0)
         mut j = 0
-        if k == 0 - 1 {
+        if k == -1 {
             mut go = 0
         } else {
             if peer.allowed == 0 {
@@ -1731,7 +1731,7 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
             let sent: i64 = 0
             let strm: i64 = j.stream
             if strm == 1 {
-                mut e = http_head(c, 200, "text/event-stream", 0 - 1, "Cache-Control: no-cache\r\n")
+                mut e = http_head(c, 200, "text/event-stream", -1, "Cache-Control: no-cache\r\n")
                 mut e = srv_event(c, j, view([u8], "", 0), 1, 0)
             }
             while j.state != 2 && j.gone == 0 {
@@ -1801,7 +1801,7 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
         mut e = proc_shutdown_send(fd)
         mut g_srv_slots[peer.slot].due = __clock_ns() + 2000000000
         mut k = 1
-        while k != 0 && k != 0 - 2 {
+        while k != 0 && k != -2 {
             mut e = __io_wait(fd, 1)
             mut e = buf_clear(&c.got)
             mut k = http_recv(c)

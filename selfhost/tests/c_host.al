@@ -31,7 +31,7 @@ let g_kept: string = 0
 
 export fn a_ints() (r: string)
 {
-    mut r = c_ints(0 - 5, 250, 0 - 300, 65000, 0 - 70000, 4000000000, 9007199254740993, u64(0 - 1))
+    mut r = c_ints(-5, 250, -300, 65000, -70000, 4000000000, 9007199254740993, u64(-1))
 }
 
 // Values outside their types are cut before C sees them.
@@ -40,7 +40,7 @@ export fn a_wrap() (r: string)
     let a: i64 = 251
     let b: i64 = 40000
     let c: i64 = 2147483648
-    let d: i64 = 0 - 1
+    let d: i64 = -1
     mut r = c_ints(i8(a), u8(d - 5), i16(b), u16(d), i32(c), u32(d), 0, 0)
 }
 
@@ -55,7 +55,7 @@ export fn a_two() (r: string)
 
 export fn a_many() (r: i64)
 {
-    mut r = c_many(1, 2, 3, 4, 5, 6, 7, 8, 0 - 9, 0 - 1000, 0 - 100000, 12345678901, 200, true)
+    mut r = c_many(1, 2, 3, 4, 5, 6, 7, 8, -9, -1000, -100000, 12345678901, 200, true)
 }
 
 export fn a_floats(a: f32, b: f64) (r: f64)
@@ -127,7 +127,7 @@ export fn a_slices() (r: f64)
     mut zs[3] = 255
     let is: [i32] = make([i32], 3)
     mut is[0] = 1
-    mut is[1] = 0 - 2
+    mut is[1] = -2
     mut is[2] = 3
     c_double(is)
     let t: i64 = is[0] * 100 + is[1] * 10 + is[2]

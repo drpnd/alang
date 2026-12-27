@@ -121,7 +121,7 @@ fn smtp_io_read(io: *SmtpIo) (r: i64) {
     if io.t != 0 {
         let k: i64 = tls_recv(io.t, io.fd, &io.inb)
         if k > 0 { mut r = 1 }
-        if k == 0 || k == 0 - 2 { mut r = 0 - 1 }
+        if k == 0 || k == -2 { mut r = -1 }
     } else {
         let go: bool = true
         while go {
@@ -132,7 +132,7 @@ fn smtp_io_read(io: *SmtpIo) (r: i64) {
                 mut r = 1
             } else {
                 mut go = false
-                if k == 0 || net_again(k) == 0 { mut r = 0 - 1 }
+                if k == 0 || net_again(k) == 0 { mut r = -1 }
             }
         }
     }
@@ -157,7 +157,7 @@ fn smtp_io_flush(io: *SmtpIo) (r: i64) {
         if n > 0 {
             let k: i64 = net_send(io.fd, buf_ptr(&io.out), n)
             if k > 0 { let e: i64 = buf_drop(&io.out, k) }
-            if k < 0 && net_again(k) == 0 { mut r = 0 - 1 }
+            if k < 0 && net_again(k) == 0 { mut r = -1 }
         }
     }
     if r < 0 { mut io.ended = 1 }
@@ -174,7 +174,7 @@ fn smtp_io_unsent(io: *SmtpIo) (r: bool) {
 fn smtp_line_end(io: *SmtpIo, from: i64) (r: i64) {
     let p: [u8] = buf_view(&io.inb)
     let i: i64 = from
-    mut r = 0 - 1
+    mut r = -1
     while i < p.len && r < 0 {
         if p[i] == '\n' { mut r = i }
         mut i = i + 1
@@ -280,7 +280,7 @@ fn smtp_b64(b: *Buf, s: [u8]) (r: i64) {
 
 // The value of a digit of base64, -1 for another character.
 fn smtp_b64_value(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 'A' && c <= 'Z' { mut r = c - 'A' }
     if c >= 'a' && c <= 'z' { mut r = c - 'a' + 26 }
     if c >= '0' && c <= '9' { mut r = c - '0' + 52 }
@@ -300,7 +300,7 @@ fn smtp_unb64(b: *Buf, s: [u8]) (r: i64) {
         if c != '=' && c != '\r' && r >= 0 {
             let v: i64 = smtp_b64_value(c)
             if v < 0 {
-                mut r = 0 - 1
+                mut r = -1
             } else {
                 mut acc = (acc << 6) | v
                 mut bits = bits + 6
@@ -394,8 +394,8 @@ fn smtp_new(cfg: *TlsConfig, host: string, port: i64, mode: i64) (r: *Smtp) {
     mut c.port = port
     mut c.mode = mode
     mut c.name = smtp_copy("localhost")
-    mut c.io.fd = 0 - 1
-    let e: i64 = smtp_io_init(&c.io, 0 - 1)
+    mut c.io.fd = -1
+    let e: i64 = smtp_io_init(&c.io, -1)
     mut e = buf_init(&c.reply, 512)
     mut r = c
 }
@@ -479,7 +479,7 @@ fn smtp_mail(c: *Smtp, from: string, to: string, text: [u8]) (r: *SmtpMsg) {
     }
     if !ok || m.count == 0 {
         mut m.done = 2
-        mut m.code = 0 - 2
+        mut m.code = -2
         mut g_smtp_err = "an address of the envelope cannot be one"
     } else {
         mut e = smtp_wire(&m.data, text)
@@ -569,10 +569,10 @@ fn smtp_fail(c: *Smtp, code: i64, why: string) (r: i64) {
     mut c.cur = 0
     if c.io.fd >= 0 {
         mut r = net_close(c.io.fd)
-        mut c.io.fd = 0 - 1
+        mut c.io.fd = -1
     }
     mut c.at = SMTP_AT_CLOSED
-    mut r = 0 - 1
+    mut r = -1
 }
 
 // A command line: the words, then CR LF.
@@ -602,7 +602,7 @@ fn smtp_next(c: *Smtp) (r: i64) {
         // an address of UTF-8 to a server without SMTPUTF8: this message
         // cannot go
         mut m.done = 2
-        mut m.code = 0 - 2
+        mut m.code = -2
         mut r = buf_clear(&m.text)
         mut r = buf_str(&m.text, "the server has no SMTPUTF8 for an address of UTF-8")
         mut g_smtp_err = "the server has no SMTPUTF8 for an address of UTF-8"
@@ -649,7 +649,7 @@ fn smtp_after_ehlo(c: *Smtp) (r: i64) {
     mut r = 0
     if c.user != 0 && c.authed == 0 {
         if c.secure == 0 && c.mode != SMTP_PLAIN {
-            mut r = smtp_fail(c, 0 - 4, "no TLS: the password is not sent")
+            mut r = smtp_fail(c, -4, "no TLS: the password is not sent")
         } else if c.can & SMTP_CAN_PLAIN != 0 {
             // AUTH PLAIN: a zero byte, the name, a zero byte, the password
             let b = make(Buf)
@@ -668,7 +668,7 @@ fn smtp_after_ehlo(c: *Smtp) (r: i64) {
             mut r = buf_str(&c.io.out, "AUTH LOGIN\r\n")
             mut c.at = SMTP_AT_AUTH_USER
         } else {
-            mut r = smtp_fail(c, 0 - 4, "the server has no login that this client can do (AUTH PLAIN or LOGIN)")
+            mut r = smtp_fail(c, -4, "the server has no login that this client can do (AUTH PLAIN or LOGIN)")
         }
     } else {
         mut r = smtp_next(c)
@@ -705,17 +705,17 @@ fn smtp_answer(c: *Smtp) (r: i64) {
     mut r = 0
     if code == 421 {
         // the server ends the connection
-        mut r = smtp_fail(c, 0 - 1, "the server ended the connection (421)")
+        mut r = smtp_fail(c, -1, "the server ended the connection (421)")
     } else if c.at == SMTP_AT_GREETING {
         if code == 220 {
             mut r = smtp_cmd(c, "EHLO ", str_bytes(c.name), "")
             mut c.at = SMTP_AT_EHLO
         } else {
-            mut r = smtp_fail(c, 0 - 3, "the server does not take mail now")
+            mut r = smtp_fail(c, -3, "the server does not take mail now")
         }
     } else if c.at == SMTP_AT_EHLO {
         if code != 250 {
-            mut r = smtp_fail(c, 0 - 3, "the server refused EHLO")
+            mut r = smtp_fail(c, -3, "the server refused EHLO")
         } else {
             mut r = smtp_ehlo_lines(c)
             if c.mode == SMTP_STARTTLS && c.secure == 0 {
@@ -723,7 +723,7 @@ fn smtp_answer(c: *Smtp) (r: i64) {
                     mut r = buf_str(&c.io.out, "STARTTLS\r\n")
                     mut c.at = SMTP_AT_STARTTLS
                 } else {
-                    mut r = smtp_fail(c, 0 - 4, "the server has no STARTTLS")
+                    mut r = smtp_fail(c, -4, "the server has no STARTTLS")
                 }
             } else {
                 mut r = smtp_after_ehlo(c)
@@ -736,14 +736,14 @@ fn smtp_answer(c: *Smtp) (r: i64) {
             mut c.seen = 0
             mut c.io.t = tls_client(c.cfg, c.host)
             if c.io.t == 0 {
-                mut r = smtp_fail(c, 0 - 3, g_tls_err)
+                mut r = smtp_fail(c, -3, g_tls_err)
             } else {
                 mut r = tls_push(c.io.t, c.io.fd)
                 mut c.at = SMTP_AT_TLS
                 mut r = 0
             }
         } else {
-            mut r = smtp_fail(c, 0 - 4, "the server refused STARTTLS")
+            mut r = smtp_fail(c, -4, "the server refused STARTTLS")
         }
     } else if c.at == SMTP_AT_AUTH_USER {
         if code == 334 {
@@ -751,7 +751,7 @@ fn smtp_answer(c: *Smtp) (r: i64) {
             mut r = buf_str(&c.io.out, "\r\n")
             mut c.at = SMTP_AT_AUTH_PASS
         } else {
-            mut r = smtp_fail(c, 0 - 4, "the server refused the login")
+            mut r = smtp_fail(c, -4, "the server refused the login")
         }
     } else if c.at == SMTP_AT_AUTH_PASS {
         if code == 334 {
@@ -759,14 +759,14 @@ fn smtp_answer(c: *Smtp) (r: i64) {
             mut r = buf_str(&c.io.out, "\r\n")
             mut c.at = SMTP_AT_AUTH
         } else {
-            mut r = smtp_fail(c, 0 - 4, "the server refused the login")
+            mut r = smtp_fail(c, -4, "the server refused the login")
         }
     } else if c.at == SMTP_AT_AUTH {
         if code == 235 {
             mut c.authed = 1
             mut r = smtp_next(c)
         } else {
-            mut r = smtp_fail(c, 0 - 4, "the server refused the login")
+            mut r = smtp_fail(c, -4, "the server refused the login")
         }
     } else if c.at == SMTP_AT_MAIL {
         if code == 250 {
@@ -797,9 +797,9 @@ fn smtp_answer(c: *Smtp) (r: i64) {
         mut r = smtp_next(c)
     } else if c.at == SMTP_AT_QUIT {
         mut r = net_close(c.io.fd)
-        mut c.io.fd = 0 - 1
+        mut c.io.fd = -1
         mut c.at = SMTP_AT_CLOSED
-        mut r = 0 - 1
+        mut r = -1
     }
 }
 
@@ -812,7 +812,7 @@ fn smtp_answers(c: *Smtp) (r: i64) {
         let e: i64 = smtp_line_end(&c.io, c.seen)
         if e < 0 {
             mut go = false
-            if buf_len(&c.io.inb) > 65536 { mut r = smtp_fail(c, 0 - 1, "the server's answer is too long") }
+            if buf_len(&c.io.inb) > 65536 { mut r = smtp_fail(c, -1, "the server's answer is too long") }
         } else {
             let p: [u8] = buf_view(&c.io.inb)
             let a: i64 = c.seen
@@ -829,7 +829,7 @@ fn smtp_answers(c: *Smtp) (r: i64) {
             }
             if !ok {
                 mut go = false
-                mut r = smtp_fail(c, 0 - 1, "the server does not speak SMTP")
+                mut r = smtp_fail(c, -1, "the server does not speak SMTP")
             } else {
                 if c.seen == 0 { let x: i64 = buf_clear(&c.reply) }
                 if buf_len(&c.reply) > 0 { let x: i64 = buf_byte(&c.reply, '\n') }
@@ -850,7 +850,7 @@ fn smtp_answers(c: *Smtp) (r: i64) {
 
 // The socket of a new connection to the server: 0, or -1.
 fn smtp_connect(c: *Smtp) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let addrs: [NetIp] = make([NetIp], 8)
     let n: i64 = dns_lookup(c.host, 0, addrs)
     if n <= 0 {
@@ -874,7 +874,7 @@ fn smtp_step(c: *Smtp) (r: i64) {
     mut r = 0
     let e: i64 = 0
     if c.at == SMTP_AT_CLOSED {
-        mut r = 0 - 1
+        mut r = -1
         return
     }
     if c.at == SMTP_AT_NONE {
@@ -882,19 +882,19 @@ fn smtp_step(c: *Smtp) (r: i64) {
             // nothing to send: no connection is opened for a QUIT
             if c.quit == 1 {
                 mut c.at = SMTP_AT_CLOSED
-                mut r = 0 - 1
+                mut r = -1
             }
             return
         }
         if smtp_connect(c) < 0 {
-            mut r = smtp_fail(c, 0 - 3, g_smtp_err)
+            mut r = smtp_fail(c, -3, g_smtp_err)
             return
         }
     }
     if c.at == SMTP_AT_CONNECT {
         if net_wait(c.io.fd, 4, 0) {
             if net_connected(c.io.fd) != 0 {
-                mut r = smtp_fail(c, 0 - 3, "no connection")
+                mut r = smtp_fail(c, -3, "no connection")
                 return
             }
             mut c.secure = 0
@@ -907,7 +907,7 @@ fn smtp_step(c: *Smtp) (r: i64) {
                 mut c.io.t = 0
                 if c.cfg != 0 { mut c.io.t = tls_client(c.cfg, c.host) }
                 if c.io.t == 0 {
-                    mut r = smtp_fail(c, 0 - 3, "SMTP_TLS needs a TlsConfig")
+                    mut r = smtp_fail(c, -3, "SMTP_TLS needs a TlsConfig")
                     return
                 }
                 mut e = tls_push(c.io.t, c.io.fd)
@@ -926,8 +926,8 @@ fn smtp_step(c: *Smtp) (r: i64) {
                 mut e = smtp_cmd(c, "EHLO ", str_bytes(c.name), "")
                 mut c.at = SMTP_AT_EHLO
             }
-        } else if k == 0 || k == 0 - 2 {
-            mut r = smtp_fail(c, 0 - 3, g_tls_err)
+        } else if k == 0 || k == -2 {
+            mut r = smtp_fail(c, -3, g_tls_err)
             return
         }
     }
@@ -940,14 +940,14 @@ fn smtp_step(c: *Smtp) (r: i64) {
                 if c.at == SMTP_AT_QUIT {
                     // the server hung up in place of its 221
                     mut e = net_close(c.io.fd)
-                    mut c.io.fd = 0 - 1
+                    mut c.io.fd = -1
                     mut c.at = SMTP_AT_CLOSED
                 } else {
-                    mut e = smtp_fail(c, 0 - 1, "the connection ended")
+                    mut e = smtp_fail(c, -1, "the connection ended")
                 }
             }
         }
-        if c.at == SMTP_AT_CLOSED { mut r = 0 - 1 }
+        if c.at == SMTP_AT_CLOSED { mut r = -1 }
     }
 }
 
@@ -1021,7 +1021,7 @@ fn smtpd_open(fd: i64, cfg: *TlsConfig, name: string, max: i64) (r: *Smtpd) {
 
 // TLS from the first byte (port 465): call it right after smtpd_open.
 fn smtpd_tls_now(s: *Smtpd) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if s.cfg != 0 && s.io.t == 0 {
         mut s.io.t = tls_new(s.cfg)
         if s.io.t != 0 {
@@ -1499,7 +1499,7 @@ fn smtpd_step(s: *Smtpd) (r: i64) {
                 // a client says EHLO again; what it said before is gone
                 mut e = buf_clear(&s.hello)
                 mut e = smtpd_reset(s)
-            } else if k == 0 || k == 0 - 2 {
+            } else if k == 0 || k == -2 {
                 mut s.at = SMTPD_AT_CLOSED
                 mut r = SMTPD_CLOSED
                 return

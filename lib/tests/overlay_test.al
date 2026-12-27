@@ -91,12 +91,12 @@ fn send_all(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
     while at < n && r == 0 {
         mut e = secure_send(s, fd, p + at, n - at)
         if e > 0 { mut at = at + e }
-        if e == 0 - 1 { mut e = __io_wait(fd, 4) }
-        if e == 0 - 2 { mut r = 0 - 1 }
+        if e == -1 { mut e = __io_wait(fd, 4) }
+        if e == -2 { mut r = -1 }
     }
     while secure_left(s) > 0 && r == 0 {
         mut e = __io_wait(fd, 4)
-        if secure_push(s, fd) < 0 { mut r = 0 - 1 }
+        if secure_push(s, fd) < 0 { mut r = -1 }
     }
 }
 
@@ -136,10 +136,10 @@ fn talk(me: *OvSelf, fd: i64, connects: i64, how: [u8], now: i64) (r: i64) {
             mut sent = true
         }
         let n: i64 = secure_recv(s, fd, got)
-        if n == 0 || n == 0 - 2 {
+        if n == 0 || n == -2 {
             __print_str_ln("refused the connection ended")
             mut done = true
-        } else if n == 0 - 1 && ov_hello_len(buf_view(got)) == 0 && (sent || secure_ready(s) == 0) {
+        } else if n == -1 && ov_hello_len(buf_view(got)) == 0 && (sent || secure_ready(s) == 0) {
             // (with the end of the handshake it is this side's turn)
             mut e = __io_wait(fd, 1)
         }

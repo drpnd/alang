@@ -79,7 +79,7 @@ fn send(args: [string]) (r: i64) {
     if args.len > 5 {
         mut e = udp_connect(fd, a, port)
         mut e = net_send(fd, i64(args[4]), __str_len(args[4]))
-        if net_wait(fd, 1, 5000) { mut n = net_recv(fd, buf.ptr, buf.len) } else { mut n = 0 - 1 }
+        if net_wait(fd, 1, 5000) { mut n = net_recv(fd, buf.ptr, buf.len) } else { mut n = -1 }
         mut p = port
         mut e = net_ip_parse(str_bytes(args[2]), from)
     } else {
@@ -93,7 +93,7 @@ fn send(args: [string]) (r: i64) {
             mut n = n1
             mut p = p1
         } else {
-            mut n = 0 - 1
+            mut n = -1
         }
     }
     let out = make(Buf)

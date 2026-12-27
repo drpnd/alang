@@ -51,7 +51,7 @@ fn plain_line(fd: i64) (r: i64) {
         } else {
             if k == 0 || net_again(k) == 0 || !net_wait(fd, 1, 5000) {
                 mut go = false
-                mut r = 0 - 1
+                mut r = -1
             }
         }
     }
@@ -83,13 +83,13 @@ fn main(args: [string]) (r: i64) {
         return
     }
     // the first address that takes the connection
-    let fd: i64 = 0 - 1
+    let fd: i64 = -1
     let i: i64 = 0
     while fd < 0 && i < n {
         mut fd = net_connect(&addrs[i], num(args[2]))
         if fd >= 0 && (!net_wait(fd, 4, 5000) || net_connected(fd) != 0) {
             let e: i64 = net_close(fd)
-            mut fd = 0 - 1
+            mut fd = -1
         }
         mut i = i + 1
     }
@@ -111,12 +111,12 @@ fn main(args: [string]) (r: i64) {
     }
     let b: *Buf = make(Buf)
     let e: i64 = buf_init(b, 65536)
-    let k: i64 = 0 - 1
-    while tls_ready(t) == 0 && k != 0 - 2 && k != 0 {
+    let k: i64 = -1
+    while tls_ready(t) == 0 && k != -2 && k != 0 {
         mut k = tls_recv_wait(t, fd, b, 10000)
-        if k == 0 - 1 && tls_ready(t) == 0 && !net_wait(fd, 1, 0) {
+        if k == -1 && tls_ready(t) == 0 && !net_wait(fd, 1, 0) {
             // ten seconds without a word
-            mut k = 0 - 2
+            mut k = -2
             mut g_tls_err = "no answer"
         }
     }

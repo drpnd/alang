@@ -19,7 +19,7 @@ import "lib/json.al"
 
 let g_cfg: [u8]             // the text of config.json
 let g_cfg_tape: [i64]
-let g_cfg_text: i64 = 0 - 1 // the node of the text model's settings
+let g_cfg_text: i64 = -1 // the node of the text model's settings
 let g_cfg_on: i64 = 0       // 1 when a config.json was read
 
 // The path of the file name next to the file path (a C string): new
@@ -85,25 +85,25 @@ fn cfg_load(model: i64) (r: i64) {
 // The node of the setting name: of the text model, else of the file
 // itself; -1 when neither has it, or has null.
 fn cfg_node(name: string) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if g_cfg_on == 1 {
         mut r = json_member(g_cfg, g_cfg_tape, g_cfg_text, name)
         if r < 0 && g_cfg_text != 0 {
             mut r = json_member(g_cfg, g_cfg_tape, 0, name)
         }
         if r >= 0 && json_kind(g_cfg_tape, r) == 1 {
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }
 
 // The node of the setting name of the file itself, or -1.
 fn cfg_top_node(name: string) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if g_cfg_on == 1 {
         mut r = json_member(g_cfg, g_cfg_tape, 0, name)
         if r >= 0 && json_kind(g_cfg_tape, r) == 1 {
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }

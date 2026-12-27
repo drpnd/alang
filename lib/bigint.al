@@ -71,7 +71,7 @@ fn bn_from_bytes(p: [u8], out: [i64]) (r: i64) {
         if d < out.len {
             mut out[d] = out[d] | (v << (8 * (k % 4)))
         } else {
-            if v != 0 { mut r = 0 - 1 }
+            if v != 0 { mut r = -1 }
         }
     }
 }
@@ -86,7 +86,7 @@ fn bn_to_bytes(a: [i64], out: [u8]) (r: i64) {
         mut out[out.len - 1 - k] = u8(v)
     }
     for k in out.len..a.len * 4 {
-        if ((a[k / 4] >> (8 * (k % 4))) & 255) != 0 { mut r = 0 - 1 }
+        if ((a[k / 4] >> (8 * (k % 4))) & 255) != 0 { mut r = -1 }
     }
 }
 
@@ -95,7 +95,7 @@ fn bn_cmp(a: [i64], b: [i64]) (r: i64) {
     mut r = 0
     let i: i64 = a.len - 1
     while i >= 0 && r == 0 {
-        if a[i] < b[i] { mut r = 0 - 1 }
+        if a[i] < b[i] { mut r = -1 }
         if a[i] > b[i] { mut r = 1 }
         mut i = i - 1
     }

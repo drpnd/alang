@@ -54,7 +54,7 @@ fn main(args: [string]) (r: i64) {
     let ntok: i64 = 3
     let trace: i64 = 0
     let prompt: [i64] = make([i64], 4096)
-    let np: i64 = 0 - 1     // -1: the template's prompt (no --prompt)
+    let np: i64 = -1     // -1: the template's prompt (no --prompt)
     let chat_mode: i64 = 0
     let tokenizer: i64 = 0
     let system: i64 = 0

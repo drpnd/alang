@@ -98,7 +98,7 @@ fn serve_conn(c: *Quic, buf: [u8]) {
             mut n = quic_recv(c, stream, buf)
         }
         // -1: the stream has ended
-        if n == 0 - 1 && e != 0 { mut e.ended = true }
+        if n == -1 && e != 0 { mut e.ended = true }
         mut stream = quic_readable(c)
     }
     for i in 0..g_echo_count {
@@ -211,7 +211,7 @@ fn send(args: [string]) (r: i64) {
             os_write_all(os_stdout(), buf[0..n])
             mut n = quic_recv(c, stream, buf)
         }
-        if n == 0 - 1 { mut ended = true }
+        if n == -1 { mut ended = true }
     }
     println("")
     if ended { mut r = 0 }

@@ -204,7 +204,7 @@ fn main() (r: i64)
             web_drop("web_test_bytes", |gone| {
                 check("drop", gone == 1)
                 web_kept("web_test_bytes", |none| {
-                    check("nothing kept after drop", none == 0 - 1)
+                    check("nothing kept after drop", none == -1)
                     later_done()
                 })
             })

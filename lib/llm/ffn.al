@@ -51,7 +51,7 @@ fn mlp(li: i64) (r: i64) {
 fn top_experts(c: [f64], n: i64) (r: i64) {
     let k: i64 = 0
     while k < g_topk {
-        let best: i64 = 0 - 1
+        let best: i64 = -1
         let i: i64 = 0
         while i < n {
             let taken: i64 = 0
@@ -278,7 +278,7 @@ fn route_groups(per: i64) (r: i64) {
     }
     let k: i64 = 0
     while k < g_route_top_groups {
-        let best: i64 = 0 - 1
+        let best: i64 = -1
         mut g = 0
         while g < ng {
             if g_gkeep[g] == 0 {

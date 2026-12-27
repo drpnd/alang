@@ -126,7 +126,7 @@ fn server(args: [string]) (r: i64) {
                     }
                     mut n = quic_recv(c2, id, buf)
                 }
-                if n == 0 - 1 { mut e.ended = 1 }
+                if n == -1 { mut e.ended = 1 }
                 mut id = quic_readable(c2)
             }
             // the answers, as far as the streams take them
@@ -137,7 +137,7 @@ fn server(args: [string]) (r: i64) {
                     if e.sent < all.len || e.ended == 1 {
                         let took: i64 = quic_send(c2, e.id, all[e.sent..all.len], e.ended == 1)
                         if took >= 0 { mut e.sent = e.sent + took }
-                        if (e.sent == all.len && e.ended == 1) || took < 0 { mut e.sent = 0 - 1 }
+                        if (e.sent == all.len && e.ended == 1) || took < 0 { mut e.sent = -1 }
                     }
                 }
             }
@@ -223,7 +223,7 @@ fn client(args: [string]) (r: i64) {
     let sums: [i64] = make([i64], streams + 1)
     let done: [i64] = make([i64], streams + 1)
     for i in 0..streams {
-        mut ids[i] = 0 - 1
+        mut ids[i] = -1
         mut sent[i] = 0
         mut got[i] = 0
         mut sums[i] = 0
@@ -255,7 +255,7 @@ fn client(args: [string]) (r: i64) {
                     mut turns = 0
                     mut k = quic_recv(c, ids[i], buf)
                 }
-                if k == 0 - 1 {
+                if k == -1 {
                     mut done[i] = 1
                     mut left = left - 1
                 }

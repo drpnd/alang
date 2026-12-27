@@ -87,14 +87,14 @@ fn tk_text(id: i64) (r: [u8]) {
 // The id of the token whose text is t, or -1.
 fn tk_find(t: [u8]) (r: i64) {
     let i: i64 = text_hash(t) & g_tk_hmask
-    mut r = 0 - 1
+    mut r = -1
     let id: i64 = g_tk_hash[i]
     while id != 0 {
         mut id = id - 1
         if g_tk_len[id] == t.len {
             if same(tk_text(id), t) == 1 {
                 mut r = id
-                mut i = 0 - 1
+                mut i = -1
             }
         }
         if i < 0 {
@@ -128,7 +128,7 @@ fn pair_slot(key: i64) (r: i64) {
 fn tk_pair(a: i64, b: i64) (r: i64) {
     let key: i64 = a * 1048576 + b + 1
     let i: i64 = pair_slot(key)
-    mut r = 0 - 1
+    mut r = -1
     let k: i64 = g_tk_pairs[i * 2]
     while k != 0 {
         if k == key {
@@ -257,7 +257,7 @@ fn js_skip(s: [u8], p: i64) (r: i64) {
 }
 
 fn hex_val(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 48 && c <= 57 {
         mut r = c - 48
     }
@@ -368,7 +368,7 @@ fn js_str(s: [u8], p: i64, dst: [u8]) (r: i64) {
 // The member of the object at p in s whose key is k: the place of its
 // value, or -1.
 fn js_member(s: [u8], p: i64, k: string) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let q: i64 = js_ws(s, p + 1)
     while q < s.len {
         if s[q] != 34 {
@@ -420,7 +420,7 @@ fn tk_vocab(s: [u8], p: i64, most_added: i64, extra: i64) (r: i64) {
     mut g_tk_bval = make([u8], g_tk_n)
     let i: i64 = 0
     while i < g_tk_n {
-        mut g_tk_len[i] = 0 - 1
+        mut g_tk_len[i] = -1
         mut i = i + 1
     }
     let hs: i64 = 1024
@@ -827,7 +827,7 @@ fn tk_bpe(ns: i64, out: [i64]) (r: i64) {
         mut g_sy_next[i] = i + 1
         mut i = i + 1
     }
-    mut g_sy_next[ns - 1] = 0 - 1
+    mut g_sy_next[ns - 1] = -1
     mut g_hn = 0
     mut i = 0
     while i < ns - 1 {
@@ -844,7 +844,7 @@ fn tk_bpe(ns: i64, out: [i64]) (r: i64) {
             let v: i64 = tk_pair(a, g_sy_id[q])
             if v >= 0 && (v >> 20) == rank {
                 mut g_sy_id[p] = v & 1048575
-                mut g_sy_id[q] = 0 - 1
+                mut g_sy_id[q] = -1
                 let q2: i64 = g_sy_next[q]
                 mut g_sy_next[p] = q2
                 if q2 >= 0 {
@@ -888,7 +888,7 @@ fn tk_encode(s: [u8], out: [i64]) (r: i64) {
     }
     let norm: [u8] = g_norm[..m]
     mut r = 0
-    let whole: i64 = 0 - 1
+    let whole: i64 = -1
     if g_tk_ignore_merges == 1 {
         mut whole = tk_word_token(norm)
     }
@@ -933,7 +933,7 @@ fn tk_word_token(w: [u8]) (r: i64) {
     mut r = tk_find(w)
     if r >= 0 {
         if (g_tk_flags[r] & 4) != 0 {
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }
@@ -945,7 +945,7 @@ fn tk_encode_bytes(s: [u8], out: [i64]) (r: i64) {
     while p < s.len {
         let e: i64 = bl_next(s, p)
         let w: [u8] = s[p..e]
-        let whole: i64 = 0 - 1
+        let whole: i64 = -1
         if g_tk_ignore_merges == 1 {
             mut whole = tk_word_token(w)
         }
@@ -1132,7 +1132,7 @@ fn utf8_span(t: [u8], i: i64) (r: i64) {
     while n < k {
         if i + n >= t.len {
             mut g_ch_len = n
-            return 0 - 1
+            return -1
         }
         let d: i64 = t[i + n]
         let a: i64 = 128

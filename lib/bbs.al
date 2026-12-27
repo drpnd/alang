@@ -184,7 +184,7 @@ fn bbs_message(c: i64, out: [u8], msg: [u8]) (r: i64) {
 
 // The scalars of the messages msgs, 32 bytes each, into out.
 fn bbs_messages(c: i64, out: [u8], msgs: [[u8]]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if out.len != 32 * msgs.len { return }
     for i in 0..msgs.len {
         mut r = bbs_message(c, out[32 * i..32 * i + 32], msgs[i])
@@ -197,7 +197,7 @@ fn bbs_messages(c: i64, out: [u8], msgs: [[u8]]) (r: i64) {
 // KEYGEN_DST_).
 fn bbs_keygen(c: i64, sk: [u8], material: [u8], info: [u8], dst: [u8]) (r: i64) secret sk, material {
     let b: i64 = __mem_load(c)
-    mut r = 0 - 1
+    mut r = -1
     if sk.len != 32 || material.len < 32 || info.len > 65535 { return }
     let input: [u8] = make([u8], material.len + 2 + info.len)
     for i in 0..material.len { mut input[i] = material[i] }
@@ -223,7 +223,7 @@ fn bbs_keygen(c: i64, sk: [u8], material: [u8], info: [u8], dst: [u8]) (r: i64) 
 // SkToPk: the public key (96 bytes) of the secret key sk.
 fn bbs_public_key(c: i64, pk: [u8], sk: [u8]) (r: i64) secret sk {
     let b: i64 = __mem_load(c)
-    mut r = 0 - 1
+    mut r = -1
     if pk.len != 96 || sk.len != 32 { return }
     let s: i64 = bls_fr_new(b)
     let w: i64 = bls_g2_new(b)
@@ -294,13 +294,13 @@ fn bbs_b(c: i64, h: i64, gens: i64, domain: i64, m: *u8, l: i64) (r: i64) secret
 // each) under the secret key sk.
 fn bbs_sign(c: i64, sig: [u8], sk: [u8], pk: [u8], header: [u8], ms: [u8]) (r: i64) secret sk, ms {
     let b: i64 = __mem_load(c)
-    mut r = 0 - 1
+    mut r = -1
     if sig.len != 80 || sk.len != 32 || pk.len != 96 || (ms.len % 32) != 0 { return }
     let l: i64 = ms.len / 32
     let m: i64 = bls_mem(l * BLS_FR + 8)
     if bbs_scalars(b, m, ms.ptr, l) != 0 {
         mut r = bls_drop(m, l * BLS_FR + 8)
-        mut r = 0 - 1
+        mut r = -1
         return
     }
     let gens: i64 = bbs_gens(c, l + 1)
@@ -339,7 +339,7 @@ fn bbs_sign(c: i64, sig: [u8], sk: [u8], pk: [u8], header: [u8], ms: [u8]) (r: i
 fn bbs_scalar_in(b: i64, h: i64, s: i64) (r: i64) {
     mut r = bbs_scalars(b, h, s, 1)
     // (a scalar of 0 is no part of a right signature or proof)
-    if public(bls_fr_is_zero(h)) == 1 { mut r = 0 - 1 }
+    if public(bls_fr_is_zero(h)) == 1 { mut r = -1 }
 }
 
 // CoreVerify: 1 when sig is a signature of the scalars ms under the public
@@ -445,7 +445,7 @@ fn bbs_challenge(b: i64, h: i64, shown: [i64], dm: i64, pts: i64, domain: i64, p
 // the indexes shown (ascending), bound to ph; rand as above.
 fn bbs_proof_gen(c: i64, proof: [u8], pk: [u8], sig: [u8], header: [u8], ph: [u8], ms: [u8], shown: [i64], rand: [u8]) (r: i64) secret sig, ms, rand {
     let b: i64 = __mem_load(c)
-    mut r = 0 - 1
+    mut r = -1
     if sig.len != 80 || pk.len != 96 || (ms.len % 32) != 0 { return }
     let l: i64 = ms.len / 32
     let u: i64 = l - shown.len
@@ -458,7 +458,7 @@ fn bbs_proof_gen(c: i64, proof: [u8], pk: [u8], sig: [u8], header: [u8], ph: [u8
         mut r = bls_drop(a, 360)
         mut r = bls_drop(e, BLS_FR)
         mut r = bls_drop(m, l * BLS_FR + 8)
-        mut r = 0 - 1
+        mut r = -1
         return
     }
     // the random scalars: r1, r2, e~, r1~, r3~, m~_j

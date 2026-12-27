@@ -144,17 +144,17 @@ fn send_all(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
         if e > 0 {
             mut at = at + e
         }
-        if e == 0 - 1 {
+        if e == -1 {
             mut e = __io_wait(fd, 4)
         }
-        if e == 0 - 2 {
-            mut r = 0 - 1
+        if e == -2 {
+            mut r = -1
         }
     }
     while secure_left(s) > 0 && r == 0 {
         mut e = __io_wait(fd, 4)
         if secure_push(s, fd) < 0 {
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }
@@ -167,9 +167,9 @@ fn listen(port: i64, secret: [u8]) (r: i64) {
     let s = secure_new(0, secret)
     let n: i64 = 1
     mut e = buf_init(b, 4096)
-    while n != 0 && n != 0 - 2 {
+    while n != 0 && n != -2 {
         mut n = secure_recv(s, fd, b)
-        if n == 0 - 1 {
+        if n == -1 {
             mut e = __io_wait(fd, 1)
         }
         if n > 0 {
@@ -220,10 +220,10 @@ fn connect(port: i64, secret: [u8], total: i64) (r: i64) {
             mut sent = sent + n
         }
         let n: i64 = secure_recv(s, fd, b)
-        if n == 0 || n == 0 - 2 {
+        if n == 0 || n == -2 {
             mut ok = 0
         }
-        if n == 0 - 1 && (sent > got || secure_ready(s) == 0) {
+        if n == -1 && (sent > got || secure_ready(s) == 0) {
             // (with the end of the handshake it is this side's turn)
             mut e = __io_wait(fd, 1)
         }

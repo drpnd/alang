@@ -53,7 +53,7 @@ fn read_file(path: string, buf: i64, size: i64) (r: i64)
     let fd: i64 = 0
     let got: i64 = 0
     let n: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut fd = __os_open(path, 0)
     if fd >= 0 {
         mut got = 0
@@ -77,7 +77,7 @@ fn write_file(path: string, buf: i64, size: i64) (r: i64)
     let fd: i64 = 0
     let put: i64 = 0
     let n: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut fd = __os_create(path, 420)
     if fd >= 0 {
         mut put = 0

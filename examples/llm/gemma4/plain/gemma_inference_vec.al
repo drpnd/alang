@@ -300,7 +300,7 @@ fn load_model(path: string) (r: i64) {
     let fd: i64 = 0
     mut fd = sys_open(path, 0, 0)
     if fd < 0 {
-        mut r = 0 - 1
+        mut r = -1
     } else {
         let header: i64 = 0
         mut header = __malloc(88)
@@ -308,7 +308,7 @@ fn load_model(path: string) (r: i64) {
         mut nread = sys_read(fd, header, 88)
         if nread < 88 {
             mut r = sys_close(fd)
-            mut r = 0 - 1
+            mut r = -1
         } else {
             let nt: i64 = 0
             mut nt = __mem_load(header + 8)

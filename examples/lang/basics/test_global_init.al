@@ -12,7 +12,7 @@ let g_yes: bool = !(3 > 4)
 fn main() (r: i64)
 {
     let ok: i64 = 0
-    if g_neg == 0 - 5 { mut ok = ok + 1 }
+    if g_neg == -5 { mut ok = ok + 1 }
     if g_sum == 5 { mut ok = ok + 2 }
     if g_bits == 25 { mut ok = ok + 4 }
     if g_size == 12296 { mut ok = ok + 8 }

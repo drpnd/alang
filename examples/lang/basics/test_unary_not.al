@@ -24,8 +24,8 @@ fn main() (r: i64)
     if !small(50) { mut s = s + 2 }
     if !!t { mut s = s + 4 }
     // integer: the bitwise not
-    if !z == 0 - 1 { mut s = s + 8 }
-    if !five == 0 - 6 { mut s = s + 16 }
+    if !z == -1 { mut s = s + 8 }
+    if !five == -6 { mut s = s + 16 }
     if five & !(1 << 2) == 1 { mut s = s + 32 }
     mut r = s
 }

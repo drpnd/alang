@@ -149,7 +149,7 @@ fn mime_space(c: i64) (r: bool) {
 
 // The value of a hex digit, -1 for another character.
 fn mime_hexv(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= '0' && c <= '9' {
         mut r = c - '0'
     } else if c >= 'a' && c <= 'f' {
@@ -218,7 +218,7 @@ fn mime_word_bytes(b: *Buf, t: [u8], q: bool) (r: bool) {
 // "?="), and g_mime_cs, g_mime_cs_end (its charset, without a language),
 // g_mime_q, g_mime_ts, g_mime_te (its text); -1 when none starts there.
 fn mime_word_at(v: [u8], at: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if at + 8 > v.len || v[at] != '=' || v[at + 1] != '?' { return }
     let i: i64 = at + 2
     while i < v.len && v[i] != '?' && mime_tokenc(v[i]) {
@@ -262,12 +262,12 @@ fn mime_words(b: *Buf, v: [u8]) (r: i64) {
     let raw = make(Buf)          // the bytes of a run of words of one charset
     let e: i64 = 0
     let plain: i64 = 0           // where text that is not yet written starts
-    let first: i64 = 0 - 1       // where the run starts in v (-1: no run)
+    let first: i64 = -1       // where the run starts in v (-1: no run)
     let last: i64 = 0            // where its last word ends
     let cs: [u8] = v[0..0]       // its charset
     let i: i64 = 0
     while i < v.len {
-        let k: i64 = 0 - 1
+        let k: i64 = -1
         if v[i] == '=' { mut k = mime_word_at(v, i) }
         if k >= 0 {
             let wcs: [u8] = v[g_mime_cs..g_mime_cs_end]
@@ -291,7 +291,7 @@ fn mime_words(b: *Buf, v: [u8]) (r: i64) {
                     }
                     mut plain = last
                     if only { mut plain = i }
-                    mut first = 0 - 1
+                    mut first = -1
                 }
                 mut r = r + mime_plain(b, v[plain..i])
                 mut e = buf_clear(raw)
@@ -308,7 +308,7 @@ fn mime_words(b: *Buf, v: [u8]) (r: i64) {
                 mut e = buf_add(b, v[i..k])
                 mut r = r + 1
                 mut e = buf_clear(raw)
-                mut first = 0 - 1
+                mut first = -1
             }
             mut plain = k
             mut i = k
@@ -318,7 +318,7 @@ fn mime_words(b: *Buf, v: [u8]) (r: i64) {
                 mut r = r + mime_flush(b, raw, cs, v[first..last])
                 mut e = buf_clear(raw)
                 mut plain = last
-                mut first = 0 - 1
+                mut first = -1
             }
             mut i = i + 1
         }
@@ -373,8 +373,8 @@ fn mime_plain(b: *Buf, t: [u8]) (r: i64) {
 fn mime_param(v: [u8], name: string, b: *Buf) (r: i64) {
     mut r = 0
     let n: i64 = str_len(name)
-    let plain_s: i64 = 0 - 1
-    let plain_e: i64 = 0 - 1
+    let plain_s: i64 = -1
+    let plain_e: i64 = -1
     let plain_q: bool = false
     // the pieces of RFC 2231: for each number, where its value is
     let max: i64 = 64
@@ -383,7 +383,7 @@ fn mime_param(v: [u8], name: string, b: *Buf) (r: i64) {
     let pq: [bool] = make([bool], max)
     let pstar: [bool] = make([bool], max)
     for k in 0..max {
-        mut ps[k] = 0 - 1
+        mut ps[k] = -1
     }
     let ext: bool = false
     // past the type/subtype: to the first ;
@@ -444,7 +444,7 @@ fn mime_param(v: [u8], name: string, b: *Buf) (r: i64) {
                         }
                         mut star = j < rest.len && rest[j] == '*' && j + 1 == rest.len
                         let ok: bool = j > 1 && (j == rest.len || star) && !(rest[1] == '0' && j > 2)
-                        if ok { mut k = num } else { mut k = 0 - 1 }
+                        if ok { mut k = num } else { mut k = -1 }
                     }
                     if k >= 0 && k < max && ps[k] < 0 {
                         mut ps[k] = vs
@@ -690,7 +690,7 @@ fn mime_read_part(t: *MimeTree, p: *MimePart, digest: bool) (r: i64) {
 // One more part: the message m from a to z (its header and its body),
 // under the part parent at the depth; then its parts, if it has them.
 fn mime_add(t: *MimeTree, m: [u8], a: i64, z: i64, parent: i64, depth: i64, digest: bool) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if t.count >= t.parts.len {
         mut t.bad = t.bad + 1
         return
@@ -731,7 +731,7 @@ fn mime_multipart(t: *MimeTree, m: [u8], a: i64, z: i64, k: i64, depth: i64, dig
     mut r = 0
     let bd: [u8] = mime_copy(t.parts[k].boundary, false)
     let i: i64 = a
-    let start: i64 = 0 - 1         // where the part under way starts
+    let start: i64 = -1         // where the part under way starts
     let closed: bool = false
     while i < z && !closed {
         // the line at i
@@ -805,7 +805,7 @@ fn mime_parse_with(msg: [u8], parts: i64, depth: i64) (r: *MimeTree) {
     if n < 1 { mut n = 1 }
     mut t.parts = make([MimePart], n)
     mut t.max_depth = depth
-    let e: i64 = mime_add(t, msg, 0, msg.len, 0 - 1, 0, false)
+    let e: i64 = mime_add(t, msg, 0, msg.len, -1, 0, false)
     mut r = t
 }
 
@@ -914,7 +914,7 @@ fn mime_text(t: *MimeTree, i: i64, b: *Buf) (r: i64) {
     let p: *MimePart = &t.parts[i]
     let cs: i64 = CS_WINDOWS1252
     if p.charset.len > 0 { mut cs = charset_find(p.charset) }
-    mut r = 0 - 1
+    mut r = -1
     if cs < 0 { return }
     let raw = make(Buf)
     let bad: i64 = mime_body(t, i, raw)

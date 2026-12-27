@@ -97,7 +97,7 @@ coro view(jobs: chan<msg>) {
             mut y = y + ROWS
         }
         if p == g_picture {
-            if __chan_wait_recv(g_next) == 0 { mut p = 0 - 1 }
+            if __chan_wait_recv(g_next) == 0 { mut p = -1 }
         }
         while chan_len(g_next) > 0 { mut e = chan_try_recv(g_next) }
     }

@@ -40,7 +40,7 @@ let g_hgen: [i64]         // H, a second generator (Hashes)
 
 // The value of the hexadecimal digit c, or -1.
 fn hex_digit(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= '0' && c <= '9' {
         mut r = c - '0'
     }
@@ -130,7 +130,7 @@ fn number(s: [u8]) (r: i64) {
         }
     }
     if ok == 0 {
-        mut r = 0 - 1
+        mut r = -1
     }
 }
 
@@ -192,7 +192,7 @@ fn fe_add(h: [i64], f: [i64], g: [i64]) (r: i64) {
 
 // h = f - g
 fn fe_sub(h: [i64], f: [i64], g: [i64]) (r: i64) {
-    mut r = x25519_add(h, f, g, 0 - 1)
+    mut r = x25519_add(h, f, g, -1)
     mut r = x25519_carry(h, h)
 }
 

@@ -37,7 +37,7 @@ fn b64_digit(v: i64) (r: i64) {
 
 // The value of the character c as a digit of base64, -1 for another one.
 fn b64_value(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 'A' && c <= 'Z' {
         mut r = c - 'A'
     } else if c >= 'a' && c <= 'z' {
@@ -93,11 +93,11 @@ fn b64_into(out: [u8], s: [u8]) (r: i64) {
         let c: i64 = s[i]
         if c == '=' {
             mut pads = pads + 1
-            if pads > 2 || digits % 4 < 2 { mut r = 0 - 1 }
+            if pads > 2 || digits % 4 < 2 { mut r = -1 }
         } else if !b64_space(c) {
             let v: i64 = b64_value(c)
             if v < 0 || pads > 0 {
-                mut r = 0 - 1
+                mut r = -1
             } else {
                 mut acc = ((acc << 6) | v) & 16777215
                 mut bits = bits + 6
@@ -105,7 +105,7 @@ fn b64_into(out: [u8], s: [u8]) (r: i64) {
                 if bits >= 8 {
                     mut bits = bits - 8
                     if r >= out.len {
-                        mut r = 0 - 1
+                        mut r = -1
                     } else {
                         mut out[r] = u8((acc >> bits) & 255)
                         mut r = r + 1
@@ -116,15 +116,15 @@ fn b64_into(out: [u8], s: [u8]) (r: i64) {
         mut i = i + 1
     }
     // a last group of one digit is no byte
-    if r >= 0 && digits % 4 == 1 { mut r = 0 - 1 }
+    if r >= 0 && digits % 4 == 1 { mut r = -1 }
     // as many = as the last group lacks, or none
-    if r >= 0 && pads > 0 && (digits + pads) % 4 != 0 { mut r = 0 - 1 }
+    if r >= 0 && pads > 0 && (digits + pads) % 4 != 0 { mut r = -1 }
 }
 
 // The bytes that the base64 text s stands for at the end of b: how many,
 // or -1 when s is not base64 (then b is as it was) or there was no memory.
 fn b64_get(b: *Buf, s: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if buf_room(b, b64_size(s)) == 0 { return }
     let out: [u8] = view([u8], b.ptr + b.len, b.cap - b.len)
     mut r = b64_into(out, s)

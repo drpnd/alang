@@ -387,7 +387,7 @@ fn mldsa_row(w: i64, i: i64, from: i64, o: [i64]) (r: i64) {
 // The keys of the seed xi (32 bytes): pk (1952 bytes) and sk (4032): 0, or
 // -1 when a slice is too short.
 fn mldsa_keys(seed: [u8], pk: [u8], sk: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if seed.len != 32 || pk.len < 1952 || sk.len < 4032 { return }
     let e: i64 = mldsa_setup()
     let z: [i64] = view([i64], g_mldsa_z, 256)
@@ -479,7 +479,7 @@ fn mldsa_mu(t: i64, msg: [u8], ctx: [u8], out: i64) (r: i64) {
 // The signature (3309 bytes) of msg with the context ctx (at most 255
 // bytes) and the 32 bytes rnd: 0, or -1 when a slice is too short.
 fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if sig.len < 3309 || sk.len != 4032 || ctx.len > 255 || rnd.len != 32 { return }
     let e: i64 = mldsa_setup()
     let z: [i64] = view([i64], g_mldsa_z, 256)
@@ -561,7 +561,7 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
             let cs2: [i64] = mldsa_poly(w, 63 + i)
             mut e = mldsa_mul(cs2, c, mldsa_poly(w, 35 + i), 0)
             mut e = mldsa_back(cs2, z)
-            mut e = mldsa_addk(cs2, mldsa_poly(w, 52 + i), cs2, 0 - 1)
+            mut e = mldsa_addk(cs2, mldsa_poly(w, 52 + i), cs2, -1)
             let low: i64 = 0
             for t in 0..256 {
                 let v: i64 = mldsa_low(cs2[t])
@@ -686,7 +686,7 @@ fn mldsa_verify(pk: [u8], msg: [u8], ctx: [u8], sig: [u8]) (r: i64) {
             }
             let ctt: [i64] = mldsa_poly(w, 88)
             mut e = mldsa_mul(ctt, c, t1, 0)
-            mut e = mldsa_addk(acc, acc, ctt, 0 - 1)
+            mut e = mldsa_addk(acc, acc, ctt, -1)
             mut e = mldsa_back(acc, z)
             // UseHint
             let h: [i64] = mldsa_poly(w, 76 + i)

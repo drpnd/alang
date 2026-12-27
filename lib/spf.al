@@ -105,7 +105,7 @@ fn spf_digit(c: i64) (r: bool) {
 // The length of a network: "/" and a number without zeros in front, up to
 // max; -1 when it is not one.
 fn spf_cidr(v: [u8], max: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if v.len < 2 || v.len > 4 || v[0] != '/' { return }
     if v.len > 2 && v[1] == '0' { return }
     let n: i64 = 0
@@ -404,7 +404,7 @@ fn spf_in(st: *SpfState, a: *NetIp, c4: i64, c6: i64) (r: bool) {
 fn spf_p(st: *SpfState, d: [u8], b: *Buf) (r: i64) {
     let names: [[u8]] = make([[u8]], 10)
     let n: i64 = dns_ptr_with(st.c, st.ip, names)
-    let best: i64 = 0 - 1
+    let best: i64 = -1
     let rank: i64 = 0
     let addrs: [NetIp] = make([NetIp], 16)
     for i in 0..n {
@@ -651,11 +651,11 @@ fn spf_addrs(st: *SpfState, n: [u8], c4: i64, c6: i64) (r: i64) {
     let kind: i64 = DNS_AAAA
     if st.four { mut kind = DNS_A }
     let k: i64 = dns_ask(st.c, n, kind, addrs, 0)
-    if k == 0 - 2 {
-        mut r = 0 - 1
+    if k == -2 {
+        mut r = -1
         mut st.why = "no answer from DNS for an address"
-    } else if k == 0 || k == 0 - 1 {
-        if !spf_void(st) { mut r = 0 - 2 }
+    } else if k == 0 || k == -1 {
+        if !spf_void(st) { mut r = -2 }
     }
     for j in 0..k {
         if spf_in(st, &addrs[j], c4, c6) { mut r = 1 }
@@ -680,13 +680,13 @@ fn spf_host(st: *SpfState, d: [u8], depth: i64, top: bool) (r: i64) {
     // the record
     let texts: [[u8]] = make([[u8]], 64)
     let n: i64 = dns_txt_with(st.c, d, texts)
-    if n == 0 - 2 {
+    if n == -2 {
         mut r = AUTH_TEMPERROR
         mut st.why = "no answer from DNS for the record"
         free(texts)
         return
     }
-    let rec: i64 = 0 - 1
+    let rec: i64 = -1
     let recs: i64 = 0
     for i in 0..n {
         let t: [u8] = texts[i]
@@ -716,8 +716,8 @@ fn spf_host(st: *SpfState, d: [u8], depth: i64, top: bool) (r: i64) {
     }
     let terms: [SpfTerm] = make([SpfTerm], max)
     let count: i64 = 0
-    let redirect: i64 = 0 - 1
-    let exp: i64 = 0 - 1
+    let redirect: i64 = -1
+    let exp: i64 = -1
     let bad: bool = false
     let i: i64 = 6
     while i < text.len && !bad {
@@ -761,7 +761,7 @@ fn spf_host(st: *SpfState, d: [u8], depth: i64, top: bool) (r: i64) {
 
 // The mechanisms of a record in turn, then redirect=.
 fn spf_terms(st: *SpfState, d: [u8], terms: [SpfTerm], count: i64, redirect: i64, depth: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let name = make(Buf)
     let j: i64 = 0
     while r < 0 && j < count {
@@ -770,7 +770,7 @@ fn spf_terms(st: *SpfState, d: [u8], terms: [SpfTerm], count: i64, redirect: i64
         let hit: i64 = 0
         let e: i64 = buf_clear(name)
         if k == SPF_INCLUDE || k == SPF_A || k == SPF_MX || k == SPF_PTR || k == SPF_EXISTS {
-            if !spf_count(st) { mut hit = 0 - 2 }
+            if !spf_count(st) { mut hit = -2 }
             // the target: the domain-spec, or the domain
             if t.arg.len > 0 {
                 mut e = spf_expand(st, t.arg, d, name, true)
@@ -787,10 +787,10 @@ fn spf_terms(st: *SpfState, d: [u8], terms: [SpfTerm], count: i64, redirect: i64
                 if inner == AUTH_PASS {
                     mut hit = 1
                 } else if inner == AUTH_TEMPERROR {
-                    mut hit = 0 - 1
+                    mut hit = -1
                 } else if inner == AUTH_PERMERROR || inner == AUTH_NONE {
                     if inner == AUTH_NONE { mut st.why = "an include of a domain without a record" }
-                    mut hit = 0 - 2
+                    mut hit = -2
                 }
             } else if k == SPF_A {
                 mut hit = spf_addrs(st, target, t.c4, t.c6)
@@ -809,11 +809,11 @@ fn spf_terms(st: *SpfState, d: [u8], terms: [SpfTerm], count: i64, redirect: i64
                     let n: i64 = dns_ask(st.c, target, DNS_A, addrs, 0)
                     if n > 0 {
                         mut hit = 1
-                    } else if n == 0 - 2 {
-                        mut hit = 0 - 1
+                    } else if n == -2 {
+                        mut hit = -1
                         mut st.why = "no answer from DNS for exists"
                     } else if !spf_void(st) {
-                        mut hit = 0 - 2
+                        mut hit = -2
                     }
                     free(addrs)
                 }
@@ -822,9 +822,9 @@ fn spf_terms(st: *SpfState, d: [u8], terms: [SpfTerm], count: i64, redirect: i64
         if hit == 1 {
             mut r = t.qual
             mut st.why = "a term matched"
-        } else if hit == 0 - 1 {
+        } else if hit == -1 {
             mut r = AUTH_TEMPERROR
-        } else if hit == 0 - 2 {
+        } else if hit == -2 {
             mut r = AUTH_PERMERROR
         }
         mut j = j + 1
@@ -856,13 +856,13 @@ fn spf_mx(st: *SpfState, n: [u8], c4: i64, c6: i64) (r: i64) {
     if !spf_name_ok(n, false) { return }
     let mx: [DnsMx] = make([DnsMx], 11)
     let k: i64 = dns_mx_with(st.c, n, mx)
-    if k == 0 - 2 {
-        mut r = 0 - 1
+    if k == -2 {
+        mut r = -1
         mut st.why = "no answer from DNS for MX"
-    } else if k == 0 || k == 0 - 1 {
-        if !spf_void(st) { mut r = 0 - 2 }
+    } else if k == 0 || k == -1 {
+        if !spf_void(st) { mut r = -2 }
     } else if g_dns_count > 10 {
-        mut r = 0 - 2
+        mut r = -2
         mut st.why = "more than 10 MX records"
     } else {
         let j: i64 = 0
@@ -889,8 +889,8 @@ fn spf_ptr(st: *SpfState, n: [u8]) (r: i64) {
     mut r = 0
     let names: [[u8]] = make([[u8]], 10)
     let k: i64 = dns_ptr_with(st.c, st.ip, names)
-    if k == 0 || k == 0 - 1 {
-        if !spf_void(st) { mut r = 0 - 2 }
+    if k == 0 || k == -1 {
+        if !spf_void(st) { mut r = -2 }
     }
     let addrs: [NetIp] = make([NetIp], 64)
     let kind: i64 = DNS_AAAA
@@ -973,7 +973,7 @@ fn spf_run(c: *DnsConf, ip: *NetIp, helo: [u8], local: [u8], sdom: [u8], receive
 // receiver is the name of the receiver (for %{r}).
 fn spf_check(c: *DnsConf, ip: *NetIp, helo: [u8], mail_from: [u8], receiver: [u8], res: *SpfResult) (r: i64) {
     // the local part and the domain: after the last @
-    let at: i64 = 0 - 1
+    let at: i64 = -1
     for i in 0..mail_from.len {
         if mail_from[i] == '@' { mut at = i }
     }

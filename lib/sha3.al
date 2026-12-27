@@ -92,11 +92,11 @@ kernel fn sha3_permute(s: [i64], c: [i64], b: [i64]) (r: i64) {
             let b2: i64 = b[y + 2]
             let b3: i64 = b[y + 3]
             let b4: i64 = b[y + 4]
-            mut s[y] = b0 ^ ((b1 ^ (0 - 1)) & b2)
-            mut s[y + 1] = b1 ^ ((b2 ^ (0 - 1)) & b3)
-            mut s[y + 2] = b2 ^ ((b3 ^ (0 - 1)) & b4)
-            mut s[y + 3] = b3 ^ ((b4 ^ (0 - 1)) & b0)
-            mut s[y + 4] = b4 ^ ((b0 ^ (0 - 1)) & b1)
+            mut s[y] = b0 ^ ((b1 ^ (-1)) & b2)
+            mut s[y + 1] = b1 ^ ((b2 ^ (-1)) & b3)
+            mut s[y + 2] = b2 ^ ((b3 ^ (-1)) & b4)
+            mut s[y + 3] = b3 ^ ((b4 ^ (-1)) & b0)
+            mut s[y + 4] = b4 ^ ((b0 ^ (-1)) & b1)
             mut y = y + 5
         }
         mut s[0] = s[0] ^ c[round]

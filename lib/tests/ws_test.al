@@ -84,16 +84,16 @@ fn main() (r: i64) {
     mut e = check("pong", take(138, "p", 1), 10)
     // a continuation, which ws_take took for "more must come", and
     // kinds that RFC 6455 does not have
-    mut e = check("continuation", take(128, "more", 4), 0 - 1)
-    mut e = check("kind 3", take(131, "x", 1), 0 - 1)
-    mut e = check("kind 7", take(135, "x", 1), 0 - 1)
-    mut e = check("kind 11", take(139, "x", 1), 0 - 1)
-    mut e = check("kind 15", take(143, "x", 1), 0 - 1)
+    mut e = check("continuation", take(128, "more", 4), -1)
+    mut e = check("kind 3", take(131, "x", 1), -1)
+    mut e = check("kind 7", take(135, "x", 1), -1)
+    mut e = check("kind 11", take(139, "x", 1), -1)
+    mut e = check("kind 15", take(143, "x", 1), -1)
     // a ping of more than 125 bytes, a frame that is not the last one,
     // and one with an extension
-    mut e = check("long ping", take(137, "p", 200), 0 - 1)
-    mut e = check("not last", take(1, "x", 1), 0 - 1)
-    mut e = check("extension", take(193, "x", 1), 0 - 1)
+    mut e = check("long ping", take(137, "p", 200), -1)
+    mut e = check("not last", take(1, "x", 1), -1)
+    mut e = check("extension", take(193, "x", 1), -1)
     mut e = check("long text", take(129, "t", 200), 1)
     print("ws: ")
     print(g_checks - g_failed)

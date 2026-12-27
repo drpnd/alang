@@ -57,5 +57,5 @@ fn show(c: Count) {
 graph main {
     counts = chan<Count>(16)
     numbers(graph_num(0, 30)) |> spawn steps[8] |> counts
-    counts |> reduce(longest, Count { n: 0, steps: 0 - 1 }) |> show
+    counts |> reduce(longest, Count { n: 0, steps: -1 }) |> show
 }

@@ -145,7 +145,7 @@ fn bp_setup(n: i64) (r: i64) {
 
 // log2 n when n is 1, 2, 4 ... 64, else -1.
 fn log2_bits(n: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     for k in 0..7 {
         if n == (1 << k) {
             mut r = k

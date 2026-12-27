@@ -99,7 +99,7 @@ fn main(args: [string]) (r: i64) {
     mut r = 1
     if !hc_done(q) || hc_status(q) == 0 {
         os_eprintln("http_get: no answer from the server")
-        if hc_error(q) == 0 - 2 { os_eprintln(g_tls_err) }
+        if hc_error(q) == -2 { os_eprintln(g_tls_err) }
         return
     }
     if hc_protocol(c) == 2 { os_write_str(os_stderr(), "HTTP/2 ") } else { os_write_str(os_stderr(), "HTTP/1.1 ") }

@@ -250,7 +250,7 @@ fn arr_contains(arr: i64, n: i64, val: i64) (r: i64) {
 
 // arr_index(arr, n, val): find index of val, -1 if not found
 fn arr_index(arr: i64, n: i64, val: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let i = 0
     while i < n {
         if arr[i] == val { mut r = i }
@@ -280,7 +280,7 @@ fn bubble_sort(arr: i64, n: i64) (r: i64) {
 fn binary_search(arr: i64, n: i64, val: i64) (r: i64) {
     let lo = 0
     let hi = n - 1
-    mut r = 0 - 1
+    mut r = -1
     while lo <= hi {
         let mid = (lo + hi) / 2
         if arr[mid] == val {
@@ -402,7 +402,7 @@ fn str_cmp(s1: i64, s2: i64) (r: i64) {
     let c2 = __byte_load(s2, i)
     while c1 != 0 {
         if c2 == 0 { mut r = 1 }
-        if c1 < c2 { mut r = 0 - 1 }
+        if c1 < c2 { mut r = -1 }
         if c1 > c2 { mut r = 1 }
         if c1 != c2 { mut c1 = 0 } else {
             mut i = i + 1
@@ -410,7 +410,7 @@ fn str_cmp(s1: i64, s2: i64) (r: i64) {
             mut c2 = __byte_load(s2, i)
         }
     }
-    if c2 != 0 { mut r = 0 - 1 }
+    if c2 != 0 { mut r = -1 }
     mut r = 0
 }
 
@@ -492,7 +492,7 @@ fn memcmp(a: i64, b: i64, n: i64) (r: i64) {
     while i < n {
         let ca = __byte_load(a, i)
         let cb = __byte_load(b, i)
-        if ca < cb { mut r = 0 - 1 }
+        if ca < cb { mut r = -1 }
         if ca > cb { mut r = 1 }
         if ca != cb { mut i = n } else {
             mut i = i + 1
@@ -562,7 +562,7 @@ fn ceil_div(a: i64, b: i64) (r: i64) {
 // gcd(a, b) where ax + by = gcd
 fn sign(n: i64) (r: i64) {
     if n > 0 { mut r = 1 }
-    if n < 0 { mut r = 0 - 1 }
+    if n < 0 { mut r = -1 }
     mut r = 0
 }
 
@@ -1108,7 +1108,7 @@ fn str_sub(dst: i64, src: string, start: i64, len: i64) (r: i64) {
 // str_chr(s, c): find first occurrence of char c in s, returns index or -1
 fn str_chr(s: i64, c: i64) (r: i64) {
     let i: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     let ch: i64 = 0
     mut ch = __byte_load(s, 0)
     while ch != 0 {
@@ -1126,7 +1126,7 @@ fn str_chr(s: i64, c: i64) (r: i64) {
 fn str_rchr(s: i64, c: i64) (r: i64) {
     let i: i64 = 0
     let last: i64 = 0
-    mut last = 0 - 1
+    mut last = -1
     let ch: i64 = 0
     mut ch = __byte_load(s, 0)
     while ch != 0 {
@@ -1269,7 +1269,7 @@ fn str_trim(s: i64) (r: i64) {
                         mut end = end - 1
                         mut ec = __byte_load(s, end)
                     } else {
-                        mut end = 0 - 1
+                        mut end = -1
                     }
                 }
             }
@@ -1327,7 +1327,7 @@ fn i64_max() (r: i64) {
 }
 
 fn i64_min() (r: i64) {
-    mut r = 0 - 9223372036854775808
+    mut r = -9223372036854775808
 }
 
 fn swap(a: i64, b: i64) (r: i64) {

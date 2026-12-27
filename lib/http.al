@@ -146,10 +146,10 @@ fn http_recv(c: *Http) (r: i64) {
     mut r = 0
     if room < 4096 + 64 {
         if len >= c.max + 65536 {
-            mut r = 0 - 3
+            mut r = -3
         } else {
             if buf_room(b, 16384) == 0 {
-                mut r = 0 - 2
+                mut r = -2
             }
             mut room = b.cap - len
         }
@@ -167,10 +167,10 @@ fn http_recv(c: *Http) (r: i64) {
                 mut r = 0
             } else {
                 if net_again(k) == 1 {
-                    mut r = 0 - 1
+                    mut r = -1
                 } else {
                     mut c.broken = 1
-                    mut r = 0 - 2
+                    mut r = -2
                 }
             }
         }
@@ -240,7 +240,7 @@ fn http_header_at(c: *Http, name: string, from: i64) (r: i64) {
     let i: i64 = from
     let end: i64 = c.lines_end
     let nl: i64 = buf_cstr_len(name)
-    mut r = 0 - 1
+    mut r = -1
     mut g_http_vlen = 0
     while i < end {
         // a line: from i to the line end
@@ -468,11 +468,11 @@ fn http_ready(c: *Http) (r: i64) {
         mut c.looked = i
         if he == 0 {
             if len > 65536 {
-                mut r = 0 - 431
+                mut r = -431
             }
         } else {
             if he > 65536 {
-                mut r = 0 - 431
+                mut r = -431
             } else {
                 mut r = http_parse_head(c, he)
                 if r != 0 {
@@ -562,7 +562,7 @@ fn http_path(c: *Http) (r: [u8]) {
 
 // The value of a hex digit, -1 for another byte.
 fn http_hex(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= '0' && c <= '9' {
         mut r = c - '0'
     }
@@ -581,7 +581,7 @@ fn http_unescape(s: [u8], out: [u8]) (r: i64) {
     mut r = 0
     while i < s.len {
         let c: i64 = s[i]
-        let v: i64 = 0 - 1
+        let v: i64 = -1
         if c == '%' {
             if i + 2 < s.len {
                 let h: i64 = http_hex(s[i + 1])
@@ -755,7 +755,7 @@ fn http_send(c: *Http) (r: i64) {
     mut r = 1
     let go: i64 = 1
     if c.broken == 2 {
-        mut r = 0 - 1
+        mut r = -1
         mut go = 0
     }
     while go == 1 && sent < len {
@@ -768,7 +768,7 @@ fn http_send(c: *Http) (r: i64) {
                 mut r = 0
             } else {
                 mut c.broken = 2
-                mut r = 0 - 1
+                mut r = -1
             }
         }
     }
@@ -778,7 +778,7 @@ fn http_send(c: *Http) (r: i64) {
         mut c.sent = 0
         mut r = 1
         if c.broken == 2 {
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }

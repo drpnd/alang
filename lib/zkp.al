@@ -74,8 +74,8 @@ fn zkp_new(kind: i64) (r: i64) {
         __mem_store(r + 8, bls_new())
         __mem_store(r + 16, 48)
     }
-    let e: i64 = zkp_hash_name(r, r + 64, "zkp/pedersen/H", 0 - 1)
-    mut e = zkp_hash_name(r, r + 424, "zkp/bulletproofs/U", 0 - 1)
+    let e: i64 = zkp_hash_name(r, r + 64, "zkp/pedersen/H", -1)
+    mut e = zkp_hash_name(r, r + 424, "zkp/bulletproofs/U", -1)
 }
 
 fn zkp_free(z: i64) (r: i64) {
@@ -242,12 +242,12 @@ fn zs_read(z: i64, h: i64, p: *u8) (r: i64) {
     mut r = 0
     if zg_r255(z) {
         mut r = r255_sc_from_bytes(c, h, p + 0, 32)
-        if public(r255_sc_canonical(c, p + 0)) == 0 { mut r = 0 - 1 } else { mut r = 0 }
+        if public(r255_sc_canonical(c, p + 0)) == 0 { mut r = -1 } else { mut r = 0 }
     } else {
         let d: i64 = __alloca(80)
         mut r = bls_fr_from_bytes(c, h, p + 0, 32)
         mut r = bls_digits(d, 10, p + 0, 32)
-        if public(bls_below(view([i64], d, 10), view([i64], c + BLS_R, 10))) == 0 { mut r = 0 - 1 } else { mut r = 0 }
+        if public(bls_below(view([i64], d, 10), view([i64], c + BLS_R, 10))) == 0 { mut r = -1 } else { mut r = 0 }
     }
 }
 
@@ -329,7 +329,7 @@ fn zkp_challenge(z: i64, t: i64, s: string, h: i64) (r: i64) {
 // cv = v G + r H (encoded), v and r scalars of 32 bytes: 0, or -1 when one
 // is not below the order
 fn zkp_commit(z: i64, cv: [u8], v: [u8], rb: [u8]) (r: i64) secret v, rb {
-    mut r = 0 - 1
+    mut r = -1
     if cv.len != zkp_point_bytes(z) || v.len != 32 || rb.len != 32 { return }
     let pts: i64 = __malloc(2 * ZKP_PT)
     let ks: i64 = __malloc(2 * ZKP_SC)
@@ -369,13 +369,13 @@ fn zkp_lin_points(z: i64, pts: i64, yp: i64, bases: [u8], ys: [u8], m: i64, n: i
         if any == 0 {
             let e: i64 = zg_zero(z, pts + k * ZKP_PT)
         } else if zg_decode(z, pts + k * ZKP_PT, bases.ptr + k * es) != 0 {
-            mut r = 0 - 1
+            mut r = -1
         }
     }
     // (no Ys: the commitments only)
     if ys.len > 0 {
         for j in 0..m {
-            if zg_decode(z, yp + j * ZKP_PT, ys.ptr + j * es) != 0 { mut r = 0 - 1 }
+            if zg_decode(z, yp + j * ZKP_PT, ys.ptr + j * es) != 0 { mut r = -1 }
         }
     }
 }
@@ -384,7 +384,7 @@ fn zkp_lin_points(z: i64, pts: i64, yp: i64, bases: [u8], ys: [u8], m: i64, n: i
 // scalars ks (32 bytes each): 0, or -1.
 fn zkp_lin_commit(z: i64, ts: [u8], bases: [u8], ks: [u8], m: i64, n: i64) (r: i64) secret ks {
     let es: i64 = zkp_point_bytes(z)
-    mut r = 0 - 1
+    mut r = -1
     if ts.len != m * es || bases.len != m * n * es || ks.len != 32 * n { return }
     let pts: i64 = __malloc(m * n * ZKP_PT + 8)
     let yp: i64 = __malloc(ZKP_PT)
@@ -407,7 +407,7 @@ fn zkp_lin_commit(z: i64, ts: [u8], bases: [u8], ks: [u8], m: i64, n: i64) (r: i
 // The responses s_i = k_i + c x_i (32 bytes each) of the n secrets xs and
 // the scalars ks under the challenge c (32 bytes): 0, or -1.
 fn zkp_lin_respond(z: i64, ss: [u8], xs: [u8], ks: [u8], c: [u8], n: i64) (r: i64) secret xs, ks {
-    mut r = 0 - 1
+    mut r = -1
     if ss.len != 32 * n || xs.len != 32 * n || ks.len != 32 * n || c.len != 32 { return }
     let a: i64 = __alloca(ZKP_SC)
     let b: i64 = __alloca(ZKP_SC)
@@ -428,7 +428,7 @@ fn zkp_lin_respond(z: i64, ss: [u8], xs: [u8], ks: [u8], c: [u8], n: i64) (r: i6
 // Y_j (encoded): 0, or -1.
 fn zkp_lin_recommit(z: i64, ts: [u8], bases: [u8], ys: [u8], ss: [u8], c: [u8], m: i64, n: i64) (r: i64) {
     let es: i64 = zkp_point_bytes(z)
-    mut r = 0 - 1
+    mut r = -1
     if ts.len != m * es || bases.len != m * n * es || ys.len != m * es || ss.len != 32 * n || c.len != 32 { return }
     let pts: i64 = __malloc((m * n + m) * ZKP_PT + 8)
     let yp: i64 = __malloc(m * ZKP_PT + 8)
@@ -465,7 +465,7 @@ fn zkp_lin_absorb(z: i64, t: i64, bases: [u8], ys: [u8], ts: [u8]) (r: i64) {
 // bytes each) of the statement, in the transcript t: 0, or -1.
 fn zkp_lin_prove(z: i64, t: i64, proof: [u8], bases: [u8], ys: [u8], xs: [u8], m: i64, n: i64, rand: [u8]) (r: i64) secret xs, rand {
     let es: i64 = zkp_point_bytes(z)
-    mut r = 0 - 1
+    mut r = -1
     if proof.len != 32 * (n + 1) || xs.len != 32 * n || ys.len != m * es || (rand.len != 0 && rand.len != 64 * n) { return }
     // the random k_i, as bytes
     let kk: i64 = __malloc(n * ZKP_SC + 8)
@@ -603,7 +603,7 @@ fn zs_inner(z: i64, h: i64, f: i64, g: i64, n: i64) (r: i64) {
 fn zkp_range_prove(z: i64, t: i64, proof: [u8], cv: [u8], v: i64, gamma: [u8], n: i64, rand: [u8]) (r: i64) secret v, gamma, rand {
     let es: i64 = zkp_point_bytes(z)
     let k: i64 = zkp_log2(n)
-    mut r = 0 - 1
+    mut r = -1
     if (n != 8 && n != 16 && n != 32 && n != 64) || proof.len != zkp_range_size(z, n) || gamma.len != 32 || cv.len != es { return }
     if rand.len != 0 && rand.len != 64 * (4 + 2 * n) { return }
     let gens: i64 = zkp_gens(z, n)

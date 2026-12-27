@@ -136,7 +136,7 @@ fn charset_in(l: [u8], t: string) (r: bool) {
 
 // The encoding of the label (any case, white space around it), or -1.
 fn charset_find(label: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let s: i64 = 0
     let e: i64 = label.len
     while s < e && (label[s] == ' ' || label[s] == '\t' || label[s] == '\n' || label[s] == '\r' || label[s] == 12) {
@@ -348,7 +348,7 @@ fn charset_gb_ranges(p: i64) (r: i64) {
 // The bytes s in the encoding cs as UTF-8 at the end of b: how many errors
 // became U+FFFD, or -1 for an encoding that is not one.
 fn charset_decode(cs: i64, s: [u8], b: *Buf) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let e: i64 = buf_room(b, s.len + 16)
     if cs == CS_UTF8 {
         mut r = charset_utf8(s, b)
@@ -456,7 +456,7 @@ fn charset_utf16(s: [u8], b: *Buf, big: bool) (r: i64) {
     mut r = 0
     let e: i64 = 0
     let i: i64 = 0
-    let lead: i64 = 0 - 1
+    let lead: i64 = -1
     if s.len >= 2 && ((!big && s[0] == 0xff && s[1] == 0xfe) || (big && s[0] == 0xfe && s[1] == 0xff)) { mut i = 2 }
     while i + 1 < s.len {
         let u: i64 = s[i] | (s[i + 1] << 8)
@@ -464,11 +464,11 @@ fn charset_utf16(s: [u8], b: *Buf, big: bool) (r: i64) {
         if lead >= 0 {
             if u >= 0xdc00 && u <= 0xdfff {
                 mut e = charset_put(b, 0x10000 + ((lead - 0xd800) << 10) + (u - 0xdc00))
-                mut lead = 0 - 1
+                mut lead = -1
                 mut i = i + 2
             } else {
                 // the unit is read again
-                mut lead = 0 - 1
+                mut lead = -1
                 mut e = charset_bad(b)
                 mut r = r + 1
             }
@@ -583,7 +583,7 @@ fn charset_big5(s: [u8], b: *Buf) (r: i64) {
             mut i = i + 1
         } else {
             let c2: i64 = s[i + 1]
-            let p: i64 = 0 - 1
+            let p: i64 = -1
             if (c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0xa1 && c2 <= 0xfe) {
                 let off: i64 = 0x62
                 if c2 < 0x7f { mut off = 0x40 }
@@ -706,7 +706,7 @@ fn charset_sjis(s: [u8], b: *Buf) (r: i64) {
             mut i = i + 1
         } else if ((c >= 0x81 && c <= 0x9f) || (c >= 0xe0 && c <= 0xfc)) && i + 1 < s.len {
             let c2: i64 = s[i + 1]
-            let p: i64 = 0 - 1
+            let p: i64 = -1
             if (c2 >= 0x40 && c2 <= 0x7e) || (c2 >= 0x80 && c2 <= 0xfc) {
                 let lo: i64 = 0xc1
                 if c < 0xa0 { mut lo = 0x81 }
@@ -757,7 +757,7 @@ fn charset_iso2022jp(s: [u8], b: *Buf) (r: i64) {
     let go: bool = true
     while go {
         let end: bool = i >= s.len
-        let c: i64 = 0 - 1
+        let c: i64 = -1
         if !end { mut c = s[i] }
         let next: i64 = i + 1
         if state == CS_J_ASCII || state == CS_J_ROMAN || state == CS_J_KATAKANA || state == CS_J_LEAD {
@@ -825,7 +825,7 @@ fn charset_iso2022jp(s: [u8], b: *Buf) (r: i64) {
         } else {
             let l: i64 = lead
             mut lead = 0
-            let to: i64 = 0 - 1
+            let to: i64 = -1
             if l == 0x28 && c == 0x42 { mut to = CS_J_ASCII }
             if l == 0x28 && c == 0x4a { mut to = CS_J_ROMAN }
             if l == 0x28 && c == 0x49 { mut to = CS_J_KATAKANA }

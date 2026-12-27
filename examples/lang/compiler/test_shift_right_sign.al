@@ -10,16 +10,16 @@ fn shr(a: i64, n: i64) (r: i64)
 fn main() (r: i64)
 {
     let ok: i64 = 0
-    let a: i64 = 0 - 12
+    let a: i64 = -12
     let one: i64 = 1
-    let lowest: i64 = 0 - 9223372036854775807 - 1
-    if a >> 1 == 0 - 6 { mut ok = ok + 1 }
-    if a >> one == 0 - 6 { mut ok = ok + 1 }
-    if shr(a, 2) == 0 - 3 { mut ok = ok + 1 }
-    if shr(0 - 1, 63) == 0 - 1 { mut ok = ok + 1 }
-    if shr(0 - 13, 1) == 0 - 7 { mut ok = ok + 1 }
-    if shr(lowest, 62) == 0 - 2 { mut ok = ok + 1 }
-    if shr(lowest, 63) == 0 - 1 { mut ok = ok + 1 }
+    let lowest: i64 = -9223372036854775807 - 1
+    if a >> 1 == -6 { mut ok = ok + 1 }
+    if a >> one == -6 { mut ok = ok + 1 }
+    if shr(a, 2) == -3 { mut ok = ok + 1 }
+    if shr(-1, 63) == -1 { mut ok = ok + 1 }
+    if shr(-13, 1) == -7 { mut ok = ok + 1 }
+    if shr(lowest, 62) == -2 { mut ok = ok + 1 }
+    if shr(lowest, 63) == -1 { mut ok = ok + 1 }
     // numbers that are not negative are as before
     if shr(12, 1) == 6 { mut ok = ok + 1 }
     if shr(9223372036854775807, 62) == 1 { mut ok = ok + 1 }

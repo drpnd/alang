@@ -231,11 +231,11 @@ fn ov_hello_len(b: [u8]) (r: i64) {
     let k: i64 = b.len
     if k > 8 { mut k = 8 }
     if !cert_same(b[0..k], cert_lit("dfvm-h1\n")[0..k]) {
-        mut r = 0 - 1
+        mut r = -1
     } else if b.len >= 12 {
         let n: i64 = (b[8] << 24) | (b[9] << 16) | (b[10] << 8) | b[11]
         if n > OV_HELLO_MAX {
-            mut r = 0 - 1
+            mut r = -1
         } else if b.len >= 12 + n {
             mut r = 12 + n
         }
@@ -642,7 +642,7 @@ fn ov_msg_len(b: [u8]) (r: i64) {
     if b.len >= 5 {
         let n: i64 = (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]
         if n > OV_MSG_MAX || n < 1 {
-            mut r = 0 - 1
+            mut r = -1
         } else if b.len >= 4 + n {
             mut r = 4 + n
         }
@@ -795,7 +795,7 @@ fn ov_invite_read(t: [u8], v: *OvInvite) (r: bool) {
 
 // "HOST:PORT", "[IPv6]:PORT" into a: the port, or -1 when it is none.
 fn ov_addr_parse(t: [u8], a: *NetIp) (port: i64) {
-    mut port = 0 - 1
+    mut port = -1
     let i: i64 = t.len - 1
     while i > 0 && t[i] != ':' { mut i = i - 1 }
     if i > 0 && i < t.len - 1 {

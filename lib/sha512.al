@@ -137,7 +137,7 @@ fn sha512_block(st: i64, p: i64) (r: i64) {
     let h: i64 = __mem_load(st + 56)
     for t in 0..80 {
         let s1: i64 = sha512_rotr(e, 14) ^ sha512_rotr(e, 18) ^ sha512_rotr(e, 41)
-        let ch: i64 = (e & f) ^ ((e ^ (0 - 1)) & g)
+        let ch: i64 = (e & f) ^ ((e ^ (-1)) & g)
         let t1: i64 = h + s1 + ch + __mem_load(k + t * 8) + __mem_load(w + t * 8)
         let s0: i64 = sha512_rotr(a, 28) ^ sha512_rotr(a, 34) ^ sha512_rotr(a, 39)
         let maj: i64 = (a & b) ^ (a & c) ^ (b & c)

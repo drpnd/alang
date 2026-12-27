@@ -760,7 +760,7 @@ fn aes_subword(w: [i64], sk: [i64], x: i64) (r: i64) {
 // The key of 16, 24 or 32 bytes: the round keys and H.  0, or -1 for a
 // key of another length.
 fn aes_key(ctx: i64, key: [u8]) (r: i64) secret key {
-    mut r = 0 - 1
+    mut r = -1
     let n: i64 = key.len
     if n != 16 && n != 24 && n != 32 { return }
     let nk: i64 = n / 4
@@ -796,7 +796,7 @@ fn aes_key(ctx: i64, key: [u8]) (r: i64) secret key {
             mut w[2 * k] = wk[4 * u] | (wk[4 * u + 1] << 32)
             mut w[2 * k + 1] = wk[4 * u + 2] | (wk[4 * u + 3] << 32)
         }
-        let e: i64 = aes_run(w, sk, 0 - 1)
+        let e: i64 = aes_run(w, sk, -1)
         for i in 0..8 {
             mut sk[8 * u + i] = w[i]
         }
@@ -915,7 +915,7 @@ fn aes_gcm_tag(ctx: i64, iv: i64, aad: [u8], c: i64, n: i64, tag: i64) (r: i64) 
 // AES-GCM: the n bytes at src encrypted to dst (which may be src), the 16
 // bytes of the tag to tag.  0, or -1 when iv is not 12 bytes.
 fn aes_gcm_seal(ctx: i64, iv: [u8], aad: [u8], src: i64, n: i64, dst: i64, tag: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if iv.len != 12 { return }
     // what goes to dst is encrypted, and the tag is sent: no secrets
     mut r = aes_ctr(ctx, iv.ptr, 2, src, public(dst), n)

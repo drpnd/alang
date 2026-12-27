@@ -108,7 +108,7 @@ fn bl_class(c: i64) (r: i64) {
 // The class of the character of s at p (g_u8_len its bytes), or -1 at the
 // end of s.
 fn bl_at(s: [u8], p: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     mut g_u8_len = 0
     if p < s.len {
         mut r = bl_class(utf8_at(s, p))
@@ -118,7 +118,7 @@ fn bl_at(s: [u8], p: i64) (r: i64) {
 // The byte of s at p as a small letter when capitals count as such, or
 // -1 at the end.
 fn bl_low(s: [u8], p: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if p < s.len {
         mut r = s[p]
         if g_bl_ci == 1 && r >= 65 && r <= 90 {
@@ -174,7 +174,7 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     // letters (and marks), after one character that is none (or after a
     // space); a word that starts with a mark is the same whether the
     // mark leads or not
-    let q: i64 = 0 - 1
+    let q: i64 = -1
     if bl_wordy(cl) == 1 {
         mut q = p
     } else if g_bl_lead == 1 {
@@ -227,7 +227,7 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     // character when something follows; else all
     let e: i64 = p
     let last: i64 = p       // where its last character starts
-    let line: i64 = 0 - 1   // behind its last \r or \n
+    let line: i64 = -1   // behind its last \r or \n
     let n: i64 = 0
     while bl_at(s, e) == BL_SPACE {
         mut last = e
@@ -323,7 +323,7 @@ fn bl_setup(pre: [u8]) (r: i64) {
 // stand for themselves, and the 68 other bytes are the characters from
 // U+0100 on, in their order.
 fn bl_byte(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if (c >= 33 && c <= 126) || (c >= 161 && c <= 172) || (c >= 174 && c <= 255) {
         mut r = c
     } else if c >= 256 && c < 256 + 68 {
@@ -346,7 +346,7 @@ fn bl_to_bytes(t: [u8]) (r: i64) {
     mut r = 0
     while p < t.len {
         if bl_byte(utf8_at(t, p)) < 0 {
-            return 0 - 1
+            return -1
         }
         mut p = p + g_u8_len
     }

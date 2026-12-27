@@ -128,7 +128,7 @@ fn main() (r: i64) {
         }
         if is(w, "dec") {
             let a: [u8] = bytes()
-            let ok: i64 = 0 - 1
+            let ok: i64 = -1
             if a.len == 32 { mut ok = r255_decode(c, p, a.ptr) }
             if ok != 0 {
                 println(ok)

@@ -121,7 +121,7 @@ fn tls_classical(c: *TlsConfig, on: i64) (r: i64) {
 // --- PEM and DER ---
 
 fn tls_b64(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 'A' && c <= 'Z' { mut r = c - 'A' }
     if c >= 'a' && c <= 'z' { mut r = c - 'a' + 26 }
     if c >= '0' && c <= '9' { mut r = c - '0' + 52 }
@@ -148,7 +148,7 @@ fn tls_is(s: [u8], i: i64, t: string) (r: i64) {
 let g_tls_label: i64 = 0
 
 fn tls_pem(pem: [u8], at: i64, out: *Buf) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let e: i64 = buf_clear(out)
     let i: i64 = at
     while i < pem.len && tls_is(pem, i, "-----BEGIN ") == 0 {
@@ -249,7 +249,7 @@ fn tls_der(d: *TlsRd) (r: i64) {
     }
     mut g_tls_len = n
     mut r = tls_take(d, n)
-    if d.bad == 1 { mut r = 0 - 1 }
+    if d.bad == 1 { mut r = -1 }
 }
 
 // The secret key in key (the DER of a PKCS #8 "PRIVATE KEY" or a SEC 1
@@ -504,7 +504,7 @@ fn tls_new(cfg: *TlsConfig) (r: *Tls) {
     mut e = sha256_init(t.mem)
     mut e = sha384_init(t.mem + 688)
     mut t.hl = 32
-    mut t.alert = 0 - 1
+    mut t.alert = -1
     mut r = t
 }
 
@@ -844,7 +844,7 @@ fn tls_push(t: *Tls, fd: i64) (r: i64) {
         } else {
             mut go = 0
             mut r = 0
-            if net_again(k) == 0 { mut r = 0 - 1 }
+            if net_again(k) == 0 { mut r = -1 }
         }
     }
     if t.sent >= buf_len(b) {
@@ -1718,9 +1718,9 @@ fn tls_recv(t: *Tls, fd: i64, b: *Buf) (r: i64) {
     mut e = tls_push(t, fd)
     mut r = buf_len(b) - before
     if r == 0 {
-        mut r = 0 - 1
+        mut r = -1
         if t.closed == 1 || eof == 1 { mut r = 0 }
-        if t.state == 5 || eof == 2 || e < 0 { mut r = 0 - 2 }
+        if t.state == 5 || eof == 2 || e < 0 { mut r = -2 }
     }
 }
 
@@ -1728,7 +1728,7 @@ fn tls_recv(t: *Tls, fd: i64, b: *Buf) (r: i64) {
 // much of them as the socket takes now: n, or -1 before the handshake is
 // done or after the connection failed.
 fn tls_send(t: *Tls, fd: i64, p: i64, n: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if t.state == 3 {
         let at: i64 = 0
         while at < n {
@@ -1739,7 +1739,7 @@ fn tls_send(t: *Tls, fd: i64, p: i64, n: i64) (r: i64) {
         }
         let e: i64 = tls_push(t, fd)
         mut r = n
-        if e < 0 { mut r = 0 - 1 }
+        if e < 0 { mut r = -1 }
     }
 }
 
@@ -2133,7 +2133,7 @@ fn tls_client_server_hello(t: *Tls, p: i64, n: i64, msg: i64, mn: i64) (r: i64) 
                 mut ksn = tls_u16(x)
                 mut ks = tls_take(x, ksn)
             }
-            if x.bad == 1 || x.at != len { mut g = 0 - 1 }
+            if x.bad == 1 || x.at != len { mut g = -1 }
         }
         if kind == 44 && hrr {
             mut cn = tls_u16(x)
@@ -2611,7 +2611,7 @@ fn tls_quic_client(cfg: *TlsConfig, host: string, params: [u8]) (r: *Tls) {
 // n bytes of handshake messages that came in packets of the level, in
 // order.  0, or -1 when the handshake failed (tls_alert, g_tls_err).
 fn tls_quic_in(t: *Tls, level: i64, p: i64, n: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if t.state == 5 { return }
     let res: i64 = 10
     if level == t.rkeys {
@@ -2656,7 +2656,7 @@ fn tls_quic_peer(t: *Tls) (r: [u8]) {
 fn tls_recv_wait(t: *Tls, fd: i64, b: *Buf, ms: i64) (r: i64) {
     let start: i64 = __time_ns() / 1000000
     let ready: i64 = tls_ready(t)
-    mut r = 0 - 1
+    mut r = -1
     let go: bool = true
     while go {
         // what is still to send goes first
@@ -2667,7 +2667,7 @@ fn tls_recv_wait(t: *Tls, fd: i64, b: *Buf, ms: i64) (r: i64) {
         if left < 0 { mut left = 0 }
         let k: bool = net_wait(fd, ev, left)
         mut r = tls_recv(t, fd, b)
-        if r != 0 - 1 || tls_ready(t) != ready || left == 0 { mut go = false }
+        if r != -1 || tls_ready(t) != ready || left == 0 { mut go = false }
     }
 }
 
@@ -2685,11 +2685,11 @@ fn tls_http(c: *Http, t: *Tls) (r: i64) {
 fn tls_http_recv(cp: i64) (r: i64) {
     let c: *Http = cp
     let t: *Tls = c.via
-    mut r = 0 - 3
+    mut r = -3
     if buf_len(&c.got) < c.max + 65536 {
         mut r = tls_recv(t, c.fd, &c.got)
         if r == 0 { mut c.broken = 1 }
-        if r == 0 - 2 { mut c.broken = 1 }
+        if r == -2 { mut c.broken = 1 }
     }
 }
 
@@ -2697,7 +2697,7 @@ fn tls_http_send(cp: i64) (r: i64) {
     let c: *Http = cp
     let t: *Tls = c.via
     let b: *Buf = &c.out
-    mut r = 0 - 1
+    mut r = -1
     if t.state == 3 && c.broken != 2 {
         let e: i64 = 0
         if t.taken < buf_len(b) {
@@ -2715,7 +2715,7 @@ fn tls_http_send(cp: i64) (r: i64) {
         }
         if e < 0 {
             mut c.broken = 2
-            mut r = 0 - 1
+            mut r = -1
         }
     } else {
         mut c.broken = 2

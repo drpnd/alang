@@ -44,7 +44,7 @@ fn json_tape_words(n: i64) (r: i64) {
 // The byte at i, or -1 outside of s, so that a test of a byte needs no
 // test of i beside it.
 fn json_at(s: [u8], i: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if i >= 0 && i < s.len {
         mut r = s[i]
     }
@@ -71,7 +71,7 @@ fn json_ws(s: [u8], p: i64) (r: i64) {
 // A new node: its number, or -2 when the tape is full.
 fn json_node(tape: [i64], cx: i64, kind: i64, start: i64, end: i64) (r: i64) {
     let n: i64 = __mem_load(cx)
-    mut r = 0 - 2
+    mut r = -2
     if (n + 1) * 4 <= tape.len {
         mut r = n
         mut tape[r * 4] = kind
@@ -83,7 +83,7 @@ fn json_node(tape: [i64], cx: i64, kind: i64, start: i64, end: i64) (r: i64) {
 }
 
 fn json_hex(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 48 && c <= 57 {
         mut r = c - 48
     }
@@ -97,7 +97,7 @@ fn json_hex(c: i64) (r: i64) {
 
 // The number of the four hex digits at p, or -1.
 fn json_hex4(s: [u8], p: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if p + 4 <= s.len {
         let a: i64 = json_hex(s[p])
         let b: i64 = json_hex(s[p + 1])
@@ -112,7 +112,7 @@ fn json_hex4(s: [u8], p: i64) (r: i64) {
 // The closing quote of the string whose quote is at p, or -1.
 fn json_str_end(s: [u8], p: i64) (r: i64) {
     let i: i64 = p + 1
-    mut r = 0 - 1
+    mut r = -1
     while i < s.len {
         let c: i64 = s[i]
         if c == '"' {
@@ -150,11 +150,11 @@ fn json_digits(s: [u8], p: i64) (r: i64) {
         if s[r] >= '0' && s[r] <= '9' {
             mut r = r + 1
         } else {
-            mut r = 0 - 1 - r
+            mut r = -1 - r
         }
     }
     if r < 0 {
-        mut r = 0 - 1 - r
+        mut r = -1 - r
     }
 }
 
@@ -199,7 +199,7 @@ fn json_num_end(s: [u8], p: i64) (r: i64) {
     }
     mut r = i
     if ok == 0 {
-        mut r = 0 - 1
+        mut r = -1
     }
 }
 
@@ -207,12 +207,12 @@ fn json_num_end(s: [u8], p: i64) (r: i64) {
 fn json_word(s: [u8], p: i64, w: string, n: i64) (r: i64) {
     mut r = p + n
     if p + n > s.len {
-        mut r = 0 - 1
+        mut r = -1
     } else {
         let i: i64 = 0
         while i < n {
             if s[p + i] != __byte_load(w, i) {
-                mut r = 0 - 1
+                mut r = -1
             }
             mut i = i + 1
         }
@@ -223,10 +223,10 @@ fn json_word(s: [u8], p: i64, w: string, n: i64) (r: i64) {
 // a negative number (see json_parse).
 fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
     let p: i64 = json_ws(s, p0)
-    mut r = 0 - 1
+    mut r = -1
     __mem_store(cx + 8, p)
     if depth > 64 {
-        mut r = 0 - 2
+        mut r = -2
     } else {
     if p < s.len {
         let c: i64 = s[p]
@@ -254,7 +254,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                         let e: i64 = json_str_end(s, q)
                         if e < 0 {
                             __mem_store(cx + 8, q)
-                            mut r = 0 - 1
+                            mut r = -1
                         } else {
                             mut r = json_node(tape, cx, 5, q + 1, e)
                             mut q = json_ws(s, e + 1)
@@ -263,13 +263,13 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                                     mut q = q + 1
                                 } else {
                                     __mem_store(cx + 8, q)
-                                    mut r = 0 - 1
+                                    mut r = -1
                                 }
                             }
                         }
                     } else {
                         __mem_store(cx + 8, q)
-                        mut r = 0 - 1
+                        mut r = -1
                     }
                 }
                 if r >= 0 {
@@ -285,7 +285,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                             mut r = q + 1
                         } else {
                             __mem_store(cx + 8, q)
-                            mut r = 0 - 1
+                            mut r = -1
                         }
                     }
                 }
@@ -297,7 +297,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
         } else {
             let kind: i64 = 0
             let a: i64 = p
-            let e: i64 = 0 - 1
+            let e: i64 = -1
             if c == '"' {
                 mut kind = 5
                 mut a = p + 1
@@ -325,7 +325,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                 mut r = e
             }
             if kind == 0 || e < 0 {
-                mut r = 0 - 1
+                mut r = -1
             } else {
                 let k: i64 = json_node(tape, cx, kind, a, e)
                 if k < 0 {
@@ -349,14 +349,14 @@ fn json_parse(s: [u8], tape: [i64]) (r: i64) {
         let e: i64 = json_ws(s, r)
         if e != s.len {
             __mem_store(cx + 8, e)
-            mut r = 0 - 1
+            mut r = -1
         } else {
             mut r = __mem_load(cx)
         }
     }
     // not JSON: node 0 is none (kind 0), and its start is where reading
     // stopped
-    if r == 0 - 1 && tape.len >= 2 {
+    if r == -1 && tape.len >= 2 {
         mut tape[0] = 0
         mut tape[1] = __mem_load(cx + 8)
     }
@@ -365,7 +365,7 @@ fn json_parse(s: [u8], tape: [i64]) (r: i64) {
 // Where reading stopped, after json_parse(s, tape) gave -1 (a place in
 // s); -1 when it did not.
 fn json_where(tape: [i64]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if tape.len >= 2 && tape[0] == 0 {
         mut r = tape[1]
     }
@@ -401,7 +401,7 @@ fn json_count(tape: [i64], n: i64) (r: i64) {
 
 // Value i of the array n, or -1.
 fn json_item(tape: [i64], n: i64, i: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if json_kind(tape, n) == 6 {
         let k: i64 = n + 1
         let end: i64 = json_next(tape, n)
@@ -421,7 +421,7 @@ fn json_item(tape: [i64], n: i64, i: i64) (r: i64) {
 // The value of the member named name (a zero-ended string) of the
 // object n, or -1.  The last of equal names counts, as in most readers.
 fn json_member(s: [u8], tape: [i64], n: i64, name: string) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if json_kind(tape, n) == 7 {
         let k: i64 = n + 1
         let end: i64 = json_next(tape, n)
@@ -466,7 +466,7 @@ fn json_utf8(dst: [u8], i: i64, cp: i64) (r: i64) {
 // string or dst too short.  \uD800 to \uDFFF that are not a pair become
 // U+FFFD.
 fn json_str(s: [u8], tape: [i64], n: i64, dst: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if json_kind(tape, n) == 5 {
         let i: i64 = tape[n * 4 + 1]
         let end: i64 = tape[n * 4 + 2]
@@ -481,7 +481,7 @@ fn json_str(s: [u8], tape: [i64], n: i64, dst: [u8]) (r: i64) {
                         let cp: i64 = json_hex4(s, i)
                         mut i = i + 4
                         if cp >= 55296 && cp <= 57343 {
-                            let lo: i64 = 0 - 1
+                            let lo: i64 = -1
                             if cp <= 56319 && i + 6 <= end && json_at(s, i) == '\\' && json_at(s, i + 1) == 'u' {
                                 mut lo = json_hex4(s, i + 2)
                             }
@@ -728,7 +728,7 @@ fn json_int(s: [u8], tape: [i64], n: i64) (r: i64) {
 // 1 for true, 0 for false, -1 for anything else.
 fn json_bool(tape: [i64], n: i64) (r: i64) {
     let k: i64 = json_kind(tape, n)
-    mut r = 0 - 1
+    mut r = -1
     if k == 3 {
         mut r = 1
     }

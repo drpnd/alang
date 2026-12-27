@@ -181,14 +181,14 @@ fn main() (r: i64) {
         }
         if is(c, "g1dec") {
             let a: [u8] = bytes()
-            let ok: i64 = 0 - 1
+            let ok: i64 = -1
             if a.len == 48 { mut ok = bls_g1_from_bytes(b, p1, a.ptr) }
             mut e = bls_g1_to_bytes(b, o1.ptr, p1)
             mut e = put(b, public(o1), ok)
         }
         if is(c, "g2dec") {
             let a: [u8] = bytes()
-            let ok: i64 = 0 - 1
+            let ok: i64 = -1
             if a.len == 96 { mut ok = bls_g2_from_bytes(b, q1, a.ptr) }
             mut e = bls_g2_to_bytes(b, o2.ptr, q1)
             mut e = put(b, public(o2), ok)

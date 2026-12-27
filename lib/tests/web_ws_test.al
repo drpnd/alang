@@ -53,7 +53,7 @@ fn closed(ws: i64)
     web_keep("x", g_message[0..4], |ok| {
         check("keep answers", ok == 0 || ok == 1)
         web_kept("nothing here", |n| {
-            check("nothing kept", n == 0 - 1)
+            check("nothing kept", n == -1)
             web_persist(|yes| {
                 check("persist answers", yes == 0 || yes == 1)
                 print(g_checks - g_failed)

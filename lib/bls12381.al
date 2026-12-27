@@ -1360,7 +1360,7 @@ fn bls_fp_add(b: i64, h: i64, f: i64, g: i64) (r: i64) {
 }
 
 fn bls_fp_sub(b: i64, h: i64, f: i64, g: i64) (r: i64) {
-    mut r = bls_add_p(view([i64], h, 15), view([i64], f, 15), view([i64], g, 15), 0 - 1)
+    mut r = bls_add_p(view([i64], h, 15), view([i64], f, 15), view([i64], g, 15), -1)
 }
 
 // h = -f: 0 - f
@@ -1473,7 +1473,7 @@ fn bls_fp_read(b: i64, h: i64, s: i64) (r: i64) {
     mut r = 0
     // whether bytes are a number of Fp is no secret
     if public(bls_below(view([i64], h, 15), view([i64], b + BLS_P, 15))) == 0 {
-        mut r = 0 - 1
+        mut r = -1
     }
     mut e = bls_fp_mul(b, h, h, b + BLS_R2P)
 }
@@ -1535,7 +1535,7 @@ fn bls_fr_add(b: i64, h: i64, f: i64, g: i64) (r: i64) {
 }
 
 fn bls_fr_sub(b: i64, h: i64, f: i64, g: i64) (r: i64) {
-    mut r = bls_add_r(view([i64], h, 10), view([i64], f, 10), view([i64], g, 10), 0 - 1)
+    mut r = bls_add_r(view([i64], h, 10), view([i64], f, 10), view([i64], g, 10), -1)
 }
 
 fn bls_fr_copy(h: i64, f: i64) (r: i64) {
@@ -2130,15 +2130,15 @@ fn bls_f12_cyc_sqr(b: i64, h: i64, f: i64) (r: i64) {
         mut r = bls_f4_sqr(b, t + 2 * i * BLS_FE2, t + (2 * i + 1) * BLS_FE2, bls_f12_at(f, i), bls_f12_at(f, i + 3))
     }
     // A0: 3 t0 - 2 conj(A0)
-    mut r = bls_f2_3t2a(b, bls_f12_at(o, 0), t, bls_f12_at(f, 0), 0 - 1)
+    mut r = bls_f2_3t2a(b, bls_f12_at(o, 0), t, bls_f12_at(f, 0), -1)
     mut r = bls_f2_3t2a(b, bls_f12_at(o, 3), t + BLS_FE2, bls_f12_at(f, 3), 1)
     // A1: 3 s t2 + 2 conj(A1), s (x + y s) = xi y + x s
     let st: i64 = __alloca(BLS_FE2)
     mut r = bls_f2_mul_xi(b, st, t + 5 * BLS_FE2)
     mut r = bls_f2_3t2a(b, bls_f12_at(o, 1), st, bls_f12_at(f, 1), 1)
-    mut r = bls_f2_3t2a(b, bls_f12_at(o, 4), t + 4 * BLS_FE2, bls_f12_at(f, 4), 0 - 1)
+    mut r = bls_f2_3t2a(b, bls_f12_at(o, 4), t + 4 * BLS_FE2, bls_f12_at(f, 4), -1)
     // A2: 3 t1 - 2 conj(A2)
-    mut r = bls_f2_3t2a(b, bls_f12_at(o, 2), t + 2 * BLS_FE2, bls_f12_at(f, 2), 0 - 1)
+    mut r = bls_f2_3t2a(b, bls_f12_at(o, 2), t + 2 * BLS_FE2, bls_f12_at(f, 2), -1)
     mut r = bls_f2_3t2a(b, bls_f12_at(o, 5), t + 3 * BLS_FE2, bls_f12_at(f, 5), 1)
     mut r = bls_f12_copy(h, o)
 }
@@ -2834,7 +2834,7 @@ fn bls_g1_from_bytes(b: i64, h: i64, s: i64) (r: i64) {
     let x: i64 = __alloca(BLS_FE)
     let y: i64 = __alloca(BLS_FE)
     let t: i64 = __alloca(BLS_FE)
-    mut r = 0 - 1
+    mut r = -1
     // the bits of the format are no secret
     let flags: i64 = public(top & 192)
     if (flags & 128) == 0 { return }
@@ -2893,7 +2893,7 @@ fn bls_g2_from_bytes(b: i64, h: i64, s: i64) (r: i64) {
     let x: i64 = __alloca(BLS_FE2)
     let y: i64 = __alloca(BLS_FE2)
     let t: i64 = __alloca(BLS_FE2)
-    mut r = 0 - 1
+    mut r = -1
     // the bits of the format are no secret
     let flags: i64 = public(top & 192)
     if (flags & 128) == 0 { return }
@@ -2937,7 +2937,7 @@ fn bls_g2_from_bytes(b: i64, h: i64, s: i64) (r: i64) {
 fn bls_expand_xmd(out: [u8], msg: [u8], dst: [u8]) (r: i64) {
     let n: i64 = out.len
     let ell: i64 = (n + 31) / 32
-    mut r = 0 - 1
+    mut r = -1
     if ell > 255 || n > 65535 { return }
     let st: i64 = __alloca(sha256_size())
     let d: i64 = __alloca(288)

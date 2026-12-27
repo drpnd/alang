@@ -120,7 +120,7 @@ fn ed25519_add_fe(h: [i64], f: [i64], g: [i64]) (r: i64) {
 }
 
 fn ed25519_sub_fe(h: [i64], f: [i64], g: [i64]) (r: i64) {
-    mut r = x25519_add(h, f, g, 0 - 1)
+    mut r = x25519_add(h, f, g, -1)
     mut r = x25519_carry(h, h)
 }
 
@@ -300,7 +300,7 @@ fn ed25519_encode(w: i64, out: i64, p: i64) (r: i64) {
 // The point p of the 32 bytes at s: 0, or -1 when s is not the encoding
 // of a point (y not below p, x^2 not a square, x = 0 with the sign 1).
 fn ed25519_decode(w: i64, p: i64, s: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let y: [i64] = ed25519_at(p + 80)
     let x: [i64] = ed25519_at(p)
     let u: [i64] = ed25519_fe(w, 0)
@@ -585,7 +585,7 @@ fn ed25519_verify_at(pk: i64, a: i64, an: i64, m: i64, n: i64, sig: i64) (r: i64
 // The public key (32 bytes) of the secret of 32 bytes: 0, or -1 when a
 // slice is too short.
 fn ed25519_public(pk: [u8], secret: [u8]) (r: i64) secret secret {
-    mut r = 0 - 1
+    mut r = -1
     if pk.len >= 32 && secret.len == 32 {
         mut r = ed25519_public_at(pk.ptr, secret.ptr)
     }
@@ -593,7 +593,7 @@ fn ed25519_public(pk: [u8], secret: [u8]) (r: i64) secret secret {
 
 // The signature (64 bytes) of message: 0, or -1 when a slice is too short.
 fn ed25519_sign(sig: [u8], secret: [u8], message: [u8]) (r: i64) secret secret {
-    mut r = 0 - 1
+    mut r = -1
     if sig.len >= 64 && secret.len == 32 {
         mut r = ed25519_sign_at(sig.ptr, secret.ptr, message.ptr, 0, message.ptr, message.len)
     }
@@ -609,7 +609,7 @@ fn ed25519_verify(pk: [u8], message: [u8], sig: [u8]) (r: i64) {
 
 // The same for the message a || m.
 fn ed25519_sign2(sig: [u8], secret: [u8], a: [u8], m: [u8]) (r: i64) secret secret {
-    mut r = 0 - 1
+    mut r = -1
     if sig.len >= 64 && secret.len == 32 {
         mut r = ed25519_sign_at(sig.ptr, secret.ptr, a.ptr, a.len, m.ptr, m.len)
     }

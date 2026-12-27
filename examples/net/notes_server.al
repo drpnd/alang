@@ -78,7 +78,7 @@ fn note_json(b: *Buf, n: *Note) {
 // A new note with the text: where it is in g_notes, or -1 when the text
 // is empty or too long, or the list is full.
 fn note_add(text: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if text.len == 0 || text.len > MAX_TEXT || g_count == MAX_NOTES { return }
     mut g_notes[g_count].id = g_next_id
     mut g_notes[g_count].text = str_from(text)
@@ -148,7 +148,7 @@ fn live_message(c: *Http) (r: i64) {
     if kind == 0 {
         mut r = 0
     } else if kind < 0 || kind == 8 {
-        mut r = 0 - 1
+        mut r = -1
     } else {
         if kind == 9 { ws_put(&c.out, 10, view([u8], c.got.ptr + g_ws_at, g_ws_len)) }
         ws_drop(&c.got)
@@ -179,12 +179,12 @@ fn text(c: *Http, status: i64, s: string) {
 
 // The number behind "/notes/" in the path, or -1.
 fn id_of(path: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if path.len < 8 || path.len > 16 || !is(path[0..7], "/notes/") { return }
     mut r = 0
     for i in 7..path.len {
         if path[i] < '0' || path[i] > '9' {
-            mut r = 0 - 1
+            mut r = -1
             return
         }
         mut r = r * 10 + path[i] - '0'
@@ -275,7 +275,7 @@ coro conn(c: *Http) {
                 // no whole message yet: wait for more bytes
                 io_wait_read(fd)
                 let n: i64 = http_recv(c)
-                if n == 0 || n < 0 - 1 { mut go = false }
+                if n == 0 || n < -1 { mut go = false }
             } else if m < 0 {
                 mut go = false
             }
@@ -284,8 +284,8 @@ coro conn(c: *Http) {
             while k == 0 {
                 io_wait_read(fd)
                 let n: i64 = http_recv(c)
-                if n == 0 || n < 0 - 1 {
-                    mut k = 0 - 1               // closed or broken
+                if n == 0 || n < -1 {
+                    mut k = -1               // closed or broken
                 } else {
                     mut k = http_ready(c)       // 1: a whole request is in
                 }
@@ -293,7 +293,7 @@ coro conn(c: *Http) {
             if k < 0 {
                 // -1: the client left; else a request that is not right,
                 // which gets its status (-400, -413, ...)
-                if k < 0 - 1 { text(c, 0 - k, "bad request\n") }
+                if k < -1 { text(c, 0 - k, "bad request\n") }
                 mut go = false
             } else if is(http_path(c), "/live") && ws_asked(c) == 1 {
                 mut ws = live_start(c)

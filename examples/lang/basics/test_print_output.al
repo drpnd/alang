@@ -11,7 +11,7 @@ fn main() (r: i64)
     print(7)
     print(8)
     println(9)
-    println(0 - 3)
+    println(-3)
     let i: i64 = 0
     let big: i64 = 1
     let acc: f64 = 0.0

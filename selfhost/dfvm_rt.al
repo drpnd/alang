@@ -105,7 +105,7 @@ fn rt_str_cmp(a: i64, b: i64) (r: i64)
         mut ca = __byte_load(a, i)
         mut cb = __byte_load(b, i)
         if ca < cb {
-            mut r = 0 - 1
+            mut r = -1
             mut done = 1
         }
         if ca > cb {
@@ -403,7 +403,7 @@ fn rt_chan_ready_all(co: i64) (r: i64)
     while p != 0 {
         mut nx = __mem_load(p + CO_LINK)
         // a proxy of a select (see "select") lets it go on once
-        if __mem_load(p + CO_CODE) == 0 - 1 {
+        if __mem_load(p + CO_CODE) == -1 {
             mut res = rt_select_fire(p)
         } else {
             mut res = rt_chan_ready(p)
@@ -460,7 +460,7 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
         mut res = rt_chan_spin(c + CH_LOCK)
     }
     if __mem_load(c + CH_CLOSED) != 0 {
-        mut done = 0 - 1
+        mut done = -1
     } else {
         mut cap = __mem_load(c)
         if __mem_load(c + CH_COUNT) >= cap {
@@ -535,7 +535,7 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
         mut res = rt_chan_spin(c + CH_LOCK)
     }
     if __mem_load(c + CH_CLOSED) != 0 {
-        mut done = 0 - 1
+        mut done = -1
     } else {
         mut cap = __mem_load(c)
         mut k = cap - __mem_load(c + CH_COUNT)
@@ -787,7 +787,7 @@ fn rt_chan_close(c: i64) (r: i64)
 fn rt_chan_can_recv(c: i64) (r: i64)
 {
     let k: i64 = 0
-    mut k = 0 - 1
+    mut k = -1
     if __atomic_load(c + CH_COUNT) > 0 {
         mut k = 1
     } else if __atomic_load(c + CH_CLOSED) != 0 {
@@ -816,7 +816,7 @@ fn rt_chan_wait_recv(c: i64) (r: i64)
             mut res = __thread_wait(c + CH_CHANGE, s)
         }
     }
-    mut res = __atomic_add(c + CH_THREADS, 0 - 1)
+    mut res = __atomic_add(c + CH_THREADS, -1)
     mut r = k
 }
 
@@ -831,13 +831,13 @@ fn rt_chan_free(c: i64) (r: i64)
     let res: i64 = 0
     if c != 0 {
         if __atomic_load(c + CH_THREADS) != 0 {
-            mut k = 0 - 1
+            mut k = -1
         }
         if __atomic_load(c + CH_RECV_WAIT) != 0 {
-            mut k = 0 - 1
+            mut k = -1
         }
         if __atomic_load(c + CH_SEND_WAIT) != 0 {
-            mut k = 0 - 1
+            mut k = -1
         }
         if k == 0 {
             mut res = __release(c, CH_SIZE + __mem_load(c) * 8)
@@ -915,7 +915,7 @@ fn rt_select_take(c: i64, s: i64) (r: i64)
         __mem_store(c + CH_SEND_WAIT, 0)
         mut r = 1
     } else if __mem_load(c + CH_CLOSED) != 0 {
-        mut r = 0 - 1
+        mut r = -1
     }
     mut res = rt_chan_unlock(c)
     if wl != 0 {
@@ -961,7 +961,7 @@ fn rt_select_unpark(s: i64) (r: i64)
                     __mem_store(prev + CO_LINK, __mem_load(p + CO_LINK))
                 }
                 __atomic_store(p + PX_LISTED, 0)
-                mut res = __atomic_add(s + SEL_USERS, 0 - 1)
+                mut res = __atomic_add(s + SEL_USERS, -1)
             }
             mut res = rt_chan_unlock(c)
         }
@@ -1002,7 +1002,7 @@ fn rt_select_try(s: i64) (r: i64)
         __mem_store(co + CO_WAIT_FOR, 0)
     }
     mut n = __mem_load(s)
-    mut r = 0 - 1
+    mut r = -1
     while (i < n) & (r < 0) {
         mut a = s + SEL_ARMS + i * 24
         if __mem_load(a + ARM_KIND) == 1 {
@@ -1026,7 +1026,7 @@ fn rt_select_try(s: i64) (r: i64)
                 mut r = n
             }
         } else if closed == n {
-            mut r = 0 - 2
+            mut r = -2
         }
     }
 }
@@ -1056,7 +1056,7 @@ fn rt_select_fire(p: i64) (r: i64)
         }
     }
     __atomic_store(p + PX_LISTED, 0)
-    mut res = __atomic_add(s + SEL_USERS, 0 - 1)
+    mut res = __atomic_add(s + SEL_USERS, -1)
     mut r = 0
 }
 
@@ -1105,7 +1105,7 @@ fn rt_select_park(s: i64) (r: i64)
                     mut r = 1
                 } else {
                     __mem_store(p, s)
-                    __mem_store(p + PX_MARK, 0 - 1)
+                    __mem_store(p + PX_MARK, -1)
                     __atomic_store(p + PX_LISTED, 1)
                     __mem_store(p + CO_LINK, __mem_load(c + CH_RECV_WAIT))
                     __mem_store(c + CH_RECV_WAIT, p)
@@ -1117,7 +1117,7 @@ fn rt_select_park(s: i64) (r: i64)
                     mut r = 1
                 } else {
                     __mem_store(p, s)
-                    __mem_store(p + PX_MARK, 0 - 1)
+                    __mem_store(p + PX_MARK, -1)
                     __atomic_store(p + PX_LISTED, 1)
                     __mem_store(p + CO_LINK, __mem_load(c + CH_SEND_WAIT))
                     __mem_store(c + CH_SEND_WAIT, p)
@@ -1169,7 +1169,7 @@ fn rt_select_parked(s: i64, go: i64, c: i64, q: i64) (r: i64)
             }
         }
     }
-    mut res = __atomic_add(s + SEL_USERS, 0 - 1)
+    mut res = __atomic_add(s + SEL_USERS, -1)
 }
 
 // __select(s) in a .func: the thread waits until an arm can go (see
@@ -1182,7 +1182,7 @@ fn rt_select(s: i64) (r: i64)
     let res: i64 = 0
     let left: i64 = 0
     mut r = rt_select_try(s)
-    while r == 0 - 1 {
+    while r == -1 {
         __mem_store(s + SEL_CORO, 0)
         mut res = __atomic_add(s + SEL_USERS, 1)
         __atomic_store(s + SEL_STATE, 2)
@@ -1245,7 +1245,7 @@ fn rt_random(p: i64, n: i64) (r: i64)
                 mut m = k
             }
         }
-        if k == 0 - 4 {
+        if k == -4 {
             mut m = 0
         } else if k < 0 {
             mut e = k
@@ -1320,7 +1320,7 @@ fn rt_io_ready(fd: i64, ev: i64) (r: i64)
     __mem_store(p, w)
     mut k = __poll(p, 1, 0)
     // EINTR: nothing came
-    if k == 0 - 4 {
+    if k == -4 {
         mut k = 0
     }
     if k > 0 {
@@ -1335,7 +1335,7 @@ fn rt_io_ready(fd: i64, ev: i64) (r: i64)
     }
     // poll leaves a negative descriptor alone: EBADF
     if fd < 0 {
-        mut k = 0 - 9
+        mut k = -9
     }
     mut r = k
 }
@@ -1352,14 +1352,14 @@ fn rt_io_ready_until(fd: i64, ev: i64, t: i64) (r: i64)
     mut p = __alloca(16)
     __mem_store(p, w)
     mut k = __poll(p, 1, 0)
-    if k == 0 - 4 {
+    if k == -4 {
         mut k = 0
     }
     if k > 0 {
         mut k = (__mem_load(p) >> 48) & 65535
     }
     if fd < 0 {
-        mut k = 0 - 9
+        mut k = -9
     }
     if k == 0 {
         if __clock_ns() >= t {
@@ -1384,13 +1384,13 @@ fn rt_io_wait(fd: i64, ev: i64) (r: i64)
     let p: i64 = 0
     let k: i64 = 0
     mut p = __alloca(16)
-    mut k = 0 - 4
+    mut k = -4
     if fd < 0 {
-        mut k = 0 - 9
+        mut k = -9
     }
-    while k == 0 - 4 {
+    while k == -4 {
         __mem_store(p, (fd & 4294967295) | ((ev & 65535) << 32))
-        mut k = __poll(p, 1, 0 - 1)
+        mut k = __poll(p, 1, -1)
     }
     if k > 0 {
         mut k = (__mem_load(p) >> 48) & 65535
@@ -1408,11 +1408,11 @@ fn rt_io_wait_until(fd: i64, ev: i64, t: i64) (r: i64)
     let ms: i64 = 0
     let now: i64 = 0
     mut p = __alloca(16)
-    mut k = 0 - 4
+    mut k = -4
     if fd < 0 {
-        mut k = 0 - 9
+        mut k = -9
     }
-    while k == 0 - 4 {
+    while k == -4 {
         __mem_store(p, (fd & 4294967295) | ((ev & 65535) << 32))
         mut now = __clock_ns()
         mut ms = 0
@@ -1427,7 +1427,7 @@ fn rt_io_wait_until(fd: i64, ev: i64, t: i64) (r: i64)
         // poll may end a little early: then wait for the rest
         if k == 0 {
             if __clock_ns() < t {
-                mut k = 0 - 4
+                mut k = -4
             }
         }
     }
@@ -1491,7 +1491,7 @@ fn rt_region_alloc(reg: i64, size: i64) (r: i64)
     mut res = 0
     if reg != 0 {
         if size >= 0 {
-            mut n = (size + 7) & (0 - 8)
+            mut n = (size + 7) & (-8)
             mut cur = __mem_load(reg + 8)
             if cur + n <= __mem_load(reg + 16) {
                 __mem_store(reg + 8, cur + n)
@@ -1549,7 +1549,7 @@ fn rt_slab_create(size: i64, count: i64, align: i64) (r: i64)
         if p >= 4096 {
             __mem_store(p, slot)
             __mem_store(p + 8, count)
-            __mem_store(p + 16, 0 - 1)
+            __mem_store(p + 16, -1)
             __mem_store(p + 24, p + 32)
             if count > 0 {
                 __mem_store(p + 16, 0)
@@ -1559,7 +1559,7 @@ fn rt_slab_create(size: i64, count: i64, align: i64) (r: i64)
                 if i < count - 1 {
                     __mem_store(p + 32 + i * slot, i + 1)
                 } else {
-                    __mem_store(p + 32 + i * slot, 0 - 1)
+                    __mem_store(p + 32 + i * slot, -1)
                 }
                 mut i = i + 1
             }
@@ -2095,7 +2095,7 @@ fn rt_sched_more(q: i64) (r: i64)
             mut res = rt_thread_spawn(rt_sched_worker, j)
             if res < 0 {
                 // no thread: the run has the workers that it has
-                mut res = __atomic_add(q + SC_IN_RUN, 0 - 1)
+                mut res = __atomic_add(q + SC_IN_RUN, -1)
                 __atomic_store(q + SC_STARTED, s)
                 __mem_store(q + SC_RUN_WORKERS, s)
             } else {
@@ -2239,7 +2239,7 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
     let now: i64 = 0
     let kind: i64 = 0
     let due: i64 = 0
-    mut got = 0 - 1
+    mut got = -1
     if __atomic_cas(q + SC_IO_POLLING, 0, 1) == 0 {
         mut got = 0
         mut t = ms
@@ -2276,7 +2276,7 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
         mut cos = __mem_load(q + SC_IO_COROS)
         mut c = __mem_load(q + SC_IO_FIRST)
         mut i = 0
-        mut soon = 0 - 1
+        mut soon = -1
         while c != 0 {
             __mem_store(fds + i * 8, __mem_load(c + CO_WAIT_FOR) & 281474976710655)
             __mem_store(cos + i * 8, c)
@@ -2474,7 +2474,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
         if c == 0 {
             if on == 1 {
                 mut on = 0
-                mut res = __atomic_add(q + SC_BUSY, 0 - 1)
+                mut res = __atomic_add(q + SC_BUSY, -1)
             }
             // look again a number of times before sleeping: work often
             // comes within microseconds, and sleeping and waking cost
@@ -2517,7 +2517,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                 // How long to wait in poll, when no other worker does:
                 // without a limit when no worker runs a coroutine, else a
                 // millisecond.
-                mut t = 0 - 1
+                mut t = -1
                 if __atomic_load(q + SC_BUSY) > 0 {
                     mut t = 1
                     mut quiet = 0
@@ -2559,7 +2559,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                         if rt_sched_idle(q) == 1 {
                             mut res = __thread_wait(q + SC_CHANGE, s)
                         }
-                        mut res = __atomic_add(q + SC_SLEEPERS, 0 - 1)
+                        mut res = __atomic_add(q + SC_SLEEPERS, -1)
                     } else if t > 0 {
                         // after a millisecond: a short look at the
                         // other workers is enough
@@ -2599,7 +2599,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             }
             if __mem_load(c + CO_DONE) != 0 {
                 mut res = rt_sched_ended(q, c)
-                if __atomic_add(q, 0 - 1) == 1 {
+                if __atomic_add(q, -1) == 1 {
                     __atomic_store(q + SC_OVER, 1)
                     mut res = __atomic_add(q + SC_CHANGE, 1)
                     mut res = __thread_wake(q + SC_CHANGE, 2147483647)
@@ -2639,12 +2639,12 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
         }
     }
     if on == 1 {
-        mut res = __atomic_add(q + SC_BUSY, 0 - 1)
+        mut res = __atomic_add(q + SC_BUSY, -1)
     }
     mut res = rt_heap_flush(q + SC_PIECES + k * 448)
     // the worker that waits in poll is to see the end too
     mut res = rt_io_kick(q)
-    if __atomic_add(q + SC_IN_RUN, 0 - 1) == 1 {
+    if __atomic_add(q + SC_IN_RUN, -1) == 1 {
         mut res = __thread_wake(q + SC_IN_RUN, 1)
     }
     mut r = 0
@@ -2709,7 +2709,7 @@ fn rt_sched_run(q: i64) (r: i64)
                 }
                 if __mem_load(c + CO_DONE) != 0 {
                     mut res = rt_sched_ended(q, c)
-                    mut res = __atomic_add(q, 0 - 1)
+                    mut res = __atomic_add(q, -1)
                 } else if (__mem_load(c + CO_WAIT) == 3) | ((__mem_load(c + CO_WAIT) & 255) == 5) {
                     mut res = rt_sched_io_park(q, c)
                     if __atomic_load(q) > 0 {
@@ -3309,7 +3309,7 @@ fn rt_heap_alloc(n: i64) (r: i64)
     if p < 0 { mut p = 0 }
     if p != 0 {
         if n <= 32768 {
-            mut j = rt_heap_zero(p, (n + 15) & (0 - 16))
+            mut j = rt_heap_zero(p, (n + 15) & (-16))
         }
     }
     mut r = p
@@ -3612,7 +3612,7 @@ fn rt_num_cmp(a: i64, m: i64, b: i64) (r: i64)
         mut c = d >> 32
         mut d = d & 4294967295
         if i <= __mem_load(b) { mut d = d - __mem_load(b + i * 8) }
-        if d < 0 { mut r = 0 - 1 }
+        if d < 0 { mut r = -1 }
         if d > 0 { mut r = 1 }
         mut i = i + 1
     }
@@ -3801,10 +3801,10 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
             }
             mut e = e - 1075
             // the lowest exponent, and the bits of m in an f32
-            mut low = 0 - 1074
+            mut low = -1074
             mut n = 52
             if kind == 2 {
-                mut low = 0 - 149
+                mut low = -149
                 mut n = 23
             }
             if m == 0 {
@@ -3817,7 +3817,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
             if m == (1 << n) && e > low { mut near = 1 }
             // the digits at t, 0.DIGITS * 10^k
             mut t = buf + 32
-            if e <= 0 && e >= 0 - 52 && (m & ((1 << (0 - e)) - 1)) == 0 {
+            if e <= 0 && e >= -52 && (m & ((1 << (0 - e)) - 1)) == 0 {
                 // a whole number that fits: all its digits
                 mut n = rt_num_whole(t, m >> (0 - e))
                 mut k = n
@@ -3832,7 +3832,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 mut n = rt_num_digits(t, buf + 64, m, e, near)
                 mut k = __mem_load(buf + 64)
             }
-            if k > 0 - 5 && k <= 16 {
+            if k > -5 && k <= 16 {
                 // 0.000DIGITS, DIG.ITS or DIGITS000.0
                 mut i = k
                 if i <= 0 {
@@ -3844,7 +3844,7 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                         mut p = p + 1
                         mut i = i + 1
                     }
-                    mut k = 0 - 1
+                    mut k = -1
                 }
                 mut i = 0
                 while i < n || i < k {
@@ -3963,7 +3963,7 @@ fn rt_f2u(x: f64) (r: i64)
     mut half = 9223372036854775808.0
     mut r = 0
     if x >= half {
-        mut r = 0 - 1
+        mut r = -1
         if x < half * 2.0 { mut r = __f2i(x - half) ^ (1 << 63) }
     } else if x > 0.0 { mut r = __f2i(x) }
 }
@@ -4424,7 +4424,7 @@ fn rt_crash_in(tab: i64, a: i64) (r: i64)
 // function.  out as for rt_crash_find.
 fn rt_crash_flags(tab: i64, a: i64, out: i64) (r: i64)
 {
-    mut r = 0 - 1
+    mut r = -1
     if rt_crash_in(tab, a) == 1 {
         if rt_crash_find(tab, a - (tab - rt_crash_u32(tab + 4)), out) == 1 {
             if __mem_load(out) > 0 {
@@ -4580,7 +4580,7 @@ fn rt_crash(info: i64) (r: i64)
         mut found = rt_crash_find(tab, pc - base, st + 32)
     }
     mut leaf = 0
-    mut start = 0 - 1
+    mut start = -1
     if found == 1 && __mem_load(st + 32) > 0 {
         mut leaf = rt_crash_fn(tab, __mem_load(st + 32) - 1, 1) & 1
         mut start = rt_crash_fn(tab, __mem_load(st + 32) - 1, 2)
@@ -4865,7 +4865,7 @@ fn rt_prof_row(rows: i64, n: i64, off: i64) (r: i64)
     let lo: i64 = 0
     let hi: i64 = 0
     let mid: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut lo = 0
     mut hi = n - 1
     while lo <= hi {
@@ -4903,7 +4903,7 @@ fn rt_prof_top(cnt: i64, n: i64) (r: i64)
 {
     let i: i64 = 0
     let best: i64 = 0
-    mut r = 0 - 1
+    mut r = -1
     mut best = 0
     mut i = 0
     while i < n {
@@ -4985,12 +4985,12 @@ fn rt_prof_report(info: i64) (r: i64)
         mut i = 0
         while i < n {
             mut off = __mem_load(buf + 16 + i * 8) - base
-            mut k = 0 - 1
+            mut k = -1
             if off >= 0 && off < size {
                 mut k = rt_prof_row(rows, nr, off)
             }
             if k >= 0 {
-                if (__mem_load(rows + k * 16 + 8) >> 44) == 0 { mut k = 0 - 1 }
+                if (__mem_load(rows + k * 16 + 8) >> 44) == 0 { mut k = -1 }
             }
             if k < 0 {
                 mut other = other + 1
@@ -5024,7 +5024,7 @@ fn rt_prof_report(info: i64) (r: i64)
                 mut pos = rt_crash_put(out, pos, 10, 1)
                 mut other = 0
             } else {
-                mut k = 0 - 1
+                mut k = -1
             }
         }
         if other > 0 && other * 200 >= n {
@@ -5062,7 +5062,7 @@ fn rt_prof_report(info: i64) (r: i64)
         mut k = 0
         while k >= 0 && shown < 40 && pos < 60000 {
             // the largest count that is left
-            mut k = 0 - 1
+            mut k = -1
             mut c = 0
             mut i = 0
             while i < m {
@@ -5074,7 +5074,7 @@ fn rt_prof_report(info: i64) (r: i64)
             }
             if k >= 0 {
                 if c * 200 < n {
-                    mut k = 0 - 1
+                    mut k = -1
                 } else {
                     mut key = __mem_load(ix + k * 8)
                     mut pos = rt_prof_share(out, pos, c, n)
@@ -5154,7 +5154,7 @@ fn rt_prof_places(info: i64, out: i64, pos: i64, n: i64) (r: i64)
     mut j = 0
     while j >= 0 && shown < 60 && r < 60000 {
         // the largest count that is left
-        mut j = 0 - 1
+        mut j = -1
         mut c = 0
         mut i = 0
         while i < cap {
@@ -5173,7 +5173,7 @@ fn rt_prof_places(info: i64, out: i64, pos: i64, n: i64) (r: i64)
                 mut key = __mem_load(rows + k * 16 + 8)
             }
             if c * 500 < n {
-                mut j = 0 - 1
+                mut j = -1
             } else if (key >> 44) != 0 {
                 mut r = rt_prof_share(out, r, c, n)
                 mut r = rt_crash_cstr(out, r, rt_crash_fn(tab, (key >> 44) - 1, 0))
@@ -5252,7 +5252,7 @@ fn rt_web_pages(n: i64) (r: i64)
     if res == 0 {
         mut p = __mem_grow(n / 65536)
         if p < 0 {
-            mut res = 0 - 12
+            mut res = -12
         } else {
             mut res = p * 65536
         }
@@ -5265,7 +5265,7 @@ fn rt_web_pages(n: i64) (r: i64)
 fn rt_web_os_alloc(n: i64) (r: i64)
 {
     if n <= 0 {
-        mut r = 0 - 22
+        mut r = -22
     } else {
         mut r = rt_web_pages((n + 65535) / 65536 * 65536)
     }
@@ -5284,7 +5284,7 @@ fn rt_web_os_release(p: i64, n: i64) (r: i64)
     let more: i64 = 0
     mut d = __rt_data()
     if (p < 4096) | (n <= 0) | ((p & 65535) != 0) {
-        mut r = 0 - 22
+        mut r = -22
     } else {
         mut size = (n + 65535) / 65536 * 65536
         // the free ranges before and behind p

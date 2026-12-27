@@ -203,7 +203,7 @@ fn p256_add(w: i64, q: i64, h: [i64], f: [i64], g: [i64]) (r: i64) {
 }
 
 fn p256_sub(w: i64, q: i64, h: [i64], f: [i64], g: [i64]) (r: i64) {
-    mut r = p256_addk(h, f, g, p256_el(w, q), view([i64], w + 9 * 96, 12), 0 - 1)
+    mut r = p256_addk(h, f, g, p256_el(w, q), view([i64], w + 9 * 96, 12), -1)
 }
 
 fn p256_copy(h: [i64], f: [i64]) (r: i64) {
@@ -700,7 +700,7 @@ fn p256_keys_at(d: i64, pk: i64) (r: i64) {
 // The public key (65 bytes: 04, x, y) of the secret d (32 bytes): 0, or
 // -1 when a slice is too short.
 fn p256_public(pk: [u8], d: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if pk.len >= 65 && d.len == 32 {
         mut r = p256_public_at(pk.ptr, d.ptr)
         mut r = 0
@@ -710,7 +710,7 @@ fn p256_public(pk: [u8], d: [u8]) (r: i64) {
 // The signature r || s (64 bytes) of the digest (32 bytes) with the key d
 // (32 bytes): 0, or -1 when a slice is too short.
 fn p256_sign(sig: [u8], d: [u8], digest: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if sig.len >= 64 && d.len == 32 && digest.len == 32 {
         mut r = p256_sign_at(sig.ptr, d.ptr, digest.ptr)
         mut r = 0

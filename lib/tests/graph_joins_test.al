@@ -135,7 +135,7 @@ graph time(k: i64) {
     ticks(10) |> t
     numbers(5) |> c
     (t, c) |> zip(|k, v| k * 10 + v) |> ticked
-    paced |> timeout(50, 0 - 1) |> quiet
+    paced |> timeout(50, -1) |> quiet
     paced |> debounce(50) |> bounced
     paced |> window_ms(100) |> counted
 }

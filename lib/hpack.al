@@ -586,7 +586,7 @@ fn hpack_setup() (r: i64) {
             let bit: i64 = (g_hp_codes[s] >> (n - 1 - k)) & 1
             let at: i64 = 2 * node + bit
             if k == n - 1 {
-                mut tree[at] = 0 - 1 - s
+                mut tree[at] = -1 - s
             } else {
                 if tree[at] == 0 {
                     mut tree[at] = next
@@ -722,7 +722,7 @@ fn hpack_int(b: [u8], n: i64) (r: i64) {
 // A string at g_hp_at (with Huffman's code or not) into out: its length,
 // or -1 (g_hp_bad).
 fn hpack_str(b: [u8], out: *Buf) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if g_hp_at >= b.len {
         mut g_hp_bad = true
         return
@@ -751,7 +751,7 @@ fn hpack_str(b: [u8], out: *Buf) (r: i64) {
             mut depth = depth + 1
             if bit == 0 { mut ones = false }
             if next < 0 {
-                let sym: i64 = 0 - 1 - next
+                let sym: i64 = -1 - next
                 if sym == 256 { mut g_hp_bad = true }
                 mut e = buf_byte(out, sym & 255)
                 mut node = 1
@@ -873,7 +873,7 @@ fn hpack_decode(d: *Hpack, b: [u8], out: *Buf) (r: i64) {
         if !g_hp_bad && buf_len(out) > at && !hpack_field_ok(out, at) { mut g_hp_bad = true }
     }
     mut r = 0
-    if g_hp_bad { mut r = 0 - 1 }
+    if g_hp_bad { mut r = -1 }
 }
 
 // --- the encoder ---

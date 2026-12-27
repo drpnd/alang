@@ -185,7 +185,7 @@ fn dmarc_org(p: *DmarcPsl, d: [u8], b: *Buf) (r: i64) {
     // first; one label (the rule *) when no rule matches
     let suffix: i64 = 1
     if p != 0 {
-        let exc: i64 = 0 - 1
+        let exc: i64 = -1
         for j in 0..labels {
             let s: [u8] = n[starts[j]..n.len]
             let bits: i64 = dmarc_rule(p, s)
@@ -236,7 +236,7 @@ struct DmarcRecord {
 
 // The policy of the word v: DMARC_NONE and the rest, or -1.
 fn dmarc_policy_of(v: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if mail_is(v, "none") { mut r = DMARC_NONE }
     if mail_is(v, "quarantine") { mut r = DMARC_QUARANTINE }
     if mail_is(v, "reject") { mut r = DMARC_REJECT }
@@ -250,8 +250,8 @@ fn dmarc_record(t: [u8], rec: *DmarcRecord) (r: bool) {
     let vals: [[u8]] = make([[u8]], 32)
     let n: i64 = dkim_tags(t, names, vals)
     if n > 0 && dkim_eq(names[0], mail_text("v")) && dkim_eq(vals[0], mail_text("DMARC1")) {
-        mut rec.p = 0 - 1
-        mut rec.sp = 0 - 1
+        mut rec.p = -1
+        mut rec.sp = -1
         mut rec.adkim = false
         mut rec.aspf = false
         mut rec.pct = 100
@@ -264,7 +264,7 @@ fn dmarc_record(t: [u8], rec: *DmarcRecord) (r: bool) {
                 mut rec.p = dmarc_policy_of(v)
             } else if mail_is(name, "sp") {
                 mut rec.sp = dmarc_policy_of(v)
-                if rec.sp < 0 { mut rec.sp = 0 - 2 }
+                if rec.sp < 0 { mut rec.sp = -2 }
             } else if mail_is(name, "adkim") {
                 if mail_is(v, "s") {
                     mut rec.adkim = true
@@ -290,10 +290,10 @@ fn dmarc_record(t: [u8], rec: *DmarcRecord) (r: bool) {
             }
         }
         // without a p= that is right, as p=none when there is rua=
-        if rec.p < 0 || rec.sp == 0 - 2 {
+        if rec.p < 0 || rec.sp == -2 {
             if rec.rua {
                 mut rec.p = DMARC_NONE
-                mut rec.sp = 0 - 1
+                mut rec.sp = -1
             } else {
                 mut ok = false
             }
@@ -314,11 +314,11 @@ fn dmarc_lookup(c: *DnsConf, d: [u8], rec: *DmarcRecord) (r: i64) {
     mut k = buf_add(q, d)
     let texts: [[u8]] = make([[u8]], 16)
     let n: i64 = dns_txt_with(c, buf_view(q), texts)
-    if n == 0 - 2 {
-        mut r = 0 - 1
+    if n == -2 {
+        mut r = -1
     } else if n > 0 {
         // the records that start with v=DMARC1: one only
-        let found: i64 = 0 - 1
+        let found: i64 = -1
         let count: i64 = 0
         for i in 0..n {
             let t: [u8] = texts[i]

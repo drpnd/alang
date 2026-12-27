@@ -37,13 +37,13 @@ coro conn(c: *Http) (r: stream<i32>) {
         while k == 0 {
             mut e = __io_wait(fd, 1)
             mut n = http_recv(c)
-            if n == 0 || n == 0 - 2 {
-                mut k = 0 - 1
+            if n == 0 || n == -2 {
+                mut k = -1
             } else {
-                if n == 0 - 3 { mut k = 0 - 413 } else { mut k = http_ready(c) }
+                if n == -3 { mut k = -413 } else { mut k = http_ready(c) }
             }
         }
-        if k == 0 - 1 {
+        if k == -1 {
             mut go = 0
         } else {
             if k < 0 {
@@ -82,7 +82,7 @@ coro conn(c: *Http) (r: stream<i32>) {
                         if m == 0 {
                             mut e = __io_wait(fd, 1)
                             mut n = http_recv(c)
-                            if n == 0 || n == 0 - 2 || n == 0 - 3 { mut ws = 0 }
+                            if n == 0 || n == -2 || n == -3 { mut ws = 0 }
                         } else {
                             if m < 0 || m == 8 {
                                 mut ws = 0

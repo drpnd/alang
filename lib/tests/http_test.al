@@ -27,17 +27,17 @@ coro conn(c: *Http) (r: stream<i32>) {
             }
             mut e = __io_wait(fd, 1)
             mut n = http_recv(c)
-            if n == 0 || n == 0 - 2 {
-                mut k = 0 - 1
+            if n == 0 || n == -2 {
+                mut k = -1
             } else {
-                if n == 0 - 3 {
-                    mut k = 0 - 413
+                if n == -3 {
+                    mut k = -413
                 } else {
                     mut k = http_ready(c)
                 }
             }
         }
-        if k == 0 - 1 {
+        if k == -1 {
             mut go = 0
         } else {
             if k < 0 {
@@ -59,7 +59,7 @@ coro conn(c: *Http) (r: stream<i32>) {
                         mut e = http_respond(c, 200, "application/octet-stream", http_body(c), 0)
                     } else {
                         if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/stream") == 1 {
-                            mut e = http_head(c, 200, "text/event-stream", 0 - 1, "Cache-Control: no-cache\r\n")
+                            mut e = http_head(c, 200, "text/event-stream", -1, "Cache-Control: no-cache\r\n")
                             let i: i64 = 0
                             while i < 5 {
                                 let b = http_scratch(c)

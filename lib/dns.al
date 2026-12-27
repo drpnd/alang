@@ -63,7 +63,7 @@ fn dns_lower(c: i64) (r: i64) {
 
 // The number at the start of s, or -1.
 fn dns_num(s: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let i: i64 = 0
     while i < s.len && s[i] >= 48 && s[i] <= 57 {
         if r < 0 { mut r = 0 }
@@ -215,7 +215,7 @@ fn dns_conf_free(c: *DnsConf) {
 // The query for name (text, no dot at its end) and the type (1 A, 28
 // AAAA) with the id into q: its length, or -1 when the name is not one.
 fn dns_query(name: [u8], kind: i64, id: i64, q: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if name.len == 0 || name.len > 253 || q.len < name.len + 30 { return }
     mut q[0] = u8((id >> 8) & 255)
     mut q[1] = u8(id & 255)
@@ -262,10 +262,10 @@ fn dns_query(name: [u8], kind: i64, id: i64, q: [u8]) (r: i64) {
 // as text (lower case, labels joined by dots): where the name ends in the
 // message (after its first pointer), or -1 when it is not one.
 fn dns_name(m: [u8], at: i64, out: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let p: i64 = at
     let n: i64 = 0
-    let end: i64 = 0 - 1
+    let end: i64 = -1
     let jumps: i64 = 0
     let go: bool = true
     while go {
@@ -328,7 +328,7 @@ const DNS_AAAA = 28
 // (NXDOMAIN), -4 when the answer is no answer to this query or is broken,
 // -5 when the server failed (try another).
 fn dns_records(m: [u8], q: [u8], name: [u8], kind: i64, spots: [i64]) (r: i64) {
-    mut r = 0 - 4
+    mut r = -4
     if m.len < 12 { return }
     // the same id, an answer (QR), the same question
     if m[0] != q[0] || m[1] != q[1] || (m[2] & 128) == 0 || m[4] != 0 || m[5] != 1 { return }
@@ -339,8 +339,8 @@ fn dns_records(m: [u8], q: [u8], name: [u8], kind: i64, spots: [i64]) (r: i64) {
         free(text)
         return
     }
-    mut r = 0 - 5
-    if rcode == 3 { mut r = 0 - 1 }
+    mut r = -5
+    if rcode == 3 { mut r = -1 }
     if rcode != 0 {
         free(text)
         return
@@ -360,7 +360,7 @@ fn dns_records(m: [u8], q: [u8], name: [u8], kind: i64, spots: [i64]) (r: i64) {
         while k < an && p >= 0 {
             let e: i64 = dns_name(m, p, text)
             if e < 0 || e + 10 > m.len {
-                mut p = 0 - 1
+                mut p = -1
             } else {
                 let tn: i64 = g_dns_len
                 let ty: i64 = m[e] * 256 + m[e + 1]
@@ -368,7 +368,7 @@ fn dns_records(m: [u8], q: [u8], name: [u8], kind: i64, spots: [i64]) (r: i64) {
                 let rl: i64 = m[e + 8] * 256 + m[e + 9]
                 let rd: i64 = e + 10
                 if rd + rl > m.len {
-                    mut p = 0 - 1
+                    mut p = -1
                 } else {
                     let mine: bool = cl == 1 && dns_eq(text[0..tn], want[0..wn])
                     if mine && ty == DNS_CNAME && !moved && kind != DNS_CNAME {
@@ -398,7 +398,7 @@ fn dns_records(m: [u8], q: [u8], name: [u8], kind: i64, spots: [i64]) (r: i64) {
         if p < 0 {
             free(text)
             free(want)
-            mut r = 0 - 4
+            mut r = -4
             return
         }
     }
@@ -457,9 +457,9 @@ fn dns_socket(server: *NetIp, port: i64, kind: i64) (r: i64) {
     if r >= 0 {
         mut k = __fcntl_set_nonblock(r)
         mut k = __socket_connect(r, sa, n)
-        if k < 0 && k != 0 - 36 && k != 0 - 115 && net_again(k) == 0 {
+        if k < 0 && k != -36 && k != -115 && net_again(k) == 0 {
             mut k = __os_close(r)
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }
@@ -482,7 +482,7 @@ fn dns_udp(server: *NetIp, port: i64, q: [u8], m: [u8], ms: i64) (r: i64) {
             // an answer of another id is not this one: wait on
             if n >= 12 && m[0] == q[0] && m[1] == q[1] {
                 mut r = n
-                if (m[2] & 2) != 0 { mut r = 0 - 1 }
+                if (m[2] & 2) != 0 { mut r = -1 }
                 mut go = false
             }
             if n < 0 && net_again(n) == 0 { mut go = false }
@@ -553,13 +553,13 @@ fn dns_tcp(server: *NetIp, port: i64, q: [u8], m: [u8], ms: i64) (r: i64) {
 // records there are (perhaps more than spots holds), -1 no such name, -2
 // no answer now (no server answered, or each one failed), -3 not a name.
 fn dns_exchange(c: *DnsConf, name: [u8], kind: i64, m: [u8], spots: [i64]) (r: i64) {
-    mut r = 0 - 2
+    mut r = -2
     let q: [u8] = make([u8], 300)
     let idb: [u8] = make([u8], 2)
     let e: i64 = __random(idb.ptr, 2)
     let qn: i64 = dns_query(name, kind, idb[0] * 256 + idb[1], q)
     if qn < 0 {
-        mut r = 0 - 3
+        mut r = -3
     } else {
         let done: bool = false
         for t in 0..c.attempts {
@@ -569,7 +569,7 @@ fn dns_exchange(c: *DnsConf, name: [u8], kind: i64, m: [u8], spots: [i64]) (r: i
                     if n < 0 { mut n = dns_tcp(&c.servers[s], c.port, q[0..qn], m, c.timeout) }
                     if n > 0 {
                         let a: i64 = dns_records(m[0..n], q[0..qn], name, kind, spots)
-                        if a >= 0 || a == 0 - 1 {
+                        if a >= 0 || a == -1 {
                             mut r = a
                             mut done = true
                         }
@@ -652,7 +652,7 @@ fn dns_lookup(name: string, kind: i64, out: [NetIp]) (r: i64) {
 
 // The same with the configuration c and the name as bytes.
 fn dns_lookup_with(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
-    mut r = 0 - 3
+    mut r = -3
     mut g_dns_err = "not a name"
     let n: [u8] = name
     if n.len > 0 && n[n.len - 1] == 46 { mut n = n[0..n.len - 1] }
@@ -692,7 +692,7 @@ fn dns_lookup_with(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
         mut a = dns_ask(c, n, 1, out, 0)
         if a > 0 { mut got = a }
     }
-    if kind != 4 && a != 0 - 1 && a != 0 - 3 {
+    if kind != 4 && a != -1 && a != -3 {
         mut b = dns_ask(c, n, 28, out, got)
         if b > 0 { mut got = got + b }
     }
@@ -702,14 +702,14 @@ fn dns_lookup_with(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
         if a >= 0 && b >= 0 {
             mut g_dns_err = "the name has no address of this kind"
         } else {
-            mut r = 0 - 2
+            mut r = -2
             mut g_dns_err = "no answer from the name servers"
-            if a == 0 - 1 || b == 0 - 1 {
-                mut r = 0 - 1
+            if a == -1 || b == -1 {
+                mut r = -1
                 mut g_dns_err = "no such name"
             }
-            if a == 0 - 3 || b == 0 - 3 {
-                mut r = 0 - 3
+            if a == -3 || b == -3 {
+                mut r = -3
                 mut g_dns_err = "not a name"
             }
         }
@@ -733,7 +733,7 @@ fn dns_new(n: i64) (r: [u8]) {
 // g_dns_count.
 fn dns_some(c: *DnsConf, name: [u8], kind: i64, m: [u8], spots: [i64]) (r: i64) {
     mut g_dns_count = 0
-    mut r = 0 - 3
+    mut r = -3
     mut g_dns_err = "not a name"
     let n: [u8] = name
     if n.len > 0 && n[n.len - 1] == 46 { mut n = n[0..n.len - 1] }
@@ -742,9 +742,9 @@ fn dns_some(c: *DnsConf, name: [u8], kind: i64, m: [u8], spots: [i64]) (r: i64) 
     mut g_dns_err = ""
     if r > 0 { mut g_dns_count = r }
     if r == 0 { mut g_dns_err = "the name has no record of this kind" }
-    if r == 0 - 1 { mut g_dns_err = "no such name" }
-    if r == 0 - 2 { mut g_dns_err = "no answer from the name servers" }
-    if r == 0 - 3 { mut g_dns_err = "not a name" }
+    if r == -1 { mut g_dns_err = "no such name" }
+    if r == -2 { mut g_dns_err = "no answer from the name servers" }
+    if r == -3 { mut g_dns_err = "not a name" }
 }
 
 // The TXT records of name (RFC 1035, 3.3.14), each with its strings

@@ -47,7 +47,7 @@ fn pause(ms: i64) (r: i64) {
 // The messages of v, to a or b by turns, and v itself to count.
 coro work(from: chan<i64>, a: chan<msg>, b: chan<msg>, count: chan<i64>, ms: i64, more: i64, how: i64, which: i64, most: i64) {
     let n: i64 = 0
-    if how == 7 { let e: i64 = __chan_send_b(count, 0 - 1) }
+    if how == 7 { let e: i64 = __chan_send_b(count, -1) }
     for v in from {
         if v == which { let e: i64 = broken(how) }
         let e: i64 = pause(ms)
@@ -67,7 +67,7 @@ coro work(from: chan<i64>, a: chan<msg>, b: chan<msg>, count: chan<i64>, ms: i64
             break
         }
     }
-    if how == 8 { let e: i64 = __chan_send_b(count, 0 - 1) }
+    if how == 8 { let e: i64 = __chan_send_b(count, -1) }
 }
 
 coro again(from: chan<msg>, to: chan<msg>, ms: i64) {

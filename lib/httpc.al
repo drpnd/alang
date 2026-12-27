@@ -130,8 +130,8 @@ fn hc_new(cfg: *TlsConfig, host: string, port: i64) (r: *Hc) {
     mut c.host = host
     mut c.port = port
     mut c.want = 3
-    mut c.fd = 0 - 1
-    mut c.goaway = 0 - 1
+    mut c.fd = -1
+    mut c.goaway = -1
     let e: i64 = buf_init(&c.inb, 16384)
     mut e = buf_init(&c.out, 16384)
     mut e = buf_init(&c.blk, 1024)
@@ -310,7 +310,7 @@ fn hc_cancel(c: *Hc, q: *HcReq) (r: i64) {
     mut r = 0
     if q.state == 1 || q.state == 2 {
         let h2: bool = c.proto == 2 && c.state >= 3
-        mut r = hc_fail(q, 0 - 4)
+        mut r = hc_fail(q, -4)
         if h2 {
             mut r = hc2_rst(c, q.id, 8)
             mut c.open = c.open - 1
@@ -320,7 +320,7 @@ fn hc_cancel(c: *Hc, q: *HcReq) (r: i64) {
         }
         mut r = 0
     } else if q.state == 0 {
-        mut r = hc_fail(q, 0 - 4)
+        mut r = hc_fail(q, -4)
     }
 }
 
@@ -358,7 +358,7 @@ fn hc_waiting(c: *Hc) (r: bool) {
 
 // Open a connection: the name looked up, TCP started.
 fn hc_connect(c: *Hc) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let addrs: [NetIp] = make([NetIp], 8)
     let n: i64 = dns_lookup(c.host, 0, addrs)
     if n <= 0 {
@@ -381,7 +381,7 @@ fn hc_connect(c: *Hc) (r: i64) {
 fn hc_opened(c: *Hc) (r: i64) {
     mut r = 0
     mut c.reused = 0
-    mut c.goaway = 0 - 1
+    mut c.goaway = -1
     let e: i64 = buf_clear(&c.inb)
     mut e = buf_clear(&c.out)
     if c.cfg != 0 {
@@ -390,7 +390,7 @@ fn hc_opened(c: *Hc) (r: i64) {
         if c.want == 1 { mut e = tls_config_protocols(c.cfg, "http/1.1") }
         mut c.t = tls_client(c.cfg, c.host)
         if c.t == 0 {
-            mut r = 0 - 1
+            mut r = -1
             mut g_hc_err = g_tls_err
         } else {
             mut c.state = 2
@@ -450,7 +450,7 @@ fn hc_lost(c: *Hc, opened: bool) (r: i64) {
         mut c.t = 0
     }
     if c.fd >= 0 { let e: i64 = net_close(c.fd) }
-    mut c.fd = 0 - 1
+    mut c.fd = -1
     if !opened { mut c.fails = c.fails + 1 }
     let p: *HcReq = c.first
     while p != 0 {
@@ -459,7 +459,7 @@ fn hc_lost(c: *Hc, opened: bool) (r: i64) {
                 if c.goaway >= 0 && p.id > c.goaway {
                     let e: i64 = hc_again(p)
                 } else {
-                    let e: i64 = hc_fail(p, 0 - 1)
+                    let e: i64 = hc_fail(p, -1)
                 }
             } else {
                 // HTTP/1.1: the end of the connection ends a body of mode 3
@@ -470,7 +470,7 @@ fn hc_lost(c: *Hc, opened: bool) (r: i64) {
                         let e: i64 = hc_again(p)
                         mut p.retried = 1
                     } else {
-                        let e: i64 = hc_fail(p, 0 - 1)
+                        let e: i64 = hc_fail(p, -1)
                     }
                 }
             }
@@ -483,7 +483,7 @@ fn hc_lost(c: *Hc, opened: bool) (r: i64) {
     if c.fails >= 3 {
         mut p = c.first
         while p != 0 {
-            if p.state == 0 { let e: i64 = hc_fail(p, 0 - 2) }
+            if p.state == 0 { let e: i64 = hc_fail(p, -2) }
             mut p = p.next
         }
         mut c.fails = 0
@@ -505,7 +505,7 @@ fn hc_close(c: *Hc) (r: i64) {
     if c.t != 0 && c.fd >= 0 { let e: i64 = tls_close(c.t, c.fd) }
     let p: *HcReq = c.first
     while p != 0 {
-        if p.state == 1 || p.state == 2 { let e: i64 = hc_fail(p, 0 - 1) }
+        if p.state == 1 || p.state == 2 { let e: i64 = hc_fail(p, -1) }
         mut p = p.next
     }
     mut r = hc_lost(c, true)
@@ -540,7 +540,7 @@ fn hc_flush(c: *Hc) (r: i64) {
         if n > 0 && c.fd >= 0 {
             let k: i64 = net_send(c.fd, buf_ptr(&c.out), n)
             if k > 0 { let e: i64 = buf_drop(&c.out, k) }
-            if k < 0 && net_again(k) == 0 { mut r = 0 - 1 }
+            if k < 0 && net_again(k) == 0 { mut r = -1 }
         }
     }
 }
@@ -551,7 +551,7 @@ fn hc_read(c: *Hc) (r: i64) {
     if c.t != 0 {
         let k: i64 = tls_recv(c.t, c.fd, &c.inb)
         if k > 0 { mut r = 1 }
-        if k == 0 || k == 0 - 2 { mut r = 0 - 1 }
+        if k == 0 || k == -2 { mut r = -1 }
     } else {
         let go: bool = true
         while go {
@@ -562,7 +562,7 @@ fn hc_read(c: *Hc) (r: i64) {
                 mut r = 1
             } else {
                 mut go = false
-                if k == 0 || net_again(k) == 0 { mut r = 0 - 1 }
+                if k == 0 || net_again(k) == 0 { mut r = -1 }
             }
         }
     }
@@ -577,7 +577,7 @@ fn hc_step(c: *Hc) (r: i64) {
     if c.state == 0 && hc_waiting(c) {
         if hc_connect(c) < 0 {
             mut e = hc_lost(c, false)
-            mut r = 0 - 1
+            mut r = -1
             return
         }
     }
@@ -586,12 +586,12 @@ fn hc_step(c: *Hc) (r: i64) {
             if net_connected(c.fd) != 0 {
                 mut g_hc_err = "no connection"
                 mut e = hc_lost(c, false)
-                mut r = 0 - 1
+                mut r = -1
                 return
             }
             if hc_opened(c) < 0 {
                 mut e = hc_lost(c, false)
-                mut r = 0 - 1
+                mut r = -1
                 return
             }
         }
@@ -604,15 +604,15 @@ fn hc_step(c: *Hc) (r: i64) {
             if c.want == 2 && c.proto != 2 {
                 mut g_hc_err = "the server does not speak HTTP/2"
                 mut e = hc_lost(c, false)
-                mut r = 0 - 1
+                mut r = -1
                 return
             }
             mut e = hc_ready(c)
         } else {
-            if k == 0 || k == 0 - 2 {
+            if k == 0 || k == -2 {
                 mut g_hc_err = g_tls_err
                 mut e = hc_lost(c, false)
-                mut r = 0 - 1
+                mut r = -1
                 return
             }
         }
@@ -633,7 +633,7 @@ fn hc_step(c: *Hc) (r: i64) {
         if c.proto == 1 && c.cur == 0 && c.state == 4 { mut ended = true }
         if ended {
             mut e = hc_lost(c, true)
-            mut r = 0 - 1
+            mut r = -1
         }
     }
 }
@@ -701,12 +701,12 @@ fn hc2_error(c: *Hc, code: i64, why: string) (r: i64) {
     let e: i64 = hc2_frame(c, 7, 0, 0, g)
     free(g)
     mut g_hc_err = why
-    mut r = 0 - 1
+    mut r = -1
 }
 
 // A PING of the client; hc_pings counts the answers.
 fn hc_ping(c: *Hc) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c.state >= 3 && c.proto == 2 {
         let p: [u8] = make([u8], 8)
         for i in 0..8 {
@@ -974,13 +974,13 @@ fn hc2_headers(c: *Hc, stream: i64, end: i64) (r: i64) {
     }
     if bad {
         mut e = hc2_rst(c, stream, 1)
-        mut e = hc_fail(q, 0 - 3)
+        mut e = hc_fail(q, -3)
         mut c.open = c.open - 1
         return
     }
     if end == 1 {
         if q.hdone == 0 {
-            mut e = hc_fail(q, 0 - 3)
+            mut e = hc_fail(q, -3)
         } else {
             mut q.state = 3
         }
@@ -1014,7 +1014,7 @@ fn hc2_data(c: *Hc, flags: i64, stream: i64, p: [u8]) (r: i64) {
     if s == 0 { return }
     if s.hdone == 0 {
         mut e = hc2_rst(c, stream, 1)
-        mut e = hc_fail(s, 0 - 3)
+        mut e = hc_fail(s, -3)
         mut c.open = c.open - 1
         return
     }
@@ -1202,12 +1202,12 @@ fn hc1_send(c: *Hc) (r: i64) {
 
 // The number of the hex digits in p, or -1.
 fn hc_hex(p: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let i: i64 = 0
     let v: i64 = 0
     while i < p.len && i < 15 {
         let ch: i64 = hc_lower(p[i])
-        let d: i64 = 0 - 1
+        let d: i64 = -1
         if ch >= 48 && ch <= 57 { mut d = ch - 48 }
         if ch >= 97 && ch <= 102 { mut d = ch - 87 }
         if d < 0 {
@@ -1222,7 +1222,7 @@ fn hc_hex(p: [u8]) (r: i64) {
 
 // Where "\r\n" is in p from at on, or -1.
 fn hc_crlf(p: [u8], at: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let i: i64 = at
     while i + 1 < p.len && r < 0 {
         if p[i] == 13 && p[i + 1] == 10 { mut r = i }
@@ -1233,7 +1233,7 @@ fn hc_crlf(p: [u8], at: i64) (r: i64) {
 // The head of the response at the start of inb (its end at he): the
 // status and the headers of q, and how its body comes.  0, or -1.
 fn hc1_head(c: *Hc, q: *HcReq, he: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let p: [u8] = buf_view(&c.inb)
     let le: i64 = hc_crlf(p, 0)
     // HTTP/1.x SSS reason
@@ -1248,7 +1248,7 @@ fn hc1_head(c: *Hc, q: *HcReq, he: i64) (r: i64) {
     }
     mut q.status = status
     mut q.hdone = 1
-    let length: i64 = 0 - 1
+    let length: i64 = -1
     let chunked: bool = false
     let keep: bool = !v10
     let i: i64 = le + 2
@@ -1308,7 +1308,7 @@ fn hc1_head(c: *Hc, q: *HcReq, he: i64) (r: i64) {
 
 // The decimal number p, or -1.
 fn hc_dec(p: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if p.len == 0 || p.len > 15 { return }
     let ok: bool = true
     for i in 0..p.len {
@@ -1348,7 +1348,7 @@ fn hc1_input(c: *Hc, eof: bool) (r: i64) {
         let p: [u8] = buf_view(&c.inb)
         if q.hdone == 0 {
             // the head: up to the empty line
-            let he: i64 = 0 - 1
+            let he: i64 = -1
             let i: i64 = 0
             while i + 3 < p.len && he < 0 {
                 if p[i] == 13 && p[i + 1] == 10 && p[i + 2] == 13 && p[i + 3] == 10 { mut he = i }
@@ -1357,15 +1357,15 @@ fn hc1_input(c: *Hc, eof: bool) (r: i64) {
             if he < 0 {
                 mut go = false
                 if p.len > 65536 {
-                    mut e = hc_fail(q, 0 - 3)
+                    mut e = hc_fail(q, -3)
                     mut c.cur = 0
-                    mut r = 0 - 1
+                    mut r = -1
                 }
             } else {
                 if hc1_head(c, q, he) < 0 {
-                    mut e = hc_fail(q, 0 - 3)
+                    mut e = hc_fail(q, -3)
                     mut c.cur = 0
-                    mut r = 0 - 1
+                    mut r = -1
                     mut go = false
                 } else {
                     mut e = buf_drop(&c.inb, he + 4)
@@ -1403,9 +1403,9 @@ fn hc1_input(c: *Hc, eof: bool) (r: i64) {
                             let size: i64 = hc_hex(p[0..le])
                             mut e = buf_drop(&c.inb, le + 2)
                             if size < 0 {
-                                mut e = hc_fail(q, 0 - 3)
+                                mut e = hc_fail(q, -3)
                                 mut c.cur = 0
-                                mut r = 0 - 1
+                                mut r = -1
                                 mut go = false
                             } else {
                                 mut q.left = size

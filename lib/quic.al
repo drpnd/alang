@@ -565,7 +565,7 @@ fn quic_in_new(limit: i64) (r: *QuicIn) {
     let q = make(QuicIn)
     buf_init(&q.data, 1024)
     buf_init(&q.got, 64)
-    mut q.size = 0 - 1
+    mut q.size = -1
     mut q.limit = limit
     mut r = q
 }
@@ -775,8 +775,8 @@ fn quic_space_new() (r: *QuicSpace) {
     let sp = make(QuicSpace)
     buf_init(&sp.got, 64)
     buf_init(&sp.sent, 1024)
-    mut sp.largest_acked = 0 - 1
-    mut sp.largest_got = 0 - 1
+    mut sp.largest_acked = -1
+    mut sp.largest_got = -1
     // the handshake has no flow control: what TLS allows is the limit
     mut sp.cs = quic_out_new(1 << 40)
     mut sp.cr = quic_in_new(1 << 20)
@@ -822,7 +822,7 @@ fn quic_new(fd: i64, server: i64) (r: *Quic) {
     mut c.path = __malloc(8)
     mut c.rec = __malloc(QS_BYTES)
     mut c.spare = __malloc(24)
-    mut c.spare_seq = 0 - 1
+    mut c.spare_seq = -1
     mut c.secrets = __malloc(64)
     __random(c.scid, QUIC_CID)
     mut c.sp0 = quic_space_new()
@@ -946,7 +946,7 @@ fn quic_fail(c: *Quic, code: i64, why: string) (r: i64) {
         mut c.state = QUIC_AT_CLOSING
         mut g_quic_err = why
     }
-    mut r = 0 - 1
+    mut r = -1
 }
 
 // End the connection with the program's code: the other side learns it,
@@ -1015,7 +1015,7 @@ fn quic_stream_add(c: *Quic, id: i64, tx_limit: i64, rx_limit: i64) (r: *QuicStr
 // there.  Its number, or -1 when the other side allows no more streams
 // yet (or the handshake is not done).
 fn quic_open(c: *Quic, both: bool) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c.state != QUIC_AT_READY { return }
     if both {
         if c.next_bidi < c.p_streams_bidi {
@@ -1027,7 +1027,7 @@ fn quic_open(c: *Quic, both: bool) (r: i64) {
         if c.next_uni < c.p_streams_uni {
             mut r = c.next_uni * 4 + c.server + 2
             mut c.next_uni = c.next_uni + 1
-            let s: *QuicStream = quic_stream_add(c, r, c.p_sd_uni, 0 - 1)
+            let s: *QuicStream = quic_stream_add(c, r, c.p_sd_uni, -1)
         }
     }
 }
@@ -1060,7 +1060,7 @@ fn quic_stream_of(c: *Quic, id: i64, receiving: bool) (r: *QuicStream) {
     // the streams below it are open with it
     if uni {
         while c.peer_uni <= index {
-            mut r = quic_stream_add(c, c.peer_uni * 4 + 2 + (1 - c.server), 0 - 1, QUIC_WINDOW)
+            mut r = quic_stream_add(c, c.peer_uni * 4 + 2 + (1 - c.server), -1, QUIC_WINDOW)
             mut c.peer_uni = c.peer_uni + 1
         }
     } else {
@@ -1077,7 +1077,7 @@ fn quic_stream_of(c: *Quic, id: i64, receiving: bool) (r: *QuicStream) {
 // connection is closed.
 fn quic_send(c: *Quic, id: i64, data: [u8], fin: bool) (r: i64) {
     let s: *QuicStream = quic_stream(c, id)
-    mut r = 0 - 1
+    mut r = -1
     if s == 0 || c.state >= QUIC_AT_CLOSING { return }
     let o: *QuicOut = s.tx
     if o == 0 || o.fin == 1 || s.stopped == 1 { return }
@@ -1093,7 +1093,7 @@ fn quic_send(c: *Quic, id: i64, data: [u8], fin: bool) (r: i64) {
 // -2 when there is no such stream.
 fn quic_recv(c: *Quic, id: i64, buf: [u8]) (r: i64) {
     let s: *QuicStream = quic_stream(c, id)
-    mut r = 0 - 2
+    mut r = -2
     if s == 0 || s.rx == 0 { return }
     let q: *QuicIn = s.rx
     mut r = quic_in_take(q, buf.ptr, buf.len)
@@ -1109,7 +1109,7 @@ fn quic_recv(c: *Quic, id: i64, buf: [u8]) (r: i64) {
             mut s.more = 1
         }
     } else if quic_in_done(q) || s.reset == 1 {
-        mut r = 0 - 1
+        mut r = -1
         mut s.seen = 1
     }
 }
@@ -1117,7 +1117,7 @@ fn quic_recv(c: *Quic, id: i64, buf: [u8]) (r: i64) {
 // A stream that has bytes to read, or has ended and was not read to its
 // end yet: its number, or -1.
 fn quic_readable(c: *Quic) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     for i in 0..c.nstreams {
         let s: *QuicStream = c.streams[i]
         if r < 0 && s.rx != 0 {
@@ -1555,7 +1555,7 @@ fn quic_flush(c: *Quic, now: i64) (r: i64) {
         let allowed: bool = true
         if c.server == 1 && c.validated == 0 && c.sent_bytes + QUIC_DATAGRAM > 3 * c.got_bytes { mut allowed = false }
         if allowed {
-            let last: i64 = 0 - 1
+            let last: i64 = -1
             for lvl in 0..3 {
                 if quic_wants(c, lvl) { mut last = lvl }
             }
@@ -1906,7 +1906,7 @@ fn quic_new_id(c: *Quic, seq: i64, retire: i64, id: i64, n: i64) (r: i64) {
     }
     if retire > c.retire_to {
         mut c.retire_to = retire
-        if c.spare_seq < retire { mut c.spare_seq = 0 - 1 }
+        if c.spare_seq < retire { mut c.spare_seq = -1 }
     }
     if seq < c.retire_to {
         // it is given back at once
@@ -1929,7 +1929,7 @@ fn quic_new_id(c: *Quic, seq: i64, retire: i64, id: i64, n: i64) (r: i64) {
         buf_copy(c.dcid, c.spare, c.spare_n)
         mut c.dcid_n = c.spare_n
         mut c.dcid_seq = c.spare_seq
-        mut c.spare_seq = 0 - 1
+        mut c.spare_seq = -1
     }
 }
 
@@ -2351,7 +2351,7 @@ fn quic_step(c: *Quic) (r: i64) {
     let now: i64 = quic_now()
     mut r = 0
     if c.state == QUIC_AT_CLOSED {
-        mut r = 0 - 1
+        mut r = -1
         return
     }
     if c.owner == 0 {
@@ -2377,7 +2377,7 @@ fn quic_step(c: *Quic) (r: i64) {
     if c.state < QUIC_AT_CLOSING { quic_timers(c, now) }
     quic_streams_done(c)
     quic_flush(c, now)
-    if c.state == QUIC_AT_CLOSED { mut r = 0 - 1 }
+    if c.state == QUIC_AT_CLOSED { mut r = -1 }
 }
 
 // Wait up to ms milliseconds for the connection (poll; it holds the
@@ -2441,7 +2441,7 @@ fn quic_socket(c: *Quic) (r: i64) {
     }
     let fd: i64 = udp_open(any, 0)
     free(any)
-    mut r = 0 - 1
+    mut r = -1
     if fd >= 0 {
         if udp_connect(fd, a, c.port) < 0 {
             net_close(fd)
@@ -2479,7 +2479,7 @@ fn quic_next_address(c: *Quic) (r: i64) {
         mut c.last_sent_at = quic_now()
         mut c.last_got_at = c.last_sent_at
     }
-    mut r = 0 - 1
+    mut r = -1
     if found { mut r = 0 }
 }
 
@@ -2516,13 +2516,13 @@ fn quic_connect_to(cfg: *TlsConfig, host: string, addrs: [NetIp], port: i64) (r:
         mut g_quic_err = "no address"
         return
     }
-    let c: *Quic = quic_new(0 - 1, 0)
+    let c: *Quic = quic_new(-1, 0)
     mut c.addrs = make([NetIp], 8)
     for i in 0..n {
         mut c.addrs[i] = addrs[i]
     }
     mut c.addr_n = n
-    mut c.addr_i = 0 - 1
+    mut c.addr_i = -1
     mut c.port = port
     if quic_next_address(c) < 0 {
         mut g_quic_err = "no socket for datagrams"
@@ -2675,7 +2675,7 @@ fn quic_server_new(s: *QuicServer, p: i64, n: i64, port: i64) (r: *Quic) {
     free(pb)
     if c.t == 0 {
         mut c.owner = 0
-        mut c.fd = 0 - 1
+        mut c.fd = -1
         quic_free(c)
         return
     }

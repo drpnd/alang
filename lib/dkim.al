@@ -94,7 +94,7 @@ fn dkim_tags(v: [u8], names: [[u8]], vals: [[u8]]) (r: i64) {
         } else {
             let ns: i64 = i
             if !dkim_alpha(v[i]) {
-                mut r = 0 - 1
+                mut r = -1
                 return
             }
             while i < v.len && (dkim_alpha(v[i]) || (v[i] >= '0' && v[i] <= '9') || v[i] == '_') {
@@ -105,7 +105,7 @@ fn dkim_tags(v: [u8], names: [[u8]], vals: [[u8]]) (r: i64) {
                 mut i = i + 1
             }
             if i >= v.len || v[i] != '=' {
-                mut r = 0 - 1
+                mut r = -1
                 return
             }
             mut i = i + 1
@@ -116,7 +116,7 @@ fn dkim_tags(v: [u8], names: [[u8]], vals: [[u8]]) (r: i64) {
             while i < v.len && v[i] != ';' {
                 let c: i64 = v[i]
                 if !dkim_fws(c) && (c < 0x21 || c > 0x7e) {
-                    mut r = 0 - 1
+                    mut r = -1
                     return
                 }
                 mut i = i + 1
@@ -128,12 +128,12 @@ fn dkim_tags(v: [u8], names: [[u8]], vals: [[u8]]) (r: i64) {
             // a name twice is not right
             for j in 0..r {
                 if dkim_eq(names[j], v[ns..ne]) {
-                    mut r = 0 - 1
+                    mut r = -1
                     return
                 }
             }
             if r >= names.len {
-                mut r = 0 - 1
+                mut r = -1
                 return
             }
             mut names[r] = v[ns..ne]
@@ -195,12 +195,12 @@ fn dkim_squeeze(v: [u8]) (r: [u8]) {
 
 // The decimal number v (1 to 18 digits), or -1.
 fn dkim_num(v: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if v.len == 0 || v.len > 18 { return }
     mut r = 0
     for i in 0..v.len {
         if v[i] < '0' || v[i] > '9' {
-            mut r = 0 - 1
+            mut r = -1
             return
         }
         mut r = r * 10 + v[i] - '0'
@@ -359,8 +359,8 @@ fn dkim_without_b(b: *Buf, raw: [u8]) (r: i64) {
         mut colon = colon + 1
     }
     let i: i64 = colon + 1
-    let cut: i64 = 0 - 1
-    let cut_end: i64 = 0 - 1
+    let cut: i64 = -1
+    let cut_end: i64 = -1
     while i < raw.len && cut < 0 {
         // a tag starts here: its name after white space
         let k: i64 = i
@@ -676,7 +676,7 @@ fn dkim_check(c: *DnsConf, m: [u8], h: *MailHead, fi: i64, now: i64, res: *DkimR
     let has_i: bool = g_dkim_has
     let idom: [u8] = d
     if has_i && str_len(why) == 0 {
-        let at: i64 = 0 - 1
+        let at: i64 = -1
         for j in 0..iv.len {
             if iv[j] == '@' { mut at = j }
         }
@@ -699,7 +699,7 @@ fn dkim_check(c: *DnsConf, m: [u8], h: *MailHead, fi: i64, now: i64, res: *DkimR
     }
     // l=, q=, t=, x=
     let lv: [u8] = dkim_tag(names, vals, n, "l")
-    let limit: i64 = 0 - 1
+    let limit: i64 = -1
     if g_dkim_has && str_len(why) == 0 {
         mut limit = dkim_num(lv)
         if limit < 0 { mut why = "l= is not a number" }
@@ -717,7 +717,7 @@ fn dkim_check(c: *DnsConf, m: [u8], h: *MailHead, fi: i64, now: i64, res: *DkimR
     if has_t && has_x && x >= 0 && t >= 0 && x < t && str_len(why) == 0 { mut why = "x= is before t=" }
     // the hash of the body and the signature
     let bhb: [u8] = make([u8], 48)
-    let bhn: i64 = 0 - 1
+    let bhn: i64 = -1
     if str_len(why) == 0 {
         let sq: [u8] = dkim_squeeze(bh)
         if sq.len <= 64 { mut bhn = b64_into(bhb, sq) }
@@ -725,7 +725,7 @@ fn dkim_check(c: *DnsConf, m: [u8], h: *MailHead, fi: i64, now: i64, res: *DkimR
         if bhn != 32 { mut why = "bh= is not the base64 of 32 bytes" }
     }
     let sig: [u8] = make([u8], b64_size(bv))
-    let sn: i64 = 0 - 1
+    let sn: i64 = -1
     if str_len(why) == 0 {
         mut sn = b64_into(sig, bv)
         if sn <= 0 { mut why = "b= is not base64" }
@@ -775,7 +775,7 @@ fn dkim_check(c: *DnsConf, m: [u8], h: *MailHead, fi: i64, now: i64, res: *DkimR
         mut e = buf_add(qn, d)
         let texts: [[u8]] = make([[u8]], 4)
         mut got = dns_txt_with(c, buf_view(qn), texts)
-        if got == 0 - 2 {
+        if got == -2 {
             mut why = "no answer from DNS for the key"
         } else if got <= 0 {
             mut why = "no key for the signature"
@@ -804,7 +804,7 @@ fn dkim_check(c: *DnsConf, m: [u8], h: *MailHead, fi: i64, now: i64, res: *DkimR
         mut r = dkim_set(res, AUTH_FAIL, "l= is longer than the body")
     } else if !same {
         mut r = dkim_set(res, AUTH_FAIL, "the hash of the body differs (bh=)")
-    } else if got == 0 - 2 {
+    } else if got == -2 {
         mut r = dkim_set(res, AUTH_TEMPERROR, why)
     } else if str_len(why) > 0 {
         mut r = dkim_set(res, AUTH_PERMERROR, why)
@@ -922,7 +922,7 @@ let g_dkim_err: string = ""
 // The Ed25519 key of the PKCS #8 der (RFC 8410) into out (32 bytes): 0,
 // or -1 when it is not one.
 fn dkim_ed25519_der(der: [u8], out: [u8]) (r: i64) secret der {
-    mut r = 0 - 1
+    mut r = -1
     let o: i64 = rsa_pkcs8(der)
     if o < 0 || !rsa_is(der, g_rsa_oid, g_rsa_oid_len, "2b6570") { return }
     // CurvePrivateKey: an OCTET STRING of 32 bytes
@@ -946,7 +946,7 @@ fn dkim_signer(pem: [u8], domain: string, selector: string) (r: *DkimSigner) sec
     let der: [u8] = make([u8], pem.len)
     let n: i64 = rsa_pem(pem, der)
     let k = make(DkimSigner)
-    let e: i64 = 0 - 1
+    let e: i64 = -1
     mut g_dkim_err = "no private key in the PEM (PKCS #8 or PKCS #1)"
     if g_rsa_pem == 3 { mut g_dkim_err = "the key is encrypted" }
     if n > 0 && g_rsa_pem == 1 {
@@ -965,7 +965,7 @@ fn dkim_signer(pem: [u8], domain: string, selector: string) (r: *DkimSigner) sec
         if e == 0 {
             mut k.algorithm = DKIM_RSA_SHA256
             if k.rsa.k < 128 {
-                mut e = 0 - 1
+                mut e = -1
                 mut g_dkim_err = "an RSA key below 1024 bits (RFC 8301)"
             }
         }
@@ -1018,7 +1018,7 @@ fn dkim_put_tag(b: *Buf, tag: [u8], col: i64) (r: i64) {
 // with CR LF after it: 0, or -1 when the message has no From, -2 when the
 // signature could not be made.
 fn dkim_sign(k: *DkimSigner, msg: [u8], fields: string, now: i64, out: *Buf) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let m: [u8] = mail_crlf(msg)
     let copied: bool = g_mail_copy
     let h: *MailHead = mail_head(m, 1000)
@@ -1106,11 +1106,11 @@ fn dkim_sign(k: *DkimSigner, msg: [u8], fields: string, now: i64, out: *Buf) (r:
         let hb = make(Buf)
         mut e = buf_init(hb, 4096)
         let used: [u8] = make([u8], h.count + 1)
-        mut e = dkim_fields(hb, h, hv, DKIM_RELAXED, used, 0 - 1)
+        mut e = dkim_fields(hb, h, hv, DKIM_RELAXED, used, -1)
         mut e = dkim_field(hb, buf_view(sf), DKIM_RELAXED, false)
         mut e = sha256(buf_view(hb), digest)
         let sig: [u8] = make([u8], 1024)
-        let sn: i64 = 0 - 1
+        let sn: i64 = -1
         if k.algorithm == DKIM_RSA_SHA256 {
             if rsa_sign_pkcs1(k.rsa.n, k.rsa.e, k.rsa.d, 256, digest, sig[0..k.rsa.k]) == 0 { mut sn = k.rsa.k }
         } else {
@@ -1118,7 +1118,7 @@ fn dkim_sign(k: *DkimSigner, msg: [u8], fields: string, now: i64, out: *Buf) (r:
         }
         if sn < 0 {
             mut g_dkim_err = "the signature could not be made"
-            mut r = 0 - 2
+            mut r = -2
         } else {
             // b= in lines of 64 characters
             let bb = make(Buf)

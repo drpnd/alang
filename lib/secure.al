@@ -274,16 +274,16 @@ fn x25519(out: [u8], k: [u8], u: [u8]) (r: i64) secret k {
         mut swap = bit
         mut r = x25519_add(a, x2, z2, 1)
         mut r = x25519_mul(aa, a, a, t)
-        mut r = x25519_add(b, x2, z2, 0 - 1)
+        mut r = x25519_add(b, x2, z2, -1)
         mut r = x25519_mul(bb, b, b, t)
-        mut r = x25519_add(e, aa, bb, 0 - 1)
-        mut r = x25519_add(da, x3, z3, 0 - 1)
+        mut r = x25519_add(e, aa, bb, -1)
+        mut r = x25519_add(da, x3, z3, -1)
         mut r = x25519_mul(da, da, a, t)
         mut r = x25519_add(cb, x3, z3, 1)
         mut r = x25519_mul(cb, cb, b, t)
         mut r = x25519_add(x3, da, cb, 1)
         mut r = x25519_mul(x3, x3, x3, t)
-        mut r = x25519_add(z3, da, cb, 0 - 1)
+        mut r = x25519_add(z3, da, cb, -1)
         mut r = x25519_mul(z3, z3, z3, t)
         mut r = x25519_mul(z3, z3, x1, t)
         mut r = x25519_mul(x2, aa, bb, t)
@@ -1287,10 +1287,10 @@ fn secure_send(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
     let k: i64 = secure_push(s, fd)
     mut r = 0
     if k < 0 || s.state >= 2 {
-        mut r = 0 - 2
+        mut r = -2
     } else {
         if k == 0 || s.state == 0 {
-            mut r = 0 - 1
+            mut r = -1
         } else {
             while r < n && r < 262076 {
                 mut k = n - r
@@ -1305,7 +1305,7 @@ fn secure_send(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
             }
             mut k = secure_push(s, fd)
             if k < 0 {
-                mut r = 0 - 2
+                mut r = -2
             }
         }
     }
@@ -1345,7 +1345,7 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
             let skip: i64 = 8 - s.connects * 8
             if skip > 0 {
                 if secure_greeting_is(p, n, secure_greeting_of(s)) == 0 {
-                    mut r = 0 - 2
+                    mut r = -2
                 }
             } else {
                 // an answer of HTTP: the other side does not talk this
@@ -1353,7 +1353,7 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
                 // begins like this once in 2^72 times)
                 if n >= 12 {
                     if secure_same(p, "HTTP/1.1 ", 9) == 1 {
-                        mut r = 0 - 2
+                        mut r = -2
                     }
                 }
             }
@@ -1361,7 +1361,7 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
                 // the key of ML-KEM from the other side, and a secret for it
                 let kem: i64 = __malloc(1216)
                 if secure_hear(s, p + skip, kem) == 0 {
-                    mut r = 0 - 2
+                    mut r = -2
                 }
                 if skip > 0 && r == 0 {
                     mut e = secure_keys(s) + secure_random(kem + 1184, 32)
@@ -1369,7 +1369,7 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
                         mut e = e + secure_say(s, kem)
                     }
                     if e < 3 {
-                        mut r = 0 - 2
+                        mut r = -2
                     } else {
                         mut e = secure_push(s, fd)
                     }
@@ -1386,7 +1386,7 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
             if n >= 18 {
                 let len: i64 = __byte_load(p, 0) * 256 + __byte_load(p, 1)
                 if len < 16 {
-                    mut r = 0 - 2
+                    mut r = -2
                 } else {
                 if n >= len + 2 {
                     mut e = buf_room(out, len)
@@ -1394,7 +1394,7 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
                         mut e = secure_open(&s.in_key, s.came, view([u8], 0, 0), p + 2, len, out.ptr + out.len)
                     }
                     if e == 0 {
-                        mut r = 0 - 2
+                        mut r = -2
                     } else {
                         mut s.came += 1
                         mut s.last_in = __clock_ns()
@@ -1424,14 +1424,14 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
 fn secure_recv(s: *Secure, fd: i64, out: *Buf) (r: i64) {
     let b = &s.got
     let e: i64 = 0
-    mut r = 0 - 2
+    mut r = -2
     if s.state < 2 && buf_room(b, 131072) == 1 {
         mut e = net_recv(fd, b.ptr + b.len, 131072)
         if e > 0 {
             mut b.len += e
             mut r = secure_read(s, fd, out)
             if r == 0 {
-                mut r = 0 - 1
+                mut r = -1
             }
         } else {
             mut r = 0

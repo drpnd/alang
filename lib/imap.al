@@ -148,7 +148,7 @@ fn imap_io_read(io: *ImapIo) (r: i64) {
     if io.t != 0 {
         let k: i64 = tls_recv(io.t, io.fd, &io.inb)
         if k > 0 { mut r = 1 }
-        if k == 0 || k == 0 - 2 { mut r = 0 - 1 }
+        if k == 0 || k == -2 { mut r = -1 }
     } else {
         let go: bool = true
         while go {
@@ -159,7 +159,7 @@ fn imap_io_read(io: *ImapIo) (r: i64) {
                 mut r = 1
             } else {
                 mut go = false
-                if k == 0 || net_again(k) == 0 { mut r = 0 - 1 }
+                if k == 0 || net_again(k) == 0 { mut r = -1 }
             }
         }
     }
@@ -182,7 +182,7 @@ fn imap_io_flush(io: *ImapIo) (r: i64) {
     } else if n > 0 {
         let k: i64 = net_send(io.fd, buf_ptr(&io.out), n)
         if k > 0 { let e: i64 = buf_drop(&io.out, k) }
-        if k < 0 && net_again(k) == 0 { mut r = 0 - 1 }
+        if k < 0 && net_again(k) == 0 { mut r = -1 }
     }
     if r < 0 { mut io.ended = 1 }
 }
@@ -275,7 +275,7 @@ fn imap_new(cfg: *TlsConfig, host: string, port: i64, mode: i64) (r: *Imap) {
     mut c.host = imap_copy(host)
     mut c.port = port
     mut c.mode = mode
-    mut c.io.fd = 0 - 1
+    mut c.io.fd = -1
     let e: i64 = buf_init(&c.io.inb, 65536)
     mut e = buf_init(&c.io.out, 4096)
     mut e = buf_init(&c.caps, 256)
@@ -314,7 +314,7 @@ fn imap_events(c: *Imap) (r: i64) {
 // The most milliseconds a wait may last before imap_step has work (IDLE
 // to send again), or -1 for any.
 fn imap_due(c: *Imap) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c.idling && !c.done_sent {
         mut r = c.idle_since + c.idle_ms - __time_ns() / 1000000
         if r < 0 { mut r = 0 }
@@ -429,7 +429,7 @@ fn imap_cmd(c: *Imap, kind: i64, first: bool) (r: *ImapCmd) {
     let m = make(ImapCmd)
     mut m.kind = kind
     mut m.cuts = make([i64], 8)
-    mut m.size = 0 - 1
+    mut m.size = -1
     let e: i64 = buf_init(&m.text, 64)
     mut e = buf_init(&m.reply, 64)
     if first {
@@ -550,15 +550,15 @@ fn imap_utf7(b: *Buf, s: [u8]) (r: i64) {
             if c >= 0xe0 && c <= 0xef { mut n = 3 }
             if c >= 0xf0 && c <= 0xf4 { mut n = 4 }
             if n == 0 || i + n > s.len {
-                mut r = 0 - 1
+                mut r = -1
             } else {
                 mut cp = c & (255 >> (n + 1))
                 for k in 1..n {
                     let d: i64 = s[i + k]
-                    if d < 0x80 || d > 0xbf { mut r = 0 - 1 }
+                    if d < 0x80 || d > 0xbf { mut r = -1 }
                     mut cp = (cp << 6) | (d & 63)
                 }
-                if (n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10ffff)) || (cp >= 0xd800 && cp <= 0xdfff) { mut r = 0 - 1 }
+                if (n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10ffff)) || (cp >= 0xd800 && cp <= 0xdfff) { mut r = -1 }
             }
         }
         if r > 0 {
@@ -578,7 +578,7 @@ fn imap_utf7(b: *Buf, s: [u8]) (r: i64) {
                     mut open = true
                 }
                 // UTF-16: one unit, or two for a character above FFFF
-                let units: [i64] = [cp, 0 - 1]
+                let units: [i64] = [cp, -1]
                 if cp >= 0x10000 {
                     mut units[0] = 0xd800 + ((cp - 0x10000) >> 10)
                     mut units[1] = 0xdc00 + ((cp - 0x10000) & 1023)
@@ -608,7 +608,7 @@ fn imap_utf7(b: *Buf, s: [u8]) (r: i64) {
 // The value of a digit of modified UTF-7, -1 for another character.
 fn imap_b64_value(c: i64) (r: i64) {
     mut r = b64_value(c)
-    if c == '/' { mut r = 0 - 1 }
+    if c == '/' { mut r = -1 }
     if c == ',' { mut r = 63 }
 }
 
@@ -620,7 +620,7 @@ fn imap_from_utf7(b: *Buf, s: [u8]) (r: i64) {
     while i < s.len && r > 0 {
         let c: i64 = s[i]
         if c != '&' {
-            if c < 0x20 || c > 0x7e { mut r = 0 - 1 }
+            if c < 0x20 || c > 0x7e { mut r = -1 }
             let e: i64 = buf_byte(b, c)
             mut i = i + 1
         } else if i + 1 < s.len && s[i + 1] == '-' {
@@ -635,7 +635,7 @@ fn imap_from_utf7(b: *Buf, s: [u8]) (r: i64) {
             while i < s.len && s[i] != '-' && r > 0 {
                 let v: i64 = imap_b64_value(s[i])
                 if v < 0 {
-                    mut r = 0 - 1
+                    mut r = -1
                 } else {
                     mut acc = ((acc << 6) | v) & 0xffffff
                     mut bits = bits + 6
@@ -644,18 +644,18 @@ fn imap_from_utf7(b: *Buf, s: [u8]) (r: i64) {
                         let u: i64 = (acc >> bits) & 0xffff
                         mut units = units + 1
                         if u >= 0xd800 && u <= 0xdbff {
-                            if high != 0 { mut r = 0 - 1 }
+                            if high != 0 { mut r = -1 }
                             mut high = u
                         } else if u >= 0xdc00 && u <= 0xdfff {
                             if high == 0 {
-                                mut r = 0 - 1
+                                mut r = -1
                             } else {
                                 let e: i64 = imap_put_utf8(b, 0x10000 + ((high - 0xd800) << 10) + (u - 0xdc00))
                                 mut high = 0
                             }
                         } else {
                             // ASCII that could be itself is not right here
-                            if high != 0 || (u >= 0x20 && u <= 0x7e) { mut r = 0 - 1 }
+                            if high != 0 || (u >= 0x20 && u <= 0x7e) { mut r = -1 }
                             let e: i64 = imap_put_utf8(b, u)
                         }
                     }
@@ -663,7 +663,7 @@ fn imap_from_utf7(b: *Buf, s: [u8]) (r: i64) {
                 mut i = i + 1
             }
             // the bits left over are zeros, fewer than 6; a - ends it
-            if i >= s.len || high != 0 || units == 0 || bits >= 6 || (acc & ((1 << bits) - 1)) != 0 { mut r = 0 - 1 }
+            if i >= s.len || high != 0 || units == 0 || bits >= 6 || (acc & ((1 << bits) - 1)) != 0 { mut r = -1 }
             mut i = i + 1
         }
     }
@@ -730,7 +730,7 @@ fn imap_examine(c: *Imap, name: string) (r: *ImapCmd) {
 fn imap_search(c: *Imap, criteria: string) (r: *ImapCmd) {
     mut r = imap_cmd(c, IMAP_K_SEARCH, false)
     let e: i64 = buf_str(&r.arg, criteria)
-    if !imap_text_ok(buf_view(&r.arg)) || r.arg.len == 0 { mut r = imap_refuse(r, 0 - 2, "search criteria of ASCII without the end of a line") }
+    if !imap_text_ok(buf_view(&r.arg)) || r.arg.len == 0 { mut r = imap_refuse(r, -2, "search criteria of ASCII without the end of a line") }
 }
 
 // The whole message uid (BODY.PEEK[], not marked read), at most max
@@ -739,7 +739,7 @@ fn imap_fetch(c: *Imap, uid: i64, max: i64) (r: *ImapCmd) {
     mut r = imap_cmd(c, IMAP_K_FETCH, false)
     mut r.uid = uid
     mut r.max = max
-    if uid < 1 || uid > 4294967295 { mut r = imap_refuse(r, 0 - 2, "a UID is 1 to 4294967295") }
+    if uid < 1 || uid > 4294967295 { mut r = imap_refuse(r, -2, "a UID is 1 to 4294967295") }
 }
 
 // The first max bytes of the message uid (BODY.PEEK[]<0.max>, not marked
@@ -752,7 +752,7 @@ fn imap_fetch_first(c: *Imap, uid: i64, max: i64) (r: *ImapCmd) {
     mut r.uid = uid
     mut r.max = max
     mut r.cut = true
-    if uid < 1 || uid > 4294967295 || max < 1 { mut r = imap_refuse(r, 0 - 2, "a UID is 1 to 4294967295, and the bytes are 1 or more") }
+    if uid < 1 || uid > 4294967295 || max < 1 { mut r = imap_refuse(r, -2, "a UID is 1 to 4294967295, and the bytes are 1 or more") }
 }
 
 // The flags of the message uid: added (IMAP_ADD), taken away (IMAP_REMOVE)
@@ -767,7 +767,7 @@ fn imap_flags(c: *Imap, uid: i64, how: i64, flags: string) (r: *ImapCmd) {
     for i in 0..p.len {
         if !imap_atom_char(p[i]) && p[i] != ' ' && p[i] != '\\' { mut ok = false }
     }
-    if !ok { mut r = imap_refuse(r, 0 - 2, "flags are atoms with spaces between, a UID 1 to 4294967295") }
+    if !ok { mut r = imap_refuse(r, -2, "flags are atoms with spaces between, a UID 1 to 4294967295") }
 }
 
 // Move the message uid to the mailbox (UTF-8).
@@ -775,7 +775,7 @@ fn imap_move(c: *Imap, uid: i64, name: string) (r: *ImapCmd) {
     mut r = imap_cmd(c, IMAP_K_MOVE, false)
     mut r.uid = uid
     let e: i64 = buf_str(&r.meta, name)
-    if uid < 1 || uid > 4294967295 || str_len(name) == 0 { mut r = imap_refuse(r, 0 - 2, "a UID 1 to 4294967295 and a mailbox") }
+    if uid < 1 || uid > 4294967295 || str_len(name) == 0 { mut r = imap_refuse(r, -2, "a UID 1 to 4294967295 and a mailbox") }
 }
 
 // LIST of the names that match the pattern under the reference ("" and
@@ -824,7 +824,7 @@ fn imap_noop(c: *Imap) (r: *ImapCmd) {
 fn imap_command(c: *Imap, text: string) (r: *ImapCmd) {
     mut r = imap_cmd(c, IMAP_K_OTHER, false)
     let e: i64 = buf_str(&r.arg, text)
-    if !imap_text_ok(buf_view(&r.arg)) || r.arg.len == 0 { mut r = imap_refuse(r, 0 - 2, "a command of ASCII without the end of a line") }
+    if !imap_text_ok(buf_view(&r.arg)) || r.arg.len == 0 { mut r = imap_refuse(r, -2, "a command of ASCII without the end of a line") }
 }
 
 // LOGOUT once no command waits; the connection ends then.
@@ -902,10 +902,10 @@ fn imap_fail(c: *Imap, status: i64, why: string) (r: i64) {
     mut c.idling = false
     if c.io.fd >= 0 {
         mut r = net_close(c.io.fd)
-        mut c.io.fd = 0 - 1
+        mut c.io.fd = -1
     }
     mut c.at = IMAP_AT_CLOSED
-    mut r = 0 - 1
+    mut r = -1
 }
 
 // The first command that waits, or 0.
@@ -1004,7 +1004,7 @@ fn imap_compose(c: *Imap, m: *ImapCmd) (r: bool) {
         mut e = buf_free(b)
         free(b)
         if !r {
-            let x: *ImapCmd = imap_refuse(m, 0 - 4, "the server has no login that this client can do")
+            let x: *ImapCmd = imap_refuse(m, -4, "the server has no login that this client can do")
         }
     } else if k == IMAP_K_SELECT {
         if m.examine { mut e = buf_str(&m.text, "EXAMINE ") } else { mut e = buf_str(&m.text, "SELECT ") }
@@ -1098,7 +1098,7 @@ fn imap_compose(c: *Imap, m: *ImapCmd) (r: bool) {
     }
     mut e = buf_str(&m.text, "\r\n")
     if !r && m.status == 0 {
-        let x: *ImapCmd = imap_refuse(m, 0 - 2, "a name of a mailbox that cannot be sent")
+        let x: *ImapCmd = imap_refuse(m, -2, "a name of a mailbox that cannot be sent")
     }
 }
 
@@ -1153,7 +1153,7 @@ fn imap_next(c: *Imap) (r: i64) {
                 mut go = true
             }
         } else if m.kind == IMAP_K_LOGIN && !c.secure && c.mode != IMAP_PLAIN {
-            let x: *ImapCmd = imap_refuse(m, 0 - 4, "no TLS: the password is not sent")
+            let x: *ImapCmd = imap_refuse(m, -4, "no TLS: the password is not sent")
         } else if imap_compose(c, m) {
             mut c.cur = m
             mut m.started = true
@@ -1169,7 +1169,7 @@ fn imap_next(c: *Imap) (r: i64) {
 // last line), with the literals in it; -1 when it is not all there yet.
 // c.scan keeps how far it was read.
 fn imap_response_end(c: *Imap, p: [u8]) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let i: i64 = c.scan
     let go: bool = true
     while go {
@@ -1181,15 +1181,15 @@ fn imap_response_end(c: *Imap, p: [u8]) (r: i64) {
         if e >= p.len {
             mut go = false
             mut c.scan = i
-            if p.len - i > IMAP_LINE_MAX { mut r = 0 - 2 }
+            if p.len - i > IMAP_LINE_MAX { mut r = -2 }
         } else if e - i > IMAP_LINE_MAX {
             mut go = false
-            mut r = 0 - 2
+            mut r = -2
         } else {
             // a literal at its end: {n} or {n+} before the CR LF
             let k: i64 = e
             if k > i && p[k - 1] == '\r' { mut k = k - 1 }
-            let n: i64 = 0 - 1
+            let n: i64 = -1
             if k > i && p[k - 1] == '}' {
                 let d: i64 = k - 2
                 let v: i64 = 0
@@ -1207,7 +1207,7 @@ fn imap_response_end(c: *Imap, p: [u8]) (r: i64) {
                 mut c.scan = 0
                 mut go = false
             } else if n > c.max {
-                mut r = 0 - 2
+                mut r = -2
                 mut go = false
             } else if e + 1 + n > p.len {
                 mut c.scan = i
@@ -1217,7 +1217,7 @@ fn imap_response_end(c: *Imap, p: [u8]) (r: i64) {
             }
         }
     }
-    if r == 0 - 1 && p.len > c.max { mut r = 0 - 2 }
+    if r == -1 && p.len > c.max { mut r = -2 }
 }
 
 // The tokens of a response, with its literals.
@@ -1243,7 +1243,7 @@ fn imap_token(p: [u8], at: i64, end: i64) (r: i64) {
     }
     mut g_imap_at = i
     mut g_imap_next = i
-    mut g_imap_num = 0 - 1
+    mut g_imap_num = -1
     mut r = IMAP_T_END
     if i >= end { return }
     let c: i64 = p[i]
@@ -1376,13 +1376,13 @@ fn imap_fetch_items(c: *Imap, m: *ImapCmd, p: [u8], at: i64, end: i64) (r: i64) 
     let k: i64 = imap_token(p, at, end)
     if k != IMAP_T_OPEN { return }
     let i: i64 = g_imap_next
-    let uid: i64 = 0 - 1
-    let body_s: i64 = 0 - 1
-    let body_e: i64 = 0 - 1
+    let uid: i64 = -1
+    let body_s: i64 = -1
+    let body_e: i64 = -1
     let origin: i64 = 0
-    let flags_s: i64 = 0 - 1
-    let flags_e: i64 = 0 - 1
-    let size: i64 = 0 - 1
+    let flags_s: i64 = -1
+    let flags_e: i64 = -1
+    let size: i64 = -1
     let go: bool = true
     while go {
         mut k = imap_token(p, i, end)
@@ -1452,7 +1452,7 @@ fn imap_fetch_items(c: *Imap, m: *ImapCmd, p: [u8], at: i64, end: i64) (r: i64) 
                 mut m.count = body_e - body_s
             } else if m.data.len + body_e - body_s > m.max {
                 mut m.got = false
-                mut m.status = 0 - 5
+                mut m.status = -5
             } else {
                 mut r = buf_add(&m.data, p[body_s..body_e])
                 mut m.got = true
@@ -1488,7 +1488,7 @@ fn imap_response(c: *Imap, p: [u8], end: i64) (r: i64) {
             // an error of OAUTHBEARER or XOAUTH2: the client ends the exchange
             if m.mech == 2 { mut r = buf_str(&c.io.out, "AQ==\r\n") } else { mut r = buf_str(&c.io.out, "\r\n") }
         } else {
-            mut r = imap_fail(c, 0 - 1, "the server asked for more where nothing was sent")
+            mut r = imap_fail(c, -1, "the server asked for more where nothing was sent")
         }
         return
     }
@@ -1497,19 +1497,19 @@ fn imap_response(c: *Imap, p: [u8], end: i64) (r: i64) {
         return
     }
     // a tagged answer: A, the number of the command
-    let tag: i64 = 0 - 1
+    let tag: i64 = -1
     if k == IMAP_T_ATOM && first.len >= 2 && first[0] == 'A' {
         mut tag = 0
         for i in 1..first.len {
             if first[i] < '0' || first[i] > '9' {
-                mut tag = 0 - 1
+                mut tag = -1
             } else if tag >= 0 && tag < 1000000000000 {
                 mut tag = tag * 10 + first[i] - '0'
             }
         }
     }
     if m == 0 || tag != m.tag {
-        mut r = imap_fail(c, 0 - 1, "an answer to no command")
+        mut r = imap_fail(c, -1, "an answer to no command")
         return
     }
     let k2: i64 = imap_token(p, g_imap_next, end)
@@ -1585,14 +1585,14 @@ fn imap_untagged(c: *Imap, m: *ImapCmd, p: [u8], at: i64, end: i64) (r: i64) {
                 if imap_is(w, "PREAUTH") { mut c.authed = true }
                 mut r = imap_ready(c)
             } else {
-                mut r = imap_fail(c, 0 - 3, "the server refused the connection")
+                mut r = imap_fail(c, -3, "the server refused the connection")
             }
         }
     } else if imap_is(w, "BYE") {
         if c.at == IMAP_AT_GREETING {
-            mut r = imap_fail(c, 0 - 3, "the server refused the connection (BYE)")
+            mut r = imap_fail(c, -3, "the server refused the connection (BYE)")
         } else if m == 0 || m.kind != IMAP_K_LOGOUT {
-            mut r = imap_fail(c, 0 - 1, "the server ended the connection (BYE)")
+            mut r = imap_fail(c, -1, "the server ended the connection (BYE)")
         }
     } else if imap_is(w, "CAPABILITY") {
         mut r = imap_caps(c, p, after + 1, te)
@@ -1678,7 +1678,7 @@ fn imap_ready(c: *Imap) (r: i64) {
         if !c.has_caps {
             let x: *ImapCmd = imap_cmd(c, IMAP_K_CAPABILITY, true)
         } else if !imap_can(c, "STARTTLS") || c.cfg == 0 {
-            mut r = imap_fail(c, 0 - 4, "the server has no STARTTLS")
+            mut r = imap_fail(c, -4, "the server has no STARTTLS")
         } else {
             let x: *ImapCmd = imap_cmd(c, IMAP_K_STARTTLS, true)
         }
@@ -1697,13 +1697,13 @@ fn imap_answer(c: *Imap, m: *ImapCmd, status: i64) (r: i64) {
     } else if k == IMAP_K_STARTTLS {
         mut m.status = status
         if status != IMAP_OK {
-            mut r = imap_fail(c, 0 - 4, "the server refused STARTTLS")
+            mut r = imap_fail(c, -4, "the server refused STARTTLS")
         } else {
             // what came in plain text behind the answer is not trusted
             mut c.has_caps = false
             mut c.io.t = tls_client(c.cfg, c.host)
             if c.io.t == 0 {
-                mut r = imap_fail(c, 0 - 3, g_tls_err)
+                mut r = imap_fail(c, -3, g_tls_err)
             } else {
                 mut c.at = IMAP_AT_TLS
                 mut r = tls_push(c.io.t, c.io.fd)
@@ -1720,20 +1720,20 @@ fn imap_answer(c: *Imap, m: *ImapCmd, status: i64) (r: i64) {
             mut g_imap_err = "the server refused the login"
         }
     } else if k == IMAP_K_FETCH {
-        if m.status == 0 - 5 {
+        if m.status == -5 {
             let e: i64 = buf_clear(&m.reply)
             mut e = buf_str(&m.reply, "the message is larger than the limit")
         } else if status != IMAP_OK {
             mut m.status = status
         } else if !m.got && m.data.len == 0 {
-            mut m.status = 0 - 6
+            mut m.status = -6
             let e: i64 = buf_clear(&m.reply)
             mut e = buf_str(&m.reply, "no such message")
         } else if m.cut && m.got && m.data.len >= m.max {
             // the start of the message is there, as far as it was asked for
             mut m.status = IMAP_OK
         } else if m.got && !m.cut && m.size > m.max {
-            mut m.status = 0 - 5
+            mut m.status = -5
         } else if m.got && (m.size < 0 || m.data.len < m.size) && m.count == c.piece {
             // the next piece
             mut m.status = 0
@@ -1768,9 +1768,9 @@ fn imap_answer(c: *Imap, m: *ImapCmd, status: i64) (r: i64) {
     } else if k == IMAP_K_LOGOUT {
         mut m.status = status
         mut r = net_close(c.io.fd)
-        mut c.io.fd = 0 - 1
+        mut c.io.fd = -1
         mut c.at = IMAP_AT_CLOSED
-        mut r = imap_fail(c, 0 - 1, "logged out")
+        mut r = imap_fail(c, -1, "logged out")
     } else {
         mut m.status = status
     }
@@ -1780,7 +1780,7 @@ fn imap_answer(c: *Imap, m: *ImapCmd, status: i64) (r: i64) {
 
 // The socket of a new connection to the server: 0, or -1.
 fn imap_connect(c: *Imap) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let addrs: [NetIp] = make([NetIp], 8)
     let n: i64 = dns_lookup(c.host, 0, addrs)
     if n <= 0 {
@@ -1804,26 +1804,26 @@ fn imap_step(c: *Imap) (r: i64) {
     mut r = 0
     let e: i64 = 0
     if c.at == IMAP_AT_CLOSED {
-        mut r = 0 - 1
+        mut r = -1
         return
     }
     if c.at == IMAP_AT_NONE {
         if imap_waiting(c) == 0 {
             if c.logout {
                 mut c.at = IMAP_AT_CLOSED
-                mut r = 0 - 1
+                mut r = -1
             }
             return
         }
         if imap_connect(c) < 0 {
-            mut r = imap_fail(c, 0 - 3, g_imap_err)
+            mut r = imap_fail(c, -3, g_imap_err)
             return
         }
     }
     if c.at == IMAP_AT_CONNECT {
         if net_wait(c.io.fd, 4, 0) {
             if net_connected(c.io.fd) != 0 {
-                mut r = imap_fail(c, 0 - 3, "no connection")
+                mut r = imap_fail(c, -3, "no connection")
                 return
             }
             mut c.secure = false
@@ -1841,7 +1841,7 @@ fn imap_step(c: *Imap) (r: i64) {
                 mut c.io.t = 0
                 if c.cfg != 0 { mut c.io.t = tls_client(c.cfg, c.host) }
                 if c.io.t == 0 {
-                    mut r = imap_fail(c, 0 - 3, "IMAP_TLS needs a TlsConfig")
+                    mut r = imap_fail(c, -3, "IMAP_TLS needs a TlsConfig")
                     return
                 }
                 mut e = tls_push(c.io.t, c.io.fd)
@@ -1862,8 +1862,8 @@ fn imap_step(c: *Imap) (r: i64) {
                 mut c.scan = 0
                 let x: *ImapCmd = imap_cmd(c, IMAP_K_CAPABILITY, true)
             }
-        } else if k == 0 || k == 0 - 2 {
-            mut r = imap_fail(c, 0 - 3, g_tls_err)
+        } else if k == 0 || k == -2 {
+            mut r = imap_fail(c, -3, g_tls_err)
             return
         }
     }
@@ -1874,8 +1874,8 @@ fn imap_step(c: *Imap) (r: i64) {
         while go && (c.at == IMAP_AT_GREETING || c.at == IMAP_AT_READY) {
             let p: [u8] = buf_view(&c.io.inb)
             let end: i64 = imap_response_end(c, p)
-            if end == 0 - 2 {
-                mut e = imap_fail(c, 0 - 1, "a response of the server is too long")
+            if end == -2 {
+                mut e = imap_fail(c, -1, "a response of the server is too long")
                 mut go = false
             } else if end < 0 {
                 mut go = false
@@ -1909,11 +1909,11 @@ fn imap_step(c: *Imap) (r: i64) {
         if c.at != IMAP_AT_CLOSED && c.at != IMAP_AT_NONE {
             mut e = imap_io_flush(&c.io)
             if k < 0 || e < 0 {
-                mut e = imap_fail(c, 0 - 1, "the connection ended")
+                mut e = imap_fail(c, -1, "the connection ended")
             }
         }
     }
-    if c.at == IMAP_AT_CLOSED { mut r = 0 - 1 }
+    if c.at == IMAP_AT_CLOSED { mut r = -1 }
 }
 
 // Wait up to ms milliseconds for the connection (poll; it holds the

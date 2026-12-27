@@ -462,7 +462,7 @@ fn r255_fadd(h: i64, f: i64, g: i64) (r: i64) {
 }
 
 fn r255_fsub(h: i64, f: i64, g: i64) (r: i64) {
-    mut r = x25519_add(r255_v(h), r255_v(f), r255_v(g), 0 - 1)
+    mut r = x25519_add(r255_v(h), r255_v(f), r255_v(g), -1)
     mut r = x25519_carry(r255_v(h), r255_v(h))
 }
 
@@ -763,7 +763,7 @@ fn r255_decode(c: i64, p: i64, s: i64) (r: i64) {
     let dx: i64 = __alloca(R255_FE)
     let dy: i64 = __alloca(R255_FE)
     let one: i64 = __alloca(R255_FE)
-    mut r = 0 - 1
+    mut r = -1
     // s below p (the bytes again as they came) and not negative
     let e: i64 = x25519_read(r255_v(sf), view([u8], s, 32))
     mut e = r255_fbytes(b, sf)
@@ -881,7 +881,7 @@ fn r255_sc_add(c: i64, h: i64, f: i64, g: i64) (r: i64) {
 }
 
 fn r255_sc_sub(c: i64, h: i64, f: i64, g: i64) (r: i64) {
-    mut r = r255_add_l(view([i64], h, 10), view([i64], f, 10), view([i64], g, 10), 0 - 1)
+    mut r = r255_add_l(view([i64], h, 10), view([i64], f, 10), view([i64], g, 10), -1)
 }
 
 fn r255_sc_copy(h: i64, f: i64) (r: i64) {

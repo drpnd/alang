@@ -196,7 +196,7 @@ kernel fn blake2b_k(h: [i64], m: [i64], t: i64, last: i64) (r: i64) {
 // A state for an output of outlen bytes (1 to 64) and the key of kn bytes
 // at key (0 to 64; 0: no key): 0, or -1 for lengths that are not right.
 fn blake2b_init(st: i64, outlen: i64, key: *u8, kn: i64) (r: i64) secret key {
-    mut r = 0 - 1
+    mut r = -1
     if outlen < 1 || outlen > 64 || kn < 0 || kn > 64 { return }
     __mem_store(st, 0x6a09e667f3bcc908 ^ 0x01010000 ^ (kn << 8) ^ outlen)
     __mem_store(st + 8, 0xbb67ae8584caa73b)
@@ -261,7 +261,7 @@ fn blake2b_end(st: i64, out: i64) (r: i64) {
     for i in have..128 {
         __byte_store(st + 64, i, 0)
     }
-    mut r = blake2b_k(view([i64], st, 8), view([i64], st + 64, 16), total, 0 - 1)
+    mut r = blake2b_k(view([i64], st, 8), view([i64], st + 64, 16), total, -1)
     for i in 0..outlen {
         __byte_store(out, i, (__mem_load(st + (i >> 3) * 8) >> (8 * (i & 7))) & 255)
     }

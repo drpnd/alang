@@ -294,7 +294,7 @@ kernel fn rsa_mont_k(t: [i64], a: [i64], b: [i64], m: [i64], minv: i64, n: i64, 
     let mask: i64 = 0 - (((take | (0 - take)) >> 63) & 1)
     mut i = 0
     while i < n {
-        mut out[i] = (out[i] & mask) | (t[i] & (mask ^ (0 - 1)))
+        mut out[i] = (out[i] & mask) | (t[i] & (mask ^ (-1)))
         mut i = i + 1
     }
     mut r = 0
@@ -388,7 +388,7 @@ fn rsa_power(mm: *BnMod, x: [u8], d: [u8], out: [u8]) (r: i64) secret d {
 // bytes, k the bytes of n).  0, or -1 when the key or a length is not
 // right, -2 when the signature did not hold (a fault: sig is zeros).
 fn rsa_sign_pkcs1(n: [u8], e: [u8], d: [u8], h: i64, digest: [u8], sig: [u8]) (r: i64) secret d {
-    mut r = 0 - 1
+    mut r = -1
     let nb: [u8] = rsa_strip(n)
     let k: i64 = nb.len
     let hl: i64 = rsa_hash_len(h)
@@ -430,7 +430,7 @@ fn rsa_sign_pkcs1(n: [u8], e: [u8], d: [u8], h: i64, digest: [u8], sig: [u8]) (r
             for i in 0..k {
                 mut sig[i] = 0
             }
-            mut r = 0 - 2
+            mut r = -2
         }
     }
     free(m)
@@ -446,7 +446,7 @@ let g_rsa_end: i64 = 0     // where it ends
 // and its length made public: where its value starts (g_rsa_tag its tag,
 // g_rsa_end where it ends), or -1.
 fn rsa_der_at(p: [u8], at: i64, end: i64) (r: i64) secret p {
-    mut r = 0 - 1
+    mut r = -1
     if at < 0 || end > p.len || at + 2 > end { return }
     let tag: i64 = public(p[at])
     let n: i64 = public(p[at + 1])
@@ -469,14 +469,14 @@ fn rsa_der_at(p: [u8], at: i64, end: i64) (r: i64) secret p {
 
 fn rsa_der_want(p: [u8], at: i64, end: i64, tag: i64) (r: i64) secret p {
     mut r = rsa_der_at(p, at, end)
-    if r >= 0 && g_rsa_tag != tag { mut r = 0 - 1 }
+    if r >= 0 && g_rsa_tag != tag { mut r = -1 }
 }
 
 // Where the INTEGER at at of p starts without a zero in front of a top bit
 // (when its length is one more than out holds), to g_rsa_end: -1 when it
 // does not fit into out or is no INTEGER.
 fn rsa_der_int_at(p: [u8], at: i64, end: i64, out: [u8]) (r: i64) secret p {
-    mut r = 0 - 1
+    mut r = -1
     let v: i64 = rsa_der_want(p, at, end, 2)
     if v < 0 { return }
     let e: i64 = g_rsa_end
@@ -490,7 +490,7 @@ fn rsa_der_int_at(p: [u8], at: i64, end: i64, out: [u8]) (r: i64) secret p {
 // The INTEGER at at of p into out from the right with zeros in front,
 // its bytes public (the modulus, the exponent): where it ends, or -1.
 fn rsa_der_public(p: [u8], at: i64, end: i64, out: [u8]) (r: i64) secret p {
-    mut r = 0 - 1
+    mut r = -1
     let s: i64 = rsa_der_int_at(p, at, end, out)
     if s < 0 { return }
     let e: i64 = g_rsa_end
@@ -505,7 +505,7 @@ fn rsa_der_public(p: [u8], at: i64, end: i64, out: [u8]) (r: i64) secret p {
 
 // The same with its bytes secret (the private exponent).
 fn rsa_der_secret(p: [u8], at: i64, end: i64, out: [u8]) (r: i64) secret p {
-    mut r = 0 - 1
+    mut r = -1
     let s: i64 = rsa_der_int_at(p, at, end, out)
     if s < 0 { return }
     let e: i64 = g_rsa_end
@@ -520,7 +520,7 @@ fn rsa_der_secret(p: [u8], at: i64, end: i64, out: [u8]) (r: i64) secret p {
 
 // The length of the INTEGER at at of p without a zero in front, -1.
 fn rsa_der_int_len(p: [u8], at: i64, end: i64) (r: i64) secret p {
-    mut r = 0 - 1
+    mut r = -1
     let v: i64 = rsa_der_want(p, at, end, 2)
     if v < 0 { return }
     mut r = g_rsa_end - v
@@ -530,7 +530,7 @@ fn rsa_der_int_len(p: [u8], at: i64, end: i64) (r: i64) secret p {
 // The RSAPrivateKey of PKCS #1 (RFC 8017, A.1.2) at at of p into key: 0,
 // or -1 when it is not one.
 fn rsa_key_pkcs1(p: [u8], at: i64, end: i64, key: *RsaKey) (r: i64) secret p {
-    mut r = 0 - 1
+    mut r = -1
     let s: i64 = rsa_der_want(p, at, end, 0x30)
     if s < 0 { return }
     let se: i64 = g_rsa_end
@@ -560,7 +560,7 @@ fn rsa_key_pkcs1(p: [u8], at: i64, end: i64, key: *RsaKey) (r: i64) secret p {
 // g_rsa_oid the place and g_rsa_oid_len the length of the OID of its
 // algorithm; -1 when it is not one.
 fn rsa_pkcs8(p: [u8]) (r: i64) secret p {
-    mut r = 0 - 1
+    mut r = -1
     let s: i64 = rsa_der_want(p, 0, p.len, 0x30)
     if s < 0 { return }
     let se: i64 = g_rsa_end
@@ -600,7 +600,7 @@ fn rsa_is(p: [u8], at: i64, n: i64, h: string) (r: bool) secret p {
 // The RSA key of the DER der (PKCS #8, else PKCS #1) into key: 0, or -1
 // when it is neither.
 fn rsa_key_der(der: [u8], key: *RsaKey) (r: i64) secret der {
-    mut r = 0 - 1
+    mut r = -1
     let o: i64 = rsa_pkcs8(der)
     if o >= 0 {
         let oe: i64 = g_rsa_end
@@ -631,10 +631,10 @@ fn rsa_b64v(c: i64) (r: i64) {
 // lines of PEM, its dashes and its = are public; the digits are decoded
 // with masks.
 fn rsa_pem(pem: [u8], out: [u8]) (r: i64) secret pem {
-    mut r = 0 - 1
+    mut r = -1
     mut g_rsa_pem = 0
     // -----BEGIN
-    let begin: i64 = 0 - 1
+    let begin: i64 = -1
     let i: i64 = 0
     while begin < 0 && i + 11 <= pem.len {
         if rsa_text_at(pem, i, "-----BEGIN ") { mut begin = i + 11 }
@@ -670,7 +670,7 @@ fn rsa_pem(pem: [u8], out: [u8]) (r: i64) secret pem {
         } else if shape == 0 {
             let v: i64 = rsa_b64v(c)
             if public(v) == 64 {
-                mut r = 0 - 1
+                mut r = -1
                 mut done = true
             } else {
                 mut acc = ((acc << 6) | v) & 16777215
@@ -705,11 +705,11 @@ fn rsa_text_at(p: [u8], at: i64, s: string) (r: bool) secret p {
 // PKCS #1 "RSA PRIVATE KEY") into key: 0, or -1 when it is none of them,
 // -2 when it is encrypted (which this does not read).
 fn rsa_key_pem(pem: [u8], key: *RsaKey) (r: i64) secret pem {
-    mut r = 0 - 1
+    mut r = -1
     let der: [u8] = make([u8], pem.len)
     let n: i64 = rsa_pem(pem, der)
     if g_rsa_pem == 3 {
-        mut r = 0 - 2
+        mut r = -2
     } else if n > 0 && (g_rsa_pem == 1 || g_rsa_pem == 2) {
         mut r = rsa_key_der(der[0..n], key)
     }

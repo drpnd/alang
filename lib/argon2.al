@@ -483,19 +483,19 @@ fn argon2_hprime(out: i64, n: i64, a: i64, an: i64) (r: i64) {
 // above 2^32 - 1), -5 t below 1 (or above 2^32 - 1), -6 work too short, -7
 // an input of 4 GiB or more.
 fn argon2id(tag: [u8], pass: [u8], salt: [u8], secret: [u8], ad: [u8], m: i64, t: i64, p: i64, work: [u8]) (r: i64) secret pass, secret, tag {
-    mut r = 0 - 1
+    mut r = -1
     if tag.len < 4 { return }
-    mut r = 0 - 2
+    mut r = -2
     if salt.len < 8 { return }
-    mut r = 0 - 3
+    mut r = -3
     if p < 1 || p > 16777215 { return }
-    mut r = 0 - 4
+    mut r = -4
     if m < 8 * p || m > 4294967295 { return }
-    mut r = 0 - 5
+    mut r = -5
     if t < 1 || t > 4294967295 { return }
-    mut r = 0 - 6
+    mut r = -6
     if work.len < argon2_work(m, p) { return }
-    mut r = 0 - 7
+    mut r = -7
     if tag.len > 4294967295 || pass.len > 4294967295 || salt.len > 4294967295 || secret.len > 4294967295 || ad.len > 4294967295 { return }
     let mm: i64 = 4 * p * (m / (4 * p))     // m': blocks
     let q: i64 = mm / p                     // the columns of a lane
@@ -553,7 +553,7 @@ fn argon2id(tag: [u8], pass: [u8], salt: [u8], secret: [u8], ad: [u8], m: i64, t
                 let k: i64 = 0
                 if pass_no == 0 && s == 0 { mut k = 2 }
                 let keep: i64 = 0
-                if pass_no > 0 { mut keep = 0 - 1 }
+                if pass_no > 0 { mut keep = -1 }
                 while k < seg {
                     let j: i64 = s * seg + k
                     let before: i64 = j - 1

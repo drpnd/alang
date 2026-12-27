@@ -90,7 +90,7 @@ fn parse_edges(s: [u8], e: [i64]) (r: i64) {
     }
     mut r = m
     if ok == 0 || m == 0 {
-        mut r = 0 - 1
+        mut r = -1
     }
 }
 
@@ -321,13 +321,13 @@ fn demo() (r: i64) {
     __print_str_ln("1. A round: commitments to the shuffled colors, an edge, two openings.")
     let ok: i64 = 0
     for i in 0..300 {
-        mut ok = ok + round(e, m, col, n, 0 - 1, seen)
+        mut ok = ok + round(e, m, col, n, -1, seen)
     }
     mut r = count_line("   with a 3-coloring: ", ok, 300)
     mut ok = 0
-    let caught: i64 = 0 - 1
+    let caught: i64 = -1
     for i in 0..300 {
-        let pass: i64 = round(e, m, bad, n, 0 - 1, seen)
+        let pass: i64 = round(e, m, bad, n, -1, seen)
         if pass == 0 && caught < 0 {
             mut caught = i + 1
         }

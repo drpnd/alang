@@ -140,7 +140,7 @@ fn proc_close_from(first: i64, keep: i64) (r: i64) {
     let i: i64 = first
     let top: i64 = 0
     let nr: i64 = proc_nr(0, 436, 436, 575)
-    let e: i64 = 0 - 1
+    let e: i64 = -1
     if __target_os() != 0 {
         if keep >= first {
             mut e = 0
@@ -169,7 +169,7 @@ fn proc_close_from(first: i64, keep: i64) (r: i64) {
 // The working folder into the 1024 bytes at p: 1, or 0 when there is no
 // name for it.
 fn proc_cwd(p: i64) (r: i64) {
-    let k: i64 = 0 - 1
+    let k: i64 = -1
     if __target_os() == 0 {
         // fcntl(F_GETPATH) of the open folder
         let fd: i64 = __os_open(".", 0)
@@ -254,7 +254,7 @@ fn proc_start_env(path: string, argv: i64, envp: i64, dir: string, fds: i64, sec
             mut e = proc_dup(__mem_load(copy + i * 8), i)
             mut i = i + 1
         }
-        mut e = proc_close_from(4, 0 - 1)
+        mut e = proc_close_from(4, -1)
         mut me = proc_self()
         mut pid = proc_fork()
         if pid >= 0 && proc_self() != me {
@@ -338,7 +338,7 @@ fn proc_timer(ms: i64, fd: i64) (r: i64) {
 // The same every ms milliseconds, until proc_end or until nobody has the
 // other end of the pair any more.
 fn proc_ticker(ms: i64, fd: i64) (r: i64) {
-    mut r = proc_clock(ms, fd, 0 - 1)
+    mut r = proc_clock(ms, fd, -1)
 }
 
 // n times, -1: without an end.

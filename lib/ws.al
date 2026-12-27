@@ -186,14 +186,14 @@ fn ws_take(b: *Buf, max: i64) (r: i64) {
         if n == 127 { mut head = 10 }
         // the last frame of its message, no extension, masked
         if (s[0] & 240) != 128 || s[1] < 128 {
-            mut r = 0 - 1
+            mut r = -1
         }
         // a kind of its own (a continuation would wait for ever)
         if kind != 1 && kind != 2 && kind != 8 && kind != 9 && kind != 10 {
-            mut r = 0 - 1
+            mut r = -1
         }
         if kind >= 8 && n > 125 {
-            mut r = 0 - 1
+            mut r = -1
         }
         if r == 0 && s.len >= head + 4 {
             if head > 2 {
@@ -205,7 +205,7 @@ fn ws_take(b: *Buf, max: i64) (r: i64) {
                 }
             }
             if n < 0 || n > max {
-                mut r = 0 - 1
+                mut r = -1
             } else {
                 if s.len >= head + 4 + n {
                     mut r = s[0] & 15

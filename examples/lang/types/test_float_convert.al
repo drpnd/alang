@@ -16,7 +16,7 @@ fn main() (r: i64)
     let x: f64 = 2.5
     let two: f64 = 2.0
     let k: i64 = 3
-    let m: i64 = 0 - 3
+    let m: i64 = -3
 
     // Comparisons of a float with a whole number, on either side: 8
     if x < k { mut ok = ok + 1 }

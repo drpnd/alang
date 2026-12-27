@@ -79,7 +79,7 @@ struct X509 {
 // (g_der_tag its tag, g_der_end where it ends), or -1 when it does not fit
 // or is not DER.
 fn der_at(p: [u8], at: i64, end: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if at < 0 || end > p.len || at + 2 > end { return }
     let tag: i64 = p[at]
     // tags of one byte only
@@ -108,7 +108,7 @@ fn der_at(p: [u8], at: i64, end: i64) (r: i64) {
 // -1.
 fn der_want(p: [u8], at: i64, end: i64, tag: i64) (r: i64) {
     mut r = der_at(p, at, end)
-    if r >= 0 && g_der_tag != tag { mut r = 0 - 1 }
+    if r >= 0 && g_der_tag != tag { mut r = -1 }
 }
 
 // 1 when the n bytes of p at at are the hex digits h.
@@ -142,7 +142,7 @@ fn x509_days(y: i64, m: i64, d: i64) (r: i64) {
 // seconds since 1970, or -1 when it is not one in the form of RFC 5280
 // (with seconds and Z).
 fn x509_time(p: [u8], tag: i64, at: i64, n: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let k: i64 = 0
     if tag == 23 && n == 13 { mut k = 2 }
     if tag == 24 && n == 15 { mut k = 4 }
@@ -252,7 +252,7 @@ fn x509_ext(p: [u8], v: i64, e: i64, c: *X509) (r: bool) {
     if x < 0 || g_der_tag != 4 || g_der_end != e { return }
     let xe: i64 = e
     // id-ce: 55 1d NN
-    let ce: i64 = 0 - 1
+    let ce: i64 = -1
     if on == 3 && p[oid] == 0x55 && p[oid + 1] == 0x1d { mut ce = p[oid + 2] }
     mut r = true
     if ce == 19 {
@@ -264,7 +264,7 @@ fn x509_ext(p: [u8], v: i64, e: i64, c: *X509) (r: bool) {
         }
         let se: i64 = g_der_end
         mut c.ca = 0
-        mut c.path_len = 0 - 1
+        mut c.path_len = -1
         let q: i64 = s
         if q < se {
             let b: i64 = der_at(p, q, se)
@@ -354,9 +354,9 @@ fn x509_parse(der: [u8], c: *X509) (r: bool) {
     mut g_x509_err = "a certificate is not DER of X.509"
     mut c.der = der
     mut c.key_kind = 0
-    mut c.ca = 0 - 1
-    mut c.path_len = 0 - 1
-    mut c.usage = 0 - 1
+    mut c.ca = -1
+    mut c.path_len = -1
+    mut c.usage = -1
     mut c.eku = 0
     mut c.san = der[0..0]
     mut c.permitted = der[0..0]
@@ -809,7 +809,7 @@ fn x509_store_add(s: *X509Store, der: [u8]) (r: bool) {
 }
 
 fn x509_b64(c: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     if c >= 65 && c <= 90 { mut r = c - 65 }
     if c >= 97 && c <= 122 { mut r = c - 71 }
     if c >= 48 && c <= 57 { mut r = c + 4 }
@@ -871,7 +871,7 @@ fn x509_store_pem(s: *X509Store, pem: [u8]) (r: i64) {
 // The certificates of the PEM file at path: how many, or -1 when it
 // cannot be read.
 fn x509_store_file(s: *X509Store, path: string) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let b: [u8] = os_read_file(path)
     if b.len > 0 {
         mut r = x509_store_pem(s, b)
@@ -885,7 +885,7 @@ fn x509_store_file(s: *X509Store, path: string) (r: i64) {
 // older than the roots of its Keychain), /etc/ssl/cert.pem (macOS,
 // Alpine, FreeBSD), FreeBSD's package.  How many, or -1 for none.
 fn x509_system_roots(s: *X509Store) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let env: string = os_env("SSL_CERT_FILE")
     if str_len(env) > 0 { mut r = x509_store_file(s, env) }
     if r <= 0 { mut r = x509_store_file(s, "/etc/ssl/certs/ca-certificates.crt") }
@@ -895,7 +895,7 @@ fn x509_system_roots(s: *X509Store) (r: i64) {
     if r <= 0 { mut r = x509_store_file(s, "/opt/local/share/curl/curl-ca-bundle.crt") }
     if r <= 0 { mut r = x509_store_file(s, "/etc/ssl/cert.pem") }
     if r <= 0 { mut r = x509_store_file(s, "/usr/local/share/certs/ca-root-nss.crt") }
-    if r <= 0 { mut r = 0 - 1 }
+    if r <= 0 { mut r = -1 }
 }
 
 // The state of a search for a path.

@@ -24,7 +24,7 @@ let g_count: i64 = 0
 
 export fn ints() (r: string)
 {
-    mut r = h_ints(0 - 5, 250, 0 - 300, 65000, 0 - 70000, 4000000000, 9007199254740993, u64(0 - 1))
+    mut r = h_ints(-5, 250, -300, 65000, -70000, 4000000000, 9007199254740993, u64(-1))
 }
 
 export fn floats(a: f32, b: f64) (r: f64)
@@ -81,7 +81,7 @@ export fn slices() (r: f64)
     mut zs[3] = 255
     let is: [i32] = make([i32], 3)
     mut is[0] = 1
-    mut is[1] = 0 - 2
+    mut is[1] = -2
     mut is[2] = 3
     h_double(is)
     for v in is {

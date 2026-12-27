@@ -210,7 +210,7 @@ fn index_select(li: i64, b: i64, pos: i64) (r: i64) {
     let n: i64 = pos + 1
     mut r = 0
     if n <= g_isel_max {
-        mut g_iseln[b] = 0 - 1
+        mut g_iseln[b] = -1
         return
     }
     let k: i64 = g_isel_max
@@ -458,7 +458,7 @@ fn mla(li: i64) (r: i64) {
         if idx == 1 {
             mut r = index_select(li, b, g_bpos + b)
         } else if idx == 0 {
-            mut g_iseln[b] = 0 - 1
+            mut g_iseln[b] = -1
         }
         mut b = b + 1
     }

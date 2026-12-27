@@ -238,7 +238,7 @@ fn mail_count(h: *MailHead, name: string) (r: i64) {
 // The place in h.fields of the field of the name (any case) that is the
 // k-th of that name from the top (0 the first), or -1.
 fn mail_find(h: *MailHead, name: string, k: i64) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let seen: i64 = 0
     let i: i64 = 0
     while r < 0 && i < h.count {
@@ -447,7 +447,7 @@ fn mail_take(b: *Buf) (r: [u8]) {
 // The addr-spec at i of v (where its local part starts): the local part
 // into lb, the domain into db; where it ends, or -1.
 fn mail_spec(v: [u8], at: i64, lb: *Buf, db: *Buf) (r: i64) {
-    mut r = 0 - 1
+    mut r = -1
     let i: i64 = at
     // the local part: words with dots between
     let words: i64 = 0
@@ -623,7 +623,7 @@ fn mail_addrs(v: [u8], out: [MailAddr]) (r: i64) {
     if r > out.len { mut r = out.len }
     if bad {
         mail_addrs_free(out, r)
-        mut r = 0 - 1
+        mut r = -1
     }
     let e: i64 = buf_free(nb)
     mut e = buf_free(lb)
