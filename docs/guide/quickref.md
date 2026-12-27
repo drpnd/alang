@@ -193,7 +193,9 @@ one argument
 ## Libraries (`lib/`)
 
 `os`, `str`, `time` and `sys` (files, strings, clocks, random bytes: the
-names over the `__` builtins), `buf` (growing buffers), `vec`, `map`,
+names over the `__` builtins), `buf` (growing buffers), `lineedit` (a
+line from the terminal with the keys of a shell: `ed.read("> ")`, texts
+of several lines, Ctrl-C that stops an answer; `term` below it), `vec`, `map`,
 `set` (lists, hash maps, sets, with methods), `json` (parse to a tape,
 write), `net` (TCP for coroutines, IPv6, access lists), `udp`, `dns`
 (addresses, TXT, MX and PTR records), `http` (server), `ws` (WebSocket
@@ -270,4 +272,5 @@ No fixed number of digits for floats: [libraries](libraries.md).
 | file systems in user space | [FUSE](libraries.md#file-systems-in-user-space-fuse) |
 | objects named by their hash, large data between daemons | [the store](libraries.md#the-store-objects-and-names), [references](distributed.md#large-data-references-to-objects) |
 | what a stretch of code costs, a profile | [where the time goes](debugging.md#where-the-time-goes) |
+| a prompt on the terminal with the keys of a shell | [the terminal](libraries.md#the-terminal-a-line-with-keys) |
 | grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |

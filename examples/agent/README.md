@@ -70,9 +70,15 @@ One question, and an assistant with its tools:
 /tmp/assistant --confirm                            # a chat; it asks before every tool
 ```
 
-In the chat every line is a question, `/reset` starts a new
+In the chat every text typed is a question, `/reset` starts a new
 conversation, and `/quit` ends it. The tools that ran are named on the
-standard error.
+standard error. On a terminal the chat reads with `lib/lineedit.al`: the
+keys of a shell (the arrows, Ctrl-A, Ctrl-E, Ctrl-W, ...), Up, Down and
+Ctrl-R for the questions before (`--history FILE` keeps them from run to
+run), Alt-Enter or a `\` at the end of the line for a new line in a
+question, a pasted text with its lines, and Ctrl-C, which stops an
+answer and takes its question back out of the conversation; `/help`
+lists the keys. Through a pipe every line is a question.
 
 A bot with its page, and the same over HTTP:
 

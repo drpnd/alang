@@ -6,6 +6,8 @@
 // made a slice by cs.  The program's name in messages is the backend's
 // (be_name, backend.al).
 
+import "lib/term.al"
+
 // === Printing ===
 
 let g_out: i64 = 0      // a buffer for one line of output
@@ -59,12 +61,14 @@ fn put_char(fd: i64, c: i64) (r: i64) {
 }
 
 // "NAME: msg" and a newline on the standard error (NAME the program's),
-// then the end of the program with status 1.
+// then the end of the program with status 1.  (The terminal gives whole
+// lines again, should the chat have had its keys: lib/term.al.)
 fn fail(msg: string) (r: i64) {
     mut r = put_str(2, be_name())
     mut r = put_str(2, ": ")
     mut r = put_str(2, msg)
     mut r = put_char(2, 10)
+    term_end()
     __os_exit(1)
 }
 
@@ -72,6 +76,7 @@ fn fail(msg: string) (r: i64) {
 fn fail_bare(msg: string) (r: i64) {
     mut r = put_str(2, msg)
     mut r = put_char(2, 10)
+    term_end()
     __os_exit(1)
 }
 

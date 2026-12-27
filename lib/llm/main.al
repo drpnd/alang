@@ -2,7 +2,8 @@
 //
 //   PROGRAM MODEL [--tokens N] [--prompt T,T,...] [--batch B]
 //           [--max-pos P] [--trace] [the backend's options]
-//   PROGRAM MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE] ...
+//   PROGRAM MODEL --chat [--system TEXT] [--reply N] [--history FILE]
+//           [--tokenizer FILE] ...
 //   PROGRAM MODEL --serve [--host H]... [--port P] [--allow NETS]...
 //           [--deny NETS]... [--api-key KEY] [--origin ORIGINS]...
 //           [--model-name NAME] [--read S] [--system TEXT] [--reply N] ...
@@ -24,10 +25,14 @@
 //                 in, the token out and the largest logit times 10^6
 //                 (with --chat: "in T" on the standard error for every
 //                 token run)
-//   --chat        a conversation in the template's turns: one message per
+//   --chat        a conversation in the template's turns: a message
+//                 typed on the terminal with the keys of a shell and
+//                 several lines if wanted (lib/lineedit.al), or one per
 //                 line of the standard input, the answer as it comes
 //                 (chat.al; --system TEXT adds a system turn, --reply N
-//                 ends an answer after N tokens, default 2048)
+//                 ends an answer after N tokens, default 2048, Ctrl-C
+//                 ends it at once; --history FILE keeps the messages
+//                 for Up, Down and Ctrl-R from run to run)
 //   --serve       an HTTP server with OpenAI's chat completions (serve.al,
 //                 which has its options)
 //   --logits F    write the logits after the last token of the run into
@@ -54,6 +59,7 @@ fn main(args: [string]) (r: i64) {
     let tokenizer: i64 = 0
     let system: i64 = 0
     let reply_max: i64 = 2048
+    let history: i64 = 0
     let encode: i64 = 0
     let decode: i64 = 0
     let maxpos_given: i64 = 0
@@ -97,6 +103,12 @@ fn main(args: [string]) (r: i64) {
                 } else {
                 if arg_is(a, "--reply") == 1 {
                     mut reply_max = arg_num(v)
+                    mut i = i + 1
+                } else if arg_is(a, "--history") == 1 {
+                    if v == 0 {
+                        mut r = fail("--history takes a file")
+                    }
+                    mut history = v
                     mut i = i + 1
                 } else {
                 if arg_is(a, "--encode") == 1 {
@@ -189,7 +201,7 @@ fn main(args: [string]) (r: i64) {
         mut r = put_str(2, be_name())
         mut r = put_str(2, ": usage: ")
         mut r = put_str(2, be_name())
-        mut r = put_str(2, " MODEL [--chat | --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]... [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--template NAME] [--tokens N] [--prompt T,T,...] [--batch B] [--max-pos P] [--trace]")
+        mut r = put_str(2, " MODEL [--chat | --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]... [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--history FILE] [--tokenizer FILE] [--template NAME] [--tokens N] [--prompt T,T,...] [--batch B] [--max-pos P] [--trace]")
         mut r = fail_bare(be_usage())
     }
     if np == 0 {
@@ -258,7 +270,7 @@ fn main(args: [string]) (r: i64) {
         if g_srv_on == 1 {
             mut r = srv_serve(model, reply_max, system)
         } else {
-            mut r = chat(system, reply_max)
+            mut r = chat(system, reply_max, history)
         }
         __os_exit(0)
     }

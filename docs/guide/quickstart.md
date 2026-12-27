@@ -742,6 +742,13 @@ curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/jso
     -d '{"model": "gemma", "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
+- On the terminal the chat reads with the keys of a shell: the arrows,
+  Ctrl-A, Ctrl-E, Ctrl-W, Up and Ctrl-R for the messages before. Enter
+  sends the message; Alt-Enter, Ctrl-J or a `\` at the end of the line
+  starts a new line in it, and a pasted text keeps its lines. Ctrl-C
+  stops an answer, `/clear` starts over, `/help` lists the keys, and
+  Ctrl-D or `/quit` ends
+  ([the terminal](libraries.md#the-terminal-a-line-with-keys)).
 - The program makes 8-bit copies of the matrices when it starts, and
   the CPU engine multiplies them on every core. On an M5 Max, E4B-it
   writes a token in 21 to 24 ms on the CPU and in 20 ms on the GPU,

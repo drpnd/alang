@@ -44,7 +44,9 @@ alang is a data flow programming language with a self-hosting compiler.
     `~/.cache/alang/seed` (`ALANG_SEED_DIR`).
 
 Other directories: `lib/` (libraries in alang: buffers, lists and maps,
-JSON, a store of objects named by their BLAKE3 hash (`lib/store.al`,
+JSON, a line editor for the terminal (`lib/lineedit.al`, the keys of a
+shell for the chats, on `lib/term.al`; `lib/term_width.al` is written by
+`lib/tests/term_width.py`), a store of objects named by their BLAKE3 hash (`lib/store.al`,
 `lib/blake3.al`; its tool `dfvm-store` is `dfvm/store/store.al`; in a
 graph `lib/graph_store.al`, which the compiler takes in for a node that
 says `memo` and for `source("store:NAME")` and `sink("store:NAME")`),

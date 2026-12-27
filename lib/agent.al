@@ -41,6 +41,8 @@
 // What the agent does can be watched and stopped: a.on_text gets the
 // text of the model as it comes, a.on_call the name and the arguments of
 // a tool before it runs (false refuses the call), a.on_result its result.
+// a.stop() gives a question up, and a.take_back() also takes it out of
+// the conversation with what followed it.
 // The functions of a tool run one after the other, in the thread that
 // asks: one that takes long holds up everything else of that thread.
 //
@@ -124,6 +126,7 @@ struct Agent {
     in_tokens: i64,             // the tokens of all requests of the agent
     out_tokens: i64,
     question: Buf,              // the question that waits for the summary
+    asked_at: i64,              // the messages of the conversation before the last question
     text: Buf,                  // the text of the model for delta
     told: i64,
     out: Buf,                   // the result of a tool
@@ -607,12 +610,14 @@ impl Agent {
         }
         if self.summarize_at > 0 && self.size > self.summarize_at && self.chat.len() > 0 {
             llm_set(&self.question, llm_lit(text))
+            mut self.asked_at = self.chat.len()
             self.chat.user("The conversation above is about to be replaced by a summary of it, so that it can go on in less space. Write that summary now: what the user wants, what has been done and found so far (with the exact names, numbers, paths and results that later steps need), what was decided, and what is still open. Write only the summary, and call no tool.")
             mut self.call = self.llm.start(self.chat, self.defs.items())
             mut self.state = AGENT_SUMMING
             return
         }
         self.forget()
+        mut self.asked_at = self.chat.len()
         self.chat.user(text)
         self.request()
     }
@@ -667,6 +672,7 @@ impl Agent {
             self.forget()
         }
         buf_add(q, buf_view(&self.question))
+        mut self.asked_at = self.chat.len()
         self.chat.user(llm_cstr(q))
         buf_free(q)
         free(q)
@@ -1038,6 +1044,18 @@ impl Agent {
             mut self.call = 0
         }
         mut self.state = AGENT_IDLE
+    }
+
+    // Give up the question that was asked last, and take it out of the
+    // conversation with everything that followed it (what the model
+    // said, the calls of tools and their results): the conversation is
+    // as it was before the question, for a person who stops an answer
+    // and asks something else.
+    fn take_back(self: *Agent) {
+        self.stop()
+        while self.chat.len() > self.asked_at {
+            self.drop_last()
+        }
     }
 
     // A new conversation: the messages go, the system prompt and the

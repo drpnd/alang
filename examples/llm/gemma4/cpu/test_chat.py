@@ -14,6 +14,17 @@ the library's tokens of Gemma 4's turn format around the messages
 (<bos><|turn>user\\n...<turn|>\\n<|turn>model\\n, the answer, then
 <turn|>\\n before the next turn), /clear must start again with <bos>,
 and the text written must be the library's text of the answer's tokens.
+A message between \"\"\" marks has several lines.
+
+Part 3 (the chat on a terminal): the same on a pseudo-terminal
+(lib/tests/ptyterm.py), where the chat reads with the line editor of
+lib/lineedit.al: a message of two lines typed with Alt-Enter and one
+between \"\"\" marks, an answer that Ctrl-C stops, a message found again
+with Up, /clear ended by Tab, /help, the file of --history, and Ctrl-D.
+The tokens that run must be those of the messages, and the terminal must
+be left as it was.  Then an answer of many tokens that Ctrl-C stops in
+its middle: the tokens that ran are those written, and the next message
+goes on behind them.
 
 Without TOKENIZER_JSON the script makes a small Gemma-style tokenizer
 (BPE with byte fallback, spaces as U+2581) from the repository's text;
@@ -83,14 +94,9 @@ def texts():
     return out
 
 
-def chat_case(exe, model, tok, tok_path, messages, system):
-    reply_max = 6
-    args = [exe, model, "--chat", "--tokenizer", tok_path, "--trace", "--reply", str(reply_max), "--shared", "2",
-            "--workers", "2"]
-    if system:
-        args += ["--system", system]
-    run = subprocess.run(args, input=("\n".join(messages) + "\n").encode(), capture_output=True, timeout=600)
-    fed = [int(l[3:]) for l in run.stderr.decode(errors="replace").split("\n") if l.startswith("in ")]
+def turns_check(tok, fed, messages, system, reply_max):
+    """The tokens that ran (fed) against the messages of a chat: (ok, why,
+    the text that a pipe gets)."""
     v = tok.get_vocab()
     bos = v["<bos>"]
     head = ""
@@ -113,8 +119,8 @@ def chat_case(exe, model, tok, tok_path, messages, system):
         turns.append(exp)
     pos = 0
     want_out = b""
-    ok = run.returncode == 0
-    why = "exit %d" % run.returncode
+    ok = True
+    why = ""
     for k, exp in enumerate(turns):
         want_out += b"> "
         if exp is None:
@@ -138,10 +144,156 @@ def chat_case(exe, model, tok, tok_path, messages, system):
     if ok and pos != len(fed):
         ok = False
         why = "%d tokens ran after the last answer" % (len(fed) - pos)
+    return ok, why, want_out
+
+
+def chat_case(exe, model, tok, tok_path, messages, system, typed=None):
+    """The messages, one a line (or as typed says them), through a pipe."""
+    reply_max = 6
+    args = [exe, model, "--chat", "--tokenizer", tok_path, "--trace", "--reply", str(reply_max), "--shared", "2",
+            "--workers", "2"]
+    if system:
+        args += ["--system", system]
+    if typed is None:
+        typed = ("\n".join(messages) + "\n").encode()
+    run = subprocess.run(args, input=typed, capture_output=True, timeout=600)
+    fed = [int(l[3:]) for l in run.stderr.decode(errors="replace").split("\n") if l.startswith("in ")]
+    ok, why, want_out = turns_check(tok, fed, messages, system, reply_max)
+    if run.returncode != 0:
+        ok = False
+        why = "exit %d" % run.returncode
     if ok and run.stdout != want_out:
         ok = False
         why = "the text written differs:\n  got  %r\n  want %r" % (run.stdout[:200], want_out[:200])
     return ok, why, len(fed)
+
+
+def terminal_case(exe, model, tok, tok_path, work):
+    """The chat on a pseudo-terminal: (ok, why, the tokens that ran)."""
+    sys.path.insert(0, os.path.join(ROOT, "lib", "tests"))
+    from ptyterm import Term
+    import time
+    err_path = os.path.join(work, "terminal.err")
+    hist = os.path.join(work, "history")
+    t = Term([exe, model, "--chat", "--tokenizer", tok_path, "--trace", "--reply", "6", "--shared", "2",
+              "--workers", "2", "--history", hist], errors=open(err_path, "wb"))
+
+    def errors():
+        return open(err_path, "rb").read()
+
+    def answered(n, seconds=60):
+        """Waits for the line that ends answer number n and the prompt behind it."""
+        end = time.time() + seconds
+        while errors().count(b"positions used") < n and time.time() < end:
+            time.sleep(0.02)
+        return errors().count(b"positions used") >= n and t.expect(b"\x1b[?2004h")
+
+    up = b"\x1b[A"
+    why = ""
+    if not t.expect(b"> ", 120):
+        why = "no prompt: " + repr(errors()[-300:])
+    steps = [
+        (b"Hello\x1b\rworld\r", 1, "a message of two lines"),
+        (b"again\r\x03", 2, "an answer that Ctrl-C stops"),
+        (b'"""\rline one\rline two\r"""\r', 3, "a message between marks"),
+        (up + up + up + b"\r", 4, "a message found with Up"),
+        (b"/cl\t\r", 4, "/clear"),
+        (b"after\x01The day \r", 5, "a message after /clear"),
+        (b"/help\r", 5, "/help"),
+    ]
+    for keys, n, name in steps:
+        if why:
+            break
+        t.send(keys)
+        if not answered(n):
+            why = name + ": no answer: " + repr(errors()[-300:]) + repr(t.seen[-200:])
+        elif name in ("/clear", "/help") and not t.expect(b"> "):
+            why = name + ": no prompt"
+    if not why:
+        t.send(b"\x04")
+    rc, same = t.end()
+    err = errors()
+    fed = [int(l[3:]) for l in err.decode(errors="replace").split("\n") if l.startswith("in ")]
+    messages = ["Hello\nworld", "again", "line one\nline two", "again", "/clear", "The day after"]
+    if not why:
+        ok, why, _ = turns_check(tok, fed, messages, None, 6)
+    lines = [l for l in err.split(b"\n") if b"positions used" in l]
+    if not why and (rc != 0 or not same):
+        why = "exit %d, the terminal %s" % (rc, "as it was" if same else "not as it was")
+    if not why and not (len(lines) == 5 and b" 0 written" in lines[1] and lines[1].endswith(b"; stopped]")
+                        and sum(l.endswith(b"; stopped]") for l in lines) == 1):
+        why = "the answer that Ctrl-C stopped: " + repr(lines)
+    if not why and b"(the conversation starts over)" not in err:
+        why = "/clear did not start over"
+    if not why and b"Alt-Enter" not in err.split(b"(the conversation starts over)")[1]:
+        why = "/help did not name the keys"
+    kept = open(hist, "rb").read() if os.path.exists(hist) else b""
+    want = b"Hello\\nworld\nagain\nline one\\nline two\nagain\n/clear\nThe day after\n/help\n"
+    if not why and kept != want:
+        why = "the file of --history is %r, want %r" % (kept, want)
+    return not why, why, len(fed)
+
+
+def stop_case(exe, model, tok, tok_path, work):
+    """An answer of many tokens that Ctrl-C stops in its middle, on a
+    pseudo-terminal: (ok, why, the tokens of the answer).  The tokens
+    that ran are those that were written, and the next message follows
+    them as it follows a whole answer."""
+    sys.path.insert(0, os.path.join(ROOT, "lib", "tests"))
+    from ptyterm import Term
+    import re
+    import time
+    why = "Ctrl-C never came before the end of the answer"
+    for attempt in range(3):
+        err_path = os.path.join(work, "stop%d.err" % attempt)
+        t = Term([exe, model, "--chat", "--tokenizer", tok_path, "--trace", "--reply", "50000", "--max-pos", "120000",
+                  "--shared", "2", "--workers", "2"], errors=open(err_path, "wb"))
+
+        def lines():
+            return [l for l in open(err_path, "rb").read().split(b"\n") if b"positions used" in l]
+
+        def answered(n, seconds=120):
+            end = time.time() + seconds
+            while len(lines()) < n and time.time() < end:
+                time.sleep(0.02)
+            return len(lines()) >= n and t.expect(b"\x1b[?2004h")
+
+        if not t.expect(b"> ", 120):
+            t.end(1)
+            return False, "no prompt", 0
+        t.send(b"Tell me a long story\r")
+        # the answer has begun when something comes behind the line that was typed
+        began = t.expect(b"story\r\r\n", 60) and t.expect(b"\x1b[?2004l", 60)
+        end = time.time() + 60
+        while began and not t.seen and time.time() < end and not lines():
+            t.expect(b"\0", 0.01)
+        t.send(b"\x03")
+        if not answered(1):
+            t.end(1)
+            return False, "no end of the answer that Ctrl-C stopped", 0
+        t.send(b"And then?\r\x03")
+        ok2 = answered(2)
+        t.send(b"\x04")
+        rc, same = t.end()
+        ls = lines()
+        if not ok2 or rc != 0 or not same:
+            return False, "after the answer that was stopped: exit %d, the terminal %s" % (rc, "as it was" if same else "not as it was"), 0
+        if not ls[0].endswith(b"; stopped]"):
+            continue                                # the answer ended by itself first: once more
+        written = int(re.search(rb", (\d+) written", ls[0]).group(1))
+        fed = [int(l[3:]) for l in open(err_path, "rb").read().decode(errors="replace").split("\n") if l.startswith("in ")]
+        bos = tok.get_vocab()["<bos>"]
+        first = [bos] + tok.encode("<|turn>user\nTell me a long story<turn|>\n<|turn>model\n", add_special_tokens=False).ids
+        second = tok.encode("<turn|>\n<|turn>user\nAnd then?<turn|>\n<|turn>model\n", add_special_tokens=False).ids
+        if fed[:len(first)] != first:
+            return False, "the first message ran as %s" % fed[:len(first)], 0
+        if fed[len(first) + written:] != second:
+            return False, ("%d tokens written, and behind them ran %s, want %s"
+                           % (written, fed[len(first) + written:len(first) + written + len(second) + 4], second)), written
+        if written == 0 or not ls[1].endswith(b"; stopped]") or b" 0 written" not in ls[1]:
+            return False, "the lines of the two answers: %r" % ls, written
+        return True, "", written
+    return False, why, 0
 
 
 def main():
@@ -201,6 +353,36 @@ def main():
                   % (" with a system turn" if system else "", n))
         else:
             print("FAIL: chat: " + why)
+            fails += 1
+    # messages of several lines between """ marks
+    typed = b'Hi\n"""\ndef f():\n    return 1\n\nWhy?\n"""\n  """one line"""\n"""two\nlines"""\nlast'
+    messages = ["Hi", "def f():\n    return 1\n\nWhy?", "one line", "two\nlines", "last"]
+    ok, why, n = chat_case(exe, model, tok, tok_path, messages, None, typed)
+    if ok:
+        print("PASS: chat with messages of several lines: %d tokens ran in the turn format" % n)
+    else:
+        print("FAIL: chat with messages of several lines: " + why)
+        fails += 1
+
+    # Part 3: the chat on a terminal
+    try:
+        import pty, termios
+    except ImportError:
+        pty = None
+    if pty is None:
+        print("SKIP: the chat on a terminal (this Python has no pty)")
+    else:
+        ok, why, n = terminal_case(exe, model, tok, tok_path, work)
+        if ok:
+            print("PASS: chat on a terminal: %d tokens ran in the turn format; lines, Ctrl-C, Up, Tab and the history" % n)
+        else:
+            print("FAIL: chat on a terminal: " + why)
+            fails += 1
+        ok, why, n = stop_case(exe, model, tok, tok_path, work)
+        if ok:
+            print("PASS: chat on a terminal: Ctrl-C stopped an answer after %d tokens, and the conversation went on" % n)
+        else:
+            print("FAIL: chat on a terminal: an answer that Ctrl-C stops: " + why)
             fails += 1
     sys.exit(1 if fails else 0)
 

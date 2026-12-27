@@ -118,8 +118,7 @@ $G $M --tokens 32
 The base models give other tokens: `496 3207 600` (E4B,
 `models--google--gemma-4-E4B`) and `9079 236761 108` (E2B).
 
-A chat with an instruction-tuned model, one message per line, the
-answer as it comes:
+A chat with an instruction-tuned model, the answer as it comes:
 
 ```
 $G $M --chat
@@ -128,7 +127,14 @@ echo "What is the capital of France?" | $G $M --chat    # one message
 ```
 
 In a chat, `/clear` starts over and `/quit` (or the end of the input)
-ends. Over ssh, use `ssh -t` for an interactive chat.
+ends. On a terminal the message is typed with the keys of a shell (the
+arrows, Ctrl-A, Ctrl-E, Ctrl-W, Up and Ctrl-R for the messages before);
+Alt-Enter, or a `\` at the end of the line, starts a new line in it, and
+a pasted text keeps its lines; Ctrl-C stops an answer; `/help` lists the
+keys, and `--history FILE` keeps the messages from run to run
+([`cpu/README.md`](cpu/README.md#chat)). Through a pipe every line is a
+message, and one that starts with `"""` goes on until a line ends with
+`"""`. Over ssh, use `ssh -t` for an interactive chat.
 
 An HTTP server with OpenAI's chat completions (`POST
 /v1/chat/completions`, whole or streamed, `GET /v1/models`), for

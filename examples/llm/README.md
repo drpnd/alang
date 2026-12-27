@@ -79,14 +79,27 @@ checked instead, and how, is in the library's
 ## Run
 
 ```
-/tmp/llm MODEL --chat [--system TEXT] [--reply N]
+/tmp/llm MODEL --chat [--system TEXT] [--reply N] [--history FILE]
 /tmp/llm MODEL --serve [--port P] [--host H] [--api-key KEY]
 /tmp/llm MODEL --prompt 2,818,5279 --tokens 20 [--trace]
 ```
 
-`--chat` is a conversation on the terminal, one message per line, in the
+`--chat` is a conversation on the terminal in the
 turns of the model (Gemma 4's, GLM's, ChatML for Qwen, Llama 3's: those
 whose special tokens the tokenizer has; `--template NAME` names them).
+On a terminal the message is typed into a line editor
+(`lib/lineedit.al`) with the keys of a shell: the arrows, Home and End,
+Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, Ctrl-K, Ctrl-Y and the like, Up, Down and
+Ctrl-R for the messages before, Tab for the commands. Enter sends the
+message. Alt-Enter, Ctrl-J or a `\` at the end of the line starts a new
+line in it, a pasted text keeps its lines, and a message that starts with
+`"""` goes on until a line ends with `"""` (that also works in a file or
+a pipe of messages). Ctrl-C drops the line that is typed, and stops an
+answer that is being written: what the model said so far stays in the
+conversation. Ctrl-C twice in an empty line, Ctrl-D or `/quit` ends,
+`/clear` starts over, `/help` lists the keys, and `--history FILE` keeps
+the messages for Up and Ctrl-R from run to run.
+Without a terminal every line of the standard input is a message.
 `--serve` is an HTTP server with OpenAI's chat completions. Without
 either the program runs the token numbers of `--prompt` and prints the N
 tokens that follow. A GLM model first writes its thoughts and

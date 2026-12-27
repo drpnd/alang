@@ -89,7 +89,7 @@ tiny models (from f32 files to 1e-5), and `lib/llm/tests/serve_check.py
 /tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors --chat
 ```
 
-`--chat` reads one message per line and writes the answer as it comes,
+`--chat` reads a message and writes the answer as it comes,
 in Gemma 4's turn format, the one the chat template of the
 instruction-tuned models (`-it`) writes:
 
@@ -104,7 +104,24 @@ instruction-tuned models (`-it`) writes:
 
 The cache keeps the whole conversation, so a message only runs its own
 tokens. `/clear` starts over (at once: no file is read again), `/quit` or
-the end of the input ends. `--system TEXT` adds a system turn,
+the end of the input ends.
+
+On a terminal the message is typed into a line editor
+(`lib/lineedit.al`) with the keys of a shell: the arrows, Home and End,
+Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, Ctrl-K, Ctrl-Y and the like, Up, Down and
+Ctrl-R for the messages before, Tab for the commands. Enter sends the
+message. Alt-Enter, Ctrl-J or a `\` at the end of the line starts a new
+line in it, a pasted text keeps its lines, and a message that starts with
+`"""` goes on until a line ends with `"""` (that also works in a file or
+a pipe of messages). Ctrl-C drops the line that is typed, and stops an
+answer that is being written: what the model said so far stays in the
+conversation. Ctrl-C twice in an empty line, Ctrl-D or `/quit` ends,
+`/clear` starts over, `/help` lists the keys, and `--history FILE` keeps
+the messages for Up and Ctrl-R from run to run.
+Without a terminal (`echo "..." | gemma4_fast MODEL --chat`, or a file of
+messages) every line of the standard input is a message.
+
+`--system TEXT` adds a system turn,
 `--reply N` stops an answer after N tokens (2048), and the conversation
 has 4096 positions unless `--max-pos` says otherwise (E4B's cache takes
 about 112 KiB a position). The answer is greedy (the token with the

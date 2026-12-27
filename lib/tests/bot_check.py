@@ -222,7 +222,44 @@ check('the terminal: the answers', r.stdout == b'> answer 1 to hello\n> > Adding
 check('the terminal: the tools that ran', r.stderr == b'[add]\n' and r.returncode == 0, (r.stderr, r.returncode))
 check('the terminal: the model was asked four times', len(mock.requests) == 4 and mock.requests[0].json['messages'][0]['content'] == 'You are a test bot. Session: console', len(mock.requests))
 r = subprocess.run([prog, 'console', MODEL], input=b'fail\nhello', capture_output=True, timeout=60, env=ENV)
-check('the terminal: an error, and the end of the input', r.stdout == b'> > ' and r.stderr == b'\nerror: the model said no\n', (r.stdout, r.stderr))
+check('the terminal: an error, and a last line without its end', r.stdout == b'> > answer 2 to hello\n> ' and r.stderr == b'\nerror: the model said no\n', (r.stdout, r.stderr))
+
+# the same chat on a terminal (a pseudo-terminal): the keys of lib/lineedit.al
+from ptyterm import Term
+mock.reset()
+mock.default = reply
+t = Term([prog, 'console', MODEL], env=ENV)
+check('a terminal: the prompt', t.expect(b'> '))
+t.send(b'hello\x1b\rthere\x01\x1b[A> \r')
+check('a terminal: a question of two lines, with keys of the editor', t.expect(b'answer 1 to > hello\r\nthere\r\n'), repr(t.seen))
+check('a terminal: the model got its two lines', mock.requests[-1].json['messages'][-1]['content'] == '> hello\nthere', mock.requests[-1].json['messages'][-1])
+t.expect(b'> ')
+t.send(b'slow one\r')
+check('a terminal: an answer that comes slowly', t.expect(b'slow ans'), repr(t.seen))
+t.send(b'\x03')
+check('a terminal: Ctrl-C stops it, and the chat goes on', t.expect(b'\x1b[?2004h') and t.expect(b'> '), repr(t.seen))
+t.send(b'add 2 3\r')
+check('a terminal: a tool', t.expect(b'The tool said 5.\r\n'), repr(t.seen))
+t.expect(b'> ')
+t.send(b'next\r')
+check('a terminal: the question that was stopped is not in the conversation', t.expect(b'answer 3 to next\r\n')
+      and [m['role'] for m in mock.requests[-1].json['messages']] == ['system', 'user', 'assistant', 'user', 'assistant', 'tool', 'assistant', 'user'],
+      (t.seen, [m['role'] for m in mock.requests[-1].json['messages']]))
+t.expect(b'> ')
+t.send(b'/re\t\r')
+check('a terminal: /reset, ended by Tab', t.expect(b'(a new conversation)\r\n'), repr(t.seen))
+t.expect(b'> ')
+t.send(b'\x1b[A\x1b[A\r')
+check('a terminal: Up finds the question before', t.expect(b'answer 1 to next\r\n'), repr(t.seen))
+t.expect(b'> ')
+t.send(b'\x03')
+t.expect(b'^C')
+t.expect(b'> ')
+t.send(b'\x03')
+rc, same = t.end()
+err = t.proc.stderr.read()
+check('a terminal: Ctrl-C twice ends the chat, and the terminal is as it was', rc == 0 and same, (rc, same))
+check('a terminal: the tools that ran, and what Ctrl-C says', err == b'\n(stopped: the question is taken back)\n[add]\n(Ctrl-C again, Ctrl-D or /quit ends)\n', err)
 
 # --- the server ---------------------------------------------------------------------------
 

@@ -1,11 +1,15 @@
 // examples/agent/assistant.al: an assistant on the terminal: a language
 // model with tools (lib/agent.al, lib/bot.al).
 //
-//   assistant [--folder DIR] [--notes FILE] [--confirm] [QUESTION]
+//   assistant [--folder DIR] [--notes FILE] [--confirm] [--history FILE] [QUESTION]
 //
 // With a question it answers that one and ends; without, it is a chat:
-// every line is a question, /reset starts a new conversation, /quit ends
-// it.  The model can look up the date and the time (now) and calculate
+// every text typed is a question, /reset starts a new conversation, /quit
+// ends it.  On a terminal the chat has the keys of a shell (the arrows,
+// Ctrl-A, Ctrl-E, Ctrl-W, ..., Up and Ctrl-R for the questions before,
+// which --history FILE keeps from run to run), Alt-Enter starts a new
+// line in a question, and Ctrl-C stops an answer (lib/lineedit.al, /help).
+// The model can look up the date and the time (now) and calculate
 // (calculate); with --folder it can read the text files of that folder
 // (read_file); with --notes it writes down what is worth keeping and
 // finds it again the next time (remember, recall, forget).  --confirm
@@ -31,6 +35,7 @@ let g_llm: *Llm = 0
 let g_folder: string = ""       // --folder: the folder the model may read, "" none
 let g_notes: string = ""        // --notes: the file of its notes, "" none
 let g_confirm: bool = false     // --confirm
+let g_history: string = ""      // --history: the file of the questions asked, "" none
 
 // Ask the person at the terminal whether the tool may run.  Without a
 // terminal nobody can say yes, and the answer is no.
@@ -43,11 +48,16 @@ fn confirm(name: string, args: string) (r: bool) {
     os_write_str(tty, " ")
     os_write_str(tty, args)
     os_write_str(tty, "? [y/N] ")
+    // a whole line, shown as it is typed: while the chat waits for an
+    // answer the keys come one by one (lib/term.al)
+    let keys: bool = term_mode() == TERM_KEYS
+    term_lines()
     let line: [u8] = make([u8], 64)
     let n: i64 = os_read(tty, line)
     mut r = n > 0 && (line[0] == 'y' || line[0] == 'Y')
     free(line)
     os_close(tty)
+    if keys { term_keys() }
 }
 
 // The agent of a session: what it is told, and its tools.
@@ -79,10 +89,13 @@ fn main(args: [string]) (r: i64) {
             mut i = i + 1
         } else if args[i] == "--confirm" {
             mut g_confirm = true
+        } else if args[i] == "--history" && i + 1 < args.len {
+            mut g_history = args[i + 1]
+            mut i = i + 1
         } else if str_len(question) == 0 && str_at(args[i], 0) != '-' {
             mut question = args[i]
         } else {
-            os_eprintln("usage: assistant [--folder DIR] [--notes FILE] [--confirm] [QUESTION]")
+            os_eprintln("usage: assistant [--folder DIR] [--notes FILE] [--confirm] [--history FILE] [QUESTION]")
             return
         }
         mut i = i + 1
@@ -97,6 +110,7 @@ fn main(args: [string]) (r: i64) {
     if str_len(question) == 0 {
         // a chat
         let bot = Bot::new(assistant)
+        mut bot.history = g_history
         bot.console()
         return 0
     }

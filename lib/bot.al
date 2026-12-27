@@ -11,7 +11,8 @@
 //   }
 //
 //   let bot = Bot::new(helper)
-//   bot.console()                          // a chat on the terminal
+//   bot.console()                          // a chat on the terminal, with
+//                                          // the keys of lib/lineedit.al
 //   bot.serve("127.0.0.1", 8080)           // or a server, until bot.stop()
 //
 // A Bot makes an agent for every session with the function it is given,
@@ -61,8 +62,16 @@
 // of the agents run in that thread: a tool that takes long holds up
 // every conversation.
 //
+// The chat on the terminal (bot.console) reads with the line editor of
+// lib/lineedit.al: the keys of a shell, the questions before with Up,
+// Down and Ctrl-R (bot.history = "FILE" keeps them from run to run), a
+// question of several lines (Alt-Enter, a pasted text, """ marks), and
+// Ctrl-C, which stops an answer and takes its question back.  A program
+// with a chat of its own asks with bot_ask(agent, editor, question).
+//
 // Import it as import "lib/bot.al" (it imports lib/agent.al, lib/http.al,
-// lib/ws.al, lib/tls.al, lib/map.al, lib/spawn.al and lib/bot_page.al).
+// lib/ws.al, lib/tls.al, lib/map.al, lib/spawn.al, lib/lineedit.al and
+// lib/bot_page.al).
 
 import "lib/agent.al"
 import "lib/http.al"
@@ -70,6 +79,7 @@ import "lib/ws.al"
 import "lib/tls.al"
 import "lib/map.al"
 import "lib/spawn.al"
+import "lib/lineedit.al"
 import "lib/bot_page.al"
 
 const BOT_READ = 0          // the states of a connection: a request of HTTP is read
@@ -101,6 +111,7 @@ struct Bot {
     key: string,                    // "": no key is asked for
     origins: string,                // origins of pages that may ask beside the bot's own; "*": any
     title: string,
+    history: string,                // console: the file that keeps the questions; "": none
     page: bool,                     // the chat page is served
     log: bool,                      // a line on the standard error for every request
     max_text: i64,                  // the most bytes of a question
@@ -270,78 +281,115 @@ impl Bot {
         mut self.stopped = true
     }
 
-    // A chat on the terminal: a line of the standard input is a question,
-    // and the answer is written as it comes.  /reset starts anew, /quit
-    // and the end of the input end it.
+    // A chat on the terminal: a text typed there (lib/lineedit.al: the
+    // keys of a shell, several lines if wanted) or a line of the standard
+    // input is a question, and the answer is written as it comes.  Ctrl-C
+    // stops an answer and takes its question back; /reset starts anew;
+    // /quit, Ctrl-D, Ctrl-C twice in an empty line and the end of the
+    // input end it.
     fn console(self: *Bot) {
         let s: *BotSession = self.session("console")
         let a: *Agent = s.agent
-        let inb = make(Buf)
-        let note = make(Buf)
-        let piece: [u8] = make([u8], 4096)
+        let ed = LineEdit::new()
+        ed.complete("/reset")
+        ed.complete("/help")
+        ed.complete("/quit")
+        if str_len(self.history) > 0 { ed.keep(self.history) }
+        let stops: i64 = 0
         let go: bool = true
         while go {
-            os_write_str(os_stdout(), "> ")
-            // a line
-            let e: i64 = 0
-            let line: bool = false
-            while !line && go {
-                let t: [u8] = buf_view(inb)
-                mut e = 0
-                while e < t.len && t[e] != '\n' {
-                    mut e = e + 1
+            let got: i64 = ed.read_watch("> ")
+            if got == LINE_END {
+                mut go = false
+            } else if got == LINE_STOP {
+                if ed.dropped_nothing() {
+                    mut stops = stops + 1
+                    if stops >= 2 {
+                        mut go = false
+                    } else {
+                        os_write_str(os_stderr(), "(Ctrl-C again, Ctrl-D or /quit ends)\n")
+                    }
                 }
-                if e < t.len {
-                    mut line = true
-                } else {
-                    let n: i64 = os_read(os_stdin(), piece)
-                    if n <= 0 { mut go = false } else { buf_add(inb, piece[0..n]) }
-                }
-            }
-            if line {
-                let q: string = llm_string(tool_trim(buf_view(inb)[0..e]))
-                buf_drop(inb, e + 1)
+            } else {
+                mut stops = 0
+                let q: string = llm_string(tool_trim(ed.text()))
                 if q == "/quit" {
                     mut go = false
                 } else if q == "/reset" {
                     a.reset()
                     os_write_str(os_stdout(), "(a new conversation)\n")
+                } else if q == "/help" {
+                    os_write_str(os_stderr(), "/reset   start a new conversation\n/quit    end the program\n")
+                    if ed.on_terminal() { line_help(os_stderr()) }
                 } else if str_len(q) > 0 {
-                    a.begin(q)
-                    let over: bool = false
-                    while !over {
-                        mut over = a.step()
-                        os_write_all(os_stdout(), a.delta())
-                        // the tools that ran, on a line of their own
-                        let used: [u8] = a.used()
-                        if used.len > 0 {
-                            buf_clear(note)
-                            buf_str(note, "[")
-                            for c in used[0..used.len - 1] {
-                                if c == '\n' { buf_str(note, ", ") } else { buf_byte(note, c) }
-                            }
-                            buf_str(note, "]\n")
-                            os_write_all(os_stderr(), buf_view(note))
-                        }
-                        if !over { a.wait() }
-                    }
-                    match a.end() {
+                    match bot_ask(a, ed, q) {
                         Ok(text) => os_write_str(os_stdout(), "\n"),
                         Err(err) => {
-                            os_write_str(os_stderr(), "\nerror: ")
-                            os_eprintln(err.text)
+                            if err.code == LLM_ERR_STOPPED {
+                                os_write_str(os_stderr(), "\n(stopped: the question is taken back)\n")
+                            } else {
+                                os_write_str(os_stderr(), "\nerror: ")
+                                os_eprintln(err.text)
+                            }
                         }
                     }
                 }
                 str_free(q)
             }
         }
-        buf_free(inb)
-        free(inb)
-        buf_free(note)
-        free(note)
-        free(piece)
+        ed.free()
     }
+}
+
+// One question of a chat on the terminal, as ask of an agent: the text of
+// the model goes to the standard output as it comes (unless the agent has
+// an on_text of its own), the names of the tools that ran to the standard
+// error ("[add, now]"), and the answer, or the error, is the result.
+// While it waits, the person at the terminal of the editor ed can stop it
+// with Ctrl-C: the question is taken back (a.take_back), and the error
+// has the code LLM_ERR_STOPPED.  The editor's watch for Ctrl-C is on
+// afterwards (ed.read_watch began it with the question, or it begins
+// here): the next read goes on from it, and ed.unwatch() or ed.free()
+// ends it.
+fn bot_ask(a: *Agent, ed: *LineEdit, q: string) (r: Result<string, LlmError>) {
+    let note = make(Buf)
+    ed.watch()
+    a.begin(q)
+    let over: bool = false
+    while !over {
+        mut over = a.step()
+        os_write_all(os_stdout(), a.delta())
+        // the tools that ran, on a line of their own
+        let used: [u8] = a.used()
+        if used.len > 0 {
+            buf_clear(note)
+            buf_str(note, "[")
+            for c in used[0..used.len - 1] {
+                if c == '\n' { buf_str(note, ", ") } else { buf_byte(note, c) }
+            }
+            buf_str(note, "]\n")
+            os_write_all(os_stderr(), buf_view(note))
+        }
+        if !over {
+            if a.state == AGENT_TOOLS {
+                // nobody else answers the tools of the caller here
+                let open = a.open_calls()
+                for p in open.items() {
+                    a.give(p.id, "This tool cannot be run here.", true)
+                }
+                open.free()
+            } else {
+                ed.wait(a.fd(), a.events(), a.wait_ms())
+            }
+            if ed.stopped() {
+                a.take_back()
+                mut over = true
+            }
+        }
+    }
+    buf_free(note)
+    free(note)
+    mut r = a.end()
 }
 
 // === The server: what does not wait ===

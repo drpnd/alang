@@ -15,7 +15,9 @@
 //   done ID..., drop ID..., reopen ID...   tasks that are done, not wanted, open again
 //   due ID DAY          another day for a task (none: no day)
 //   ask QUESTION        one question about the mail and the list
-//   chat                a conversation on the terminal (/reset, /quit)
+//   chat                a conversation on the terminal (/reset, /quit, /help;
+//                       the keys of a shell, questions of several lines,
+//                       Ctrl-C stops an answer: lib/lineedit.al)
 //   serve PORT [ADDRESS]   the conversation as a page of a browser
 //
 //   --imap HOST[:PORT]  the IMAP server: over TLS (port 993), or with
@@ -101,67 +103,64 @@ fn show(piece: [u8]) {
     free(b)
 }
 
-// A tool is called in a conversation on the terminal: its name on the
+// A conversation on the terminal: a text typed there is a question (with
+// the keys of lib/lineedit.al, and several lines if wanted), or a line of
+// the standard input; /reset starts anew; /quit, Ctrl-D and the end of
+// the input end it, and Ctrl-C stops an answer and takes its question
+// back.  Before every question the agent is told the day and the open
+// tasks as they are then; the names of the tools it calls go to the
 // standard error.
-fn note_call(name: string, args: string) (r: bool) {
-    os_write_str(os_stderr(), "[")
-    os_write_str(os_stderr(), name)
-    os_write_str(os_stderr(), "]\n")
-    mut r = true
-}
-
-// A conversation on the terminal: a line is a question, /reset starts
-// anew, /quit and the end of the input end it.  Before every question
-// the agent is told the day and the open tasks as they are then.
 fn chat() {
     let a: *Agent = g_ma.chat_agent()
     mut a.on_text = show
-    mut a.on_call = note_call
-    let inb = make(Buf)
-    let piece: [u8] = make([u8], 4096)
+    let ed = LineEdit::new()
+    ed.complete("/reset")
+    ed.complete("/help")
+    ed.complete("/quit")
+    let stops: i64 = 0
     let go: bool = true
     while go {
-        os_write_str(os_stdout(), "> ")
-        // a line
-        let e: i64 = 0
-        let line: bool = false
-        while !line && go {
-            let t: [u8] = buf_view(inb)
-            mut e = 0
-            while e < t.len && t[e] != '\n' {
-                mut e = e + 1
+        let got: i64 = ed.read_watch("> ")
+        if got == LINE_END {
+            mut go = false
+        } else if got == LINE_STOP {
+            if ed.dropped_nothing() {
+                mut stops = stops + 1
+                if stops >= 2 {
+                    mut go = false
+                } else {
+                    os_write_str(os_stderr(), "(Ctrl-C again, Ctrl-D or /quit ends)\n")
+                }
             }
-            if e < t.len {
-                mut line = true
-            } else {
-                let n: i64 = os_read(os_stdin(), piece)
-                if n <= 0 { mut go = false } else { buf_add(inb, piece[0..n]) }
-            }
-        }
-        if line {
-            let q: string = llm_string(tool_trim(buf_view(inb)[0..e]))
-            buf_drop(inb, e + 1)
+        } else {
+            mut stops = 0
+            let q: string = llm_string(tool_trim(ed.text()))
             if q == "/quit" {
                 mut go = false
             } else if q == "/reset" {
                 a.reset()
                 os_write_str(os_stdout(), "(a new conversation)\n")
+            } else if q == "/help" {
+                os_write_str(os_stderr(), "/reset   start a new conversation\n/quit    end the program\n")
+                if ed.on_terminal() { line_help(os_stderr()) }
             } else if str_len(q) > 0 {
                 g_ma.refresh(a)
-                match a.ask(q) {
+                match bot_ask(a, ed, q) {
                     Ok(answer) => os_write_str(os_stdout(), "\n"),
                     Err(e2) => {
-                        os_write_str(os_stderr(), "mail_agent: the model: ")
-                        os_eprintln(e2.text)
+                        if e2.code == LLM_ERR_STOPPED {
+                            os_write_str(os_stderr(), "\n(stopped: the question is taken back)\n")
+                        } else {
+                            os_write_str(os_stderr(), "mail_agent: the model: ")
+                            os_eprintln(e2.text)
+                        }
                     }
                 }
             }
             str_free(q)
         }
     }
-    buf_free(inb)
-    free(inb)
-    free(piece)
+    ed.free()
     a.free()
 }
 

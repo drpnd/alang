@@ -1,7 +1,10 @@
 // The LLM library (lib/llm): a conversation.
 //
-//   chat(system, reply_max)    --chat: one message per line of the
-//                              standard input, the answer as it comes
+//   chat(system, reply_max, history)   --chat: a message from the
+//                              terminal (lib/lineedit.al: the keys of a
+//                              shell, texts of several lines) or one per
+//                              line of the standard input, the answer as
+//                              it comes
 //   answer(system, t, n)       one message and its answer
 //   step(tok), run_turn()      run tokens at the next positions
 //   tt_add, seg_*              the tokens of a turn, for the template
@@ -13,15 +16,33 @@
 
 // === Chat ===
 //
-// PROGRAM MODEL --chat reads one message per line from the standard
-// input and writes the answer as it comes, in the turns of the model's
-// template; for Gemma 4 (gemma4_turns.al):
+// PROGRAM MODEL --chat reads a message and writes the answer as it comes,
+// in the turns of the model's template; for Gemma 4 (gemma4_turns.al):
 //
 //   <bos><|turn>user\n{message}<turn|>\n<|turn>model\n{answer}<turn|>\n
 //   <|turn>user\n...
 //
 // The cache keeps the whole conversation, so each message only runs its
-// own tokens.  /clear starts over, /quit (or the end of the input) ends.
+// own tokens.  /clear starts over, /quit (or the end of the input) ends,
+// /help says so.
+//
+// On a terminal the message is typed into the line editor of
+// lib/lineedit.al: the arrows, Home and End, the keys of Emacs (Ctrl-A,
+// Ctrl-E, Ctrl-K, Ctrl-W, Ctrl-Y, ...), Up, Down and Ctrl-R for the
+// messages before (--history FILE keeps them from run to run), Tab for
+// the commands.  Enter sends the message; Alt-Enter, Ctrl-J or a \ at
+// the end of the line starts a new line in it, a pasted text keeps its
+// lines, and a message that starts with """ goes on until a line ends
+// with """.  Ctrl-C drops the line that is typed, and stops an answer
+// that is written: what the model said so far stays in the conversation.
+// Ctrl-C twice in an empty line, or Ctrl-D, ends the program.
+//
+// Without a terminal (a file or a pipe) every line of the standard input
+// is a message, and the """ marks hold a message of several lines.
+
+import "lib/lineedit.al"
+
+let g_chat_ed: *LineEdit = 0   // the editor of the chat (0: none, as in the server)
 
 let g_in: [u8]             // the standard input, read so far
 let g_in_n: i64 = 0
@@ -182,6 +203,9 @@ fn answer(system: i64, t: [u8], reply_max: i64) (r: i64) {
     mut r = tpl_turn("user", t)
     mut r = tpl_reply()
     let t0: i64 = __clock_ns()
+    // Ctrl-C stops the answer and does not end the program: the editor
+    // watches for it since it read the message (read_watch)
+    let stopped: i64 = 0
     if run_turn() == 0 {
         mut r = put_str(2, "(the conversation is full: /clear starts over, --max-pos makes room)\n")
     } else {
@@ -193,6 +217,12 @@ fn answer(system: i64, t: [u8], reply_max: i64) (r: i64) {
             let tok: i64 = g_next
             if tpl_stop(tok) == 1 {
                 mut go = 0
+            }
+            if go == 1 && g_chat_ed != 0 {
+                if g_chat_ed.stopped() {
+                    mut go = 0
+                    mut stopped = 1
+                }
             }
             if go == 1 {
                 if count >= reply_max {
@@ -233,16 +263,44 @@ fn answer(system: i64, t: [u8], reply_max: i64) (r: i64) {
         mut r = put_num(2, g_pos)
         mut r = put_str(2, " of ")
         mut r = put_num(2, g_max_pos)
-        mut r = put_str(2, " positions used]\n")
+        mut r = put_str(2, " positions used")
+        if stopped == 1 {
+            mut r = put_str(2, "; stopped")
+        }
+        mut r = put_str(2, "]\n")
+    }
+}
+
+// /help: the commands, and on a terminal the keys.
+fn chat_help(keys: bool) (r: i64) {
+    mut r = put_str(2, "/clear   start the conversation over\n")
+    mut r = put_str(2, "/quit    end the program (also /exit")
+    if keys {
+        mut r = put_str(2, ", Ctrl-D, Ctrl-C twice)\n")
+        line_help(2)
+    } else {
+        mut r = put_str(2, ", the end of the input)\n")
+        mut r = put_str(2, "A message that starts with \"\"\" goes on until a line ends with \"\"\".\n")
     }
 }
 
 
-fn chat(system: i64, reply_max: i64) (r: i64) {
+// The conversation.  history: the file that keeps the messages for Up and
+// Ctrl-R from run to run, 0 for none.
+fn chat(system: i64, reply_max: i64, history: i64) (r: i64) {
     mut g_tt = make([i64], 65536)
     mut g_seg = make([u8], 65536)
     mut g_piece = make([u8], 1024)
-    mut g_in = make([u8], 65536)
+    let ed = LineEdit::new()
+    ed.complete("/clear")
+    ed.complete("/help")
+    ed.complete("/quit")
+    ed.complete("/exit")
+    if history != 0 {
+        let hp: string = history
+        ed.keep(hp)
+    }
+    mut g_chat_ed = ed
     if system != 0 {
         if str_len(system) + 64 > g_seg.len {
             mut g_seg = make([u8], str_len(system) * 2 + 64)
@@ -251,40 +309,52 @@ fn chat(system: i64, reply_max: i64) (r: i64) {
     if tpl_ready() == 0 {
         mut r = fail("the tokenizer has no turn tokens")
     }
-    mut r = put_str(2, "Type a message and press Enter.  /clear starts over, /quit ends.\n")
+    if ed.on_terminal() {
+        mut r = put_str(2, "Type a message and press Enter (Alt-Enter or Ctrl-J: a new line).  /help shows the keys, /clear starts over, /quit ends.\n")
+    } else {
+        mut r = put_str(2, "Type a message and press Enter.  /clear starts over, /quit ends.\n")
+    }
     mut g_pos = 0
     mut g_open = 0
+    let stops: i64 = 0      // Ctrl-C in an empty line, in a row
     let go: i64 = 1
     while go == 1 {
-        mut r = put_str(1, "> ")
-        let line: [u8] = read_line()
-        if g_line_ok == 0 {
+        let got: i64 = ed.read_watch("> ")
+        if got == LINE_END {
             mut go = 0
-            mut r = put_char(1, 10)
-        } else {
-            let t: [u8] = trim(line)
-            if text_is(t, "/quit") == 1 {
-                mut go = 0
-            } else {
-                if text_is(t, "/exit") == 1 {
+            if !ed.on_terminal() {
+                mut r = put_char(1, 10)
+            }
+        } else if got == LINE_STOP {
+            if ed.dropped_nothing() {
+                mut stops = stops + 1
+                if stops >= 2 {
                     mut go = 0
                 } else {
-                    if text_is(t, "/clear") == 1 {
-                        mut g_pos = 0
-                        mut g_open = 0
-                        mut r = put_str(2, "(the conversation starts over)\n")
-                    } else {
-                        if t.len > 0 {
-                            if t.len + 64 > g_seg.len {
-                                mut g_seg = make([u8], t.len * 2 + 64)
-                            }
-                            mut r = answer(system, t, reply_max)
-                        }
-                    }
+                    mut r = put_str(2, "(Ctrl-C again, Ctrl-D or /quit ends)\n")
                 }
+            }
+        } else {
+            mut stops = 0
+            let t: [u8] = trim(ed.text())
+            if text_is(t, "/quit") == 1 || text_is(t, "/exit") == 1 {
+                mut go = 0
+            } else if text_is(t, "/clear") == 1 {
+                mut g_pos = 0
+                mut g_open = 0
+                mut r = put_str(2, "(the conversation starts over)\n")
+            } else if text_is(t, "/help") == 1 {
+                mut r = chat_help(ed.on_terminal())
+            } else if t.len > 0 {
+                if t.len + 64 > g_seg.len {
+                    mut g_seg = make([u8], t.len * 2 + 64)
+                }
+                mut r = answer(system, t, reply_max)
             }
         }
     }
+    mut g_chat_ed = 0
+    ed.free()
     mut r = 0
 }
 

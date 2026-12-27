@@ -229,6 +229,13 @@ terminal, a bot server and two agents as nodes of a graph, and says how
 to run them with a model on this machine; the calls are in
 [the guide](docs/guide/libraries.md#agents-and-bots).
 
+The chats on the terminal (the assistant, `--chat` of the language
+models, the mail agent) read with `lib/lineedit.al`, a line editor with
+the keys of a shell: the arrows and the keys of Emacs, Up and Ctrl-R for
+what was typed before, Alt-Enter or a pasted text for a message of
+several lines, and Ctrl-C, which stops an answer and not the program
+([the guide](docs/guide/libraries.md#the-terminal-a-line-with-keys)).
+
 [examples/mailagent](examples/mailagent/README.md) is an agent with a
 job: it reads a mailbox over IMAP, lets a model (Gemma 4 E4B-it on this
 machine, or any other) write a summary of every mail, and keeps the list
@@ -425,7 +432,7 @@ alang/
 │   ├── daemon/         # dfvmd: runs DFVM programs that come over HTTP
 │   ├── control/        # dfvm-control: the control plane of an overlay network of daemons
 │   └── store/          # dfvm-store: the store of objects from the shell
-├── lib/                # Libraries: buffers, lists and maps, JSON, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, an agent that reads mail, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, lists and maps, JSON, a line editor for the terminal, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, an agent that reads mail, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # Example programs (examples/README.md is their map)

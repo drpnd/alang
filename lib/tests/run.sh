@@ -65,7 +65,11 @@
 # with Python's sockets (udp_check.py), lib/quic.al with itself over a
 # line that loses datagrams, with the QUIC of deno both ways and with the
 # client of OpenSSL (quic_check.py), lib/sse.al against a reader written
-# after the text of HTML (sse_check.py), lib/llmc.al, lib/agent.al and
+# after the text of HTML (sse_check.py), lib/lineedit.al and lib/term.al
+# with keys that a script gives, on a terminal written in Python that
+# checks what is drawn, and on a pseudo-terminal (lineedit_check.py,
+# ptyterm.py; term_width.py for the columns of every character),
+# lib/llmc.al, lib/agent.al and
 # lib/bot.al with a server that plays a model in OpenAI's and in
 # Anthropic's API (llm_mock.py; llmc_check.py, with deno also over HTTP/2
 # and TLS; agent_check.py; bot_check.py, which is also a client of its
@@ -148,7 +152,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record graph_store group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record graph_store group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -210,6 +214,11 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         python3 "$ROOT/lib/tests/quic_check.py" "$WORK/quic_test" "$((PORT + 22))" || failed
     elif [ "$t" = sse ]; then
         python3 "$ROOT/lib/tests/sse_check.py" "$WORK/sse_test" || failed
+    elif [ "$t" = lineedit ]; then
+        # the columns of every character, then the keys, a pipe and a
+        # pseudo-terminal
+        python3 "$ROOT/lib/tests/term_width.py" --check "$WORK/lineedit_test" || failed
+        python3 "$ROOT/lib/tests/lineedit_check.py" "$WORK/lineedit_test" || failed
     elif [ "$t" = llmc ]; then
         python3 "$ROOT/lib/tests/llmc_check.py" "$WORK/llmc_test" "$((PORT + 26))" || failed
     elif [ "$t" = agent ]; then

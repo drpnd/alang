@@ -549,6 +549,29 @@ rc, out, err = agent('chat', stdin=b'note the plants\nand now?\n/reset\nagain\n'
 check('chat: nothing that steers a terminal', (rc, out) == (0, '> Added.\n> Red [31malert caf\u00e9 2J \u00c2 ok\n> (a new conversation)\n> New.\n> '), (rc, out, err))
 check('chat: the agent is told the list as it is at every question', 'Water the plants' not in mock.requests[0].json['messages'][0]['content'] and '. Water the plants\n' in mock.requests[2].json['messages'][0]['content']
       and len(mock.requests[3].json['messages']) == 2, mock.requests[2].json['messages'][0]['content'][-300:])
+# on a terminal (a pseudo-terminal, lib/tests/ptyterm.py) the chat has the keys of
+# lib/lineedit.al: a question of two lines, and an answer that Ctrl-C stops
+from ptyterm import Term
+mock.requests.clear()
+mock.say(oa_text('Two lines.'), dict(oa_text('A long answer that takes its time.', size=4), split=300, slow=0.3), oa_text('Back.'))
+t = Term([os.path.join(folder, 'mail_agent'), '--state', STATE, '--me', 'Ann Example <ann@example.org>', '--zone', '+0900', 'chat'], env=ENV)
+check('chat on a terminal: the prompt', t.expect(b'> '), repr(t.seen))
+t.send(b'what is due\x1b\rthis week?\r')
+check('chat on a terminal: a question of two lines', t.expect(b'Two lines.\r\n') and mock.requests[0].json['messages'][-1]['content'] == 'what is due\nthis week?',
+      (t.seen, mock.requests[0].json['messages'][-1]))
+t.expect(b'> ')
+t.send(b'and then?\r')
+check('chat on a terminal: an answer that comes slowly', t.expect(b'A long'), repr(t.seen))
+t.send(b'\x03')
+check('chat on a terminal: Ctrl-C stops it, and the chat goes on', t.expect(b'> '), repr(t.seen))
+t.send(b'back\r')
+check('chat on a terminal: the question that was stopped is not in the conversation', t.expect(b'Back.\r\n')
+      and [m['role'] for m in mock.requests[-1].json['messages']] == ['system', 'user', 'assistant', 'user'], [m['role'] for m in mock.requests[-1].json['messages']])
+t.expect(b'> ')
+t.send(b'\x04')
+rc, same = t.end()
+err = t.proc.stderr.read()
+check('chat on a terminal: Ctrl-D ends it, and the terminal is as it was', rc == 0 and same and err == b'\n(stopped: the question is taken back)\n', (rc, same, err))
 
 mock.default = lambda req: oa_text('It is on the list.') if req.json['messages'][-1]['role'] == 'tool' else calls(('list_actions', {'state': 'open'}))
 srv = subprocess.Popen([os.path.join(folder, 'mail_agent'), '--state', STATE, '--me', 'Ann Example <ann@example.org>', 'serve', str(serve_p)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(ENV, BOT_KEY='the-key'))

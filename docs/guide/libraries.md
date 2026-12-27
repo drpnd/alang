@@ -15,6 +15,8 @@ that before you use one.
 | `lib/perf.al` | what a stretch of code costs: its time and, on macOS, the instructions and cycles of the processor ([debugging](debugging.md#where-the-time-goes)) | time |
 | `lib/sys.al` | the system and the processor, random bytes, memory held | |
 | `lib/buf.al` | byte buffers that grow | |
+| `lib/lineedit.al` | a line read from the terminal with the keys of a shell: the arrows, the keys of Emacs, the lines read before, texts of several lines, Ctrl-C that stops an answer ([below](#the-terminal-a-line-with-keys)) | term, buf, vec, str, os |
+| `lib/term.al` | the terminal: keys one by one or whole lines, its size, the columns of a character (macOS, Linux, FreeBSD) | os |
 | `lib/vec.al`, `lib/map.al`, `lib/set.al` | `Vec<T>`, a list that grows; `Map<K, V>`, a hash map; `Set<T>` | vec; map |
 | `lib/json.al` | JSON read into a tape of nodes, and written into buffers | buf |
 | `lib/net.al` | TCP sockets for coroutines, IPv4 and IPv6, access lists | |
@@ -66,7 +68,7 @@ that before you use one.
 | `lib/sse.al` | server-sent events, read and written | buf |
 | `lib/llmc.al` | a client of language models: OpenAI's chat completions and Anthropic's Messages API, answers as they are written, calls of tools | httpc, json, sse, vec, os, time |
 | `lib/agent.al` | agents: a model that calls functions of the program until it has an answer; their memory | llmc |
-| `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn |
+| `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn, lineedit |
 | `lib/mlx.al` | arrays on Apple's GPU with MLX: operations, reductions, norms, and kernels of Metal Shading Language written in the program (macOS on Apple silicon; built by `tools/mlx/build.sh`, [below](#apples-gpu-mlx-and-metal)) | str, buf |
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
 | `lib/llm/` | language models on the CPU, and on Apple's GPU with MLX (`--backend mlx`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen, Qwen 3.5 from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx |
@@ -88,6 +90,7 @@ on every processor. Most other libraries keep a little in globals (an
 error text, tables made on first use): use them from one thread, or ask.
 
 Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) ·
+[The terminal: a line with keys](#the-terminal-a-line-with-keys) ·
 [Lists, maps and sets](#lists-maps-and-sets) · [JSON](#json) ·
 [Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) ·
 [Reading a mailbox: IMAP](#reading-a-mailbox-imap) ·
@@ -218,6 +221,126 @@ fn main() (r: i64) {
  2   4 0x4
  3   9 0x9
 ```
+
+## The terminal: a line with keys
+
+`lib/lineedit.al` reads a line as a shell does: the person moves in it
+with the arrows, takes words away, finds a line typed before, and sends
+it with Enter. A program that asks questions on the terminal (a chat, a
+prompt of its own) reads with it instead of `os_read`:
+
+<!-- check: run stdin="hello\na line of text\n" -->
+```alang
+import "lib/lineedit.al"
+
+fn main() (r: i64) {
+    let ed = LineEdit::new()
+    ed.complete("/quit")                    // Tab ends "/q"
+    let go: bool = true
+    while go {
+        let got: i64 = ed.read("> ")
+        if got == LINE_END {                // Ctrl-D, or the end of the input
+            mut go = false
+            if !ed.on_terminal() { println("") }
+        } else if got == LINE_TEXT {        // Enter: the text is ed.text()
+            let t: [u8] = ed.text()
+            let lines: i64 = 1
+            for c in t {
+                if c == '\n' { mut lines = lines + 1 }
+            }
+            println(format("{} bytes in {} lines", t.len, lines))
+        }                                   // LINE_STOP: Ctrl-C dropped the line
+    }
+    ed.free()
+    mut r = 0
+}
+```
+
+```output
+> 5 bytes in 1 lines
+> 14 bytes in 1 lines
+>
+```
+
+`ed.read(prompt)` gives `LINE_TEXT` with the text in `ed.text()` (UTF-8,
+without its line end, good until the next read), `LINE_STOP` when Ctrl-C
+dropped the line (`ed.dropped_nothing()`: it was empty), and `LINE_END`
+at Ctrl-D in an empty line or the end of the input. The keys:
+
+| Key | |
+|---|---|
+| Left, Right, Ctrl-B, Ctrl-F | one character (a wide one, or a letter with its accents, is one) |
+| Alt-Left, Alt-Right, Ctrl-Left, Ctrl-Right, Alt-B, Alt-F | one word |
+| Home, End, Ctrl-A, Ctrl-E | the start and the end of the line; Alt-<, Alt->, Ctrl-Home, Ctrl-End those of the text |
+| Up, Down, Ctrl-P, Ctrl-N | a row up or down in a text of several rows; from its first and last row, the lines read before |
+| Ctrl-R | look for a line read before that holds what is typed next; Ctrl-R again an older one, Enter takes it, Ctrl-G or Esc gives it up |
+| Backspace, Ctrl-H; Delete, Ctrl-D | the character before the cursor; the one under it |
+| Ctrl-K, Ctrl-U | the rest of the line; its start |
+| Ctrl-W, Alt-Backspace; Alt-D | the word before the cursor (up to a blank, up to a sign); the word after it |
+| Ctrl-Y | what the last of these took away comes back |
+| Ctrl-T | the two characters at the cursor change places |
+| Ctrl-_, Ctrl-X Ctrl-U | the last change is undone |
+| Tab | the rest of a word at the start of the line, of those given with `ed.complete(word)`; a second Tab lists them |
+| Ctrl-L | an empty screen |
+| Enter | the text is read |
+| Alt-Enter, Ctrl-J, Enter behind a `\` at the end | a new line in the text (also Shift-Enter in a terminal that tells it apart) |
+| Ctrl-C | the line is dropped: `LINE_STOP` |
+| Ctrl-Z | the shell, until `fg` |
+
+- A text of several lines. Besides the keys above, a text that is pasted
+  keeps its lines (the terminal marks it: bracketed paste), and a text
+  that starts with `"""` goes on over lines until a line ends with
+  `"""`; the marks are not part of the text. Lines after the first start
+  under the text of the first (`ed.set_more("... ")` puts something
+  there). A text with more rows than the terminal has shows the rows
+  around the cursor.
+- Without a terminal (the input is a file or a pipe, or the output is,
+  or `TERM` is `dumb`: `ed.on_terminal()` is false) `read` writes the
+  prompt and takes the next line as it is, the last one also without its
+  line end; the `"""` marks work there too. So the same program serves a
+  person and a script.
+- The lines read are kept for Up, Down and Ctrl-R, the last 1000.
+  `ed.keep(path)` reads them from a file and adds every new one to it
+  (one line each, a line feed in a text as `\n`; only its owner may read
+  the file), so that they are there in the next run.
+- While the program answers, the person may want to stop it.
+  `ed.read_watch(prompt)` reads as `read` does, and when it gives a text,
+  Ctrl-C is a key that `ed.stopped()` tells of, instead of the end of
+  the program:
+
+  ```
+  let got: i64 = ed.read_watch("> ")
+  if got == LINE_TEXT {
+      while more_to_write() && !ed.stopped() { ... }     // Ctrl-C ends the loop
+  }
+  ...                         // the next read_watch goes on from there
+  ed.unwatch()                // or: the terminal as it was (ed.free() does it too)
+  ```
+
+  Between the text and the next read the terminal stays with the editor,
+  so no Ctrl-C falls between the two and ends the program; what is typed
+  meanwhile is not shown and is in the next line. The program writes as
+  ever. `ed.wait(fd, events, ms)` waits for a key, for a descriptor (1 to
+  read, 4 to write; -1 for none) or for the time, for a loop that waits
+  for a server. `ed.watch()` starts such a watch by itself. Call
+  `ed.unwatch()` before the program ends or lets something else read the
+  terminal.
+- `line_help(fd)` writes the keys in a few lines, for a `/help`.
+
+`lib/term.al` is the terminal below it: `term_on()` (the standard input
+and output are a terminal that knows control sequences), `term_keys()`
+(every key at once, not shown; Ctrl-C is the byte 3 and no signal) and
+`term_lines()` (whole lines again), `term_mode()`, `term_size()` (`let
+(cols, rows) = term_size()`), `term_ready(ms)` (a key came),
+`term_suspend()` (what Ctrl-Z does), `term_width(code)` (the columns of a
+character: 0 for a mark that goes with the one before it, 2 for the wide
+characters of East Asia and most emoji, else 1) and `term_rune(text, i)`
+(one character of UTF-8). A program that ends while the keys come one by
+one leaves the terminal that way (`stty sane` mends it): call
+`term_lines()`, or the editor's `unwatch` or `free`, on every way out
+(`term_end()` right before an `os_exit` from any thread).
+These two libraries make system calls of macOS, Linux and FreeBSD; there
+is no terminal on the web.
 
 ## Lists, maps and sets
 
@@ -1875,7 +1998,8 @@ graph desk(writer: *Agent, editor: *Agent, list: *Vec<string>) {
 A `Bot` gives every person a conversation of their own: it makes an
 agent for each session with the function it is given, and keeps it while
 the session lives (`bot.idle_s` seconds without a question, 3600; at most
-`bot.max_sessions`, 1000). `bot.console()` is a chat on the terminal, and
+`bot.max_sessions`, 1000). `bot.console()` is a chat on the terminal
+(with the keys of [`lib/lineedit.al`](#the-terminal-a-line-with-keys)), and
 `bot.serve(address, port)` a server with a chat page:
 
 <!-- check: compile -->
@@ -1904,7 +2028,7 @@ fn main(args: [string]) (r: i64) {
     if args.len > 1 {
         mut r = bot.serve("127.0.0.1", 8090)    // http://127.0.0.1:8090/ in a browser
     } else {
-        bot.console()                           // a line is a question; /reset, /quit
+        bot.console()                           // a text typed is a question; /reset, /quit
     }
 }
 ```
@@ -1948,6 +2072,22 @@ curl -H 'Content-Type: application/json' -d '{"text": "When are you open?"}' htt
 - One thread serves all connections, each in a coroutine, and the tools
   of the agents run in it: a tool that takes long holds up every
   conversation.
+- The chat on the terminal reads with the line editor: the keys of a
+  shell, Up, Down and Ctrl-R for the questions before (`bot.history =
+  "FILE"` keeps them from run to run), Alt-Enter, a pasted text or `"""`
+  marks for a question of several lines, `/reset`, `/help`, `/quit`.
+  Ctrl-C stops an answer and takes its question back out of the
+  conversation (`a.take_back()`: the question and all that followed it
+  leave, where `a.stop()` only ends the request), and Ctrl-C twice in an
+  empty line, or Ctrl-D, ends the chat. Through a pipe every line is a
+  question. A program with a chat of its own asks with `bot_ask(agent,
+  editor, question)`, which writes the answer as it comes, names the
+  tools that ran on the standard error and gives the answer or the error
+  (`LLM_ERR_STOPPED` after Ctrl-C); `examples/mailagent/mail_agent.al`
+  does. A tool that asks the person itself (the `--confirm` of
+  `examples/agent/assistant.al`) calls `term_lines()` first and
+  `term_keys()` afterwards, since the keys come one by one while an
+  answer is written.
 - The page is `lib/bot_page.html`, which `lib/bot_embed.sh` writes into
   `lib/bot_page.al`, so a program with a bot needs no file beside it. It
   sends nothing to other servers and may not be shown inside a page of
@@ -3306,6 +3446,18 @@ bash examples/llm/build.sh /tmp/llm
 /tmp/llm ~/models/gemma-4-12B-it --serve --port 8080
 /tmp/llm ~/models/gemma-4-12B-it --prompt 2,818,5279 --tokens 20
 ```
+
+The chat reads with the line editor
+([above](#the-terminal-a-line-with-keys)): the keys of a shell, Up, Down
+and Ctrl-R for the messages before (`--history FILE` keeps them from run
+to run), Tab for its commands (`/clear`, `/help`, `/quit`). Enter sends
+the message; Alt-Enter, Ctrl-J or a `\` at the end of the line starts a
+new line in it, a pasted text keeps its lines, and a message that starts
+with `"""` goes on until a line ends with `"""`. Ctrl-C stops an answer
+that is being written (what the model said so far stays in the
+conversation) and drops a line that is being typed; twice in an empty
+line it ends the chat, as Ctrl-D does. Through a pipe every line is a
+message.
 
 The model may be one of the store ([above](#the-store-objects-and-names)):
 `/tmp/llm store:models/gemma4-e4b-it --chat` reads the tree that

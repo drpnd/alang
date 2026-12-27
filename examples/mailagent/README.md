@@ -125,7 +125,11 @@ $A serve 8090                   # the same as a page: http://127.0.0.1:8090/
 the mail server nor the model: they work on the file. `ask`, `chat` and
 `serve` need the model, and the mail server only to read a mail again or
 to look for new mail. `serve` listens on this machine; with `BOT_KEY` in
-the environment every question needs that key (`lib/bot.al`).
+the environment every question needs that key (`lib/bot.al`). `chat` on
+a terminal reads with `lib/lineedit.al`: the keys of a shell, Up and
+Ctrl-R for the questions before, Alt-Enter for a new line in a question,
+Ctrl-C to stop an answer (its question is taken back), `/reset`, `/help`
+and `/quit`; through a pipe every line is a question.
 
 ## What the agent does, and what it does not
 

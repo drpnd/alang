@@ -68,7 +68,7 @@ real model of the other families has not been run yet.
 | `llm.al` | the library: imports the files of the next block |
 | `backend.al` | what a backend defines (`be_*`), and the globals it fills |
 | `main.al` | `main`: the options, the token mode (`--tokens`, `--prompt`, `--trace`, `--logits`), and the other modes below |
-| `chat.al` | `--chat`: a conversation, one message per line, the answer as it comes; the tokens of a turn (`tt_add`, `seg_*`); `--encode`, `--decode` |
+| `chat.al` | `--chat`: a conversation, the answer as it comes; a message typed on the terminal with the keys of a shell and several lines if wanted (`lib/lineedit.al`), or one per line of the standard input; Ctrl-C stops an answer; the tokens of a turn (`tt_add`, `seg_*`); `--encode`, `--decode` |
 | `serve.al` | `--serve`: OpenAI's chat completions over HTTP/1.1 on `lib/http.al`, `lib/json.al` and `lib/net.al`, with sampling (`temperature`, `top_p`, `top_k`, `seed`) and stop strings; the server is a graph, `srv_graph`: listeners, `spawn srv_conn` for every connection, the model |
 | `tokenizer.al`, `bytelevel.al`, `unicode.al` | a `tokenizer.json` of Hugging Face's tokenizers with a BPE model: with byte fallback (Gemma), or byte-level with the text split by a regular expression (GLM, Qwen, Llama 3, GPT-2): the same ids as the `tokenizers` library; tokens written as UTF-8 text |
 | `safetensors.al` | `st_open` maps a model's file or all its parts and reads the headers; tensors by name (a hash), of the types bf16, f32, f16, fp8 and f64. A model of the store (`lib/store.al`): `st_open_store` maps every tensor where the store has it, and `st_file` gives the file of an entry beside the model |
@@ -401,7 +401,7 @@ earlier in the conversation keeps what follows its last `</think>`.
 
 ```
 PROGRAM MODEL [--tokens N] [--prompt T,T,...] [--batch B] [--max-pos P] [--trace] [--logits FILE]
-PROGRAM MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE] [--template NAME]
+PROGRAM MODEL --chat [--system TEXT] [--reply N] [--history FILE] [--tokenizer FILE] [--template NAME]
 PROGRAM MODEL --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]...
                       [--api-key KEY] [--origin ORIGINS]... [--model-name NAME] [--read S]
                       [--system TEXT] [--reply N] [--graph-live=FD]

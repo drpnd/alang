@@ -3,7 +3,8 @@
 (lib/tests/llm_mock.py): ask writes the answer as it comes; assistant
 answers a question with its tools (the calculator against Python, the
 date, a file of its folder and none outside of it, its notes, a call
-that nobody confirms) and chats; server serves the page and answers;
+that nobody confirms) and chats, through a pipe and on a terminal with
+the keys of lib/lineedit.al; server serves the page and answers;
 pipeline passes every line through two agents.
 
     check.py FOLDER PORT LIB_TESTS      (the programs in FOLDER; PORT and
@@ -135,6 +136,47 @@ mock.say(oa_text('Hello!'), calls(('calculate', {'expression': '6 * 7'})), oa_te
 st, out, err = run('assistant', stdin=b'hello\nwhat is 6 * 7?\n/reset\nagain\n')
 check('assistant: a chat', (st, out, err) == (0, '> Hello!\n> It is 42.\n> (a new conversation)\n> New.\n> ', '[calculate]\n'), (st, out, err))
 check('assistant: the chat keeps its conversation, and /reset ends it', len(mock.requests[2].json['messages']) == 6 and len(mock.requests[3].json['messages']) == 2, [len(r.json['messages']) for r in mock.requests])
+# the chat on a terminal (a pseudo-terminal, lib/tests/ptyterm.py): the keys of
+# lib/lineedit.al, a call that the person confirms there, the file of the questions
+from ptyterm import Term, LINES, KEYS
+asked = os.path.join(folder, 'asked')
+mock.reset()
+mock.say(calls(('calculate', {'expression': '6 * 7'})), oa_text('It is 42.'), calls(('calculate', {'expression': '1 + 1'})), oa_text('I did not.'),
+         oa_text('Two lines.'))
+t = Term([os.path.join(work, 'assistant'), '--confirm', '--history', asked], env=ENV, ctty=True)
+check('assistant on a terminal: the prompt, and the keys one by one', t.expect(b'> ') and t.wait_modes(KEYS), repr(t.seen))
+t.send(b'what is 6 * 8\x7f7?\r')
+check('assistant on a terminal: it asks before a call, with whole lines', t.expect(b'Run calculate ') and t.expect(b'? [y/N] ') and t.wait_modes(LINES), (t.seen, t.modes()))
+t.send(b'y\n')
+check('assistant on a terminal: a call that was confirmed runs', t.expect(b'It is 42.\r\n') and results(mock.requests[1]).get('c0', '').startswith('42'),
+      (t.seen, results(mock.requests[1])))
+check('assistant on a terminal: the question as the keys left it', mock.requests[0].json['messages'][-1]['content'] == 'what is 6 * 7?', mock.requests[0].json['messages'][-1])
+check('assistant on a terminal: the keys one by one again', t.expect(b'> ') and t.wait_modes(KEYS), repr(t.modes()))
+t.send(b'and 1 + 1?\r')
+t.expect(b'? [y/N] ')
+t.send(b'n\n')
+check('assistant on a terminal: a call that was refused does not run', t.expect(b'I did not.\r\n') and results(mock.requests[3]).get('c0') == 'The user declined this call of the tool.',
+      (t.seen, results(mock.requests[3])))
+t.expect(b'> ')
+t.send(b'one\x1b\rtwo\r')
+check('assistant on a terminal: a question of two lines', t.expect(b'Two lines.\r\n') and mock.requests[4].json['messages'][-1]['content'] == 'one\ntwo', mock.requests[-1].json['messages'][-1])
+t.expect(b'> ')
+t.send(b'\x04')
+rc, same = t.end()
+check('assistant on a terminal: Ctrl-D ends it', rc == 0, rc)
+kept = open(asked, 'rb').read() if os.path.exists(asked) else None
+check('assistant on a terminal: --history keeps the questions', kept == b'what is 6 * 7?\nand 1 + 1?\none\\ntwo\n', kept)
+t = Term([os.path.join(work, 'assistant'), '--history', asked], env=ENV, ctty=True)
+mock.say(oa_text('Again.'))
+t.expect(b'> ')
+t.send(b'\x12what\r')
+check('assistant on a terminal: a question of the run before, found with Ctrl-R', t.expect(b'Again.\r\n') and mock.requests[-1].json['messages'][-1]['content'] == 'what is 6 * 7?',
+      mock.requests[-1].json['messages'][-1])
+t.expect(b'> ')
+t.send(b'/quit\r')
+rc, same = t.end()
+check('assistant on a terminal: /quit ends it', rc == 0, rc)
+
 st, out, err = run('assistant', '--nonsense')
 check('assistant: an option it does not know', st == 2 and err.startswith('usage: assistant'), (st, err))
 
