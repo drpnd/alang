@@ -9,7 +9,7 @@ and runs the graph in one process, over both daemons and with pages that
 it plays itself, with nodes that break, hosts that are lost and pages that
 send nonsense.  `--random SECONDS` at the end adds random graphs.
 """
-import json, os, random, re, shutil, signal, socket, struct, subprocess, sys
+import json, os, random, re, signal, socket, struct, subprocess, sys
 import threading, time, traceback
 
 from daemons import *

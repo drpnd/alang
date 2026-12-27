@@ -8,7 +8,7 @@ also written here as that file has them); every message length from 0 to
 length of the output and of the key; and lengths that are not right.
 
     blake2b_check.py PROGRAM [ARGUMENTS OF A RUNNER...]"""
-import hashlib, os, random, subprocess, sys
+import hashlib, random, subprocess, sys
 
 cmd = sys.argv[1:]
 fails = count = 0

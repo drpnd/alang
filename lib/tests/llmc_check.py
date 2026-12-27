@@ -11,7 +11,7 @@ deno a stream over HTTP/2 and TLS.
 
     llmc_check.py LLMC_TEST PORT        (PORT and the one above it)
 """
-import json, os, shutil, socket, subprocess, sys, threading, time
+import json, os, shutil, subprocess, sys, threading, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)

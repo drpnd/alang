@@ -9,7 +9,7 @@ go command is, with Go's decoder (tmp copy of golang.org/x/net/http2/hpack
 of GOROOT).
 
     hpack_check.py PROGRAM [ARGUMENTS OF A RUNNER...]"""
-import json, os, random, shutil, subprocess, sys, tempfile
+import json, os, random, shutil, subprocess, sys
 
 cmd = sys.argv[1:]
 here = os.path.dirname(os.path.abspath(__file__))

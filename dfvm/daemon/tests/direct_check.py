@@ -8,7 +8,7 @@ The hub on PORT, the hosts src and dst on PORT + 1 and PORT + 2; the graph
 is tests/direct.al.  Between the hub and dst, and between the two daemons,
 stands somebody who listens, changes bytes or stops to pass anything on.
 """
-import json, os, queue, signal, socket, struct, sys, threading, time, traceback
+import json, queue, signal, socket, struct, sys, threading, time, traceback
 
 from daemons import *
 

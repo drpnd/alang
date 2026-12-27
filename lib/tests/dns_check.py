@@ -12,7 +12,7 @@ are broken; then, where the system has name servers, names of the world
 against Python's getaddrinfo.
 
     dns_check.py PROGRAM PORT"""
-import os, random, socket, struct, subprocess, sys, threading, time
+import random, socket, struct, subprocess, sys, threading, time
 
 prog, port = sys.argv[1], int(sys.argv[2])
 fails = count = 0

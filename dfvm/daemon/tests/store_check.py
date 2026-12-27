@@ -23,7 +23,7 @@ store of its own; the graph is tests/store.al.
   its id), also when they come through the hub, a link for objects that
   no graph has, or has no more.
 """
-import json, os, signal, socket, struct, sys, threading, time, traceback
+import json, os, socket, struct, sys, threading, time, traceback
 
 from daemons import *
 import blake3_ref as ref

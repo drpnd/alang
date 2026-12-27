@@ -12,7 +12,7 @@ push to Apple's sandbox (api.sandbox.push.apple.com) with a token of
 ES256 made here.
 
     httpc_check.py PROGRAM PORT"""
-import hashlib, os, shutil, socket, subprocess, sys, time
+import os, shutil, socket, subprocess, sys, time
 
 prog, port = sys.argv[1], int(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))

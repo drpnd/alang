@@ -4,7 +4,7 @@ group_test.al: this script plays the daemon.
 
   python3 group_check.py PROGRAM
 """
-import json, os, random, socket, struct, subprocess, sys
+import json, random, socket, struct, subprocess, sys
 
 fails, count = [], 0
 

@@ -8,7 +8,7 @@ changes bytes, sends again what was sent before, or stops to pass
 anything on.  Other checks talk to a daemon with the second implementation
 of the handshake, lib/tests/noise.py.
 """
-import json, os, random, signal, socket, struct, sys, threading, time, traceback
+import json, random, signal, socket, struct, sys, threading, time, traceback
 
 from daemons import *
 

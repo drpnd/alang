@@ -13,7 +13,7 @@ roots.
     tls_client_check.py CLIENT SERVER PORT
 
 CLIENT is tls_client_test, SERVER tls_test (the server of lib/tls.al)."""
-import os, random, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time
+import os, random, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 
 client, server, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 here = os.path.dirname(os.path.abspath(__file__))

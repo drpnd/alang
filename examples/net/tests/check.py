@@ -6,7 +6,7 @@ with http_get, with Python's own client of HTTP, and with a WebSocket.
     check.py FOLDER PORT TLS        FOLDER: the programs; PORT and the four
                                     above it; TLS: lib/tests/tls
 """
-import base64, http.client, json, os, socket, struct, subprocess, sys, tempfile, time
+import base64, http.client, json, os, socket, struct, subprocess, sys, tempfile
 
 folder, port, tls = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 fails = count = 0

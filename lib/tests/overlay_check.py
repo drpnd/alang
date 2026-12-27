@@ -10,7 +10,7 @@ certificates and documents come from lib/tests/cert_test.al.
     overlay_check.py OVERLAY_TEST CERT_TEST PORT
 
 WORK=DIR puts the folders of the nodes there, and KEEP=1 keeps them."""
-import os, shutil, subprocess, sys, tempfile, time
+import os, shutil, subprocess, sys, tempfile
 
 prog, cert_prog, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
 fails = count = 0

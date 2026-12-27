@@ -15,7 +15,7 @@ back).
 
     totp_check.py PROGRAM [ARGUMENTS OF A RUNNER...]"""
 import base64, hashlib, hmac, random, struct, subprocess, sys
-from urllib.parse import urlsplit, parse_qs, unquote
+from urllib.parse import urlsplit, unquote
 
 cmd = sys.argv[1:]
 fails = count = 0
