@@ -18,7 +18,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${1:-/tmp/alang_playground}"
-mkdir -p "$OUT/programs" "$OUT/lib" || exit 1
+mkdir -p "$OUT/programs" "$OUT/lib/graph" || exit 1
 OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -43,6 +43,6 @@ done
 cp examples/playground/index.html examples/playground/playground.js \
     web/dfvm.js web/dfvm-worker.js web/alang.js "$OUT/" \
     && cp examples/playground/programs/*.al "$OUT/programs/" \
-    && cp lib/*.al "$OUT/lib/" || fail "could not copy the page"
+    && cp lib/*.al "$OUT/lib/" && cp lib/graph/*.al "$OUT/lib/graph/" || fail "could not copy the page"
 python3 examples/playground/single.py "$OUT" "$OUT/playground.html" || fail "could not write playground.html"
 echo "$OUT: $(ls "$OUT" | tr '\n' ' ')"

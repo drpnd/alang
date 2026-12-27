@@ -26,7 +26,7 @@ for name in ('parser.wasm', 'dfvm-as.wasm'):
     with open(os.path.join(folder, name), 'rb') as f:
         modules[name] = base64.b64encode(f.read()).decode()
 texts = {os.path.relpath(p, folder): read(os.path.relpath(p, folder))
-         for d in ('programs', 'lib') for p in sorted(glob.glob(os.path.join(folder, d, '*.al')))}
+         for d in ('programs', 'lib', 'lib/graph') for p in sorted(glob.glob(os.path.join(folder, d, '*.al')))}
 
 dfvm = script('dfvm.js')
 page = script('playground.js')

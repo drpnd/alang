@@ -7,9 +7,11 @@ its file and, with examples that are run, in
 [`docs/guide/libraries.md`](../docs/guide/libraries.md).
 
 A library is one file, `lib/NAME.al`, and its names begin with its own
-(`json_parse`, `buf_add`, `TOTP_SHA1`). Where a library has a file that a
-script writes, the comment at the top of that file names the script.
-`lib/llm/` is a library of many files with a map of its own
+(`json_parse`, `buf_add`, `TOTP_SHA1`). A long one keeps its parts in a
+folder of its name, which the file imports (`lib/graph.al` and
+`lib/graph/`); a program still imports the one file. Where a library has
+a file that a script writes, the comment at the top of that file names
+the script. `lib/llm/` is a library of many files with a map of its own
 ([`lib/llm/README.md`](llm/README.md)).
 
 ## The base
@@ -84,7 +86,7 @@ script writes, the comment at the top of that file names the script.
 
 | File | |
 |---|---|
-| `graph.al` | runs the graph of a program, on one host or as a part of a graph over several (the compiler takes it in for a `graph` block) |
+| `graph.al`, `graph/` | runs the graph of a program, on one host or as a part of a graph over several (the compiler takes it in for a `graph` block); the comment at the top of `graph.al` says what is in which file of `graph/` |
 | `store.al` | the store: objects named by the BLAKE3 hash of their bytes, names that change by compare-and-swap |
 | `graph_store.al` | the store in a graph: `source("store:NAME")`, `sink("store:NAME")`, nodes that say `memo` |
 

@@ -858,9 +858,10 @@ function gvArgs(M, g, n) {
     }
 }
 
-// A function of lib/graph.al: the coroutines that run the parts of a
-// graph (graph_worker, graph_flow, ...) are no nodes of their own.
-const gvInLibGraph = (M, F) => /(^|\/)lib\/graph\.al$/.test((M.G.files || [])[F.file] || '');
+// A function of lib/graph.al or of a file of lib/graph/: the coroutines
+// that run the parts of a graph (graph_worker, graph_flow, ...) are no
+// nodes of their own.
+const gvInLibGraph = (M, F) => /(^|\/)lib\/graph(\/\w+)?\.al$/.test((M.G.files || [])[F.file] || '');
 
 // The edges that are parameters of the graph g: {name, type, edge, way}.
 const gvGraphPorts = g => (g.params || []).filter(p => p.edge != null);
