@@ -108,7 +108,7 @@ run_qemu_test "q_enum" 'enum Opt { Has(i32), Empty }
 fn main() (r: i32) { let x = Has(42) mut r = 0 match x { Has(v) => mut r = v, Empty => mut r = 0 } __syscall(93, r) }' 42
 echo ""
 echo "--- Memory ---"
-run_qemu_test "q_malloc" 'fn main() (r: i32) { let buf = __malloc(64) __mem_store(buf, 42) let v = __mem_load(buf) mut r = v __syscall(93, r) }' 42
+run_qemu_test "q_malloc" 'fn main() (r: i32) { let buf = __malloc(64) __mem_store(buf, 42) let v = __mem_load(buf) mut r = i32(v) __syscall(93, r) }' 42
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed"
@@ -320,14 +320,14 @@ graph main {
 
 echo ""
 echo "--- Array Support ---"
-run_qemu_test "q_array_store_load" 'fn main() (r: i32) { let arr = __malloc(80) mut arr[0] = 42 mut arr[1] = 99 let v = arr[0] mut r = v __syscall(93, r) }' 42
-run_qemu_test "q_array_multi" 'fn main() (r: i32) { let arr = __malloc(80) mut arr[0] = 10 mut arr[1] = 20 mut arr[2] = 30 let s = arr[0] + arr[1] + arr[2] mut r = s __syscall(93, r) }' 60
-run_qemu_test "q_array_loop" 'fn main() (r: i32) { let arr = __malloc(80) let i = 0 while i < 5 { mut arr[i] = i * i mut i = i + 1 } let s = 0 let j = 0 while j < 5 { let v = arr[j] mut s = s + v mut j = j + 1 } mut r = s __syscall(93, r) }' 30
+run_qemu_test "q_array_store_load" 'fn main() (r: i32) { let arr = __malloc(80) mut arr[0] = 42 mut arr[1] = 99 let v = arr[0] mut r = i32(v) __syscall(93, r) }' 42
+run_qemu_test "q_array_multi" 'fn main() (r: i32) { let arr = __malloc(80) mut arr[0] = 10 mut arr[1] = 20 mut arr[2] = 30 let s = arr[0] + arr[1] + arr[2] mut r = i32(s) __syscall(93, r) }' 60
+run_qemu_test "q_array_loop" 'fn main() (r: i32) { let arr = __malloc(80) let i = 0 while i < 5 { mut arr[i] = i * i mut i = i + 1 } let s = 0 let j = 0 while j < 5 { let v = arr[j] mut s = s + v mut j = j + 1 } mut r = i32(s) __syscall(93, r) }' 30
 
 echo ""
 echo "--- String Operations ---"
-run_qemu_test "q_str_len" 'fn main() (r: i32) { let s = "Hello" let n = __str_len(s) mut r = n __syscall(93, r) }' 5
-run_qemu_test "q_str_cmp" 'fn main() (r: i32) { let c = __str_cmp("abc", "abc") mut r = c __syscall(93, r) }' 0
+run_qemu_test "q_str_len" 'fn main() (r: i32) { let s = "Hello" let n = __str_len(s) mut r = i32(n) __syscall(93, r) }' 5
+run_qemu_test "q_str_cmp" 'fn main() (r: i32) { let c = __str_cmp("abc", "abc") mut r = i32(c) __syscall(93, r) }' 0
 
 echo ""
 echo "--- aarch64 Pipeline ---"
