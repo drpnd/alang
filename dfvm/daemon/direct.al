@@ -27,7 +27,9 @@
 // not know why: the hub may (the other daemon is gone), or the other
 // daemon (it heard nothing, and ended the link).  So it waits DIRECT_GRACE
 // before it tells the hub, and says nothing when the graph has ended
-// meanwhile: the hub names the cause, not what came of it.
+// meanwhile: the hub names the cause, not what came of it.  The same for
+// a link over which nothing came: the other daemon may be stopped, and the
+// hub hears the same silence, but later (DIRECT_GRACE_SILENT).
 
 // A link of a graph to another daemon.
 struct DLink {
@@ -63,8 +65,20 @@ let g_dnone: i64 = 0        // the link of such a connection whose graph
 let g_dsleep: i64 = -1      // a socket that nothing comes to, to wait on
                             //   (direct_sleeper); -2: there is none
 
-// How long a daemon waits before it says that a link broke (ns).
-const DIRECT_GRACE = 1000000000
+// How long a daemon waits before it says that nothing came over a link
+// for g_silence seconds (ns).  The other daemon may be gone or stopped:
+// then the hub hears nothing from it either, and names it, but up to three
+// seconds later.  Its last sign of life to the hub may have come almost
+// two seconds after the last over the link (a daemon sends one when it
+// has sent nothing for 0.9 s, at its tick of every second), and the ticks
+// of the hub, at which it looks at the silence, are not those of this
+// daemon.  A second more for a machine that is busy.
+const DIRECT_GRACE_SILENT = 4000000000
+
+// How long a daemon waits before it says that a link broke (ns): longer
+// than DIRECT_GRACE_SILENT, as the other daemon may have ended the link
+// because nothing came over it, and say so.
+const DIRECT_GRACE = 5000000000
 
 // === The hub: which edges, and their links ===
 
@@ -592,6 +606,7 @@ coro direct_dial(l: *DLink) {
 coro direct_read(l: *DLink) {
     let e: i64 = 0
     let go: i64 = 1
+    let broke: i64 = 0
     let due: i64 = 0
     mut e = link_reads(l.life, 1)
     while go == 1 {
@@ -602,19 +617,17 @@ coro direct_read(l: *DLink) {
                 mut e = direct_in(l)
             } else if e != -1 {
                 mut go = 0
-                if e < -1 {
-                    // whoever knows why says it first (see the top)
-                    mut due = __clock_ns() + DIRECT_GRACE
-                    while l.gr.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
-                        mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
-                    }
-                    if l.gr.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
-                }
+                if e < -1 { mut broke = 1 }
             }
         }
         if direct_wind(l, l.fd) == 1 { mut go = 0 }
     }
-    mut e = direct_silent(l)
+    // whoever knows why says it first (see the top)
+    mut due = direct_due(l, broke)
+    while l.gr.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
+        mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
+    }
+    mut e = direct_why(l, broke)
     mut e = link_drop(l.life)
     mut l.life = 0
     mut l.state = 2
@@ -622,12 +635,29 @@ coro direct_read(l: *DLink) {
     mut e = hub_less(l.gr)
 }
 
-// The link has ended: when it was because nothing came from the other
-// daemon for g_silence seconds, that ends the graph.
-fn direct_silent(l: *DLink) (r: i64) {
+// The link l has ended, and broke is 1 when it broke: until when this
+// daemon waits before it says why (see the top), or 0 when it has nothing
+// to say.  Nothing came from the other daemon for g_silence seconds, or
+// the link broke.
+fn direct_due(l: *DLink, broke: i64) (r: i64) {
     mut r = 0
-    if link_silent(l.life) == 1 && l.gr.state < 2 {
-        mut r = direct_broken(l, "a direct edge: no sign of life from the other daemon")
+    if link_silent(l.life) == 1 {
+        mut r = __clock_ns() + DIRECT_GRACE_SILENT
+    } else if broke == 1 {
+        mut r = __clock_ns() + DIRECT_GRACE
+    }
+}
+
+// After that wait: why the link l ended, for the hub, when the graph
+// still goes on.  That ends the graph.
+fn direct_why(l: *DLink, broke: i64) (r: i64) {
+    mut r = 0
+    if l.gr.state < 2 {
+        if link_silent(l.life) == 1 {
+            mut r = direct_broken(l, "a direct edge: no sign of life from the other daemon")
+        } else if broke == 1 {
+            mut r = direct_broken(l, "a direct edge: the link to the other daemon broke")
+        }
     }
 }
 
@@ -781,6 +811,7 @@ coro direct_accept(c: *Http, l: *DLink, done: i64) {
     let fd: i64 = http_fd(c)
     let e: i64 = 0
     let go: i64 = 1
+    let broke: i64 = 0
     let due: i64 = 0
     mut e = http_last(c)
     if l.state == 0 && g.state < 2 {
@@ -800,19 +831,17 @@ coro direct_accept(c: *Http, l: *DLink, done: i64) {
                 mut e = conn_recv(c)
                 if e == 0 || e < -1 {
                     mut go = 0
-                    if e < -1 {
-                        // whoever knows why says it first (see the top)
-                        mut due = __clock_ns() + DIRECT_GRACE
-                        while g.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
-                            mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
-                        }
-                        if g.state < 2 { mut e = direct_broken(l, "a direct edge: the link to the other daemon broke") }
-                    }
+                    if e < -1 { mut broke = 1 }
                 }
             }
             if direct_wind(l, fd) == 1 { mut go = 0 }
         }
-        mut e = direct_silent(l)
+        // whoever knows why says it first (see the top)
+        mut due = direct_due(l, broke)
+        while g.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
+            mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
+        }
+        mut e = direct_why(l, broke)
         mut e = link_reads(l.life, 0)
         mut l.life = 0
         mut l.state = 2

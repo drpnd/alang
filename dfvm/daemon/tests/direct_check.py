@@ -8,7 +8,7 @@ The hub on PORT, the hosts src and dst on PORT + 1 and PORT + 2; the graph
 is tests/direct.al.  Between the hub and dst, and between the two daemons,
 stands somebody who listens, changes bytes or stops to pass anything on.
 """
-import json, os, signal, socket, struct, sys, threading, time, traceback
+import json, os, queue, signal, socket, struct, sys, threading, time, traceback
 
 from daemons import *
 
@@ -19,9 +19,11 @@ class Tap:
     on, but the connection stays.  With late, the end of a connection is
     passed on that many seconds later, but that of a link between two
     daemons, which is reset at once: the daemon at the other end of the
-    link knows before the hub that something is wrong."""
-    def __init__(self, d, change=lambda conn, way, at, data: data, late=0):
-        self.d, self.change, self.late = d, change, late
+    link knows before the hub that something is wrong.  With slow, what
+    the daemon sends on a connection that is no link is passed on that
+    many seconds later: the hub hears it later than the other daemon."""
+    def __init__(self, d, change=lambda conn, way, at, data: data, late=0, slow=0):
+        self.d, self.change, self.late, self.slow = d, change, late, slow
         self.conns = []
         self.s = socket.create_server(('127.0.0.1', 0))
         self.place = dict(d.place, url='http://127.0.0.1:%d' % self.s.getsockname()[1])
@@ -46,18 +48,26 @@ class Tap:
             threading.Thread(target=self.pump, args=(conn, 1, t, c), daemon=True).start()
 
     def pump(self, conn, way, a, b):
-        silent = False
+        silent, out = False, None
         try:
             while data := a.recv(65536):
                 at = len(conn['seen'][way])
                 conn['seen'][way] += data
+                if at == 0 and way == 1 and self.slow and conn['seen'][0][:8] != b'dfvm-l1\n':
+                    # the daemon answers what came: seen[0] has its start
+                    out = Later(b, self.slow)
                 if not silent:
                     data = self.change(conn, way, at, data)
                     silent = data is None
                 if not silent:
-                    b.sendall(data)
+                    if out:
+                        out.put(data)
+                    else:
+                        b.sendall(data)
         except OSError:
             pass
+        if out:
+            out.end()
         if self.late:
             first = not conn.get('ended')
             conn['ended'] = True
@@ -89,6 +99,28 @@ class Tap:
     def close(self):
         for s in [self.s] + self.all:
             s.close()
+
+class Later:
+    """passes bytes on to the socket s delay seconds after they came"""
+    def __init__(self, s, delay):
+        self.s, self.delay, self.q = s, delay, queue.Queue()
+        self.t = threading.Thread(target=self.run, daemon=True)
+        self.t.start()
+
+    def put(self, data):
+        self.q.put((time.time() + self.delay, data))
+
+    def run(self):
+        while (item := self.q.get()) is not None:
+            time.sleep(max(0, item[0] - time.time()))
+            try:
+                self.s.sendall(item[1])
+            except OSError:
+                pass
+
+    def end(self):
+        self.q.put(None)
+        self.t.join()
 
 def is_link(conn, way):
     return way == 0 and conn['seen'][0][:8] == b'dfvm-l1\n'
@@ -178,11 +210,12 @@ try:
         m.close()
         check(name + '_left', left(), (parts(), a.runs(), b.runs()))
     # a link that says nothing any more, while the daemons still answer the
-    # hub: after --silence seconds it is lost
+    # hub: after --silence seconds it is lost, and the daemon says so four
+    # seconds later (DIRECT_GRACE_SILENT)
     m = Tap(b, lambda conn, way, p, data: None if conn['seen'][0][:8] == b'dfvm-l1\n' and p > 100000 else data)
     t0 = time.time()
     g = run({'src': a.place, 'dst': m.place}, [3000, 4096, 10], seconds=30)
-    check('silent_link', 'a direct edge: no sign of life from the other daemon' in g.end.get('error', '') and 2.5 < time.time() - t0 < 8,
+    check('silent_link', 'a direct edge: no sign of life from the other daemon' in g.end.get('error', '') and 6.5 < time.time() - t0 < 12,
           (g.end, time.time() - t0))
     check('silent_link_left', left(), (parts(), a.runs(), b.runs()))
     m.close()
@@ -236,6 +269,26 @@ try:
     b.start()
     both = {'src': a.place, 'dst': b.place}
     check('killed_hub_late_left', left(), (parts(), a.runs(), b.runs()))
+    # a daemon that stops, when the hub hears it later than the other
+    # daemon does: both see the same silence, the other daemon first, and
+    # the hub names the daemon that stopped
+    m = Tap(b, slow=1.5)
+    g = Graph(hub, id, body=json.dumps({'hosts': {'src': a.place, 'dst': m.place}, 'args': ['3000', '64', '5', '0', '2'], 'seconds': 30, 'direct': True}).encode())
+    while not g.lines[-1].get('started'):
+        g.next()
+    time.sleep(0.5)
+    t0 = time.time()
+    b.p.send_signal(signal.SIGSTOP)
+    g.all()
+    check('stopped_hub_late', 'no sign of life from' in g.end.get('error', '') and g.end.get('host') == 'dst' and time.time() - t0 < 8, (g.end, time.time() - t0))
+    check('stopped_hub_late_src_left', wait_for(lambda: not processes('src') and not a.runs(), 10), (processes('src'), a.runs()))
+    b.p.send_signal(signal.SIGCONT)
+    b.p.kill()
+    b.p.wait()
+    m.close()
+    b.start()
+    both = {'src': a.place, 'dst': b.place}
+    check('stopped_hub_late_left', left(), (parts(), a.runs(), b.runs()))
     g = run(both, [1000, 64])
     check('after', right(g, 1000) and g.end.get('edges') == [], (g.out, g.end))
 
