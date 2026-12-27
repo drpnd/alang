@@ -65,19 +65,19 @@ fn object_end(s: [u8], p: i64) (r: i64) {
     while p < s.len {
         let c: i64 = s[p]
         if instr == 1 {
-            if c == 92 {
+            if c == '\\' {
                 mut p = p + 1
-            } else if c == 34 {
+            } else if c == '"' {
                 mut instr = 0
             }
         } else {
-            if c == 34 {
+            if c == '"' {
                 mut instr = 1
             }
-            if c == 123 {
+            if c == '{' {
                 mut depth = depth + 1
             }
-            if c == 125 {
+            if c == '}' {
                 mut depth = depth - 1
                 if depth == 0 {
                     mut r = p
@@ -162,7 +162,7 @@ fn add_tensor(h: [u8], data: i64, np: i64, nl: i64, vs: i64, ve: i64) (r: i64) {
 fn parse_header(h: [u8], data: i64) (r: i64) {
     let p: i64 = find_text(h, 0, "{") + 1
     while p < h.len {
-        if h[p] == 34 {
+        if h[p] == '"' {
             let ke: i64 = find_byte(h, p + 1, 34)
             let vs: i64 = -1
             if ke >= 0 {

@@ -343,9 +343,9 @@ fn ov_words(l: [u8], w: [[u8]]) (n: i64) {
     mut n = 0
     let i: i64 = 0
     while i < l.len && n < w.len {
-        while i < l.len && (l[i] == ' ' || l[i] == 9 || l[i] == 13) { mut i = i + 1 }
+        while i < l.len && (l[i] == ' ' || l[i] == '\t' || l[i] == '\r') { mut i = i + 1 }
         let from: i64 = i
-        while i < l.len && l[i] != ' ' && l[i] != 9 && l[i] != 13 { mut i = i + 1 }
+        while i < l.len && l[i] != ' ' && l[i] != '\t' && l[i] != '\r' { mut i = i + 1 }
         if i > from {
             if l[from] == '#' {
                 mut i = l.len

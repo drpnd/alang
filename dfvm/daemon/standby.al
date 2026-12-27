@@ -217,7 +217,7 @@ fn lines_trim(g: *Graph) (r: i64) {
         let n: i64 = 0
         while i < to {
             mut i = i + 1
-            if s[i - 1] == 10 {
+            if s[i - 1] == '\n' {
                 mut cut = i
                 mut n = n + 1
             }
@@ -238,7 +238,7 @@ fn lines_find(g: *Graph, n: i64) (r: i64) {
     mut r = -1
     if k >= 0 && n <= g.nlines {
         while k > 0 && i < s.len {
-            if s[i] == 10 {
+            if s[i] == '\n' {
                 mut k = k - 1
             }
             mut i = i + 1

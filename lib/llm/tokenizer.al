@@ -187,9 +187,9 @@ fn js_str_end(s: [u8], p: i64) (r: i64) {
             mut go = 0
         } else {
             let c: i64 = s[q]
-            if c == 92 {
+            if c == '\\' {
                 mut q = q + 2
-            } else if c == 34 {
+            } else if c == '"' {
                 mut go = 0
             } else {
                 mut q = q + 1
@@ -210,17 +210,17 @@ fn js_skip(s: [u8], p: i64) (r: i64) {
             mut go = 0
         } else {
             let c: i64 = s[q]
-            if c == 34 {
+            if c == '"' {
                 mut q = js_str_end(s, q)
                 if depth == 0 {
                     mut go = 0
                 }
-            } else if c == 123 || c == 91 {
+            } else if c == '{' || c == '[' {
                 mut depth = depth + 1
                 mut q = q + 1
             } else {
                 mut close = 0
-                if c == 125 || c == 93 {
+                if c == '}' || c == ']' {
                     mut close = 1
                 }
                 if close == 1 {
@@ -234,7 +234,7 @@ fn js_skip(s: [u8], p: i64) (r: i64) {
                         }
                     }
                 } else if depth == 0 {
-                    if c == 44 || c <= 32 {
+                    if c == ',' || c <= 32 {
                         mut go = 0
                     } else {
                         mut q = q + 1
@@ -250,13 +250,13 @@ fn js_skip(s: [u8], p: i64) (r: i64) {
 
 fn hex_val(c: i64) (r: i64) {
     mut r = -1
-    if c >= 48 && c <= 57 {
-        mut r = c - 48
+    if c >= '0' && c <= '9' {
+        mut r = c - '0'
     }
-    if c >= 65 && c <= 70 {
+    if c >= 'A' && c <= 'F' {
         mut r = c - 55
     }
-    if c >= 97 && c <= 102 {
+    if c >= 'a' && c <= 'f' {
         mut r = c - 87
     }
 }
@@ -302,16 +302,16 @@ fn js_str(s: [u8], p: i64, dst: [u8]) (r: i64) {
             mut go = 0
         } else {
             let c: i64 = s[q]
-            if c == 34 {
+            if c == '"' {
                 mut go = 0
-            } else if c == 92 {
+            } else if c == '\\' {
                 let d: i64 = s[q + 1]
                 mut q = q + 2
-                if d == 117 {
+                if d == 'u' {
                     let cp: i64 = hex4(s, q)
                     mut q = q + 4
                     if cp >= 55296 && cp < 56320 && q + 6 <= s.len {
-                        if s[q] == 92 && s[q + 1] == 117 {
+                        if s[q] == '\\' && s[q + 1] == 'u' {
                             let lo: i64 = hex4(s, q + 2)
                             mut q = q + 6
                             mut cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
@@ -320,19 +320,19 @@ fn js_str(s: [u8], p: i64, dst: [u8]) (r: i64) {
                     mut n = n + put_utf8(dst[n..], cp)
                 } else {
                     let v: i64 = d
-                    if d == 110 {
+                    if d == 'n' {
                         mut v = 10
                     }
-                    if d == 116 {
+                    if d == 't' {
                         mut v = 9
                     }
-                    if d == 114 {
+                    if d == 'r' {
                         mut v = 13
                     }
-                    if d == 98 {
+                    if d == 'b' {
                         mut v = 8
                     }
-                    if d == 102 {
+                    if d == 'f' {
                         mut v = 12
                     }
                     mut dst[n] = v
@@ -357,7 +357,7 @@ fn js_member(s: [u8], p: i64, k: string) (r: i64) {
     mut r = -1
     let q: i64 = js_ws(s, p + 1)
     while q < s.len {
-        if s[q] != 34 {
+        if s[q] != '"' {
             mut q = s.len
         } else {
             let n: i64 = js_str(s, q, g_tk_tmp)
@@ -368,7 +368,7 @@ fn js_member(s: [u8], p: i64, k: string) (r: i64) {
             } else {
                 mut q = js_ws(s, js_skip(s, v))
                 if q < s.len {
-                    if s[q] == 44 {
+                    if s[q] == ',' {
                         mut q = js_ws(s, q + 1)
                     } else {
                         mut q = s.len
@@ -386,7 +386,7 @@ fn tk_vocab(s: [u8], p: i64, most_added: i64, extra: i64) (r: i64) {
     let q: i64 = js_ws(s, p + 1)
     let most: i64 = most_added
     let count: i64 = 0
-    while s[q] == 34 {
+    while s[q] == '"' {
         mut q = js_str_end(s, q)
         let id: i64 = read_num(s, q)
         if id > most {
@@ -394,7 +394,7 @@ fn tk_vocab(s: [u8], p: i64, most_added: i64, extra: i64) (r: i64) {
         }
         mut count = count + 1
         mut q = js_ws(s, g_num_end)
-        if s[q] == 44 {
+        if s[q] == ',' {
             mut q = js_ws(s, q + 1)
         }
     }
@@ -418,7 +418,7 @@ fn tk_vocab(s: [u8], p: i64, most_added: i64, extra: i64) (r: i64) {
     mut g_tk_text = make([u8], vend - p + extra + 64)
     mut g_tk_used = 0
     mut q = js_ws(s, p + 1)
-    while s[q] == 34 {
+    while s[q] == '"' {
         let n: i64 = js_str(s, q, g_tk_text[g_tk_used..])
         let id: i64 = read_num(s, g_js_end)
         mut g_tk_off[id] = g_tk_used
@@ -426,7 +426,7 @@ fn tk_vocab(s: [u8], p: i64, most_added: i64, extra: i64) (r: i64) {
         mut g_tk_used = g_tk_used + n
         mut r = tk_hash_put(id)
         mut q = js_ws(s, g_num_end)
-        if s[q] == 44 {
+        if s[q] == ',' {
             mut q = js_ws(s, q + 1)
         }
     }
@@ -438,12 +438,12 @@ fn tk_merges(s: [u8], p: i64) (r: i64) {
     let q: i64 = js_ws(s, p + 1)
     let count: i64 = 0
     while q < s.len {
-        if s[q] == 93 {
+        if s[q] == ']' {
             mut q = s.len
         } else {
             mut q = js_ws(s, js_skip(s, q))
             mut count = count + 1
-            if s[q] == 44 {
+            if s[q] == ',' {
                 mut q = js_ws(s, q + 1)
             }
         }
@@ -462,7 +462,7 @@ fn tk_merges(s: [u8], p: i64) (r: i64) {
     while rank < count {
         let na: i64 = 0
         let nb: i64 = 0
-        if s[q] == 91 {
+        if s[q] == '[' {
             mut na = js_str(s, js_ws(s, q + 1), a)
             mut q = js_ws(s, js_ws(s, g_js_end) + 1)
             mut nb = js_str(s, q, b)
@@ -472,7 +472,7 @@ fn tk_merges(s: [u8], p: i64) (r: i64) {
             mut q = g_js_end
             let sp: i64 = 0
             while sp < n {
-                if ab[sp] == 32 {
+                if ab[sp] == ' ' {
                     mut na = sp
                     mut sp = n
                 }
@@ -502,7 +502,7 @@ fn tk_merges(s: [u8], p: i64) (r: i64) {
         }
         mut rank = rank + 1
         mut q = js_ws(s, q)
-        if s[q] == 44 {
+        if s[q] == ',' {
             mut q = js_ws(s, q + 1)
         }
     }
@@ -517,7 +517,7 @@ let g_tk_added_bytes: i64 = 0
 fn tk_added_most(s: [u8], p: i64) (r: i64) {
     let q: i64 = js_ws(s, p + 1)
     mut r = 0
-    while s[q] == 123 {
+    while s[q] == '{' {
         let end: i64 = js_skip(s, q)
         let o: [u8] = s[..end]
         let v: i64 = js_member(o, q, "id")
@@ -529,7 +529,7 @@ fn tk_added_most(s: [u8], p: i64) (r: i64) {
         }
         mut g_tk_added_bytes = g_tk_added_bytes + end - q
         mut q = js_ws(s, end)
-        if s[q] == 44 {
+        if s[q] == ',' {
             mut q = js_ws(s, q + 1)
         }
     }
@@ -541,7 +541,7 @@ fn tk_added_most(s: [u8], p: i64) (r: i64) {
 fn tk_added(s: [u8], p: i64) (r: i64) {
     let q: i64 = js_ws(s, p + 1)
     mut r = 0
-    while s[q] == 123 {
+    while s[q] == '{' {
         let end: i64 = js_skip(s, q)
         let o: [u8] = s[..end]
         let v: i64 = js_member(o, q, "id")
@@ -550,7 +550,7 @@ fn tk_added(s: [u8], p: i64) (r: i64) {
         if v >= 0 {
             let id: i64 = read_num(o, v)
             if id < g_tk_n {
-                if ct >= 0 && o[ct] == 34 {
+                if ct >= 0 && o[ct] == '"' {
                     // its text, also when the vocabulary has the id: a
                     // byte-level vocabulary has it in another writing
                     let n: i64 = js_str(o, ct, g_tk_text[g_tk_used..])
@@ -567,7 +567,7 @@ fn tk_added(s: [u8], p: i64) (r: i64) {
                 }
                 mut g_tk_flags[id] = g_tk_flags[id] | 4
                 if sp >= 0 {
-                    if o[sp] == 116 {
+                    if o[sp] == 't' {
                         mut g_tk_flags[id] = g_tk_flags[id] | 1
                         mut r = r + 1
                     }
@@ -575,7 +575,7 @@ fn tk_added(s: [u8], p: i64) (r: i64) {
             }
         }
         mut q = js_ws(s, end)
-        if s[q] == 44 {
+        if s[q] == ',' {
             mut q = js_ws(s, q + 1)
         }
     }
@@ -638,7 +638,7 @@ fn tk_load(path: i64) (r: i64) {
     }
     let im: i64 = js_member(s, model, "ignore_merges")
     if im >= 0 {
-        if s[im] == 116 {
+        if s[im] == 't' {
             mut g_tk_ignore_merges = 1
         }
     }
@@ -862,7 +862,7 @@ fn tk_encode(s: [u8], out: [i64]) (r: i64) {
     // spaces as U+2581
     let m: i64 = 0
     for c in s {
-        if c == 32 {
+        if c == ' ' {
             mut g_norm[m] = 226
             mut g_norm[m + 1] = 150
             mut g_norm[m + 2] = 129

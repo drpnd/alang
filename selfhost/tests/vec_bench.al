@@ -29,9 +29,9 @@ fn parse_int(s: string) (r: i64)
     mut i = 0
     mut v = 0
     mut c = __byte_load(s, 0)
-    while c >= 48 {
-        if c <= 57 {
-            mut v = v * 10 + (c - 48)
+    while c >= '0' {
+        if c <= '9' {
+            mut v = v * 10 + (c - '0')
         }
         mut i = i + 1
         mut c = __byte_load(s, i)

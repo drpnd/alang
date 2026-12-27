@@ -58,16 +58,16 @@ struct DnsConf {
 // The byte c in lower case.
 fn dns_lower(c: i64) (r: i64) {
     mut r = c
-    if c >= 65 && c <= 90 { mut r = c + 32 }
+    if c >= 'A' && c <= 'Z' { mut r = c + 32 }
 }
 
 // The number at the start of s, or -1.
 fn dns_num(s: [u8]) (r: i64) {
     mut r = -1
     let i: i64 = 0
-    while i < s.len && s[i] >= 48 && s[i] <= 57 {
+    while i < s.len && s[i] >= '0' && s[i] <= '9' {
         if r < 0 { mut r = 0 }
-        mut r = r * 10 + s[i] - 48
+        mut r = r * 10 + s[i] - '0'
         mut i = i + 1
     }
 }
@@ -85,7 +85,7 @@ fn dns_conf_text(text: [u8]) (r: *DnsConf) {
     let i: i64 = 0
     while i < text.len {
         let e: i64 = i
-        while e < text.len && text[e] != 10 {
+        while e < text.len && text[e] != '\n' {
             mut e = e + 1
         }
         // the words of the line
@@ -93,11 +93,11 @@ fn dns_conf_text(text: [u8]) (r: *DnsConf) {
         let n: i64 = 0
         let k: i64 = i
         while k < e && n < 8 {
-            while k < e && (text[k] == 32 || text[k] == 9 || text[k] == 13) {
+            while k < e && (text[k] == ' ' || text[k] == '\t' || text[k] == '\r') {
                 mut k = k + 1
             }
             let s: i64 = k
-            while k < e && text[k] != 32 && text[k] != 9 && text[k] != 13 {
+            while k < e && text[k] != ' ' && text[k] != '\t' && text[k] != '\r' {
                 mut k = k + 1
             }
             if k > s {
@@ -105,7 +105,7 @@ fn dns_conf_text(text: [u8]) (r: *DnsConf) {
                 mut n = n + 1
             }
         }
-        if n >= 2 && words[0][0] != 35 && words[0][0] != 59 {
+        if n >= 2 && words[0][0] != '#' && words[0][0] != ';' {
             if dns_same(words[0], "nameserver") && c.count < 3 {
                 // an IPv6 address may have %zone at its end: not taken
                 if net_ip_parse(words[1], &c.servers[c.count]) >= 0 { mut c.count = c.count + 1 }
@@ -231,7 +231,7 @@ fn dns_query(name: [u8], kind: i64, id: i64, q: [u8]) (r: i64) {
     let at: i64 = 12
     let s: i64 = 0
     for i in 0..name.len + 1 {
-        if i == name.len || name[i] == 46 {
+        if i == name.len || name[i] == '.' {
             let n: i64 = i - s
             if n == 0 || n > 63 { return }
             mut q[at] = u8(n)
@@ -601,7 +601,7 @@ fn dns_hosts(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
         let i: i64 = 0
         while i < t.len {
             let e: i64 = i
-            while e < t.len && t[e] != 10 {
+            while e < t.len && t[e] != '\n' {
                 mut e = e + 1
             }
             // the words of the line, up to a #
@@ -610,18 +610,18 @@ fn dns_hosts(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
             let k: i64 = i
             let stop: bool = false
             while k < e && n < 16 && !stop {
-                while k < e && (t[k] == 32 || t[k] == 9 || t[k] == 13) {
+                while k < e && (t[k] == ' ' || t[k] == '\t' || t[k] == '\r') {
                     mut k = k + 1
                 }
                 let s: i64 = k
-                while k < e && t[k] != 32 && t[k] != 9 && t[k] != 13 && t[k] != 35 {
+                while k < e && t[k] != ' ' && t[k] != '\t' && t[k] != '\r' && t[k] != '#' {
                     mut k = k + 1
                 }
                 if k > s {
                     mut words[n] = t[s..k]
                     mut n = n + 1
                 }
-                if k < e && t[k] == 35 { mut stop = true }
+                if k < e && t[k] == '#' { mut stop = true }
             }
             let named: bool = false
             for j in 1..n {
@@ -653,7 +653,7 @@ fn dns_lookup_with(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
     mut r = -3
     mut g_dns_err = "not a name"
     let n: [u8] = name
-    if n.len > 0 && n[n.len - 1] == 46 { mut n = n[0..n.len - 1] }
+    if n.len > 0 && n[n.len - 1] == '.' { mut n = n[0..n.len - 1] }
     if n.len == 0 || out.len == 0 { return }
     // the text of an address is that address
     if net_ip_parse(n, &out[0]) >= 0 {
@@ -734,7 +734,7 @@ fn dns_some(c: *DnsConf, name: [u8], kind: i64, m: [u8], spots: [i64]) (r: i64) 
     mut r = -3
     mut g_dns_err = "not a name"
     let n: [u8] = name
-    if n.len > 0 && n[n.len - 1] == 46 { mut n = n[0..n.len - 1] }
+    if n.len > 0 && n[n.len - 1] == '.' { mut n = n[0..n.len - 1] }
     if n.len == 0 { return }
     mut r = dns_exchange(c, n, kind, m, spots)
     mut g_dns_err = ""

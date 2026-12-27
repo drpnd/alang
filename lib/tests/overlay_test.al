@@ -48,7 +48,7 @@ fn number(s: [u8]) (r: i64) {
 
 fn trim(s: [u8]) (r: [u8]) {
     mut r = s
-    while r.len > 0 && (r[r.len - 1] == 10 || r[r.len - 1] == 32) { mut r = r[0..r.len - 1] }
+    while r.len > 0 && (r[r.len - 1] == '\n' || r[r.len - 1] == ' ') { mut r = r[0..r.len - 1] }
 }
 
 fn arg(args: [string], i: i64) (r: [u8]) {

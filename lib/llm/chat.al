@@ -58,7 +58,7 @@ fn read_line() (r: [u8]) {
     while go == 1 {
         let i: i64 = g_in_pos
         while i < g_in_n {
-            if g_in[i] == 10 {
+            if g_in[i] == '\n' {
                 mut r = g_in[g_in_pos..i]
                 mut g_line_ok = 1
                 mut g_in_pos = i + 1

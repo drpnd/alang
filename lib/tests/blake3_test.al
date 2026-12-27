@@ -35,19 +35,19 @@ let g_in: [u8]
 let g_at: i64 = 0
 
 fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == 32 {
+    while g_at < g_in.len && g_in[g_at] == ' ' {
         mut g_at = g_at + 1
     }
     let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != 32 && g_in[g_at] != 10 {
+    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
         mut g_at = g_at + 1
     }
     mut r = g_in[start..g_at]
 }
 
 fn digit(c: i64) (r: i64) {
-    mut r = c - 48
-    if c >= 97 { mut r = c - 87 }
+    mut r = c - '0'
+    if c >= 'a' { mut r = c - 87 }
 }
 
 fn bytes() (r: [u8]) {
@@ -91,7 +91,7 @@ fn num() (r: i64) {
     let w: [u8] = word()
     mut r = 0
     for c in w {
-        mut r = r * 10 + c - 48
+        mut r = r * 10 + c - '0'
     }
 }
 
@@ -402,7 +402,7 @@ fn main() (r: i64) {
         } else if is(w, "speed") {
             do_speed()
         }
-        while g_at < g_in.len && g_in[g_at] != 10 {
+        while g_at < g_in.len && g_in[g_at] != '\n' {
             mut g_at = g_at + 1
         }
         mut g_at = g_at + 1

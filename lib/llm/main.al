@@ -129,7 +129,7 @@ fn main(args: [string]) (r: i64) {
                 }
             }
             mut i = i + 1
-        } else if __byte_load(a, 0) == 45 {
+        } else if __byte_load(a, 0) == '-' {
             // the backend's options, then those
             // of --serve (serve.al)
             let so: i64 = be_option(a, v)
@@ -210,7 +210,7 @@ fn main(args: [string]) (r: i64) {
             let mv: [u8] = cs(model)
             let sl: i64 = mv.len
             while sl > 0 {
-                if mv[sl - 1] == 47 {
+                if mv[sl - 1] == '/' {
                     mut sl = 0 - sl
                 } else {
                     mut sl = sl - 1

@@ -79,7 +79,7 @@ fn hex_add(b: *Buf, p: [u8]) (r: i64) {
 
 // Write the buffer b and a line end to the standard output, and empty b.
 fn say(b: *Buf) (r: i64) {
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
     mut r = __os_write(1, buf_ptr(b), buf_len(b))
     mut r = buf_clear(b)
 }

@@ -157,7 +157,7 @@ fn tls_pem(pem: [u8], at: i64, out: *Buf) (r: i64) {
     if i >= pem.len { return }
     mut g_tls_label = i + 11
     // the end of the line
-    while i < pem.len && pem[i] != 10 {
+    while i < pem.len && pem[i] != '\n' {
         mut i = i + 1
     }
     let acc: i64 = 0
@@ -180,7 +180,7 @@ fn tls_pem(pem: [u8], at: i64, out: *Buf) (r: i64) {
         }
     }
     if ok == 1 {
-        while i < pem.len && pem[i] != 10 {
+        while i < pem.len && pem[i] != '\n' {
             mut i = i + 1
         }
         mut r = i
@@ -1767,7 +1767,7 @@ fn tls_config_protocols(c: *TlsConfig, list: string) (r: i64) {
     let s: i64 = 0
     mut r = 1
     for i in 0..n + 1 {
-        if i == n || str_at(list, i) == 44 {
+        if i == n || str_at(list, i) == ',' {
             let k: i64 = i - s
             if k > 255 { mut r = 0 }
             if k > 0 && k <= 255 {

@@ -266,7 +266,7 @@ fn print_time() (r: i64) {
     mut r = buf_num(b, g_rows[1])
     mut r = buf_str(b, " + ")
     mut r = buf_num(b, g_rows[2])
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
     mut r = __os_write(1, buf_ptr(b), buf_len(b))
     mut r = buf_free(b)
     free(b)

@@ -54,7 +54,7 @@ fn main(args: [string]) (r: i64) {
                     mut k = k + 1
                 }
             }
-            mut r = buf_byte(b, 10)
+            mut r = buf_byte(b, '\n')
             mut s = i + 1
         }
         mut i = i + 1

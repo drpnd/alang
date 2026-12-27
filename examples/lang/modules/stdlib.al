@@ -1132,14 +1132,14 @@ fn str_to_int(s: i64) (r: i64) {
     let neg: i64 = 0
     let c: i64 = 0
     mut c = __byte_load(s, 0)
-    if c == 45 {
+    if c == '-' {
         mut neg = 1
         mut i = 1
         mut c = __byte_load(s, 1)
     }
-    while c >= 48 {
-        if c <= 57 {
-            mut result = result * 10 + (c - 48)
+    while c >= '0' {
+        if c <= '9' {
+            mut result = result * 10 + (c - '0')
             mut i = i + 1
             mut c = __byte_load(s, i)
         } else {
@@ -1190,8 +1190,8 @@ fn str_upper(s: i64) (r: i64) {
     let c: i64 = 0
     mut c = __byte_load(s, 0)
     while c != 0 {
-        if c >= 97 {
-            if c <= 122 {
+        if c >= 'a' {
+            if c <= 'z' {
                 __byte_store(s, i, c - 32)
             }
         }
@@ -1207,8 +1207,8 @@ fn str_lower(s: i64) (r: i64) {
     let c: i64 = 0
     mut c = __byte_load(s, 0)
     while c != 0 {
-        if c >= 65 {
-            if c <= 90 {
+        if c >= 'A' {
+            if c <= 'Z' {
                 __byte_store(s, i, c + 32)
             }
         }
@@ -1225,14 +1225,14 @@ fn str_trim(s: i64) (r: i64) {
     mut len = strlen(s)
     let c: i64 = 0
     mut c = __byte_load(s, start)
-    while c == 32 {
-        if c == 9 {
+    while c == ' ' {
+        if c == '\t' {
             mut c = 32
         }
-        if c == 10 {
+        if c == '\n' {
             mut c = 32
         }
-        if c == 32 {
+        if c == ' ' {
             mut start = start + 1
             mut c = __byte_load(s, start)
         }
@@ -1402,7 +1402,7 @@ fn int_to_bool(i: i64) (r: i64) {
 
 fn ctoi(c: i64) (r: i64) {
     // Char to integer (digit)
-    mut r = c - 48
+    mut r = c - '0'
 }
 
 fn itoc(i: i64) (r: i64) {
@@ -1412,8 +1412,8 @@ fn itoc(i: i64) (r: i64) {
 
 fn is_digit(c: i64) (r: i64) {
     mut r = 0
-    if c >= 48 {
-        if c <= 57 {
+    if c >= '0' {
+        if c <= '9' {
             mut r = 1
         }
     }
@@ -1421,13 +1421,13 @@ fn is_digit(c: i64) (r: i64) {
 
 fn is_alpha(c: i64) (r: i64) {
     mut r = 0
-    if c >= 65 {
-        if c <= 90 {
+    if c >= 'A' {
+        if c <= 'Z' {
             mut r = 1
         }
     }
-    if c >= 97 {
-        if c <= 122 {
+    if c >= 'a' {
+        if c <= 'z' {
             mut r = 1
         }
     }
@@ -1444,10 +1444,10 @@ fn is_alnum(c: i64) (r: i64) {
 
 fn is_space(c: i64) (r: i64) {
     mut r = 0
-    if c == 32 { mut r = 1 }
-    if c == 9 { mut r = 1 }
-    if c == 10 { mut r = 1 }
-    if c == 13 { mut r = 1 }
+    if c == ' ' { mut r = 1 }
+    if c == '\t' { mut r = 1 }
+    if c == '\n' { mut r = 1 }
+    if c == '\r' { mut r = 1 }
 }
 
 // === Sorting algorithms ===
@@ -1748,17 +1748,17 @@ fn json_parse(s: i64, pos: i64) (r: i64) {
     mut p = r
     let c: i64 = 0
     mut c = __byte_load(s, p)
-    if c == 123 {
+    if c == '{' {
         mut r = json_parse_object(s, p)
-    } else if c == 91 {
+    } else if c == '[' {
         mut r = json_parse_array(s, p)
-    } else if c == 34 {
+    } else if c == '"' {
         mut r = json_parse_string(s, p)
-    } else if c == 116 {
+    } else if c == 't' {
         mut r = json_parse_true(s, p)
-    } else if c == 102 {
+    } else if c == 'f' {
         mut r = json_parse_false(s, p)
-    } else if c == 110 {
+    } else if c == 'n' {
         mut r = json_parse_null(s, p)
     } else {
         mut r = json_parse_number(s, p)
@@ -1770,7 +1770,7 @@ fn json_skip_ws(s: i64, pos: i64) (r: i64) {
     mut p = pos
     let c: i64 = 0
     mut c = __byte_load(s, p)
-    while c == 32 {
+    while c == ' ' {
         mut p = p + 1
         mut c = __byte_load(s, p)
     }
@@ -1798,14 +1798,14 @@ fn json_parse_number(s: i64, pos: i64) (r: i64) {
     let neg: i64 = 0
     mut p = pos
     let c: i64 = __byte_load(s, p)
-    if c == 45 {
+    if c == '-' {
         mut neg = 1
         mut p = p + 1
         mut c = __byte_load(s, p)
     }
-    while c >= 48 {
-        if c <= 57 {
-            mut val = val * 10 + (c - 48)
+    while c >= '0' {
+        if c <= '9' {
+            mut val = val * 10 + (c - '0')
             mut p = p + 1
             mut c = __byte_load(s, p)
         } else {
@@ -1826,7 +1826,7 @@ fn json_parse_string(s: i64, pos: i64) (r: i64) {
     mut start = p
     let c: i64 = 0
     mut c = __byte_load(s, p)
-    while c != 34 {
+    while c != '"' {
         if c == 0 {
             mut c = 34
         } else {
@@ -1855,7 +1855,7 @@ fn json_parse_array(s: i64, pos: i64) (r: i64) {
     mut p = r
     let c: i64 = 0
     mut c = __byte_load(s, p)
-    if c == 93 {
+    if c == ']' {
         mut r = p + 1
     } else {
         let done: i64 = 0
@@ -1864,11 +1864,11 @@ fn json_parse_array(s: i64, pos: i64) (r: i64) {
             mut p = r
             let c2: i64 = 0
             mut c2 = __byte_load(s, p)
-            if c2 == 44 {
+            if c2 == ',' {
                 mut p = p + 1
                 mut r = json_skip_ws(s, p)
                 mut p = r
-            } else if c2 == 93 {
+            } else if c2 == ']' {
                 mut p = p + 1
                 mut done = 1
             } else {
@@ -1887,7 +1887,7 @@ fn json_parse_object(s: i64, pos: i64) (r: i64) {
     mut p = r
     let c: i64 = 0
     mut c = __byte_load(s, p)
-    if c == 125 {
+    if c == '}' {
         mut r = p + 1
     } else {
         let done: i64 = 0
@@ -1898,17 +1898,17 @@ fn json_parse_object(s: i64, pos: i64) (r: i64) {
             mut p = r
             let c2: i64 = 0
             mut c2 = __byte_load(s, p)
-            if c2 == 58 {
+            if c2 == ':' {
                 mut p = p + 1
                 mut r = json_parse(s, p)
                 mut p = r
                 let c3: i64 = 0
                 mut c3 = __byte_load(s, p)
-                if c3 == 44 {
+                if c3 == ',' {
                     mut p = p + 1
                     mut r = json_skip_ws(s, p)
                     mut p = r
-                } else if c3 == 125 {
+                } else if c3 == '}' {
                     mut p = p + 1
                     mut done = 1
                 } else {
@@ -1943,7 +1943,7 @@ fn lsp_read_message() (r: i64) {
         while c > 0 {
             let ch: i64 = 0
             mut ch = __byte_load(line, i)
-            if ch == 10 {
+            if ch == '\n' {
                 mut c = 0
             } else {
                 mut i = i + 1
@@ -1951,18 +1951,18 @@ fn lsp_read_message() (r: i64) {
             }
         }
         // Check for Content-Length
-        if __byte_load(line, 0) == 67 {
-            if __byte_load(line, 1) == 111 {
-                if __byte_load(line, 2) == 110 {
+        if __byte_load(line, 0) == 'C' {
+            if __byte_load(line, 1) == 'o' {
+                if __byte_load(line, 2) == 'n' {
                     // "Content-Length: NNNN"
                     let nstart: i64 = 0
                     mut nstart = 16
                     let val: i64 = 0
                     let nc: i64 = 0
                     mut nc = __byte_load(line, nstart)
-                    while nc >= 48 {
-                        if nc <= 57 {
-                            mut val = val * 10 + (nc - 48)
+                    while nc >= '0' {
+                        if nc <= '9' {
+                            mut val = val * 10 + (nc - '0')
                             mut nstart = nstart + 1
                             mut nc = __byte_load(line, nstart)
                         } else {
@@ -1978,7 +1978,7 @@ fn lsp_read_message() (r: i64) {
             mut done = 1
         }
         if i == 1 {
-            if __byte_load(line, 0) == 13 {
+            if __byte_load(line, 0) == '\r' {
                 mut done = 1
             }
         }
@@ -2526,18 +2526,18 @@ fn hex_encode(data: i64, len: i64, out: i64) (r: i64) {
 
 // hex_decode_char(c): decode a hex char to its value
 fn hex_decode_char(c: i64) (r: i64) {
-    if c >= 48 {
-        if c <= 57 {
-            mut r = c - 48
+    if c >= '0' {
+        if c <= '9' {
+            mut r = c - '0'
         }
     }
-    if c >= 97 {
-        if c <= 102 {
+    if c >= 'a' {
+        if c <= 'f' {
             mut r = c - 87
         }
     }
-    if c >= 65 {
-        if c <= 70 {
+    if c >= 'A' {
+        if c <= 'F' {
             mut r = c - 55
         }
     }
@@ -2802,7 +2802,7 @@ fn http_response(code: i64, content_type: i64, body: i64, body_len: i64, buf: i6
 fn url_parse_scheme(url: i64, buf: i64) (r: i64) {
     let i = 0
     let c = __byte_load(url, 0)
-    while c != 58 {
+    while c != ':' {
         if c == 0 {
             mut c = 58
         } else {
@@ -2820,8 +2820,8 @@ fn url_parse_host(url: i64, start: i64, buf: i64) (r: i64) {
     let i = start
     let c = __byte_load(url, i)
     let pos = 0
-    while c != 47 {
-        if c == 58 {
+    while c != '/' {
+        if c == ':' {
             mut c = 47
         } else if c == 0 {
             mut c = 47
@@ -2840,15 +2840,15 @@ fn url_parse_host(url: i64, start: i64, buf: i64) (r: i64) {
 fn url_parse_port(url: i64, start: i64) (r: i64) {
     let i = start
     let c = __byte_load(url, i)
-    if c != 58 {
+    if c != ':' {
         mut r = start << 16
     } else {
         mut i = i + 1
         let port = 0
         let c2 = __byte_load(url, i)
-        while c2 >= 48 {
-            if c2 <= 57 {
-                mut port = port * 10 + (c2 - 48)
+        while c2 >= '0' {
+            if c2 <= '9' {
+                mut port = port * 10 + (c2 - '0')
                 mut i = i + 1
                 mut c2 = __byte_load(url, i)
             } else {

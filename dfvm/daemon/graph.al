@@ -547,7 +547,7 @@ fn hub_look(g: *Graph) (r: i64) {
 
 fn hub_line(g: *Graph, b: *Buf) (r: i64) {
     let c: *Http = g.client
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
     if g.standby == 1 {
         mut r = lines_add(g, b)
     } else {
@@ -586,7 +586,7 @@ fn hub_text(g: *Graph, p: *Part, which: i64, s: [u8]) (r: i64) {
     } else {
         mut r = buf_str(b, "64\":\"")
         mut r = ws_base64(b, s)
-        mut r = buf_byte(b, 34)
+        mut r = buf_byte(b, '"')
     }
     mut r = buf_byte(b, '}')
     mut r = hub_line(g, b)
@@ -2203,7 +2203,7 @@ fn far_answer(b: *Buf) (r: i64) {
     let end: i64 = -1
     mut r = 0
     while i + 4 <= s.len && end < 0 {
-        if s[i] == 13 && s[i + 2] == 13 && s[i + 1] == 10 && s[i + 3] == 10 {
+        if s[i] == '\r' && s[i + 2] == '\r' && s[i + 1] == '\n' && s[i + 3] == '\n' {
             mut end = i
         }
         mut i = i + 1
@@ -2221,10 +2221,10 @@ fn far_answer(b: *Buf) (r: i64) {
         // Content-Length
         mut i = 0
         while i < end {
-            if s[i] == 10 && i + 17 < end {
+            if s[i] == '\n' && i + 17 < end {
                 if http_same(s.ptr + i + 1, 15, "content-length:") == 1 {
                     let k: i64 = i + 16
-                    while k < end && s[k] == 32 {
+                    while k < end && s[k] == ' ' {
                         mut k = k + 1
                     }
                     let from: i64 = k
@@ -3091,7 +3091,7 @@ fn hosts_file(name: [u8]) (r: i64) {
                 mut word = word + 1
             }
             mut from = i + 1
-            if c == 10 {
+            if c == '\n' {
                 mut word = 0
                 mut hit = 0
             }
@@ -3563,7 +3563,7 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
     }
     // the line end behind the description
     if buf_len(b) > 0 {
-        if __byte_load(buf_ptr(b), buf_len(b) - 1) == 10 {
+        if __byte_load(buf_ptr(b), buf_len(b) - 1) == '\n' {
             mut e = buf_cut(b, buf_len(b) - 1)
         }
     }

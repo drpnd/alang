@@ -195,7 +195,7 @@ fn write_all(path: string, s: [u8], mode: i64) (r: i64) {
 
 fn trim(s: [u8]) (r: [u8]) {
     mut r = s
-    while r.len > 0 && (r[r.len - 1] == 10 || r[r.len - 1] == 13 || r[r.len - 1] == 32) {
+    while r.len > 0 && (r[r.len - 1] == '\n' || r[r.len - 1] == '\r' || r[r.len - 1] == ' ') {
         mut r = r[0..r.len - 1]
     }
 }
@@ -231,7 +231,7 @@ fn audit(a: string, b: [u8], c: string) (r: i64) {
     mut e = buf_str(line, a)
     mut e = buf_add(line, b)
     mut e = buf_str(line, c)
-    mut e = buf_byte(line, 10)
+    mut e = buf_byte(line, '\n')
     let fd: i64 = __os_open(path_in(g_dir, "audit.log"), 1)
     if fd < 0 {
         mut fd = __os_create(path_in(g_dir, "audit.log"), 384)
@@ -286,7 +286,7 @@ fn root_init(dir: string, network: [u8]) {
     mut e = buf_str(b, dir)
     mut e = buf_str(b, "; its fingerprint:\n")
     mut e = cert_hex(b, cert_id_view(&k.id))
-    mut e = buf_byte(b, 10)
+    mut e = buf_byte(b, '\n')
     mut e = __os_write(1, b.ptr, b.len)
 }
 
@@ -304,7 +304,7 @@ fn control_init(dir: string, network: [u8]) {
     mut e = buf_str(b, dir)
     mut e = buf_str(b, "; sign it with: dfvm-control root sign --dir RDIR --to ")
     mut e = buf_str(b, dir)
-    mut e = buf_byte(b, 10)
+    mut e = buf_byte(b, '\n')
     mut e = __os_write(1, b.ptr, b.len)
 }
 
@@ -423,7 +423,7 @@ fn state_save() (r: i64) {
     mut r = put_num_word(b, g_policy_seq)
     mut r = put_num_word(b, g_deny_seq)
     mut r = put_num_word(b, g_map_seq)
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
     for i in 0..g_nnodes {
         let n: *Node = node_at(i)
         mut r = buf_str(b, "node")
@@ -443,7 +443,7 @@ fn state_save() (r: i64) {
         mut r = put_num_word(b, n.invite_until)
         mut r = put_word(b, n.keys)
         mut r = put_word(b, n.addrs)
-        mut r = buf_byte(b, 10)
+        mut r = buf_byte(b, '\n')
     }
     mut r = write_all(path_in(g_dir, "state"), buf_view(b), 384)
     cert_buf_free(b)
@@ -455,7 +455,7 @@ fn state_load() (r: i64) {
     let from: i64 = 0
     mut r = 0
     for i in 0..t.len + 1 {
-        if i == t.len || t[i] == 10 {
+        if i == t.len || t[i] == '\n' {
             let k: i64 = ov_words(t[from..i], w)
             if k == 4 && cert_is(w[0], "seq") {
                 mut g_policy_seq = number(w[1])
@@ -589,7 +589,7 @@ fn map_text(n: *Node, b: *Buf) (r: i64) {
             mut r = cert_roles_text(b, m.roles)
             mut r = put_word(b, m.groups)
             mut r = put_word(b, m.addrs)
-            mut r = buf_byte(b, 10)
+            mut r = buf_byte(b, '\n')
         }
     }
 }
@@ -614,7 +614,7 @@ fn deny_sign() (r: i64) {
             mut r = buf_str(t, "key ")
             mut r = buf_add(t, n.key_id)
             mut r = put_num_word(t, n.denied)
-            mut r = buf_byte(t, 10)
+            mut r = buf_byte(t, '\n')
         }
     }
     mut g_deny_seq = g_deny_seq + 1
@@ -724,7 +724,7 @@ fn watch_drop(w: *Watch) (r: i64) {
 
 fn answer_line(b: *Buf, s: string) (r: i64) {
     mut r = buf_str(b, s)
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
 }
 
 // The command in the words of m (fields 1 to 7) into the text of b; who
@@ -767,7 +767,7 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
                 mut n.invite_until = now + minutes * 60
                 mut n.keys = reown(n.keys, lit(""))
                 mut r = ov_invite_text(b, g_network, w1, g_public, cert_id_view(&g_me.issuer.id), secret)
-                mut r = buf_byte(b, 10)
+                mut r = buf_byte(b, '\n')
                 mut r = audit("invite ", w1, "")
             } else {
                 mut g_map_dirty = true
@@ -790,7 +790,7 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
                     mut r = cert_key_id(keys[0..CERT_ED_LEN], keys[CERT_ED_LEN..], id)
                 }
                 mut r = cert_hex(b, cert_id_view(id))
-                mut r = buf_byte(b, 10)
+                mut r = buf_byte(b, '\n')
                 free(id)
             }
         }
@@ -827,7 +827,7 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
             mut r = buf_num(b, n.seen)
             if n.denied > now { mut r = buf_str(b, " denied") }
             mut r = put_word(b, n.addrs)
-            mut r = buf_byte(b, 10)
+            mut r = buf_byte(b, '\n')
         }
     } else if cert_is(cmd, "status") {
         for i in 0..g_nnodes {
@@ -838,7 +838,7 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
                 mut r = buf_num(b, now - n.seen)
                 mut r = buf_str(b, " s ago: ")
                 mut r = buf_add(b, n.report)
-                mut r = buf_byte(b, 10)
+                mut r = buf_byte(b, '\n')
             }
         }
     } else if cert_is(cmd, "remove") || cert_is(cmd, "deny") {
@@ -870,7 +870,7 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
             let w: [[u8]] = view([[u8]], __malloc(32 * 16), 32)
             let from: i64 = 0
             for i in 0..w1.len + 1 {
-                if i == w1.len || w1[i] == 10 {
+                if i == w1.len || w1[i] == '\n' {
                     let k: i64 = ov_words(w1[from..i], w)
                     if k > 0 {
                         let ok: bool = k >= 3 && cert_is(w[1], "from")
@@ -890,7 +890,7 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
                             if !bad {
                                 mut r = buf_str(b, "error: not a rule: ")
                                 mut r = buf_add(b, w1[from..i])
-                                mut r = buf_byte(b, 10)
+                                mut r = buf_byte(b, '\n')
                             }
                             mut bad = true
                         }
@@ -926,7 +926,7 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
         let lines: i64 = 0
         while i > 0 && lines <= want {
             mut i = i - 1
-            if t[i] == 10 { mut lines = lines + 1 }
+            if t[i] == '\n' { mut lines = lines + 1 }
         }
         if lines > want { mut i = i + 1 }
         mut r = buf_add(b, t[i..])
@@ -1065,7 +1065,7 @@ fn from_node(n: *Node, p: *OvPeer, ip: *NetIp, m: [u8], out: *Buf) (r: i64) {
         let t: [u8] = ov_msg_at(m, 1)
         if t.len > 1024 { mut t = t[0..1024] }
         for i in 0..t.len {
-            if t[i] == 10 { mut t[i] = ' ' }
+            if t[i] == '\n' { mut t[i] = ' ' }
         }
         mut r = buf_add(line, t)
         mut r = audit("", buf_view(line), "")
@@ -1345,7 +1345,7 @@ fn load_token(make_new: bool) {
         if __random(raw.ptr, 32) != 0 { die("the kernel gives no random bytes", "") }
         let h: *Buf = cert_buf(80)
         let e: i64 = cert_hex(h, public(raw))
-        mut e = buf_byte(h, 10)
+        mut e = buf_byte(h, '\n')
         if write_all(path, buf_view(h), 384) == 0 { die("cannot write ", path) }
         cert_buf_free(h)
         mut t = trim(read_all(path))
@@ -1389,7 +1389,7 @@ fn serve_main() {
         mut e = buf_add(b, g_network)
         mut e = buf_str(b, " listens on ")
         mut e = ov_addr_text(b, a, port)
-        mut e = buf_byte(b, 10)
+        mut e = buf_byte(b, '\n')
         mut e = say_bytes(buf_view(b))
         if i == 0 {
             // the port of the admins, on this machine

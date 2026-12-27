@@ -14,7 +14,7 @@ fn main() (r: i32) {
     mut e = json_put_key(b, "quote")
     mut e = json_put_cstr(b, "a \"string\"\nwith two lines")
     mut e = buf_byte(b, '}')
-    mut e = buf_byte(b, 10)
+    mut e = buf_byte(b, '\n')
     mut e = __os_write(1, buf_ptr(b), buf_len(b))
     mut r = 0
 }

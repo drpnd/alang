@@ -944,9 +944,9 @@ fn hc2_headers(c: *Hc, stream: i64, end: i64) (r: i64) {
             mut ve = ve + 1
         }
         let name: [u8] = f[s..i]
-        if name.len > 0 && name[0] == 58 {
-            if q.hdone == 0 && name.len == 7 && name[1] == 115 && ve - vs == 3 {
-                mut status = (f[vs] - 48) * 100 + (f[vs + 1] - 48) * 10 + f[vs + 2] - 48
+        if name.len > 0 && name[0] == ':' {
+            if q.hdone == 0 && name.len == 7 && name[1] == 's' && ve - vs == 3 {
+                mut status = (f[vs] - '0') * 100 + (f[vs + 1] - '0') * 10 + f[vs + 2] - '0'
             } else {
                 mut bad = true
             }
@@ -1136,7 +1136,7 @@ fn hc2_send(c: *Hc) (r: i64) {
 
 fn hc_lower(c: i64) (r: i64) {
     mut r = c
-    if c >= 65 && c <= 90 { mut r = c + 32 }
+    if c >= 'A' && c <= 'Z' { mut r = c + 32 }
 }
 
 // The next request that waits goes out, when none is on the connection.
@@ -1150,7 +1150,7 @@ fn hc1_send(c: *Hc) (r: i64) {
     if q == 0 { return }
     let b: *Buf = &c.out
     let e: i64 = buf_bytes(b, q.method, str_len(q.method))
-    mut e = buf_byte(b, 32)
+    mut e = buf_byte(b, ' ')
     mut e = buf_bytes(b, q.path, str_len(q.path))
     mut e = buf_add(b, str_bytes(" HTTP/1.1\r\nhost: "))
     mut e = buf_add(b, hc_authority(c))
@@ -1196,8 +1196,8 @@ fn hc_hex(p: [u8]) (r: i64) {
     while i < p.len && i < 15 {
         let ch: i64 = hc_lower(p[i])
         let d: i64 = -1
-        if ch >= 48 && ch <= 57 { mut d = ch - 48 }
-        if ch >= 97 && ch <= 102 { mut d = ch - 87 }
+        if ch >= '0' && ch <= '9' { mut d = ch - '0' }
+        if ch >= 'a' && ch <= 'f' { mut d = ch - 87 }
         if d < 0 {
             mut i = 99
         } else {
@@ -1213,7 +1213,7 @@ fn hc_crlf(p: [u8], at: i64) (r: i64) {
     mut r = -1
     let i: i64 = at
     while i + 1 < p.len && r < 0 {
-        if p[i] == 13 && p[i + 1] == 10 { mut r = i }
+        if p[i] == '\r' && p[i + 1] == '\n' { mut r = i }
         mut i = i + 1
     }
 }
@@ -1225,10 +1225,10 @@ fn hc1_head(c: *Hc, q: *HcReq, he: i64) (r: i64) {
     let p: [u8] = buf_view(&c.inb)
     let le: i64 = hc_crlf(p, 0)
     // HTTP/1.x SSS reason
-    if le < 12 || p[0] != 72 || p[1] != 84 || p[2] != 84 || p[3] != 80 || p[4] != 47 || p[8] != 32 { return }
-    let status: i64 = (p[9] - 48) * 100 + (p[10] - 48) * 10 + p[11] - 48
+    if le < 12 || p[0] != 'H' || p[1] != 'T' || p[2] != 'T' || p[3] != 'P' || p[4] != '/' || p[8] != ' ' { return }
+    let status: i64 = (p[9] - '0') * 100 + (p[10] - '0') * 10 + p[11] - '0'
     if status < 100 || status > 999 { return }
-    let v10: bool = p[7] == 48
+    let v10: bool = p[7] == '0'
     mut r = 0
     if status < 200 {
         // 1xx: the real answer comes after it
@@ -1243,16 +1243,16 @@ fn hc1_head(c: *Hc, q: *HcReq, he: i64) (r: i64) {
     while i < he {
         let e: i64 = hc_crlf(p, i)
         let colon: i64 = i
-        while colon < e && p[colon] != 58 {
+        while colon < e && p[colon] != ':' {
             mut colon = colon + 1
         }
         if colon < e {
             let vs: i64 = colon + 1
-            while vs < e && (p[vs] == 32 || p[vs] == 9) {
+            while vs < e && (p[vs] == ' ' || p[vs] == '\t') {
                 mut vs = vs + 1
             }
             let ve: i64 = e
-            while ve > vs && (p[ve - 1] == 32 || p[ve - 1] == 9) {
+            while ve > vs && (p[ve - 1] == ' ' || p[ve - 1] == '\t') {
                 mut ve = ve - 1
             }
             let at: i64 = buf_len(&q.rhead)
@@ -1275,7 +1275,7 @@ fn hc1_head(c: *Hc, q: *HcReq, he: i64) (r: i64) {
         mut i = e + 2
     }
     if !keep { mut q.close = 1 }
-    let head: bool = str_len(q.method) == 4 && str_at(q.method, 0) == 72
+    let head: bool = str_len(q.method) == 4 && str_at(q.method, 0) == 'H'
     if head || status == 204 || status == 304 {
         mut q.mode = 0
     } else if chunked {
@@ -1296,12 +1296,12 @@ fn hc_dec(p: [u8]) (r: i64) {
     if p.len == 0 || p.len > 15 { return }
     let ok: bool = true
     for i in 0..p.len {
-        if p[i] < 48 || p[i] > 57 { mut ok = false }
+        if p[i] < '0' || p[i] > '9' { mut ok = false }
     }
     if ok {
         mut r = 0
         for i in 0..p.len {
-            mut r = r * 10 + p[i] - 48
+            mut r = r * 10 + p[i] - '0'
         }
     }
 }
@@ -1335,7 +1335,7 @@ fn hc1_input(c: *Hc, eof: bool) (r: i64) {
             let he: i64 = -1
             let i: i64 = 0
             while i + 3 < p.len && he < 0 {
-                if p[i] == 13 && p[i + 1] == 10 && p[i + 2] == 13 && p[i + 3] == 10 { mut he = i }
+                if p[i] == '\r' && p[i + 1] == '\n' && p[i + 2] == '\r' && p[i + 3] == '\n' { mut he = i }
                 mut i = i + 1
             }
             if he < 0 {

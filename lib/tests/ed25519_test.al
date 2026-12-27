@@ -18,19 +18,19 @@ let g_at: i64 = 0
 
 // The next word of the input, or a slice of length 0 at the end of a line.
 fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == 32 {
+    while g_at < g_in.len && g_in[g_at] == ' ' {
         mut g_at = g_at + 1
     }
     let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != 32 && g_in[g_at] != 10 {
+    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
         mut g_at = g_at + 1
     }
     mut r = g_in[start..g_at]
 }
 
 fn digit(c: i64) (r: i64) {
-    mut r = c - 48
-    if c >= 97 { mut r = c - 87 }
+    mut r = c - '0'
+    if c >= 'a' { mut r = c - 87 }
 }
 
 // The bytes of the next word, written in hex.
@@ -146,7 +146,7 @@ fn main() (r: i64) {
             println(ed25519_verify2(pk, a, m, bytes()))
         }
         // the rest of the line
-        while g_at < g_in.len && g_in[g_at] != 10 {
+        while g_at < g_in.len && g_in[g_at] != '\n' {
             mut g_at = g_at + 1
         }
         mut g_at = g_at + 1

@@ -161,7 +161,7 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     let l0: i64 = g_u8_len
     let c0: i64 = s[p]
     // 's 't 're 've 'm 'll 'd
-    if c0 == 39 {
+    if c0 == '\'' {
         let a: i64 = bl_low(s, p + 1)
         let b: i64 = bl_low(s, p + 2)
         if a == 's' || a == 't' || a == 'm' || a == 'd' {
@@ -178,10 +178,10 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     if bl_wordy(cl) == 1 {
         mut q = p
     } else if g_bl_lead == 1 {
-        if cl != BL_NUMBER && c0 != 13 && c0 != 10 {
+        if cl != BL_NUMBER && c0 != '\r' && c0 != '\n' {
             mut q = p + l0
         }
-    } else if c0 == 32 {
+    } else if c0 == ' ' {
         mut q = p + 1
     }
     if q >= 0 {
@@ -202,7 +202,7 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
         }
     } else {
         mut q = p
-        if c0 == 32 {
+        if c0 == ' ' {
             mut q = p + 1
         }
         if bl_at(s, q) == BL_NUMBER {
@@ -211,13 +211,13 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     }
     // signs, after a space or not, and the ends of lines behind them
     mut q = p
-    if c0 == 32 {
+    if c0 == ' ' {
         mut q = p + 1
     }
     if bl_at(s, q) == BL_OTHER {
         mut r = bl_run(s, q, BL_OTHER)
         if g_bl_lines == 1 {
-            while r < s.len && (s[r] == 13 || s[r] == 10) {
+            while r < s.len && (s[r] == '\r' || s[r] == '\n') {
                 mut r = r + 1
             }
         }
@@ -231,7 +231,7 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     let n: i64 = 0
     while bl_at(s, e) == BL_SPACE {
         mut last = e
-        if s[e] == 13 || s[e] == 10 {
+        if s[e] == '\r' || s[e] == '\n' {
             mut line = e + 1
         }
         mut e = e + g_u8_len
@@ -302,7 +302,7 @@ fn bl_setup(pre: [u8]) (r: i64) {
             let v: i64 = find_byte(pre, ur + 11, ':')
             if v >= 0 {
                 let w: i64 = v + 1
-                while w < pre.len && (pre[w] == 32 || pre[w] == 10 || pre[w] == 13 || pre[w] == 9) {
+                while w < pre.len && (pre[w] == ' ' || pre[w] == '\n' || pre[w] == '\r' || pre[w] == '\t') {
                     mut w = w + 1
                 }
                 if w < pre.len && pre[w] == 'f' {

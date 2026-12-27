@@ -410,7 +410,7 @@ fn read_proof(proof: [u8]) (r: i64) {
     while more == 1 {
         mut more = 0
         if k > 0 {
-            if t[k - 1] == 10 || t[k - 1] == 13 {
+            if t[k - 1] == '\n' || t[k - 1] == '\r' {
                 mut k = k - 1
                 mut more = 1
             }

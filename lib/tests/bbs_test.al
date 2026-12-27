@@ -21,19 +21,19 @@ let g_in: [u8]
 let g_at: i64 = 0
 
 fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == 32 {
+    while g_at < g_in.len && g_in[g_at] == ' ' {
         mut g_at = g_at + 1
     }
     let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != 32 && g_in[g_at] != 10 {
+    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
         mut g_at = g_at + 1
     }
     mut r = g_in[start..g_at]
 }
 
 fn digit(c: i64) (r: i64) {
-    mut r = c - 48
-    if c >= 97 { mut r = c - 87 }
+    mut r = c - '0'
+    if c >= 'a' { mut r = c - 87 }
 }
 
 fn bytes() (r: [u8]) {
@@ -67,10 +67,10 @@ fn is(w: [u8], s: string) (r: bool) {
 fn indexes() (r: [i64]) {
     let w: [u8] = word()
     let n: i64 = 0
-    if !(w.len == 1 && w[0] == 45) {
+    if !(w.len == 1 && w[0] == '-') {
         mut n = 1
         for i in 0..w.len {
-            if w[i] == 44 { mut n = n + 1 }
+            if w[i] == ',' { mut n = n + 1 }
         }
     }
     mut r = make([i64], n + 1)
@@ -79,12 +79,12 @@ fn indexes() (r: [i64]) {
     let v: i64 = 0
     if n > 0 {
         for i in 0..w.len {
-            if w[i] == 44 {
+            if w[i] == ',' {
                 mut r[k] = v
                 mut k = k + 1
                 mut v = 0
             } else {
-                mut v = v * 10 + w[i] - 48
+                mut v = v * 10 + w[i] - '0'
             }
         }
         mut r[k] = v
@@ -95,11 +95,11 @@ fn indexes() (r: [i64]) {
 fn messages(c: i64) (r: [u8]) {
     let at: i64 = g_at
     let n: i64 = 0
-    while g_at < g_in.len && g_in[g_at] != 10 {
-        while g_at < g_in.len && g_in[g_at] == 32 { mut g_at = g_at + 1 }
-        if g_at < g_in.len && g_in[g_at] != 10 {
+    while g_at < g_in.len && g_in[g_at] != '\n' {
+        while g_at < g_in.len && g_in[g_at] == ' ' { mut g_at = g_at + 1 }
+        if g_at < g_in.len && g_in[g_at] != '\n' {
             mut n = n + 1
-            while g_at < g_in.len && g_in[g_at] != 32 && g_in[g_at] != 10 { mut g_at = g_at + 1 }
+            while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' { mut g_at = g_at + 1 }
         }
     }
     mut g_at = at
@@ -191,7 +191,7 @@ fn main() (r: i64) {
         if is(w, "time") {
             let l: i64 = 0
             let d: [u8] = word()
-            for i in 0..d.len { mut l = l * 10 + d[i] - 48 }
+            for i in 0..d.len { mut l = l * 10 + d[i] - '0' }
             let mat: [u8] = make([u8], 32)
             for i in 0..32 { mut mat[i] = i }
             let sk2: [u8] = make([u8], 32)
@@ -230,7 +230,7 @@ fn main() (r: i64) {
             print(proof.len)
             println(" bytes")
         }
-        while g_at < g_in.len && g_in[g_at] != 10 {
+        while g_at < g_in.len && g_in[g_at] != '\n' {
             mut g_at = g_at + 1
         }
         mut g_at = g_at + 1

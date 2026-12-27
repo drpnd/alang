@@ -90,8 +90,8 @@ fn fail_about(what: string, msg: string) (r: i64) {
 
 fn is_digit(c: i64) (r: i64) {
     mut r = 0
-    if c >= 48 {
-        if c <= 57 {
+    if c >= '0' {
+        if c <= '9' {
             mut r = 1
         }
     }
@@ -153,7 +153,7 @@ fn quoted_is(s: [u8], p: i64, word: string) (r: i64) {
     if p >= 0 {
         if p + t.len < s.len {
             if same(s[p..p + t.len], t) == 1 {
-                if s[p + t.len] == 34 {
+                if s[p + t.len] == '"' {
                     mut r = 1
                 }
             }
@@ -182,7 +182,7 @@ fn read_num(s: [u8], p: i64) (r: i64) {
         mut go = 0
         if p < s.len {
             if is_digit(s[p]) == 1 {
-                mut r = r * 10 + s[p] - 48
+                mut r = r * 10 + s[p] - '0'
                 mut p = p + 1
                 mut go = 1
             }
@@ -209,16 +209,16 @@ fn text_is(t: [u8], s: string) (r: i64) {
 
 fn is_space(c: i64) (r: i64) {
     mut r = 0
-    if c == 32 {
+    if c == ' ' {
         mut r = 1
     }
-    if c == 9 {
+    if c == '\t' {
         mut r = 1
     }
-    if c == 10 {
+    if c == '\n' {
         mut r = 1
     }
-    if c == 13 {
+    if c == '\r' {
         mut r = 1
     }
 }

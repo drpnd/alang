@@ -404,7 +404,7 @@ fn graph_fail(text: string) (r: i64) {
     if g_gr_name != 0 { mut e = buf_str(b, g_gr_name) }
     mut e = buf_str(b, ": ")
     mut e = buf_str(b, text)
-    mut e = buf_byte(b, 10)
+    mut e = buf_byte(b, '\n')
     // in a node of a graph whose failures may not stop it, the copy that
     // runs ends here (graph_failed)
     let g: i64 = graph_guard()
@@ -548,7 +548,7 @@ fn graph_failed(n: *GraphNode, t: i64, len: i64, status: i64, copy: i64) (r: i64
     if n.fail == 4 {
         // the text, without its line end, as a string for the edge
         let k: i64 = len
-        if k > 0 && __byte_load(t, k - 1) == 10 { mut k = k - 1 }
+        if k > 0 && __byte_load(t, k - 1) == '\n' { mut k = k - 1 }
         let name: string = n.short
         if i64(name) == 0 { mut name = n.name }
         let m: i64 = __str_len(name)
@@ -631,16 +631,16 @@ fn graph_num(i: i64, d: i64) (r: i64) {
         let k: i64 = 0
         let c: i64 = __byte_load(p, 0)
         mut r = 0
-        if c == 45 { mut k = 1 }
+        if c == '-' { mut k = 1 }
         mut c = __byte_load(p, k)
         if c == 0 { let e: i64 = graph_fail("an argument is no number") }
         while c != 0 {
-            if c < 48 || c > 57 { let e: i64 = graph_fail("an argument is no number") }
-            mut r = r * 10 + c - 48
+            if c < '0' || c > '9' { let e: i64 = graph_fail("an argument is no number") }
+            mut r = r * 10 + c - '0'
             mut k = k + 1
             mut c = __byte_load(p, k)
         }
-        if __byte_load(p, 0) == 45 { mut r = 0 - r }
+        if __byte_load(p, 0) == '-' { mut r = 0 - r }
     }
 }
 
@@ -1206,9 +1206,9 @@ fn graph_here(host: string) (r: i64) {
         while more == 1 {
             if graph_starts(p, host) == 1 {
                 let c: i64 = __byte_load(p, buf_cstr_len(host))
-                if c == 0 || c == 43 || c == 91 { mut r = 1 }
+                if c == 0 || c == '+' || c == '[' { mut r = 1 }
             }
-            while __byte_load(p, 0) != 0 && __byte_load(p, 0) != 43 { mut p = p + 1 }
+            while __byte_load(p, 0) != 0 && __byte_load(p, 0) != '+' { mut p = p + 1 }
             if __byte_load(p, 0) == 0 { mut more = 0 }
             mut p = p + 1
         }
@@ -1221,11 +1221,11 @@ fn graph_place() (r: i64) {
     let p: i64 = g_gr_part
     mut r = 0
     if p != 0 {
-        while __byte_load(p, 0) != 0 && __byte_load(p, 0) != 91 { mut p = p + 1 }
-        if __byte_load(p, 0) == 91 {
+        while __byte_load(p, 0) != 0 && __byte_load(p, 0) != '[' { mut p = p + 1 }
+        if __byte_load(p, 0) == '[' {
             mut p = p + 1
-            while __byte_load(p, 0) >= 48 && __byte_load(p, 0) <= 57 {
-                mut r = r * 10 + __byte_load(p, 0) - 48
+            while __byte_load(p, 0) >= '0' && __byte_load(p, 0) <= '9' {
+                mut r = r * 10 + __byte_load(p, 0) - '0'
                 mut p = p + 1
             }
         }
@@ -1237,7 +1237,7 @@ fn graph_json_ports(b: *Buf, first: i64) (r: i64) {
     let p: i64 = first
     while p != 0 {
         let port = &g_gr_port[p]
-        if n > 0 { mut r = buf_byte(b, 44) }
+        if n > 0 { mut r = buf_byte(b, ',') }
         mut r = buf_num(b, port.edge)
         mut p = port.next
         mut n = n + 1
@@ -1254,7 +1254,7 @@ fn graph_json(b: *Buf) (r: i64) {
     mut r = buf_str(b, "\",\"version\":2,\"edges\":[")
     while i < g_gr_edges {
         let e = &g_gr_edge[i]
-        if i > 0 { mut r = buf_byte(b, 44) }
+        if i > 0 { mut r = buf_byte(b, ',') }
         mut r = buf_str(b, "{\"name\":\"")
         mut r = buf_str(b, e.name)
         mut r = buf_str(b, "\",\"type\":\"")
@@ -1263,14 +1263,14 @@ fn graph_json(b: *Buf) (r: i64) {
         mut r = buf_str(b, e.type)
         mut r = buf_str(b, "\",\"size\":")
         mut r = buf_num(b, e.size)
-        mut r = buf_byte(b, 125)
+        mut r = buf_byte(b, '}')
         mut i = i + 1
     }
     mut r = buf_str(b, "],\"nodes\":[")
     mut i = 0
     while i < g_gr_nodes {
         let n = &g_gr_node[i]
-        if i > 0 { mut r = buf_byte(b, 44) }
+        if i > 0 { mut r = buf_byte(b, ',') }
         mut r = buf_str(b, "{\"name\":\"")
         mut r = buf_str(b, n.name)
         mut r = buf_str(b, "\",\"host\":\"")
@@ -1330,7 +1330,7 @@ fn graph_link() (r: i64) {
         let b: *Buf = __malloc(24)
         mut r = buf_init(b, 4096)
         mut r = graph_json(b)
-        mut r = buf_byte(b, 10)
+        mut r = buf_byte(b, '\n')
         mut r = graph_write(1, buf_ptr(b), buf_len(b))
         mut r = __os_exit(0)
     }
@@ -1818,7 +1818,7 @@ fn graph_wait_line(b: *Buf, n: *GraphNode, co: i64, same: i64) (r: i64) {
     } else {
         mut r = buf_str(b, " waits")
     }
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
 }
 
 // Every node waits for an edge, and nothing will come: say who waits for
@@ -2584,8 +2584,8 @@ fn graph_live_to(w: i64) (r: i64) {
     if __byte_load(w, 0) == 0 { mut num = 0 }
     while __byte_load(w, i) != 0 {
         let c: i64 = __byte_load(w, i)
-        if c < 48 || c > 57 { mut num = 0 }
-        if num == 1 { mut fd = fd * 10 + c - 48 }
+        if c < '0' || c > '9' { mut num = 0 }
+        if num == 1 { mut fd = fd * 10 + c - '0' }
         mut i = i + 1
     }
     if num == 0 {
@@ -2682,7 +2682,7 @@ fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
     } else {
         mut r = buf_str(b, n.name)
     }
-    mut r = buf_byte(b, 34)
+    mut r = buf_byte(b, '"')
     mut r = graph_live_in(b, n.tag, n.at)
     mut r = buf_str(b, ",\"copies\":")
     mut r = buf_num(b, a.copies)
@@ -2705,7 +2705,7 @@ fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
         mut r = buf_num(b, __atomic_load(&n.hits))
         mut r = buf_str(b, ",\"misses\":")
         mut r = buf_num(b, __atomic_load(&n.misses))
-        mut r = buf_byte(b, 125)
+        mut r = buf_byte(b, '}')
     }
     if of > 0 {
         mut r = buf_str(b, ",\"of\":")
@@ -2721,7 +2721,7 @@ fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
             if why == 1 { mut r = buf_str(b, "room in ") } else { mut r = buf_str(b, "a value of ") }
             mut r = graph_edge_text(b, __mem_load(a.wait + 40))
         }
-        mut r = buf_byte(b, 34)
+        mut r = buf_byte(b, '"')
     }
     if of == 0 { mut r = graph_live_time(b, n) }
     if n.spawn != 0 && of == 0 {
@@ -2730,15 +2730,15 @@ fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
         mut r = buf_num(b, s.live)
         mut r = buf_str(b, ",\"made\":")
         mut r = buf_num(b, s.made)
-        mut r = buf_byte(b, 125)
+        mut r = buf_byte(b, '}')
     }
-    mut r = buf_byte(b, 125)
+    mut r = buf_byte(b, '}')
 }
 
 fn graph_live_edge_out(b: *Buf, e: *GraphEdge, a: *GraphLive, of: i64) (r: i64) {
     mut r = buf_str(b, "{\"name\":\"")
     mut r = buf_str(b, e.name)
-    mut r = buf_byte(b, 34)
+    mut r = buf_byte(b, '"')
     mut r = graph_live_in(b, e.tag, e.at)
     mut r = buf_str(b, ",\"size\":")
     mut r = buf_num(b, a.size)
@@ -2754,7 +2754,7 @@ fn graph_live_edge_out(b: *Buf, e: *GraphEdge, a: *GraphLive, of: i64) (r: i64) 
         mut r = buf_str(b, ",\"of\":")
         mut r = buf_num(b, of)
     }
-    mut r = buf_byte(b, 125)
+    mut r = buf_byte(b, '}')
 }
 
 // --graph-tap: the last values that went into the edge e, up to 4, the
@@ -2775,25 +2775,25 @@ fn graph_live_tap(b: *Buf, e: *GraphEdge) (r: i64) {
         for j in 0..k {
             let at: i64 = (head - k + j + cap * 2) % cap
             let v: i64 = __mem_load(c + 80 + at * 8)
-            if j > 0 { mut r = buf_byte(b, 44) }
+            if j > 0 { mut r = buf_byte(b, ',') }
             let c0: i64 = __byte_load(e.type, 0)
-            if c0 == 102 {
+            if c0 == 'f' {
                 // a float: its digits; a number JSON cannot say is null
                 let t: string = __str_fmt_f64(__f64_from_bits(v))
-                if __byte_load(t, 0) == 110 || __byte_load(t, 0) == 105 || __byte_load(t, 1) == 105 {
+                if __byte_load(t, 0) == 'n' || __byte_load(t, 0) == 'i' || __byte_load(t, 1) == 'i' {
                     mut r = buf_str(b, "null")
                 } else {
                     mut r = buf_str(b, t)
                 }
-            } else if c0 == 98 {
+            } else if c0 == 'b' {
                 if v != 0 { mut r = buf_str(b, "true") } else { mut r = buf_str(b, "false") }
-            } else if c0 == 117 && __byte_load(e.type, 1) == 54 {
+            } else if c0 == 'u' && __byte_load(e.type, 1) == '6' {
                 mut r = buf_str(b, __str_fmt_u64(v))
             } else {
                 mut r = buf_num(b, v)
             }
         }
-        mut r = buf_byte(b, 93)
+        mut r = buf_byte(b, ']')
     }
 }
 
@@ -2928,7 +2928,7 @@ fn graph_live_time(b: *Buf, n: *GraphNode) (r: i64) {
         mut r = buf_num(b, graph_share(i, 2, 0) / 10)
         mut r = buf_str(b, ",\"io\":")
         mut r = buf_num(b, graph_share(i, 3, 0) / 10)
-        mut r = buf_byte(b, 125)
+        mut r = buf_byte(b, '}')
         if graph_slow(0) == i { mut r = buf_str(b, ",\"slow\":true") }
     }
 }
@@ -2980,7 +2980,7 @@ fn graph_pad(b: *Buf, s: string, w: i64) (r: i64) {
     let n: i64 = buf_cstr_len(s)
     mut r = buf_str(b, s)
     while n < w {
-        mut r = buf_byte(b, 32)
+        mut r = buf_byte(b, ' ')
         mut n = n + 1
     }
 }
@@ -2990,7 +2990,7 @@ fn graph_rnum(b: *Buf, v: i64, w: i64, t: string) (r: i64) {
     let s: string = __str_fmt_int(v)
     let n: i64 = buf_cstr_len(s)
     while n < w {
-        mut r = buf_byte(b, 32)
+        mut r = buf_byte(b, ' ')
         mut n = n + 1
     }
     mut r = buf_str(b, s)
@@ -3030,7 +3030,7 @@ fn graph_stats() (r: i64) {
                 mut r = buf_num(b, __atomic_load(&n.misses))
                 mut r = buf_str(b, " misses")
             }
-            mut r = buf_byte(b, 10)
+            mut r = buf_byte(b, '\n')
         }
     }
     mut r = buf_str(b, "  edge                          values  per second   full\n")
@@ -3053,7 +3053,7 @@ fn graph_stats() (r: i64) {
                 mut r = buf_str(b, "  dropped ")
                 mut r = buf_num(b, graph_dropped(e))
             }
-            mut r = buf_byte(b, 10)
+            mut r = buf_byte(b, '\n')
         }
     }
     let k: i64 = graph_slow(1)
@@ -3113,7 +3113,7 @@ fn graph_live_json(b: *Buf, end: i64) (r: i64) {
             let c = &g_gr_co[k]
             if c.node == i { mut r = graph_live_count(a, c) }
         }
-        if i > 0 { mut r = buf_byte(b, 44) }
+        if i > 0 { mut r = buf_byte(b, ',') }
         mut r = graph_live_node(b, &g_gr_node[i], a, 0)
         mut first = 0
     }
@@ -3144,7 +3144,7 @@ fn graph_live_json(b: *Buf, end: i64) (r: i64) {
             if s.first == i64(t) {
                 let sums: *GraphLive = s.acc
                 for k in 0..t.nodes {
-                    if first == 0 { mut r = buf_byte(b, 44) }
+                    if first == 0 { mut r = buf_byte(b, ',') }
                     mut r = graph_live_node(b, &nb[k], &sums[k], s.live)
                     mut first = 0
                 }
@@ -3154,7 +3154,7 @@ fn graph_live_json(b: *Buf, end: i64) (r: i64) {
                 let n = &nb[k]
                 if n.spawn != 0 {
                     mut *a = GraphLive { copies: 0 }
-                    if first == 0 { mut r = buf_byte(b, 44) }
+                    if first == 0 { mut r = buf_byte(b, ',') }
                     mut r = graph_live_node(b, n, a, 0)
                     mut first = 0
                 }
@@ -3167,7 +3167,7 @@ fn graph_live_json(b: *Buf, end: i64) (r: i64) {
         mut *a = GraphLive { copies: 0 }
         let e = &g_gr_edge[i]
         mut r = graph_live_edge(a, e)
-        if i > 0 { mut r = buf_byte(b, 44) }
+        if i > 0 { mut r = buf_byte(b, ',') }
         mut r = graph_live_edge_out(b, e, a, 0)
         mut first = 0
     }
@@ -3179,7 +3179,7 @@ fn graph_live_json(b: *Buf, end: i64) (r: i64) {
                 let sums: *GraphLive = s.acc
                 let eb: *GraphEdge = t.edge
                 for k in 0..t.edges {
-                    if first == 0 { mut r = buf_byte(b, 44) }
+                    if first == 0 { mut r = buf_byte(b, ',') }
                     mut r = graph_live_edge_out(b, &eb[k], &sums[t.nodes + k], s.live)
                     mut first = 0
                 }
@@ -3484,7 +3484,7 @@ fn graph_rec_read() (r: i64) {
     }
     mut r = __os_close(fd)
     let p: i64 = buf_ptr(g_gr_rdata)
-    if buf_len(g_gr_rdata) < 8 || __byte_load(p, 0) != 65 || __byte_load(p, 1) != 71 || __byte_load(p, 2) != 82 || __byte_load(p, 3) != 49 {
+    if buf_len(g_gr_rdata) < 8 || __byte_load(p, 0) != 'A' || __byte_load(p, 1) != 'G' || __byte_load(p, 2) != 'R' || __byte_load(p, 3) != '1' {
         mut r = graph_fail(__str_cat(g_gr_replay, ": no record of a graph (--graph-record)"))
     }
     if graph_rec_get32(p + 4) != g_gr_edges {
@@ -5194,7 +5194,7 @@ fn graph_part_fail(p: *GraphPart, text: string, name: string) (r: i64) {
     if i64(name) == 0 {
         mut r = buf_str(b, " nothing")
     } else if __byte_load(name, 0) != 0 {
-        mut r = buf_byte(b, 32)
+        mut r = buf_byte(b, ' ')
         mut r = buf_str(b, name)
     }
     mut r = buf_byte(b, 0)
@@ -5205,8 +5205,8 @@ fn graph_part_fail(p: *GraphPart, text: string, name: string) (r: i64) {
 fn graph_port_of(s: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
-    while __byte_load(s, i) >= 48 && __byte_load(s, i) <= 57 && r < 65536 {
-        mut r = r * 10 + __byte_load(s, i) - 48
+    while __byte_load(s, i) >= '0' && __byte_load(s, i) <= '9' && r < 65536 {
+        mut r = r * 10 + __byte_load(s, i) - '0'
         mut i = i + 1
     }
     if i == 0 || __byte_load(s, i) != 0 || r > 65535 { mut r = -1 }
@@ -5400,7 +5400,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
             let k: i64 = 0
             while k < 64 && i < n {
                 let c: i64 = __byte_load(raw, i)
-                if c == 10 {
+                if c == '\n' {
                     __mem_store(at + k * 8, graph_line(line))
                     mut k = k + 1
                 } else {
@@ -5490,7 +5490,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
 // afterwards.  A carriage return at the end is left out.
 fn graph_line(b: *Buf) (r: i64) {
     let n: i64 = buf_len(b)
-    if n > 0 && __byte_load(buf_ptr(b), n - 1) == 13 { mut n = n - 1 }
+    if n > 0 && __byte_load(buf_ptr(b), n - 1) == '\r' { mut n = n - 1 }
     mut r = __malloc(n + 1)
     if r == 0 { let f: i64 = graph_fail("not enough memory") }
     let s: i64 = msg_move(r, buf_ptr(b), n)
@@ -5523,18 +5523,18 @@ fn graph_bytes_out(fd: i64, sock: i64, at: i64, n: i64) (r: i64) {
 // The value v of the type named type as println writes it, into b.
 fn graph_text(b: *Buf, type: string, v: i64) (r: i64) {
     let c: i64 = __byte_load(type, 0)
-    if c == 102 {
-        if __byte_load(type, 1) == 51 {
+    if c == 'f' {
+        if __byte_load(type, 1) == '3' {
             mut r = buf_str(b, __str_fmt_f32(f32(__f64_from_bits(v))))
         } else {
             mut r = buf_str(b, __str_fmt_f64(__f64_from_bits(v)))
         }
-    } else if c == 117 && __byte_load(type, 1) == 54 {
+    } else if c == 'u' && __byte_load(type, 1) == '6' {
         mut r = buf_str(b, __str_fmt_u64(v))
     } else {
         mut r = buf_num(b, v)
     }
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
 }
 
 // sink(URI): "stdout" prints every value on a line of its own, as println
@@ -5629,7 +5629,7 @@ coro graph_sink(p: *GraphPart) {
                     mut s = __heap_free(v, p.in_box)
                 } else if text == 2 {
                     if v != 0 { mut s = buf_str(b, v) }
-                    mut s = buf_byte(b, 10)
+                    mut s = buf_byte(b, '\n')
                 } else {
                     mut s = graph_text(b, p.type, v)
                 }

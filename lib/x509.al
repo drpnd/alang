@@ -120,7 +120,7 @@ fn der_is(p: [u8], at: i64, n: i64, h: string) (r: bool) {
         let b: i64 = str_at(h, 2 * i + 1)
         let v: i64 = 0
         if a >= 97 { mut v = (a - 87) * 16 } else { mut v = (a - 48) * 16 }
-        if b >= 97 { mut v = v + b - 87 } else { mut v = v + b - 48 }
+        if b >= 'a' { mut v = v + b - 87 } else { mut v = v + b - '0' }
         if p[at + i] != v { mut r = false }
         mut i = i + 1
     }
@@ -146,23 +146,23 @@ fn x509_time(p: [u8], tag: i64, at: i64, n: i64) (r: i64) {
     let k: i64 = 0
     if tag == 23 && n == 13 { mut k = 2 }
     if tag == 24 && n == 15 { mut k = 4 }
-    if k == 0 || p[at + n - 1] != 90 { return }
+    if k == 0 || p[at + n - 1] != 'Z' { return }
     for i in 0..n - 1 {
-        if p[at + i] < 48 || p[at + i] > 57 { return }
+        if p[at + i] < '0' || p[at + i] > '9' { return }
     }
     let y: i64 = 0
     for i in 0..k {
-        mut y = y * 10 + p[at + i] - 48
+        mut y = y * 10 + p[at + i] - '0'
     }
     if k == 2 {
         if y < 50 { mut y = y + 2000 } else { mut y = y + 1900 }
     }
     let q: i64 = at + k
-    let mo: i64 = (p[q] - 48) * 10 + p[q + 1] - 48
-    let d: i64 = (p[q + 2] - 48) * 10 + p[q + 3] - 48
-    let hh: i64 = (p[q + 4] - 48) * 10 + p[q + 5] - 48
-    let mi: i64 = (p[q + 6] - 48) * 10 + p[q + 7] - 48
-    let ss: i64 = (p[q + 8] - 48) * 10 + p[q + 9] - 48
+    let mo: i64 = (p[q] - '0') * 10 + p[q + 1] - '0'
+    let d: i64 = (p[q + 2] - '0') * 10 + p[q + 3] - '0'
+    let hh: i64 = (p[q + 4] - '0') * 10 + p[q + 5] - '0'
+    let mi: i64 = (p[q + 6] - '0') * 10 + p[q + 7] - '0'
+    let ss: i64 = (p[q + 8] - '0') * 10 + p[q + 9] - '0'
     if mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59 || ss > 59 { return }
     mut r = x509_days(y, mo, d) * 86400 + hh * 3600 + mi * 60 + ss
 }
@@ -604,7 +604,7 @@ fn x509_signed_by(c: *X509, k: *X509) (r: bool) {
 // The byte c in lower case.
 fn x509_lower(c: i64) (r: i64) {
     mut r = c
-    if c >= 65 && c <= 90 { mut r = c + 32 }
+    if c >= 'A' && c <= 'Z' { mut r = c + 32 }
 }
 
 // true when the DNS name of a certificate, pattern (with at most a "*"
@@ -613,24 +613,24 @@ fn x509_lower(c: i64) (r: i64) {
 fn x509_dns_match(pattern: [u8], host: [u8]) (r: bool) {
     mut r = false
     if pattern.len == 0 { return }
-    if pattern.len >= 2 && pattern[0] == 42 && pattern[1] == 46 {
+    if pattern.len >= 2 && pattern[0] == '*' && pattern[1] == '.' {
         // "*.rest": host is one label more than rest, the label not empty,
         // and rest has two labels or more
         let rest: [u8] = pattern[2..pattern.len]
         let dots: i64 = 0
         for i in 0..rest.len {
-            if rest[i] == 46 { mut dots = dots + 1 }
+            if rest[i] == '.' { mut dots = dots + 1 }
         }
         if dots == 0 { return }
         let i: i64 = 0
-        while i < host.len && host[i] != 46 {
+        while i < host.len && host[i] != '.' {
             mut i = i + 1
         }
         if i == 0 || i >= host.len { return }
         mut r = x509_same(rest, host[i + 1..host.len])
     } else {
         for i in 0..pattern.len {
-            if pattern[i] == 42 { return }
+            if pattern[i] == '*' { return }
         }
         mut r = x509_same(pattern, host)
     }
@@ -652,7 +652,7 @@ fn x509_same(a: [u8], b: [u8]) (r: bool) {
 fn x509_host_ok(c: *X509, host: [u8]) (r: bool) {
     mut r = false
     let h: [u8] = host
-    if h.len > 0 && h[h.len - 1] == 46 { mut h = h[0..h.len - 1] }
+    if h.len > 0 && h[h.len - 1] == '.' { mut h = h[0..h.len - 1] }
     if h.len == 0 { return }
     let ip: *NetIp = make(NetIp)
     let is_ip: bool = net_ip_parse(h, ip) >= 0
@@ -695,7 +695,7 @@ fn x509_dns_within(name: [u8], base: [u8]) (r: bool) {
         mut r = true
         return
     }
-    if base[0] == 46 {
+    if base[0] == '.' {
         mut r = name.len > base.len && x509_same(name[name.len - base.len..name.len], base)
         return
     }
@@ -703,7 +703,7 @@ fn x509_dns_within(name: [u8], base: [u8]) (r: bool) {
         mut r = true
         return
     }
-    mut r = name.len > base.len + 1 && name[name.len - base.len - 1] == 46 && x509_same(name[name.len - base.len..name.len], base)
+    mut r = name.len > base.len + 1 && name[name.len - base.len - 1] == '.' && x509_same(name[name.len - base.len..name.len], base)
 }
 
 // true when the address (4 or 16 bytes) is in the network of an
@@ -808,11 +808,11 @@ fn x509_store_add(s: *X509Store, der: [u8]) (r: bool) {
 
 fn x509_b64(c: i64) (r: i64) {
     mut r = -1
-    if c >= 65 && c <= 90 { mut r = c - 65 }
-    if c >= 97 && c <= 122 { mut r = c - 71 }
-    if c >= 48 && c <= 57 { mut r = c + 4 }
-    if c == 43 { mut r = 62 }
-    if c == 47 { mut r = 63 }
+    if c >= 'A' && c <= 'Z' { mut r = c - 'A' }
+    if c >= 'a' && c <= 'z' { mut r = c - 71 }
+    if c >= '0' && c <= '9' { mut r = c + 4 }
+    if c == '+' { mut r = 62 }
+    if c == '/' { mut r = 63 }
 }
 
 fn x509_at(p: [u8], at: i64, w: string) (r: bool) {
@@ -839,7 +839,7 @@ fn x509_store_pem(s: *X509Store, pem: [u8]) (r: i64) {
             let bits: i64 = 0
             let done: bool = false
             while i < pem.len && !done {
-                if pem[i] == 45 {
+                if pem[i] == '-' {
                     mut done = true
                 } else {
                     let v: i64 = x509_b64(pem[i])

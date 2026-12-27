@@ -84,13 +84,13 @@ fn json_node(tape: [i64], cx: i64, kind: i64, start: i64, end: i64) (r: i64) {
 
 fn json_hex(c: i64) (r: i64) {
     mut r = -1
-    if c >= 48 && c <= 57 {
-        mut r = c - 48
+    if c >= '0' && c <= '9' {
+        mut r = c - '0'
     }
-    if c >= 65 && c <= 70 {
+    if c >= 'A' && c <= 'F' {
         mut r = c - 55
     }
-    if c >= 97 && c <= 102 {
+    if c >= 'a' && c <= 'f' {
         mut r = c - 87
     }
 }
@@ -524,7 +524,7 @@ fn json_str_is(s: [u8], tape: [i64], n: i64, w: string) (r: i64) {
         let t: [u8] = s[a..e]
         let esc: i64 = 0
         for c in t {
-            if c == 92 {
+            if c == '\\' {
                 mut esc = 1
             }
         }
@@ -582,7 +582,7 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
             if c >= '0' && c <= '9' {
                 // up to 18 digits count; the rest only move the point
                 if digits < 18 {
-                    mut mant = mant * 10 + c - 48
+                    mut mant = mant * 10 + c - '0'
                     if mant > 0 {
                         mut digits = digits + 1
                     }
@@ -613,7 +613,7 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
             let ev: i64 = 0
             while i < end {
                 if ev < 100000 {
-                    mut ev = ev * 10 + s[i] - 48
+                    mut ev = ev * 10 + s[i] - '0'
                 }
                 mut i = i + 1
             }
@@ -672,7 +672,7 @@ fn json_int(s: [u8], tape: [i64], n: i64) (r: i64) {
         let e: i64 = tape[n * 4 + 2]
         let whole: i64 = 1
         for c in s[a..e] {
-            if c == 46 || c == 101 || c == 69 {
+            if c == '.' || c == 'e' || c == 'E' {
                 mut whole = 0
             }
         }
@@ -685,7 +685,7 @@ fn json_int(s: [u8], tape: [i64], n: i64) (r: i64) {
             }
             while i < e {
                 if r < 922337203685477580 {
-                    mut r = r * 10 + s[i] - 48
+                    mut r = r * 10 + s[i] - '0'
                 }
                 mut i = i + 1
             }
@@ -725,20 +725,20 @@ fn json_bool(tape: [i64], n: i64) (r: i64) {
 fn json_put_str(b: *Buf, t: [u8]) (r: i64) {
     let i: i64 = 0
     let run: i64 = 0
-    mut r = buf_byte(b, 34)
+    mut r = buf_byte(b, '"')
     while i < t.len {
         let c: i64 = t[i]
-        if c == 34 || c == 92 || c < 32 {
+        if c == '"' || c == '\\' || c < 32 {
             mut r = buf_bytes(b, t.ptr + run, i - run)
-            mut r = buf_byte(b, 92)
-            if c == 34 || c == 92 {
+            mut r = buf_byte(b, '\\')
+            if c == '"' || c == '\\' {
                 mut r = buf_byte(b, c)
-            } else if c == 10 {
-                mut r = buf_byte(b, 110)
-            } else if c == 13 {
-                mut r = buf_byte(b, 114)
-            } else if c == 9 {
-                mut r = buf_byte(b, 116)
+            } else if c == '\n' {
+                mut r = buf_byte(b, 'n')
+            } else if c == '\r' {
+                mut r = buf_byte(b, 'r')
+            } else if c == '\t' {
+                mut r = buf_byte(b, 't')
             } else {
                 mut r = buf_str(b, "u00")
                 mut r = buf_hex(b, c, 2)
@@ -748,7 +748,7 @@ fn json_put_str(b: *Buf, t: [u8]) (r: i64) {
         mut i = i + 1
     }
     mut r = buf_bytes(b, t.ptr + run, t.len - run)
-    mut r = buf_byte(b, 34)
+    mut r = buf_byte(b, '"')
 }
 
 // A zero-ended string as a JSON string.
@@ -758,7 +758,7 @@ fn json_put_cstr(b: *Buf, s: string) (r: i64) {
 
 // "name": (a name that needs no escape).
 fn json_put_key(b: *Buf, name: string) (r: i64) {
-    mut r = buf_byte(b, 34)
+    mut r = buf_byte(b, '"')
     mut r = buf_str(b, name)
     mut r = buf_bytes(b, "\":", 2)
 }

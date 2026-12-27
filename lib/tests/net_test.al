@@ -39,7 +39,7 @@ fn main(args: [string]) (r: i64) {
     let s: i64 = 0
     let i: i64 = 0
     while i < size {
-        if m[i] == 10 {
+        if m[i] == '\n' {
             let t: [u8] = m[s..i]
             if t.len > 3 && t[0] == 'i' && t[1] == 'p' && t[2] == ' ' {
                 let k: i64 = net_ip_parse(t[3..], a)
@@ -108,7 +108,7 @@ fn main(args: [string]) (r: i64) {
                     mut r = buf_str(b, "-1")
                 }
             }
-            mut r = buf_byte(b, 10)
+            mut r = buf_byte(b, '\n')
             mut s = i + 1
         }
         mut i = i + 1

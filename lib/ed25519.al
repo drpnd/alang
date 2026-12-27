@@ -72,8 +72,8 @@ fn ed25519_hex(text: string, out: i64) (r: i64) {
     let p: i64 = i64(text)
     for i in 0..64 {
         let c: i64 = __byte_load(p, i)
-        let v: i64 = c - 48
-        if c >= 97 { mut v = c - 87 }
+        let v: i64 = c - '0'
+        if c >= 'a' { mut v = c - 87 }
         if (i & 1) == 0 {
             __byte_store(out, i / 2, v << 4)
         } else {

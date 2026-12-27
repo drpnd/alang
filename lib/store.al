@@ -595,7 +595,7 @@ fn store_field(text: [u8], key: string) (v: [u8]) {
     mut v = text[0..0]
     while at < text.len {
         let end: i64 = at
-        while end < text.len && text[end] != 10 {
+        while end < text.len && text[end] != '\n' {
             mut end = end + 1
         }
         if end - at > k.len && text[at + k.len] == ' ' {
@@ -634,8 +634,8 @@ fn store_num(text: [u8]) (n: i64) {
 // true when the text of lines ends with the line "end".
 fn store_ended(text: [u8]) (r: bool) {
     let n: i64 = text.len
-    mut r = n >= 5 && text[n - 5] == 10 && text[n - 4] == 'e' && text[n - 3] == 'n' && text[n - 2] == 'd'
-        && text[n - 1] == 10
+    mut r = n >= 5 && text[n - 5] == '\n' && text[n - 4] == 'e' && text[n - 3] == 'n' && text[n - 2] == 'd'
+        && text[n - 1] == '\n'
 }
 
 // === Where an object is ===
@@ -1085,7 +1085,7 @@ fn store_linker(path: string) (r: Result<*StoreLinker, string>) {
         return Err(format("the store cannot open {path} (error {fd})"))
     }
     for c in str_bytes(path) {
-        if c == 10 {
+        if c == '\n' {
             os_close(fd)
             return Err("a file with a line end in its path cannot be linked")
         }
@@ -1862,7 +1862,7 @@ fn store_memo_text(m: Memo) (b: *Buf) {
             buf_byte(b, store_hex_digit(c >> 4))
             buf_byte(b, store_hex_digit(c & 15))
         }
-        buf_byte(b, 10)
+        buf_byte(b, '\n')
     }
     for o in m.refs {
         let oh: string = store_hex(o)
@@ -1928,7 +1928,7 @@ fn memo_read(key: StoreObj) (r: Result<Memo, string>) {
             if at + 4 <= text.len && text[at] == 'r' && text[at + 1] == 'e' && text[at + 2] == 'f' && text[at + 3] == ' ' {
                 mut n = n + 1
             }
-            while at < text.len && text[at] != 10 {
+            while at < text.len && text[at] != '\n' {
                 mut at = at + 1
             }
             mut at = at + 1
@@ -1938,7 +1938,7 @@ fn memo_read(key: StoreObj) (r: Result<Memo, string>) {
         mut at = 0
         while at < text.len {
             let end: i64 = at
-            while end < text.len && text[end] != 10 {
+            while end < text.len && text[end] != '\n' {
                 mut end = end + 1
             }
             if end - at >= 4 + 64 + 6 && text[at] == 'r' && text[at + 1] == 'e' && text[at + 2] == 'f' && text[at + 3] == ' ' {
@@ -2179,7 +2179,7 @@ fn store_processor() (s: string) {
             let found: bool = false
             while at < text.len && !found {
                 let end: i64 = at
-                while end < text.len && text[end] != 10 {
+                while end < text.len && text[end] != '\n' {
                     mut end = end + 1
                 }
                 let same: bool = end - at > w.len
@@ -2192,7 +2192,7 @@ fn store_processor() (s: string) {
                 }
                 if same {
                     let from: i64 = at + w.len
-                    while from < end && (text[from] == ' ' || text[from] == 9 || text[from] == ':') {
+                    while from < end && (text[from] == ' ' || text[from] == '\t' || text[from] == ':') {
                         mut from = from + 1
                     }
                     if from < end && (name == 0 || w[0] == 'C') {

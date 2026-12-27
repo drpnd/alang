@@ -313,7 +313,7 @@ fn put_output(b: i64, fd: i64, s: [u8], text: i64) (r: i64) {
     } else {
         mut r = buf_str(b, "64\":\"")
         mut r = ws_base64(b, s)
-        mut r = buf_byte(b, 34)
+        mut r = buf_byte(b, '"')
     }
     mut r = buf_str(b, "}\n")
 }
@@ -330,7 +330,7 @@ fn put_num(b: *Buf, first: i64, name: string, v: i64) (r: i64) {
 // === Answers ===
 
 fn answer(c: *Http, status: i64, b: *Buf) (r: i64) {
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
     mut r = http_respond(c, status, "application/json", buf_view(b), 0)
 }
 
@@ -342,7 +342,7 @@ fn refuse(c: *Http, status: i64, msg: string) (r: i64) {
     mut r = json_put_cstr(b, msg)
     mut r = buf_byte(b, '}')
     if status == 401 {
-        mut r = buf_byte(b, 10)
+        mut r = buf_byte(b, '\n')
         mut r = http_respond(c, 401, "application/json", buf_view(b), "WWW-Authenticate: Bearer\r\n")
     } else {
         mut r = answer(c, status, b)

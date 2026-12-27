@@ -34,8 +34,8 @@ fn uni_ranges(t: [i64], n: i64, s: string) (r: i64) {
         if i < v.len {
             mut c = v[i]
         }
-        if c >= 48 && c <= 57 {
-            mut x = x * 10 + c - 48
+        if c >= '0' && c <= '9' {
+            mut x = x * 10 + c - '0'
             mut have = 1
         } else if have == 1 {
             if k % 2 == 0 {
@@ -75,7 +75,7 @@ fn uni_in(t: [i64], c: i64) (r: i64) {
 fn uni_letter(c: i64) (r: i64) {
     if c < 128 {
         mut r = 0
-        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
             mut r = 1
         }
         return
@@ -89,7 +89,7 @@ fn uni_letter(c: i64) (r: i64) {
 fn uni_number(c: i64) (r: i64) {
     if c < 128 {
         mut r = 0
-        if c >= 48 && c <= 57 {
+        if c >= '0' && c <= '9' {
             mut r = 1
         }
         return

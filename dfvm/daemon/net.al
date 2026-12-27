@@ -336,7 +336,7 @@ fn ovd_event(a: string, b: [u8], c: string) (r: i64) {
         if c != 0 {
             mut r = buf_str(g_ovd_events, c)
         }
-        mut r = buf_byte(g_ovd_events, 10)
+        mut r = buf_byte(g_ovd_events, '\n')
     }
 }
 
@@ -526,7 +526,7 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
                     let v: [u8] = buf_view(g_ovd_events)
                     let from: i64 = 0
                     for i in 0..v.len {
-                        if v[i] == 10 {
+                        if v[i] == '\n' {
                             let st: i64 = ov_msg_begin(out, OM_EVENT)
                             mut e = ov_msg_field(out, 1, v[from..i])
                             mut e = ov_msg_end(out, st)

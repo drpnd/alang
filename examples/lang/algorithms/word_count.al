@@ -2,9 +2,9 @@
 // Demonstrates string operations, byte access, and conditionals
 fn is_space(c: i64) (r: i64) {
     mut r = 0
-    if c == 32 { mut r = 1 }
-    if c == 10 { mut r = 1 }
-    if c == 9 { mut r = 1 }
+    if c == ' ' { mut r = 1 }
+    if c == '\n' { mut r = 1 }
+    if c == '\t' { mut r = 1 }
 }
 
 fn main() {
@@ -18,7 +18,7 @@ fn main() {
     while i < len {
         let c = str_at(s, i)
         mut chars = chars + 1
-        if c == 10 { mut lines = lines + 1 }
+        if c == '\n' { mut lines = lines + 1 }
         if is_space(c) == 1 {
             if in_word == 1 {
                 mut words = words + 1

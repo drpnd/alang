@@ -710,7 +710,7 @@ fn again_unit(s: [u8], i: i64) (r: i64) {
     mut r = -1
     while k < s.len && r < 0 {
         mut k = k + 1
-        if s[k - 1] == 10 || k - i == 65536 {
+        if s[k - 1] == '\n' || k - i == 65536 {
             mut r = k
         }
     }

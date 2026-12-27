@@ -591,7 +591,7 @@ fn rsa_is(p: [u8], at: i64, n: i64, h: string) (r: bool) secret p {
         let b: i64 = str_at(h, 2 * i + 1)
         let v: i64 = 0
         if a >= 'a' { mut v = (a - 87) * 16 } else { mut v = (a - 48) * 16 }
-        if b >= 'a' { mut v = v + b - 87 } else { mut v = v + b - 48 }
+        if b >= 'a' { mut v = v + b - 87 } else { mut v = v + b - '0' }
         if public(p[at + i]) != v { mut r = false }
         mut i = i + 1
     }

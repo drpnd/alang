@@ -109,7 +109,7 @@ fn relay_lines(a: *RAttach) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while i < v.len {
-        if v[i] == 10 {
+        if v[i] == '\n' {
             let line: [u8] = v[from..i]
             if line.len > 3 && same(line[..3], "to ") == 1 {
                 mut r = relay_to(a, line[3..])
@@ -135,7 +135,7 @@ fn relay_to(a: *RAttach, name: [u8]) (r: i64) {
     if t == 0 || cert_name_ok(name) == false {
         mut r = buf_str(b, "none ")
         mut r = buf_add(b, name)
-        mut r = buf_byte(b, 10)
+        mut r = buf_byte(b, '\n')
         mut r = relay_say(a, buf_view(b))
     } else {
         let k: *RTicket = make(RTicket)
@@ -152,14 +152,14 @@ fn relay_to(a: *RAttach, name: [u8]) (r: i64) {
         mut r = cert_hex(hex, public(k.id))
         mut r = buf_str(b, "call ")
         mut r = buf_add(b, buf_view(hex))
-        mut r = buf_byte(b, 10)
+        mut r = buf_byte(b, '\n')
         mut r = relay_say(t, buf_view(b))
         mut r = buf_clear(b)
         mut r = buf_str(b, "ticket ")
         mut r = buf_add(b, name)
         mut r = buf_byte(b, ' ')
         mut r = buf_add(b, buf_view(hex))
-        mut r = buf_byte(b, 10)
+        mut r = buf_byte(b, '\n')
         mut r = relay_say(a, buf_view(b))
         cert_buf_free(hex)
     }
@@ -374,7 +374,7 @@ fn ovd_relays_sync() (r: i64) {
         mut a = a.next
     }
     for i in 0..text.len + 1 {
-        if i == text.len || text[i] == 10 {
+        if i == text.len || text[i] == '\n' {
             let k: i64 = ov_words(text[from..i], w)
             if k == 8 && cert_is(w[0], "node") && (cert_roles_of(w[5]) & ROLE_RELAY) != 0 && cert_is(w[7], "-") == false {
                 // its first address
@@ -448,7 +448,7 @@ fn ovd_ask(a: *NAttach, name: [u8]) (r: *NAsk) {
     let b: *Buf = cert_buf(80)
     let e: i64 = buf_str(b, "to ")
     mut e = buf_add(b, name)
-    mut e = buf_byte(b, 10)
+    mut e = buf_byte(b, '\n')
     if a.up == 0 || a.s == 0 {
         mut r.state = 2
         mut e = __chan_send(r.wake, 1)
@@ -523,7 +523,7 @@ fn ovd_attach_lines(a: *NAttach, b: *Buf) (r: i64) {
     let t: [u8] = view([u8], __malloc(32), 32)
     mut r = 0
     while i < v.len {
-        if v[i] == 10 {
+        if v[i] == '\n' {
             let line: [u8] = v[from..i]
             if line.len == 5 + 64 && same(line[..5], "call ") == 1 {
                 if cert_unhex(line[5..], t) {
@@ -614,7 +614,7 @@ coro ovd_attach(a: *NAttach) (r: stream<i32>) {
                 let v: [u8] = buf_view(got)
                 let i: i64 = 3
                 while i < v.len && step == 2 {
-                    if v[i] == 10 && v[i - 1] == 13 && v[i - 2] == 10 && v[i - 3] == 13 {
+                    if v[i] == '\n' && v[i - 1] == '\r' && v[i - 2] == '\n' && v[i - 3] == '\r' {
                         if v.len >= 12 && http_same(v.ptr, 12, "HTTP/1.1 101") == 1 {
                             mut step = 3
                             mut a.s = s

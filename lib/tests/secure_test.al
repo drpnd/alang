@@ -16,7 +16,7 @@ fn hex_line(p: i64, n: i64) (r: i64) {
     for i in 0..n {
         mut r = buf_hex(b, __byte_load(p, i), 2)
     }
-    mut r = buf_byte(b, 10)
+    mut r = buf_byte(b, '\n')
     mut r = __os_write(1, buf_ptr(b), buf_len(b))
     mut r = buf_free(b)
 }

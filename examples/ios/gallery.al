@@ -189,7 +189,7 @@ fn save_items()
             buf_str(g_text, "0 ")
         }
         buf_str(g_text, ios_text(ios_child(row, 1)))
-        buf_byte(g_text, 10)
+        buf_byte(g_text, '\n')
     }
     ios_save("todo", text_of(g_text))
 }
@@ -228,7 +228,7 @@ fn load_items()
     let i = 0
     while __byte_load(s, i) != 0 {
         let c = __byte_load(s, i)
-        if c == 10 {
+        if c == '\n' {
             if buf_len(line) >= 2 {
                 let done = __byte_load(buf_ptr(line), 0) - '0'
                 buf_byte(line, 0)

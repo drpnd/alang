@@ -65,7 +65,7 @@ fn cml_turn(role: string, t: [u8]) (r: i64) {
                 mut text = text[e + 8..]
                 mut e = find_text(text, 0, "</think>")
             }
-            while text.len > 0 && text[0] == 10 {
+            while text.len > 0 && text[0] == '\n' {
                 mut text = text[1..]
             }
         }

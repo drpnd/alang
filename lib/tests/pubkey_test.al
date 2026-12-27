@@ -15,19 +15,19 @@ let g_in: [u8]
 let g_at: i64 = 0
 
 fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == 32 {
+    while g_at < g_in.len && g_in[g_at] == ' ' {
         mut g_at = g_at + 1
     }
     let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != 32 && g_in[g_at] != 10 {
+    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
         mut g_at = g_at + 1
     }
     mut r = g_in[start..g_at]
 }
 
 fn digit(c: i64) (r: i64) {
-    mut r = c - 48
-    if c >= 97 { mut r = c - 87 }
+    mut r = c - '0'
+    if c >= 'a' { mut r = c - 87 }
 }
 
 fn bytes() (r: [u8]) {
@@ -60,9 +60,9 @@ fn is(w: [u8], s: string) (r: bool) {
 fn num() (r: i64) {
     let w: [u8] = word()
     mut r = 0
-    let neg: bool = w.len > 0 && w[0] == 45
+    let neg: bool = w.len > 0 && w[0] == '-'
     for i in 0..w.len {
-        if w[i] != 45 { mut r = r * 10 + w[i] - 48 }
+        if w[i] != '-' { mut r = r * 10 + w[i] - '0' }
     }
     if neg { mut r = 0 - r }
 }
@@ -119,7 +119,7 @@ fn main() (r: i64) {
             let sig: [u8] = bytes()
             if p384_verify(pk, dg, sig) { println(1) } else { println(0) }
         }
-        while g_at < g_in.len && g_in[g_at] != 10 {
+        while g_at < g_in.len && g_in[g_at] != '\n' {
             mut g_at = g_at + 1
         }
         mut g_at = g_at + 1

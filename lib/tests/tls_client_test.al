@@ -33,7 +33,7 @@ fn num(s: string) (r: i64) {
     let b: [u8] = str_bytes(s)
     mut r = 0
     for i in 0..b.len {
-        mut r = r * 10 + b[i] - 48
+        mut r = r * 10 + b[i] - '0'
     }
 }
 
@@ -47,7 +47,7 @@ fn plain_line(fd: i64) (r: i64) {
         let k: i64 = net_recv(fd, c.ptr, 1)
         if k == 1 {
             mut r = r + 1
-            if c[0] == 10 { mut go = false }
+            if c[0] == '\n' { mut go = false }
         } else if k == 0 || net_again(k) == 0 || !net_wait(fd, 1, 5000) {
             mut go = false
             mut r = -1

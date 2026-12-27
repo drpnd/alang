@@ -1583,7 +1583,7 @@ fn srv_route(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
                     mut e = http_respond(c, 200, "application/json", buf_view(b), 0)
                 } else if srv_model_is(p, 11) == 1 {
                     mut e = srv_put_model(b)
-                    mut e = buf_byte(b, 10)
+                    mut e = buf_byte(b, '\n')
                     mut e = http_respond(c, 200, "application/json", buf_view(b), 0)
                 } else {
                     mut e = srv_error(c, 404, "The model does not exist.", "invalid_request_error", "model", "model_not_found")

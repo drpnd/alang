@@ -27,11 +27,11 @@ let g_keys: [i64]
 let g_nkeys: i64 = 0
 
 fn word() (r: [u8]) {
-    while g_at < g_in.len && g_in[g_at] == 32 {
+    while g_at < g_in.len && g_in[g_at] == ' ' {
         mut g_at = g_at + 1
     }
     let start: i64 = g_at
-    while g_at < g_in.len && g_in[g_at] != 32 && g_in[g_at] != 10 {
+    while g_at < g_in.len && g_in[g_at] != ' ' && g_in[g_at] != '\n' {
         mut g_at = g_at + 1
     }
     mut r = g_in[start..g_at]
@@ -267,7 +267,7 @@ fn main() (r: i64) {
         } else if c.len > 0 {
             __print_str_ln("no such command")
         }
-        while g_at < g_in.len && g_in[g_at] != 10 {
+        while g_at < g_in.len && g_in[g_at] != '\n' {
             mut g_at = g_at + 1
         }
         mut g_at = g_at + 1

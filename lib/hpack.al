@@ -604,10 +604,10 @@ fn hpack_setup() (r: i64) {
     let k: i64 = 0
     let s: i64 = 0
     for i in 0..p.len {
-        if p[i] == 9 || p[i] == 10 {
+        if p[i] == '\t' || p[i] == '\n' {
             let part: [u8] = p[s..i]
-            if p[i] == 9 { mut st[k] = part } else { mut st[61 + k] = part }
-            if p[i] == 10 { mut k = k + 1 }
+            if p[i] == '\t' { mut st[k] = part } else { mut st[61 + k] = part }
+            if p[i] == '\n' { mut k = k + 1 }
             mut s = i + 1
         }
     }
@@ -800,14 +800,14 @@ fn hpack_field_ok(out: *Buf, at: i64) (r: bool) {
     mut r = true
     while i < p.len && p[i] != 0 {
         let c: i64 = p[i]
-        if c >= 65 && c <= 90 { mut r = false }
+        if c >= 'A' && c <= 'Z' { mut r = false }
         if c <= 32 || c >= 127 { mut r = false }
         mut i = i + 1
     }
     if i == at { mut r = false }
     mut i = i + 1
     while i < p.len && p[i] != 0 {
-        if p[i] == 13 || p[i] == 10 { mut r = false }
+        if p[i] == '\r' || p[i] == '\n' { mut r = false }
         mut i = i + 1
     }
     // the value ends at the last zero: one zero inside makes three

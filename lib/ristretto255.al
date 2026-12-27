@@ -1076,8 +1076,8 @@ fn r255_hex(a: i64, n: i64, s: string) (r: i64) {
     let len: i64 = str_len(s)
     for k in 0..len {
         let c: i64 = __byte_load(s, len - 1 - k)
-        let v: i64 = c - 48
-        if c >= 97 { mut v = c - 87 }
+        let v: i64 = c - '0'
+        if c >= 'a' { mut v = c - 87 }
         let bit: i64 = 4 * k
         let d: i64 = bit / 26
         let sh: i64 = bit % 26

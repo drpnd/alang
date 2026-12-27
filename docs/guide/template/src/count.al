@@ -7,7 +7,7 @@ import "lib/str.al"
 
 // true for a space, a tab or a line end.
 fn count_is_space(c: i64) (r: bool) {
-    mut r = c == ' ' || c == 9 || c == 10 || c == 13
+    mut r = c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // The lines and the words of the bytes.  in_word carries a word that the
@@ -18,7 +18,7 @@ fn count_text(bytes: [u8], in_word: bool) (lines: i64, words: i64, inside: bool)
     mut words = 0
     mut inside = in_word
     for c in bytes {
-        if c == 10 {
+        if c == '\n' {
             mut lines = lines + 1
         }
         if count_is_space(c) {
