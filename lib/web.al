@@ -150,6 +150,38 @@ extern fn web_persist(f: i64)
 // Random bytes of the browser (crypto.getRandomValues), as on every other
 // system: __random(p, n) puts n of them at p and gives 0.
 
+// --- passkeys ---
+//
+// The client side of lib/passkey.al: the options that the server made
+// (passkey_register_options, passkey_login_options) go to the browser,
+// which asks the user (Touch ID, Windows Hello, a phone, a security key),
+// and its answer goes back to the server, all as JSON in the forms of
+// WebAuthn Level 3.  The page is https, or http on localhost.
+
+// A new passkey (navigator.credentials.create) with the options: f(1)
+// with the answer, which web_answer gives in that call, for
+// passkey_register; or f(0) with what went wrong in web_answer
+// ("NotAllowedError: ..." when the user said no or the time ran out,
+// "InvalidStateError: ..." when the authenticator has a passkey of the
+// user already).
+extern fn web_passkey_create(options: string, f: i64)
+
+// Sign in with a passkey (navigator.credentials.get): f as above, the
+// answer for passkey_login_read.  With autofill the browser asks nothing
+// now: it offers the passkeys of the site in the autofill of a field
+// whose attribute autocomplete is "username webauthn", and f comes when
+// the user picks one (conditional mediation).  One request waits at a
+// time: a new one, or web_passkey_cancel, ends the one before, whose f
+// gets 0 and "AbortError: ...".
+extern fn web_passkey_get(options: string, autofill: bool, f: i64)
+extern fn web_passkey_cancel()
+
+// What the browser has: f(bits), 0 when it has no passkeys (no WebAuthn,
+// or a page that is not https); else 1, plus 2 when this device has an
+// authenticator that verifies the user (Touch ID, Windows Hello), plus 4
+// when it offers passkeys in autofill.
+extern fn web_passkey_ready(f: i64)
+
 // --- WebSocket ---
 
 // A connection of WebSocket to url ("wss://example.org/path"): its

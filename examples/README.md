@@ -49,6 +49,7 @@ runs them as WebAssembly, and `run_ios_tests.sh` in the iOS simulator.
 | [`mail/`](mail/README.md) | a small mail system: SMTP, IMAP and LDAP servers and their clients, over Maildirs |
 | [`agent/`](agent/README.md) | programs with a language model: one question, an assistant with tools, a bot with a chat page, two agents as a graph |
 | [`mailagent/`](mailagent/README.md) | an agent that reads a mailbox over IMAP, writes a summary of every mail with a language model and keeps the list of what the mail asks of its reader (`demo.sh` runs it on example mails) |
+| [`passkey/`](passkey/README.md) | accounts that sign in with passkeys: a server of `lib/passkey.al`, a page and an iOS app |
 | `web/` | apps in a page: the game of Life, and the notes of `net/` (`build.sh --app life` or `notes`) |
 | `ios/` | iOS apps: Life, Gallery (every view of `lib/ios.al`) and Notes, with their Xcode project (`build.sh`) |
 | `graph/` | the Mandelbrot set from two daemons and a page (`build.sh`) |

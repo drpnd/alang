@@ -177,10 +177,12 @@ struct AlangViewBody: View {
             TextField(view.label, text: text)
                 .onSubmit { AlangHost.fire(view, "submit") }
                 .textFieldStyle(.roundedBorder)
+                .alangContent(view.styles["content"])
         case "secure":
             SecureField(view.label, text: text)
                 .onSubmit { AlangHost.fire(view, "submit") }
                 .textFieldStyle(.roundedBorder)
+                .alangContent(view.styles["content"])
         case "editor":
             TextEditor(text: text)
                 .frame(minHeight: 100)
@@ -430,6 +432,35 @@ extension View {
         if c {
             f(self)
         } else {
+            self
+        }
+    }
+}
+
+extension View {
+    /// What a field holds (the style "content"), for the keyboard and
+    /// autofill: a username field offers passkeys (ios_passkey_get with
+    /// autofill) and passwords.
+    @ViewBuilder
+    func alangContent(_ content: String?) -> some View {
+        switch content {
+        case "username":
+            self.textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+        case "email":
+            self.textContentType(.emailAddress).keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        case "password":
+            self.textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+        case "newpassword":
+            self.textContentType(.newPassword).textInputAutocapitalization(.never).autocorrectionDisabled()
+        case "code":
+            self.textContentType(.oneTimeCode).keyboardType(.numberPad)
+        case "url":
+            self.textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        case "phone":
+            self.textContentType(.telephoneNumber).keyboardType(.phonePad)
+        default:
             self
         }
     }

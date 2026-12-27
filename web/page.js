@@ -27,6 +27,7 @@ export class Page {
         this.message = null;            // the bytes of the message being handled
         this.data = null;               // the bytes that web_kept found
         this.database = null;           // a promise of the IndexedDB "alang"
+        this.passkey = null;            // the AbortController of the passkey request that waits
     }
 
     number(element) {
@@ -99,6 +100,43 @@ export class Page {
             tx.onerror = tx.onabort = () => reject(tx.error);
         }));
     }
+
+    // A request of a passkey (navigator.credentials.create or get, with
+    // the options of lib/passkey.al as JSON): f(1) with the answer as JSON
+    // in web_answer, or f(0) with what went wrong ("NotAllowedError: ...").
+    // A new request ends the one that waits (one at a time, as browsers
+    // want it), whose f gets 0 and "AbortError: ...".
+    passkeyRequest(create, options, autofill, f) {
+        if (this.passkey) this.passkey.abort();
+        const abort = new AbortController();
+        this.passkey = abort;
+        const done = (ok, text) => {
+            if (this.passkey === abort) this.passkey = null;
+            this.answer = text;
+            try {
+                this.call(f, ok);
+            } finally {
+                this.answer = "";
+            }
+        };
+        Promise.resolve().then(() => {
+            const PKC = globalThis.PublicKeyCredential;
+            if (!PKC || !navigator.credentials) throw new DOMException("this browser has no passkeys (WebAuthn), or the page is not https", "NotSupportedError");
+            const o = JSON.parse(options);
+            const publicKey = create
+                ? (PKC.parseCreationOptionsFromJSON ? PKC.parseCreationOptionsFromJSON(o) : passkeyCreation(o))
+                : (PKC.parseRequestOptionsFromJSON ? PKC.parseRequestOptionsFromJSON(o) : passkeyRequestOptions(o));
+            const request = { publicKey, signal: abort.signal };
+            if (autofill) request.mediation = "conditional";
+            return create ? navigator.credentials.create(request) : navigator.credentials.get(request);
+        }).then((credential) => {
+            if (!credential) throw new DOMException("no passkey", "NotAllowedError");
+            done(1, JSON.stringify(passkeyJSON(credential)));
+        }, (error) => {
+            done(0, (error && error.name ? error.name + ": " : "") + (error && error.message ? error.message : String(error)));
+        });
+    }
+
     time() { return Math.round(performance.now()); }
     timer(begin) {
         const n = this.nextTimer++;
@@ -323,6 +361,18 @@ export class Page {
                 page.store("readwrite", (s) => s.delete(name)).then(() => 1, () => 0)
                     .then((ok) => page.call(f, ok));
             },
+            web_passkey_create: (options, f) => page.passkeyRequest(true, options, false, f),
+            web_passkey_get: (options, autofill, f) => page.passkeyRequest(false, options, autofill, f),
+            web_passkey_cancel: () => { if (page.passkey) page.passkey.abort(); },
+            web_passkey_ready: (f) => {
+                const PKC = globalThis.PublicKeyCredential;
+                const ask = (fn) => (PKC && PKC[fn] ? PKC[fn]().then((yes) => yes, () => false) : Promise.resolve(false));
+                Promise.all([ask("isUserVerifyingPlatformAuthenticatorAvailable"), ask("isConditionalMediationAvailable")])
+                    .then(([platform, autofill]) => {
+                        const there = PKC && globalThis.navigator && navigator.credentials ? 1 : 0;
+                        page.call(f, there ? 1 | (platform ? 2 : 0) | (autofill ? 4 : 0) : 0);
+                    });
+            },
             web_persist: (f) => {
                 const storage = globalThis.navigator && navigator.storage;
                 (storage && storage.persist ? storage.persist() : Promise.resolve(false))
@@ -331,6 +381,68 @@ export class Page {
             },
         };
     }
+}
+
+// --- passkeys: the JSON of WebAuthn Level 3, for browsers that do not
+// read and write it themselves (parseCreationOptionsFromJSON, toJSON) ---
+
+function fromB64u(text) {
+    const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+}
+
+function toB64u(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const passkeyList = (list) => (list || []).map((c) => ({ ...c, id: fromB64u(c.id) }));
+
+function passkeyCreation(o) {
+    return {
+        ...o,
+        challenge: fromB64u(o.challenge),
+        user: { ...o.user, id: fromB64u(o.user.id) },
+        excludeCredentials: passkeyList(o.excludeCredentials),
+    };
+}
+
+function passkeyRequestOptions(o) {
+    return { ...o, challenge: fromB64u(o.challenge), allowCredentials: passkeyList(o.allowCredentials) };
+}
+
+// RegistrationResponseJSON or AuthenticationResponseJSON of a credential.
+function passkeyJSON(c) {
+    if (typeof c.toJSON === "function") {
+        try {
+            return c.toJSON();
+        } catch {
+            // as below
+        }
+    }
+    const r = c.response;
+    const response = { clientDataJSON: toB64u(r.clientDataJSON) };
+    if (r.attestationObject) {
+        response.attestationObject = toB64u(r.attestationObject);
+        if (typeof r.getTransports === "function") response.transports = r.getTransports();
+    } else {
+        response.authenticatorData = toB64u(r.authenticatorData);
+        response.signature = toB64u(r.signature);
+        if (r.userHandle) response.userHandle = toB64u(r.userHandle);
+    }
+    return {
+        id: c.id,
+        rawId: toB64u(c.rawId),
+        type: c.type,
+        authenticatorAttachment: c.authenticatorAttachment ?? undefined,
+        response,
+        clientExtensionResults: typeof c.getClientExtensionResults === "function" ? c.getClientExtensionResults() : {},
+    };
 }
 
 // The functions of lib/web.al for a program that another file starts:

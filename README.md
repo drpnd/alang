@@ -182,6 +182,13 @@ the app's Info.plist keys and entitlements. `extern fn` and `export fn`
 are functions of C there (see [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md),
 "iOS", and [docs/guide/hosts.md](docs/guide/hosts.md#ios)).
 
+Pages and apps sign their users in with passkeys: `lib/passkey.al` is
+the server's side of WebAuthn (the options, and the checks of what the
+browser or iOS answers), and `web_passkey_create`, `web_passkey_get` of
+`lib/web.al` and `ios_passkey_create`, `ios_passkey_get` of `lib/ios.al`
+ask the user. [examples/passkey](examples/passkey/README.md) is a server
+with a page and an iOS app.
+
 `parser` and `dfvm-as` are the two programs that
 `selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.
 

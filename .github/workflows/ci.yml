@@ -85,6 +85,8 @@ jobs:
         run: .github/ci-step.sh "The agents" examples/agent/tests/run.sh
       - name: The mail agent
         run: .github/ci-step.sh "The mail agent" examples/mailagent/tests/run.sh
+      - name: Passkeys
+        run: .github/ci-step.sh "Passkeys" examples/passkey/tests/run.sh
       - name: dfvmd
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh
       - name: The proofs
@@ -160,5 +162,7 @@ jobs:
         run: .github/ci-step.sh "The agents" examples/agent/tests/run.sh
       - name: The mail agent
         run: .github/ci-step.sh "The mail agent" examples/mailagent/tests/run.sh
+      - name: Passkeys
+        run: .github/ci-step.sh "Passkeys" examples/passkey/tests/run.sh
       - name: dfvmd
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh

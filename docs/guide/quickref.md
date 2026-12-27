@@ -202,8 +202,11 @@ programs), `spawn` (coroutines that free their memory), `msg` and `graph`
 server, filters, LDIF, a directory in memory), `mail`
 (header fields, addresses), `mime` (the parts of a mail), `mailtext` (a
 mail as a person reads it: its text without tags and quotes, its date),
-`charset` (mail and web character sets to UTF-8), `base64`, `spf`, `dkim` (checks, and
+`charset` (mail and web character sets to UTF-8), `base64` (and
+base64url), `spf`, `dkim` (checks, and
 signing), `dmarc`, `mailauth` (all three, Authentication-Results);
+`cbor` (CBOR, read and written), `passkey` (passkeys: the server side of
+WebAuthn, for `web_passkey_*` and `ios_passkey_*`);
 `store` (objects named by their hash: `store_put(xs)` gives a `Ref<T>`
 of five numbers, `r.view()` maps it; trees, names that swap, pins, a
 collector; `dfvm-store` in the shell), `blake3` (also large inputs on

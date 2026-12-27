@@ -8,6 +8,10 @@
 //   test_color(text)   a color as AlangColor reads it
 //   test_font(text)    a font as AlangFont reads it
 //   test_env(name)     a variable of the environment, "" for none
+//   test_passkey_options(kind, json)   the options as Passkey.swift reads
+//                      them, one line
+//   test_passkey_registration(...), test_passkey_assertion(...)   the JSON
+//                      that Passkey.swift writes of what iOS gives
 
 import SwiftUI
 
@@ -86,4 +90,46 @@ public func test_font(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
 @_cdecl("test_env")
 public func test_env(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
     AlangHost.give(ProcessInfo.processInfo.environment[AlangHost.string(name)] ?? "")
+}
+
+private func bytes(_ p: UnsafePointer<UInt8>?, _ n: Int64) -> Data {
+    guard let p, n > 0 else { return Data() }
+    return Data(bytes: p, count: Int(n))
+}
+
+/// "rp challenge user name display exclude... verification attestation"
+/// of the options of a new passkey (kind "create"), "rp challenge
+/// allow... verification" of a sign-in; bytes in hex; "none" when they
+/// are not read.
+@_cdecl("test_passkey_options")
+public func test_passkey_options(_ kind: UnsafePointer<CChar>?, _ json: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    let hex = { (d: Data) in d.map { String(format: "%02x", $0) }.joined() }
+    if AlangHost.string(kind) == "create" {
+        guard let o = AlangPasskeyJSON.creation(AlangHost.string(json)) else { return AlangHost.give("none") }
+        let ex = o.exclude.map(hex).joined(separator: ",")
+        return AlangHost.give("\(o.rp) \(hex(o.challenge)) \(hex(o.user)) \(o.name) \(o.display) [\(ex)] \(o.verification) \(o.attestation)")
+    }
+    guard let o = AlangPasskeyJSON.request(AlangHost.string(json)) else { return AlangHost.give("none") }
+    let allow = o.allow.map(hex).joined(separator: ",")
+    return AlangHost.give("\(o.rp) \(hex(o.challenge)) [\(allow)] \(o.verification)")
+}
+
+@_cdecl("test_passkey_registration")
+public func test_passkey_registration(
+    _ id: UnsafePointer<UInt8>?, _ idn: Int64, _ client: UnsafePointer<UInt8>?, _ cn: Int64,
+    _ ao: UnsafePointer<UInt8>?, _ an: Int64
+) -> UnsafePointer<CChar>? {
+    AlangHost.give(AlangPasskeyJSON.registration(
+        id: bytes(id, idn), clientData: bytes(client, cn), attestationObject: bytes(ao, an), attachment: "platform"))
+}
+
+@_cdecl("test_passkey_assertion")
+public func test_passkey_assertion(
+    _ id: UnsafePointer<UInt8>?, _ idn: Int64, _ client: UnsafePointer<UInt8>?, _ cn: Int64,
+    _ auth: UnsafePointer<UInt8>?, _ aun: Int64, _ sig: UnsafePointer<UInt8>?, _ sn: Int64,
+    _ user: UnsafePointer<UInt8>?, _ un: Int64
+) -> UnsafePointer<CChar>? {
+    AlangHost.give(AlangPasskeyJSON.assertion(
+        id: bytes(id, idn), clientData: bytes(client, cn), authenticatorData: bytes(auth, aun),
+        signature: bytes(sig, sn), user: bytes(user, un), attachment: "platform"))
 }

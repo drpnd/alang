@@ -55,8 +55,10 @@ that before you use one.
 | `lib/imap.al` | a client of IMAP: log in (password or OAuth), search, fetch whole messages in pieces, flags, move, IDLE; TLS, STARTTLS or plain | tls, dns, base64 |
 | `lib/mime.al` | a mail read and written with MIME: the tree of its parts, their texts in UTF-8, encoded words, the parameters of RFC 2231; a message from its fields and parts | mail, charset, base64 |
 | `lib/charset.al` | text in the character sets of mail and the web to UTF-8, as the Encoding Standard of WHATWG decodes it (ISO-2022-JP, Shift_JIS, EUC-JP, GB18030, Big5, EUC-KR, KOI8, ISO-8859, windows-125x, UTF-16) | buf |
-| `lib/base64.al` | base64, written and read (with the folds of MIME) | buf |
+| `lib/base64.al` | base64, written and read (with the folds of MIME), and base64url | buf |
 | `lib/base32.al` | base32 (RFC 4648), written and read, the reading in a time that does not depend on the text | buf |
+| `lib/cbor.al` | CBOR (RFC 8949), read where it is and written into buffers | buf |
+| `lib/passkey.al` | passkeys: the server side of WebAuthn, the options for a page or an iOS app and the checks of their answers ([below](#passkeys)) | cbor, base64, json, x509, sha256, str |
 | `lib/mail.al` | the header of a mail: its fields, unfolded, and the addresses in them (RFC 5322); the words of the results of checks | buf |
 | `lib/spf.al`, `lib/dkim.al`, `lib/dmarc.al` | the checks of a mail's sender: SPF, DKIM signatures, DMARC and organizational domains | mail, dns, base64, x509, map |
 | `lib/mailauth.al` | the three checks at once, and the field Authentication-Results | dmarc |
@@ -106,6 +108,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Zero-knowledge proofs](#zero-knowledge-proofs) ·
 [Language models](#language-models) ·
 [Apple's GPU: MLX and Metal](#apples-gpu-mlx-and-metal) ·
+[Passkeys](#passkeys) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [What there is not](#what-there-is-not)
 
@@ -2919,6 +2922,84 @@ points of ML-DSA in TLS wait for their RFC, and Chrome goes another way,
 Merkle Tree Certificates), so a public server keeps one of ECDSA as
 well.
 
+## Passkeys
+
+A passkey signs a user in without a password: a key pair that the
+user's device makes for a site, whose private key never leaves it (or the
+user's iCloud Keychain or password manager), and whose public key the
+site keeps. `lib/passkey.al` is the site's side of WebAuthn Level 3, the
+relying party: it makes the options that the page gives to the browser
+(`web_passkey_create`, `web_passkey_get` of `lib/web.al`) or the app to
+iOS (`ios_passkey_create`, `ios_passkey_get` of `lib/ios.al`), and
+checks what comes back. All of it is JSON in the forms of WebAuthn, the
+same from a page and from an app.
+
+| Call | |
+|---|---|
+| `passkey_rp(id, name, origin)` | a relying party (`*PasskeyRp`): the RP ID (the domain of the site, `"example.org"`, or `"localhost"`), the name the user sees, and an origin answers may come from (`"https://example.org"`); `passkey_rp_origin(rp, origin)` adds one. Its fields: `verify` (`PK_VERIFY_PREFERRED`; `PK_VERIFY_REQUIRED` wants the user verified), `attestation` (`PK_ATTEST_NONE`; `PK_ATTEST_DIRECT` wants a certificate, and `roots`, an `*X509Store`, its root), `algs` (`[-8, -7, -257]`: EdDSA, ES256, RS256; also -35 ES384, -37 PS256), `timeout` (milliseconds), `why` (what was wrong) |
+| `passkey_register_options(rp, b, user, name, display, exclude)` | the options of a new passkey as JSON at the end of the buffer `b`: `user` is the user handle (1 to 64 random bytes that stand for the user, not a name or an address), `exclude` the credential IDs the user has (`[[u8]]`); 0, or -1 |
+| `passkey_register(rp, body, cred)` | the answer, checked: `PK_OK` and the new passkey in `cred` (a `*PasskeyCred`: `id`, `key`, `alg`, `user`, `count`, `flags`, `aaguid`, `attestation`, `transports`), or a reason |
+| `passkey_login_options(rp, b, user, allow)` | the options of a sign-in: for the user handle `user` and the credential IDs `allow` of that user, or both empty for any passkey of the site (the user picks one) |
+| `passkey_login_read(rp, body, a)`, then `passkey_login(rp, a, cred)` | the answer of a sign-in, read (`a.id` names the passkey: look it up), then checked against the passkey the site keeps, whose counter and flags it updates |
+| `passkey_cred_put(b, cred)`, `passkey_cred_read(json, cred)`, `passkey_cred_free(cred)`, `passkey_assertion_free(a)` | a passkey as a line of JSON, to keep, and back |
+| `passkey_apple_site(b, apps)` | the file `/.well-known/apple-app-site-association` that lets iOS apps (`"TEAMID.BUNDLE_ID"`) use the passkeys of the domain |
+
+The reasons are `PK_BAD` (not the JSON, CBOR or data of WebAuthn),
+`PK_CHALLENGE` (a challenge the server did not make, answered already,
+or too old), `PK_TYPE`, `PK_ORIGIN` (another origin, or a page in a
+frame of another: crossOrigin), `PK_RP` (another RP ID), `PK_USER` (the
+user was not present, or not verified), `PK_KEY` (an algorithm the site
+does not take), `PK_SIGNATURE`, `PK_ATTESTATION`, `PK_COUNTER` (the
+counter went back: maybe a copy of the authenticator) and
+`PK_CREDENTIAL` (the passkey of another user). Each challenge holds for
+one answer; `rp` keeps them, so the calls of one `rp` come from one
+thread (the coroutines of one scheduler).
+
+<!-- check: run -->
+```alang
+import "lib/passkey.al"
+
+fn main() (r: i64) {
+    let rp: *PasskeyRp = passkey_rp("example.org", "Example", "https://example.org")
+    let b = make(Buf)
+    buf_init(b, 1024)
+    let user: [u8] = [7, 1, 9, 4]       // random bytes of the user's own (sys_random)
+    let none: [[u8]] = make([[u8]], 0)
+    if passkey_register_options(rp, b, user, "ann", "Ann", none) == 0 {
+        println("the options go to the page or the app")
+    }
+    // the answer: here one whose challenge the server did not make
+    let answer: string = "{\"id\":\"AA\",\"rawId\":\"AA\",\"type\":\"public-key\",\"response\":{\"clientDataJSON\":\"e30\",\"attestationObject\":\"oA\"}}"
+    let cred = make(PasskeyCred)
+    let e: i64 = passkey_register(rp, str_bytes(answer), cred)
+    println(e == PK_BAD)
+    println(rp.why)
+    mut r = 0
+}
+```
+
+```output
+the options go to the page or the app
+true
+the client data is not JSON of WebAuthn
+```
+
+What is checked is what WebAuthn says, section 7: the type, challenge
+and origin of the client data, the hash of the RP ID, the flags of the
+user's presence and verification and of backup, the algorithm of the
+key, the attestation, the signature, the counter, and that the passkey
+is the user's. Attestation: `"none"` (what browsers and iOS give unless
+asked), `"packed"` (self, or by a certificate) and `"fido-u2f"` are
+checked; with `PK_ATTEST_NONE` other formats (`"tpm"`, `"android-key"`,
+`"apple"`) are taken without being read, and `cred.attestation` says
+`PK_ATT_OTHER`. `examples/passkey/` has a whole server, its page and its
+iOS app; [Web, iOS and C](hosts.md#passkeys-on-a-page) has the client
+side. `lib/cbor.al` reads and writes CBOR on its own too (`cbor_at`,
+`cbor_get_int`, `cbor_get_text`, `cbor_item`, `cbor_bytes`;
+`cbor_put_int`, `cbor_put_bytes`, `cbor_put_text`, `cbor_put_map`, ...),
+and `lib/base64.al` base64url (`b64url_put`, `b64url_get`,
+`b64url_into`).
+
 ## Pages and apps
 
 `lib/web.al` (with `web/page.js`) gives a program for `--target=web` the
@@ -3258,6 +3339,11 @@ Write these yourself, or ask for them in the repository:
 - TLS 1.2; the server side of HTTP/2; WebSocket over HTTP/2; HTTP/3;
 - images and files in messages to a model, embeddings, and the tools of
   other programs over MCP;
+- the attestations `"tpm"`, `"android-key"`, `"android-safetynet"` and
+  `"apple"` of WebAuthn read and checked (a site that asks for none takes
+  them unread), the metadata of FIDO (MDS), and security keys in an iOS
+  app (`ios_passkey_*` has the passkeys of the device and of a phone
+  nearby);
 - sorted maps (a `Map` and a sort of its keys in a `Vec`);
 - parsing numbers from text (a loop over the digits, see `atoi` in
   `lib/tests/http_test.al`); the text of numbers is `format`

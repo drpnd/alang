@@ -141,7 +141,7 @@ package enum AlangHost {
     package static var nextTimer: Int64 = 1
     static let startTime = ProcessInfo.processInfo.systemUptime
     static var given: UnsafeMutablePointer<CChar>?
-    static var answerText = ""
+    package static var answerText = ""
     static var answerHeaders: HTTPURLResponse?
     static var lent: UnsafeMutableRawPointer?  // the bytes of ios_message and the like
     static var lentCount = 0

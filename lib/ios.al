@@ -126,6 +126,10 @@ extern fn ios_set_label(v: i64, text: string)
 //   "picker"                "menu", "segmented", "wheel" or "inline"
 //   "list"                  "inset", "plain" or "grouped"
 //   "scheme"                of ios_root(): "dark" or "light"
+//   "content"               of a field or a secure field, what it holds,
+//                           for the keyboard and autofill: "username",
+//                           "email", "password", "newpassword", "code"
+//                           (a one-time code), "url", "phone"
 extern fn ios_style(v: i64, name: string, value: string)
 
 // --- screens ---
@@ -253,6 +257,41 @@ extern fn ios_ws(url: string, opened: i64, got: i64, closed: i64) (r: i64)
 extern fn ios_ws_send(ws: i64, data: [u8]) (r: bool)
 extern fn ios_ws_close(ws: i64)
 extern fn ios_message() (r: [u8])
+
+// --- passkeys ---
+//
+// The client side of lib/passkey.al, as web_passkey_* of lib/web.al: the
+// options that the server made go to iOS, which asks the user (Face ID,
+// Touch ID, the code of the device, or a passkey of another device), and
+// its answer goes back to the server, all as the JSON of WebAuthn Level
+// 3 that a browser writes.  iOS takes the passkeys of a domain only for
+// an app that the domain names: the app has the entitlement
+// com.apple.developer.associated-domains with webcredentials:DOMAIN (the
+// RP ID of the options; ios/alang-xcode.py --entitlements), and the site
+// serves /.well-known/apple-app-site-association (passkey_apple_site).
+// Only in an app, not in its extensions.
+
+// A new passkey with the options: f(1) with the answer, which ios_answer
+// gives in that call, for passkey_register; or f(0) with what went wrong
+// in ios_answer ("NotAllowedError: ..." when the user said no,
+// "InvalidStateError: ..." when the device has a passkey of the user
+// already, "UnknownError: ..." for the rest, such as an app that the
+// domain does not name).
+extern fn ios_passkey_create(options: string, f: i64)
+
+// Sign in with a passkey: f as above, the answer for passkey_login_read.
+// With autofill iOS asks nothing now: it offers the passkeys of the site
+// above the keyboard of a field whose style "content" is "username", and
+// f comes when the user picks one.  One request waits at a time: a new
+// one, or ios_passkey_cancel, ends the one before, whose f gets 0 and
+// "AbortError: ...".
+extern fn ios_passkey_get(options: string, autofill: bool, f: i64)
+extern fn ios_passkey_cancel()
+
+// What the device has, as web_passkey_ready: f(bits), 1 passkeys, plus 2
+// when the device has a code (without one iOS makes no passkey), plus 4
+// autofill.
+extern fn ios_passkey_ready(f: i64)
 
 // --- the life of the app, and work for the host ---
 

@@ -49,7 +49,9 @@ JSON, a store of objects named by their BLAKE3 hash (`lib/store.al`,
 one-time passwords (`lib/totp.al`: HOTP, TOTP and otpauth:// URIs, with
 `lib/base32.al` and `lib/sha1.al`), sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
 servers, mailboxes on the disk), directories (LDAP), TLS, QUIC, encrypted
-connections, clients of language models, agents and bots, an agent that
+connections, CBOR, passkeys (`lib/passkey.al`, the server's side of
+WebAuthn; the client's is in `lib/web.al`, `web/page.js`, `lib/ios.al`
+and `ios/AlangKit`), clients of language models, agents and bots, an agent that
 reads mail (`lib/mailagent.al`, with `lib/mailtext.al`), processes,
 file systems in user space (`lib/fuse.al`: FUSE on Linux and FreeBSD by
 its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
@@ -168,6 +170,10 @@ every push.
   `mlx_check.py`) and `examples/mlx` (needs a Mac with Apple silicon,
   MLX, which `tools/mlx/install.sh` builds from its source into
   `~/.alang/mlx`, and NumPy for the check; `run_all.sh mlx`)
+- `examples/passkey/tests/run.sh`: the passkey server of
+  `examples/passkey` against an authenticator in Python, and its page in
+  Chrome with the virtual authenticator of DevTools (needs deno and
+  Chrome or Chromium, `CHROME`)
 - `examples/mail/tests/run.sh`: the mail system of `examples/mail` (an
   SMTP server that delivers into Maildirs, an IMAP server, an LDAP server
   of the users, their clients) with Python's smtplib, imaplib and mailbox

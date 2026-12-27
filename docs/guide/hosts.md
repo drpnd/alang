@@ -185,6 +185,7 @@ Checked for this guide in a browser: three clicks show 3.
 | `web_request(method, url, headers, body, f)`; in `f` also `web_answer_data()`, `web_answer_header(name)` | a request with a method (`"POST"`, `"DELETE"`), header lines (`"Content-Type: application/json\nX-Token: ..."`, `""` for none) and a body of bytes; the answer as text, as bytes and its headers |
 | `web_ws(url, opened, got, closed)`, `web_ws_send(ws, bytes)`, `web_ws_waiting(ws)`, `web_ws_close(ws)`; `web_message()` in `got` | a WebSocket (`wss://...`): messages of bytes both ways |
 | `sys_random(buf)`, `time_now_ns()` | random bytes of the browser, the time of day (`lib/sys.al`, `lib/time.al`, as everywhere) |
+| `web_passkey_create(options, f)`, `web_passkey_get(options, autofill, f)`, `web_passkey_cancel()`, `web_passkey_ready(f)` | passkeys ([below](#passkeys-on-a-page)) |
 
 `web_data()`, `web_message()` and `web_answer_data()` give a new slice
 each time; `free` gives it back. The handlers of `web_ws` get the number of the connection:
@@ -223,6 +224,51 @@ with `web_after` or `web_frame`. `examples/web/` has whole apps:
 `bash examples/web/build.sh OUT` builds the game of Life, and `--app
 notes` a list of notes that the server `examples/net/notes_server.al`
 keeps and serves (`web_request`, `web_ws`, `web_url`).
+
+### Passkeys on a page
+
+The server makes the options (`lib/passkey.al`, [libraries](libraries.md#passkeys)),
+the page gives them to the browser, which asks the user (Touch ID,
+Windows Hello, a phone, a security key), and the page sends the answer
+back to the server:
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+import "lib/str.al"
+
+fn created(ok: i64) {
+    if ok == 1 {
+        // the answer of the browser, for passkey_register on the server
+        web_request("POST", "/register", "Content-Type: application/json", str_bytes(web_answer()), |status| {
+            println(status)
+        })
+    } else {
+        println(web_answer())       // "NotAllowedError: ..." when the user said no
+    }
+}
+
+fn main() (r: i64) {
+    web_request("POST", "/register/options", "", str_bytes("ann"), |status| {
+        if status == 200 { web_passkey_create(web_answer(), created) }
+    })
+    mut r = 0
+}
+```
+
+| | |
+|---|---|
+| `web_passkey_create(options, f)` | a new passkey with the options of `passkey_register_options`: `f(1)` with the answer in `web_answer()`, for `passkey_register`; `f(0)` with what went wrong (`"NotAllowedError: ..."`, `"InvalidStateError: ..."` when the authenticator has a passkey of the user already) |
+| `web_passkey_get(options, autofill, f)` | sign in with the options of `passkey_login_options`, the answer for `passkey_login_read`. With `autofill` the browser asks nothing now and offers the passkeys of the site in the autofill of a field whose `autocomplete` is `"username webauthn"`; `f` comes when the user picks one |
+| `web_passkey_cancel()` | ends the request that waits (one waits at a time: a new one ends it too); its `f` gets 0 and `"AbortError: ..."` |
+| `web_passkey_ready(f)` | `f(bits)`: 0 no passkeys (no WebAuthn, or a page that is not https); 1, plus 2 a platform authenticator that verifies the user, plus 4 autofill |
+
+Browsers take passkeys on `https://` pages, and on `http://localhost`
+while you write the app (the RP ID is then `localhost`, and the page
+opened as `http://localhost:8080`, not `127.0.0.1`).
+`examples/passkey/` is a whole app: `build.sh` builds the server, the
+page and the iOS app, and its test signs in in Chrome with the virtual
+authenticator of DevTools.
 
 ## Your own JavaScript functions
 
@@ -421,6 +467,9 @@ open Counter.xcodeproj
   `corner`, `width`, `height`, `align`, `spacing`, `picker`
   (`segmented`, `wheel`, ...), `list` (`plain`, `grouped`), and `scheme`
   (`dark`, `light`) of `ios_root()`. The root has a padding of 16.
+  `content` of a field says what it holds, for the keyboard and
+  autofill: `username` (which offers passwords and passkeys), `email`,
+  `password`, `newpassword`, `code`, `url`, `phone`.
 - Also timers (`ios_after`, `ios_every`, `ios_frame`, `ios_stop`),
   `ios_load`/`ios_save` (text the app keeps), `ios_log`, and
   `ios_resolve(name)`: the addresses of a DNS name from the system's
@@ -452,6 +501,29 @@ in (NSAllowsLocalNetworking, and the line iOS shows when it asks the
 user for the local network). In the simulator 127.0.0.1 is your Mac.
 `examples/ios/notes.al` is such an app, with the server
 `examples/net/notes_server.al`.
+
+### Passkeys in an app
+
+`ios_passkey_create(options, f)`, `ios_passkey_get(options, autofill, f)`,
+`ios_passkey_cancel()` and `ios_passkey_ready(f)` are the functions of
+[a page](#passkeys-on-a-page) for an app, with the answer in
+`ios_answer()`: the same options from the server, the same JSON back.
+With `autofill` iOS offers the passkeys above the keyboard of a field
+whose style `content` is `username`. iOS asks the user with Face ID,
+Touch ID or the code of the device, and offers a passkey of another
+device nearby too.
+
+iOS gives the passkeys of a domain only to an app that the domain
+names: the app is signed with the entitlement
+`com.apple.developer.associated-domains` holding
+`webcredentials:example.org` (a team of the paid Apple Developer Program:
+a Personal Team cannot sign it), and the site serves
+`https://example.org/.well-known/apple-app-site-association` with the
+app's `TEAMID.BUNDLE_ID` (`passkey_apple_site` writes it). iOS writes
+`https://example.org` as the origin of the app, so the server takes the
+app and the page of that origin alike. An app without the entitlement
+gets `f(0)` and iOS's reason. `examples/passkey/ios.al` is such an app,
+and its README says how to set the domain up.
 
 ### Drawing
 
@@ -489,6 +561,8 @@ $ALANG_HOME/ios/alang-app.sh --plist Wallet.plist --entitlements Wallet.entitlem
   itself, as `ios/app/Local.plist`.
 - `--entitlements FILE`: `aps-environment` (`development` or
   `production`) for remote notifications,
+  `com.apple.developer.associated-domains` (`webcredentials:DOMAIN`) for
+  passkeys,
   `com.apple.security.application-groups` for a folder that the app
   shares with its extensions, `keychain-access-groups` for keys they
   share. `alang-app.sh` puts them into the program as the simulator reads
