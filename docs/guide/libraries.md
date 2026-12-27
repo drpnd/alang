@@ -103,13 +103,13 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [The store: objects and names](#the-store-objects-and-names) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
-[One-time passwords](#one-time-passwords) ·
+[One-time passwords](#one-time-passwords) · [TLS](#tls) ·
+[Passkeys](#passkeys) ·
+[Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [Pairings and BBS](#pairings-and-bbs) ·
 [Zero-knowledge proofs](#zero-knowledge-proofs) ·
 [Language models](#language-models) ·
 [Apple's GPU: MLX and Metal](#apples-gpu-mlx-and-metal) ·
-[Passkeys](#passkeys) ·
-[Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [What there is not](#what-there-is-not)
 
 ## Files, strings, clocks and the system
@@ -3138,6 +3138,8 @@ Not libraries, but code to copy from or import by path:
 | `examples/lang/` | small programs of the language, a folder for each topic: `basics/`, `algorithms/`, `types/`, `memory/`, `concurrency/`, `graphs/`, `sockets/`, `routes/`, `modules/`, `compiler/` ([the map of the examples](../../examples/README.md)) |
 | `examples/llm/`, `examples/llm/gemma4/cpu/`, `examples/llm/gemma4/mlx/` | the programs of `lib/llm`: every family of models, and Gemma 4 alone (`gemma4_fast`), each on the CPU or on Apple's GPU (`--backend mlx`); and Gemma 4 on the GPU through a library in C++ ([language models](#language-models)) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
+| `examples/totp/` | one-time passwords: `authenticator.al` (a new secret and its otpauth:// URI, the code of now, a check of a code as a server does it, with a file that keeps the counter) and `vectors.al` (the tables of RFC 4226 and RFC 6238, made again) ([its README](../../examples/totp/README.md)) |
+| `examples/passkey/` | accounts that sign in with passkeys: `server.al` (a server of `lib/passkey.al`: accounts, their passkeys, sessions), `web.al` (its page) and `ios.al` (the same as an iOS app) ([its README](../../examples/passkey/README.md)) |
 | `examples/trie/` | two tables of routers and packet filters: Poptrie (the longest prefix of an IP address, IPv4 and IPv6) and Palmtrie (ternary keys: the rules of a packet filter), each with a lookup of many keys at once that is interleaved when the table is larger than the caches ([its README](../../examples/trie/README.md); [lookups that wait for memory](kernels.md#lookups-that-wait-for-memory)) |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |

@@ -49,9 +49,12 @@ The programs that the tools write need nothing: an executable for macOS,
 Linux or FreeBSD is one static file without a C library (unless you ask
 for one with `--libc`, see [build and run](build-and-run.md)).
 
-The toolchain has been run on macOS (arm64), Linux (x86-64, Ubuntu) and
-Linux aarch64 in QEMU. Executables for FreeBSD are written and their
-format is checked by the tests, but nobody has run `dfvmd` on FreeBSD yet.
+The toolchain has been run on macOS (arm64), Linux (x86-64, Ubuntu),
+Linux aarch64 in QEMU, and FreeBSD 15.1 in QEMU, where the fixed point
+passes (amd64) and so do the file systems of `lib/fuse.al` (amd64 and
+arm64); nobody has run `dfvmd` on FreeBSD yet. The scripts of the
+repository are bash scripts, run as `bash SCRIPT`: FreeBSD needs `pkg
+install bash`.
 
 ## Install on macOS
 
@@ -65,8 +68,8 @@ bash docs/guide/install.sh            # into ~/.alang; about a minute
 
 `install.sh` checks the self-hosting fixed point with
 `selfhost/tests/run_fixed_point.sh`, which builds the compiler and the
-assembler with the seed, and builds the four programs again with the
-self-hosting tools. The seed (`selfhost/seed.sh`) is the compiler and
+assembler with the seed, and builds the five programs in alang again
+with the self-hosting tools. The seed (`selfhost/seed.sh`) is the compiler and
 the assembler of the commit at the tag that `selfhost/SEED` names. The
 first time, it is built from the C bootstrap at the tag `c-bootstrap`,
 the last commit that had one (this needs the Command Line Tools and the
@@ -77,6 +80,10 @@ tags: `git fetch --tags` in a clone that lacks them), and kept in
 ~/.alang/bin/parser       the compiler
 ~/.alang/bin/dfvm-as      the assembler
 ~/.alang/bin/dfvmd        the daemon (it uses the dfvm-as next to it)
+~/.alang/bin/dfvm-control the control plane of an overlay network of daemons
+~/.alang/bin/dfvm-store   the store of objects named by their hash
+~/.alang/bin/alang-verify the prover of contracts (a script; it needs Z3)
+~/.alang/bin/alang-fuse-relay   with macFUSE or FUSE-T: the relay of lib/fuse.al
 ~/.alang/env.sh           ALANG_HOME, ALANG_COMPILER, DFVM_AS, PATH
 ~/.alang/VERSION          the commit the tools come from
 ~/.alang/SOURCE           what the sources of the tools were then (a size, a checksum)
@@ -107,8 +114,8 @@ bash docs/guide/install.sh ~/alang-linux --target=linux --x86-64
 # or --target=linux --aarch64, --target=freebsd --x86-64, --target=freebsd --aarch64
 ```
 
-`~/alang-linux/bin` now has `parser`, `dfvm-as` and `dfvmd` as static ELF
-files for that system. Copy them and the repository to the other machine
+`~/alang-linux/bin` now has `parser`, `dfvm-as`, `dfvmd`, `dfvm-control`
+and `dfvm-store` as static ELF files for that system. Copy them and the repository to the other machine
 (`git clone`, or `git bundle` when it has no access to the remote), then
 there:
 
@@ -145,6 +152,8 @@ F=/tmp/alang-fp/g1
 $F/parser selfhost/parser.al parser.dfasm     && $F/dfvm-as parser.dfasm parser --exec
 $F/parser selfhost/dfvm_as.al dfvm_as.dfasm   && $F/dfvm-as dfvm_as.dfasm dfvm-as --exec
 $F/parser dfvm/daemon/dfvmd.al dfvmd.dfasm    && $F/dfvm-as dfvmd.dfasm dfvmd --exec
+$F/parser dfvm/control/control.al dfvm-control.dfasm && $F/dfvm-as dfvm-control.dfasm dfvm-control --exec
+$F/parser dfvm/store/store.al dfvm-store.dfasm && $F/dfvm-as dfvm-store.dfasm dfvm-store --exec
 ```
 
 Run the compiler from the root of the repository: imports are relative to
@@ -733,8 +742,8 @@ service dfvmd start          # the log goes to syslog, /var/log/messages
 
 The options are in `dfvmd_args`, not `dfvmd_flags` (rc.subr would give
 those to `daemon(8)`). This script follows the manuals of `rc.subr(8)` and
-`daemon(8)` and was not run: there was no FreeBSD machine, and `dfvmd`
-itself has not run on FreeBSD yet.
+`daemon(8)` and was not run, and `dfvmd` itself has not run on FreeBSD
+yet (the compiler, the assembler and `lib/fuse.al` have, in QEMU).
 
 ## dfvmd: when something fails
 

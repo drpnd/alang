@@ -56,7 +56,7 @@ models (`gemma-4-E2B-it`, `gemma-4-E4B-it`); the base models follow the
 turn format poorly.
 
 ```
-hf download google/gemma-4-E4B       # or gemma-4-E2B, gemma-4-E4B-it, ...
+hf download google/gemma-4-E4B-it    # or gemma-4-E2B-it, gemma-4-E4B, gemma-4-E2B
 ```
 
 The E4B file is 16 GB and E2B's 10 GB. The engine maps the file and
@@ -110,19 +110,21 @@ time to start and the speed go to the standard error):
 
 ```
 G=/tmp/gemma4_fast
-M=$(echo ~/.cache/huggingface/hub/models--google--gemma-4-E4B/snapshots/*/model.safetensors)
-$G $M                       # 496 3207 600 (E2B: 9079 236761 108)
+M=$(echo ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors)
+$G $M                       # 9079 236761 106
 $G $M --tokens 32
 ```
+
+The base models give other tokens: `496 3207 600` (E4B,
+`models--google--gemma-4-E4B`) and `9079 236761 108` (E2B).
 
 A chat with an instruction-tuned model, one message per line, the
 answer as it comes:
 
 ```
-MI=$(echo ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors)
-$G $MI --chat
-$G $MI --chat --system "You answer in one sentence."
-echo "What is the capital of France?" | $G $MI --chat    # one message
+$G $M --chat
+$G $M --chat --system "You answer in one sentence."
+echo "What is the capital of France?" | $G $M --chat    # one message
 ```
 
 In a chat, `/clear` starts over and `/quit` (or the end of the input)
@@ -134,14 +136,14 @@ OpenAI's clients and the tools built on them (see `cpu/README.md`,
 "Serving"):
 
 ```
-$G $MI --serve --port 8080 [--api-key KEY]
+$G $M --serve --port 8080 [--api-key KEY]
 curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
     -d '{"model": "gemma", "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
-A text prompt for a base model goes through the tokenizer (`--encode`
-gives the ids without the `<bos>` token 2, `--decode` turns ids back
-into text):
+A text prompt, for a base model or any other, goes through the
+tokenizer (`--encode` gives the ids without the `<bos>` token 2,
+`--decode` turns ids back into text):
 
 ```
 T=$(dirname $M)/tokenizer.json

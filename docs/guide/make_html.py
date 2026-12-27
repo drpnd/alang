@@ -11,9 +11,8 @@ of each page beside it, a search through all of them, and a button that
 copies a sample.  install.sh writes them into PREFIX/doc.
 
 The pages are the chapters of docs/guide (README.md is index.html), the
-README of the project template, of examples/net, of examples/agent and of
-examples/mailagent, and
-the manual: SYNTAX.md,
+README of the project template, of examples/llm, examples/net,
+examples/mail, examples/agent and examples/mailagent, and the manual: SYNTAX.md,
 dfvm/ASSEMBLY.md, dfvm/daemon/DAEMON.md and tools/ (the graph viewer and
 alang-verify); examples/README.md, the map of the examples, is a page of
 the guide too.  A link
@@ -63,7 +62,9 @@ PAGES = [
     ("Guide", "docs/guide/debugging.md", "debugging.html", "Debugging and testing"),
     ("Guide", "docs/guide/template/README.md", "template.html", "Project template"),
     ("Guide", "examples/README.md", "examples.html", "Examples"),
+    ("Guide", "examples/llm/README.md", "llm-examples.html", "Language models"),
     ("Guide", "examples/net/README.md", "net-examples.html", "Network examples"),
+    ("Guide", "examples/mail/README.md", "mail-examples.html", "Mail examples"),
     ("Guide", "examples/agent/README.md", "agent-examples.html", "Agents and bots"),
     ("Guide", "examples/mailagent/README.md", "mailagent-example.html", "A mail agent"),
     ("Guide", "examples/store/README.md", "store-example.html", "The store in a graph"),

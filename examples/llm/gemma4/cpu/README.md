@@ -14,7 +14,7 @@ weights of the file as they are.
 
 ```
 bash examples/llm/gemma4/cpu/build.sh /tmp/gemma4_fast
-/tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B/snapshots/*/model.safetensors --tokens 32
+/tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors --tokens 32
 ```
 
 The last line of the output is the tokens that follow the prompt; the

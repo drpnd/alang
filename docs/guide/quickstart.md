@@ -4,9 +4,10 @@ This page takes you from a clone of the repository to a program of your
 own in about fifteen minutes: install the tools, build a first program,
 keep values in a map and give a struct its methods, read what the
 compiler and a crash say, prove a contract before the program runs,
-start a project with its tests, write a graph, and build for other
-systems. Every alang program on this page is compiled and run by
-`check_samples.py`, so what it prints is what you will see.
+start a project with its tests, write a graph, build for other systems,
+and talk to a language model that runs on your Mac. Every alang program
+on this page is compiled and run by `check_samples.py`, so what it
+prints is what you will see.
 
 Contents: [1. Install the tools](#1-install-the-tools) ·
 [2. Hello, world](#2-hello-world) ·
@@ -17,7 +18,8 @@ Contents: [1. Install the tools](#1-install-the-tools) ·
 [7. A project of your own](#7-a-project-of-your-own) ·
 [8. Data flow: a graph](#8-data-flow-a-graph) ·
 [9. Other systems and the web](#9-other-systems-and-the-web) ·
-[10. Where to go next](#10-where-to-go-next)
+[10. A language model on your Mac](#10-a-language-model-on-your-mac) ·
+[11. Where to go next](#11-where-to-go-next)
 
 ## 1. Install the tools
 
@@ -33,9 +35,13 @@ bash docs/guide/install.sh       # builds the tools into ~/.alang
 . ~/.alang/env.sh                # put this line into ~/.zshrc as well
 ```
 
-`install.sh` puts four programs into `~/.alang/bin`: `parser` (the
-compiler), `dfvm-as` (the assembler), `dfvmd` (the daemon) and
-`alang-verify` (the prover of contracts, step 6). The first time it also
+`install.sh` puts six programs into `~/.alang/bin`: `parser` (the
+compiler), `dfvm-as` (the assembler), `dfvmd` (the daemon that runs
+graphs over several machines), `dfvm-control` (the control plane of a
+network of daemons), `dfvm-store` (the store of objects named by their
+hash) and `alang-verify` (the prover of contracts, step 6); with macFUSE
+or FUSE-T also `alang-fuse-relay`, by which file systems of
+`lib/fuse.al` mount. The first time it also
 builds the seed, the compiler that builds the compiler, from the tag
 `c-bootstrap`: a clone without its tags needs `git fetch --tags` first.
 That takes a minute or two; later installs take seconds. It also writes
@@ -700,7 +706,63 @@ cp "$ALANG_HOME"/web/alang.js "$ALANG_HOME"/web/page.js site/
 `app.wasm` from `page.js`, iOS apps with Swift, and programs that call C
 or are called by it.
 
-## 10. Where to go next
+## 10. A language model on your Mac
+
+`lib/llm` runs a language model as Hugging Face publishes it, on every
+core of the CPU, or on the GPU of a Mac with Apple silicon through MLX:
+Gemma 4, Qwen 3.5, GLM, Llama and others. `examples/llm/llm.al`, the
+program for all of them, is three imports and a name. Build it and fetch
+a model; Gemma 4 E4B-it is 16 GB of files and takes 4.9 GiB of memory
+when it runs:
+
+```bash
+bash "$ALANG_HOME/tools/mlx/install.sh"              # once, for the GPU: MLX into ~/.alang/mlx
+bash "$ALANG_HOME/examples/llm/build.sh" /tmp/llm    # built /tmp/llm (the CPU and MLX)
+hf download google/gemma-4-E4B-it                    # the command line of Hugging Face
+M=$(echo ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*)
+```
+
+`tools/mlx/install.sh` builds MLX from its source in a few minutes, with
+`cmake` and the compiler of Metal and no Python. Without it the program
+has the CPU engine alone, and `build.sh` says so. Then ask the model:
+
+```bash
+echo "What is the capital of France?" | /tmp/llm $M --chat
+```
+
+```text
+> The capital of France is **Paris**.
+```
+
+```bash
+/tmp/llm $M --chat                       # a conversation on the terminal
+/tmp/llm $M --chat --backend mlx         # the same on the GPU
+/tmp/llm $M --serve --port 8080          # an HTTP server with OpenAI's chat completions
+curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+    -d '{"model": "gemma", "messages": [{"role": "user", "content": "Hello!"}]}'
+```
+
+- The program makes 8-bit copies of the matrices when it starts, and
+  the CPU engine multiplies them on every core. On an M5 Max, E4B-it
+  writes a token in 21 to 24 ms on the CPU and in 20 ms on the GPU,
+  which reads a prompt of 790 tokens in 0.5 s (the CPU: 4.9 s).
+  `--bf16` computes with the weights of the file instead.
+- The model (`$M`) is a folder with `config.json`, the safetensors
+  files and `tokenizer.json`, or a name in the store of this machine,
+  `store:models/gemma4-e4b-it`, which `dfvm-store put --link FOLDER
+  --name models/gemma4-e4b-it` makes without a second copy
+  ([the store](libraries.md#the-store-objects-and-names)).
+- A Qwen 3.5 model thinks before it answers; `--think off` has it answer
+  at once.
+- A program in alang asks the server, or any other model, with
+  `lib/llmc.al`, and gives it tools with `lib/agent.al`
+  ([agents and bots](libraries.md#agents-and-bots)).
+
+[Language models](../../examples/llm/README.md) has every family and its
+memory, the options and the tests; `examples/llm/gemma4/` has
+`gemma4_fast`, the same program for Gemma 4 alone.
+
+## 11. Where to go next
 
 | To | Read |
 |---|---|
@@ -715,13 +777,18 @@ or are called by it.
 | use coroutines, channels, threads and graphs | [concurrency](concurrency.md) |
 | wait for several channels; join, window and time the values of a graph; keep a graph going past a failure | [select](concurrency.md#waiting-for-several-channels-select), [joins, windows and time](concurrency.md#joins-windows-and-time), [when a node fails](concurrency.md#when-a-node-fails) |
 | read JSON, serve and fetch HTTP, TLS, hashes and passwords (Argon2id) | [libraries](libraries.md) |
+| sign people in with passkeys (WebAuthn) or one-time passwords (TOTP) | [passkeys](libraries.md#passkeys), [on a page and in an app](hosts.md#passkeys-on-a-page), [one-time passwords](libraries.md#one-time-passwords), [examples/passkey](../../examples/passkey/README.md) |
 | send mail, UDP and QUIC, a page or an app that talks to a server | [mail](libraries.md#mail), [networks](libraries.md#networks), [QUIC](libraries.md#quic), [pages and apps](libraries.md#pages-and-apps), [examples/net](../../examples/net/README.md) |
 | read a mailbox (IMAP), take a mail apart (MIME), check its sender (SPF, DKIM, DMARC), sign the mail that goes out | [IMAP](libraries.md#reading-a-mailbox-imap), [MIME](libraries.md#a-mail-and-its-parts-mime), [the checks of a mail's sender](libraries.md#the-checks-of-a-mails-sender) |
+| run a mail server: SMTP and IMAP over Maildirs, the users in LDAP | [serving mailboxes](libraries.md#serving-mailboxes-imap), [mailboxes on the disk](libraries.md#mailboxes-on-the-disk-mbox-maildir-mh), [LDAP](libraries.md#directories-ldap), [examples/mail](../../examples/mail/README.md) |
 | ask a language model, give it tools, put it in front of people | [agents and bots](libraries.md#agents-and-bots), [examples/agent](../../examples/agent/README.md) |
 | let a model read a mailbox, summarize the mail and keep the list of what it asks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
-| run a language model on the CPU or Apple's GPU (Gemma 4, GLM, DeepSeek, Llama, Qwen, Qwen 3.5) | [language models](libraries.md#language-models) |
-| run graphs over several machines with `dfvmd` | [install](install.md#dfvmd-first-start), [distributed graphs](distributed.md) |
-| find a crash, time a program, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [testing](debugging.md#testing-a-program) |
+| run a language model on the CPU or Apple's GPU (Gemma 4, GLM, DeepSeek, Llama, Qwen, Qwen 3.5) | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
+| compute with arrays on Apple's GPU, write kernels of Metal | [MLX and Metal](libraries.md#apples-gpu-mlx-and-metal), [examples/mlx](../../examples/mlx/README.md) |
+| answer for a tree of files that the kernel mounts | [file systems in user space](libraries.md#file-systems-in-user-space-fuse), [examples/fuse](../../examples/fuse/README.md) |
+| keep data as objects named by their hash, remember the calls of a graph (`memo`), hand large data between machines | [the store](libraries.md#the-store-objects-and-names), [the store in a graph](libraries.md#the-store-in-a-graph-sources-sinks-and-memo), [examples/store](../../examples/store/README.md), [references to objects](distributed.md#large-data-references-to-objects) |
+| run graphs over several machines with `dfvmd`, in a network of daemons with certificates | [install](install.md#dfvmd-first-start), [an overlay network](install.md#dfvmd-an-overlay-network-with-certificates), [distributed graphs](distributed.md) |
+| find a crash, time a program, see where the time goes, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [where the time goes](debugging.md#where-the-time-goes), [testing](debugging.md#testing-a-program) |
 
 These pages are also built as HTML, with a menu and a search:
 `python3 docs/guide/make_html.py` writes them, and `install.sh` puts them

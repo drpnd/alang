@@ -11,8 +11,8 @@ program in it is compiled and run by `check_samples.py`.
 
 1. [Quick start](quickstart.md): from a clone to a program, a map and
    methods, a crash report, a proved contract, a project with its tests
-   and a graph of your own in about fifteen minutes. A person new to alang
-   starts here.
+   and a graph of your own in about fifteen minutes, then a language
+   model on your Mac. A person new to alang starts here.
 2. [Quick reference](quickref.md): the language and the tools on one
    page. An agent loads this first.
 3. [Install and configure](install.md): the toolchain into `~/.alang`, and
@@ -33,16 +33,18 @@ Then, as the work needs it:
 |---|---|
 | [Concurrency](concurrency.md) | coroutines, channels, `select` with `after`, the scheduler, sockets in coroutines and waits that end at a time, threads, `par_for`, graphs: ports, loops with `delay` and `scan`, graphs that repeat, `spawn`, joins, windows and time, edges that drop, copies in order and by key with a state, failures |
 | [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
-| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP, IMAP, MIME, SPF, DKIM, DMARC), QUIC, agents and bots, an agent that reads mail, processes, hashes, passwords (Argon2id), one-time passwords (TOTP, HOTP), passkeys (WebAuthn), CBOR, encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, the store of objects named by their hash, pages, iOS, language models on the CPU and on Apple's GPU (`lib/llm`) |
+| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP and IMAP clients and servers, mailboxes on the disk, MIME, SPF, DKIM, DMARC), directories (LDAP), QUIC, agents and bots, an agent that reads mail, processes, file systems in user space (FUSE), hashes, passwords (Argon2id), one-time passwords (TOTP, HOTP), passkeys (WebAuthn), CBOR, encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, the store of objects named by their hash, pages, iOS, language models on the CPU and on Apple's GPU (`lib/llm`), arrays and kernels on Apple's GPU (MLX, Metal) |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
 | [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, passkeys on a page and in an app, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript, large data as references to objects |
 | [Debugging and testing](debugging.md) | messages, slice checks, the reports of crashes and lldb, the DFVM text, the graph viewer, `--graph-stats`, `--graph-record` and `--graph-replay`, timing, `test fn` and `parser --test` |
 | [Examples](../../examples/README.md) | the map of `examples/`: small programs of the language by topic (`examples/lang/`), language models, and the apps |
+| [Language models](../../examples/llm/README.md) | `llm`, a program of `lib/llm` for every family of models it knows, on the CPU or on Apple's GPU: build, models and their memory, the chat, the server, the options |
 | [Network examples](../../examples/net/README.md) | servers and clients of UDP, QUIC, SMTP and HTTP, and a notes server with a page and an iOS app |
 | [Mail examples](../../examples/mail/README.md) | a small mail system: SMTP, IMAP and LDAP servers and their clients, over Maildirs |
 | [Agents and bots](../../examples/agent/README.md) | programs with a language model: one question, an assistant with tools on the terminal, a bot with a chat page, two agents as a graph |
 | [A mail agent](../../examples/mailagent/README.md) | an agent that reads a mailbox over IMAP, writes a summary of every mail with a model on this machine or elsewhere, and keeps the list of what the mail asks of its reader |
+| [The store in a graph](../../examples/store/README.md) | a graph whose nodes read and write the store of objects: a picture whose rows are rendered once, however often the program runs (`memo`) |
 
 The references behind the guide, in this repository: `SYNTAX.md` (the
 grammar), `dfvm/ASSEMBLY.md` (DFVM, the assembler, the targets),
@@ -120,5 +122,5 @@ commands, configuration files and JavaScript in the guide are not checked
 by it; each chapter says which of them were tried by hand.
 
 The guide was first written against commit `e1b60b1` (2026-12-17) and
-brought up to `b937906` (2026-12-24); its samples pass there on macOS
+brought up to `27a1ce7f` (2026-12-27); its samples pass there on macOS
 (arm64).

@@ -16,7 +16,10 @@ dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
 ```
 
 - Install or update the tools: `bash $ALANG_HOME/docs/guide/install.sh`
-  ([install](install.md)).
+  ([install](install.md)). It also installs `dfvmd` (the daemon that runs
+  graphs over several machines), `dfvm-control` (the control plane of an
+  overlay network of daemons), `dfvm-store` (the store of objects named
+  by their hash) and `alang-verify` (contracts proved with Z3).
 - An import looks next to the importing file, then in the folder the
   compiler runs in, then in `$ALANG_HOME` (`import "lib/json.al"` works
   anywhere once `~/.alang/env.sh` is sourced).
@@ -196,8 +199,10 @@ write), `net` (TCP for coroutines, IPv6, access lists), `udp`, `dns`
 (addresses, TXT, MX and PTR records), `http` (server), `ws` (WebSocket
 server), `httpc` (HTTP/2 and HTTP/1.1 client, with `hpack`), `quic`
 (QUIC, client and server), `sse` (server-sent events), `proc` (start
-programs), `spawn` (coroutines that free their memory), `msg` and `graph`
-(graphs); mail: `smtp` (client and server), `imap` (client), `imapd`
+programs), `fuse` (file systems in user space: a tree of files that the
+program answers for, mounted on Linux, FreeBSD and macOS), `spawn`
+(coroutines that free their memory), `msg` and `graph` (graphs), `perf`
+(what a stretch of code costs: time, instructions, cycles); mail: `smtp` (client and server), `imap` (client), `imapd`
 (server, over Maildir), `mailbox` (mbox, Maildir, MH), `ldap` (client,
 server, filters, LDIF, a directory in memory), `mail`
 (header fields, addresses), `mime` (the parts of a mail), `mailtext` (a
@@ -220,14 +225,19 @@ every processor, and proofs of ranges);
 `o.verify(code, t, 1)`; HOTP, otpauth:// URIs), `base32`, `aes` (AES-GCM), `mlkem`, `secure`
 (encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`
 (checks, and signatures in constant time), `p384`, `x509` (Web PKI),
-`tls` (TLS 1.3 server and client, post-quantum), `bls12381` (pairings),
+`tls` (TLS 1.3 server and client, post-quantum), `cert` and `overlay`
+(the certificates and the nodes of an overlay network of daemons),
+`bls12381` (pairings),
 `bbs` (BBS signatures and their proofs), `ristretto255`, `zkp`
 (commitments, Schnorr, range proofs); `llmc` (language models:
 `Llm::openai(url, key, model)`, `llm.ask(chat, tools)`), `agent`
 (`a.tool(...)`, `a.ask(question)`), `bot` (`bot.console()`,
 `bot.serve(address, port)`), `mailagent` (a model reads a mailbox:
-`ma.sync("INBOX")`, summaries, the list of tasks), `llm/` (a language model on the CPU from its
-safetensors), `kernels` (vector kernels); `web` (page), `ios` (screen).
+`ma.sync("INBOX")`, summaries, the list of tasks), `llm/` (a language
+model on the CPU, or on Apple's GPU with `--backend mlx`, from its
+safetensors), `mlx` (arrays and kernels of Metal on Apple's GPU, built
+by `tools/mlx/build.sh`), `kernels` (vector kernels); `web` (page),
+`ios` (screen).
 No fixed number of digits for floats: [libraries](libraries.md).
 
 ## Where to look
@@ -253,5 +263,11 @@ No fixed number of digits for floats: [libraries](libraries.md).
 | servers and clients to start from | [network examples](../../examples/net/README.md) |
 | language models, agents with tools, bots | [agents and bots](libraries.md#agents-and-bots), [examples](../../examples/agent/README.md) |
 | an agent that reads mail, summarizes it and keeps the tasks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
-| a language model on the CPU | [language models](libraries.md#language-models) |
+| a language model on the CPU or Apple's GPU | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
+| arrays and kernels of Metal on Apple's GPU | [MLX and Metal](libraries.md#apples-gpu-mlx-and-metal) |
+| passkeys, one-time passwords | [passkeys](libraries.md#passkeys), [one-time passwords](libraries.md#one-time-passwords) |
+| mail and LDAP servers, mailboxes on the disk | [serving mailboxes](libraries.md#serving-mailboxes-imap), [LDAP](libraries.md#directories-ldap), [mail examples](../../examples/mail/README.md) |
+| file systems in user space | [FUSE](libraries.md#file-systems-in-user-space-fuse) |
+| objects named by their hash, large data between daemons | [the store](libraries.md#the-store-objects-and-names), [references](distributed.md#large-data-references-to-objects) |
+| what a stretch of code costs, a profile | [where the time goes](debugging.md#where-the-time-goes) |
 | grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |
