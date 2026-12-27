@@ -144,6 +144,8 @@ fn listen(t: i64) {
 
 fn sign_out(e: i64) {
     mut g_token = ""
+    // nobody is named any more, in the part of the page that is hidden too
+    web_set_text(g_who, "")
     web_style(g_in, "display", "none")
     web_style(g_out, "display", "block")
     say("Signed out.")

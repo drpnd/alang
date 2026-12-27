@@ -8,6 +8,13 @@
 // of autofill at once, which would sign in before each click), then on:
 // a new page signs in by itself.
 //
+// Every step waits for a text that only its own click can bring: the
+// page names nobody when it is signed out (signOut checks that), so
+// "Signed in as ..." is the answer to the click before it and not the
+// name of the account of the step before.  A wait that the page of
+// before already fulfils goes on at once, while the request of the click
+// is still on its way, and the next click then meets its answer.
+//
 //   deno run -A chrome_check.js WORK PORT
 //
 // WORK has passkey_server and site/ (build.sh).  Chrome is CHROME, or
@@ -48,6 +55,13 @@ if (!chrome) {
 }
 
 const profile = await Deno.makeTempDir();
+// Chrome makes folders in the temp folder of the user at every start
+// (the socket of its profile, its fetcher) and leaves them there when it
+// is ended: it gets a temp folder of its own in the profile, which goes
+// with the profile.  Chrome reads MAC_CHROMIUM_TMPDIR on macOS, TMPDIR
+// elsewhere.
+const scratch = `${profile}/tmp`;
+await Deno.mkdir(scratch);
 const server = new Deno.Command(`${work}/passkey_server`, {
     args: [String(port), "--site", `${work}/site`], stdout: "null", stderr: "inherit",
 }).spawn();
@@ -57,6 +71,7 @@ const sandbox = Deno.build.os === "linux" ? ["--no-sandbox"] : [];
 const browser = new Deno.Command(chrome, {
     args: ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
         "--no-default-browser-check", "--disable-gpu", ...sandbox, "about:blank"],
+    env: { TMPDIR: scratch, MAC_CHROMIUM_TMPDIR: scratch },
     stdout: "null", stderr: "null",
 }).spawn();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -129,6 +144,14 @@ try {
         }
         return await what();
     };
+    const setName = (name) => run(`document.getElementById("name").value = ${JSON.stringify(name)}`);
+    // Signed out: the page says so and names nobody.
+    const signOut = async (after) => {
+        await click("signout");
+        const state = await until(() => text("state"), (t) => t === "Signed out.");
+        const named = await text("who");
+        check(`signed out after ${after}`, state === "Signed out." && named === "", `${state} / ${named}`);
+    };
 
     // no autofill in the first page
     await on("Page.enable");
@@ -142,61 +165,75 @@ try {
     check("the first page has no autofill", off === true);
 
     // ann makes an account
-    await run(`document.getElementById("name").value = "ann"`);
+    await setName("ann");
     await click("create");
     let who = await until(() => text("who"), (t) => t.startsWith("Signed in"));
     check("an account with a passkey", who === "Signed in as ann, with passkeys: 1", `${who} / ${await text("state")}`);
     let creds = (await on("WebAuthn.getCredentials", { authenticatorId })).credentials;
     check("the passkey is on the authenticator", creds.length === 1 && creds[0].isResidentCredential
-        && creds[0].rpId === "localhost", JSON.stringify(creds));
+        && creds[0].rpId === "localhost", JSON.stringify(creds.map((c) => [c.isResidentCredential, c.rpId])));
+    const annId = creds[0]?.credentialId;
 
     // a second passkey of ann on the same authenticator: refused by it
     await click("add");
     let state = await until(() => text("state"), (t) => t.startsWith("No passkey"));
     check("no second passkey on the same authenticator", state.includes("InvalidStateError"), state);
 
-    // signed out, then in with any passkey (the user handle says whose)
-    await click("signout");
-    await until(() => text("state"), (t) => t === "Signed out.");
+    // signed out, then in with any passkey of the site: no name is
+    // written, the user handle of the passkey says whose it is
+    await signOut("the first account");
+    await setName("");
     await click("signin");
     who = await until(() => text("who"), (t) => t.startsWith("Signed in"));
     check("signed in with any passkey", who === "Signed in as ann, with passkeys: 1", `${who} / ${await text("state")}`);
 
     // bob
-    await click("signout");
-    await until(() => text("state"), (t) => t === "Signed out.");
-    await run(`document.getElementById("name").value = "bob"`);
+    await signOut("any passkey");
+    await setName("bob");
     await click("create");
-    who = await until(() => text("who"), (t) => t.startsWith("Signed in as bob"));
+    who = await until(() => text("who"), (t) => t.startsWith("Signed in"));
     check("a second account", who === "Signed in as bob, with passkeys: 1", `${who} / ${await text("state")}`);
     creds = (await on("WebAuthn.getCredentials", { authenticatorId })).credentials;
     check("two passkeys on the authenticator", creds.length === 2, JSON.stringify(creds.length));
 
     // the name ann is taken
-    await click("signout");
-    await until(() => text("state"), (t) => t === "Signed out.");
-    await run(`document.getElementById("name").value = "ann"`);
+    await signOut("the second account");
+    await setName("ann");
     await click("create");
     state = await until(() => text("state"), (t) => t.startsWith("The server said no"));
     check("a name that is taken", state.includes("taken"), state);
 
-    // signing in with the passkeys of a name
-    await run(`document.getElementById("name").value = "bob"`);
-    await click("signin");
-    who = await until(() => text("who"), (t) => t.startsWith("Signed in"));
-    check("signed in by name", who === "Signed in as bob, with passkeys: 1", `${who} / ${await text("state")}`);
+    // signing in with the passkeys of a name: the authenticator has the
+    // passkeys of both, the server names those of the one
+    for (const name of ["bob", "ann"]) {
+        await setName(name);
+        await click("signin");
+        who = await until(() => text("who"), (t) => t.startsWith("Signed in"));
+        check(`signed in by the name ${name}`, who === `Signed in as ${name}, with passkeys: 1`, `${who} / ${await text("state")}`);
+        await signOut(`the name ${name}`);
+    }
 
-    // the user says no: the authenticator does not answer
-    await click("signout");
-    await until(() => text("state"), (t) => t === "Signed out.");
+    // a name that has no account
+    await setName("carol");
+    await click("signin");
+    state = await until(() => text("state"), (t) => t.startsWith("The server said no"));
+    check("no account of a name", state.includes("no account of that name") && (await text("who")) === "", state);
+
+    // the user does not answer: the request of a passkey waits, and it
+    // ends when the page asks for another (one at a time)
     await on("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
     await on("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false });
-    await run(`document.getElementById("name").value = "carol"`);
     await click("create");
+    state = await until(() => text("state"), (t) => t.startsWith("Your browser asks"));
     await sleep(500);
-    await run(`document.getElementById("signin").click()`);
-    state = await until(() => text("state"), (t) => t.includes("Error"));
-    check("a request that waits ends when another comes", state.length > 0, state);
+    check("a request waits for the user", state.startsWith("Your browser asks")
+        && (await text("state")) === state && (await text("who")) === "", `${state} / ${await text("state")}`);
+    await setName("");
+    await click("signin");
+    state = await until(() => text("state"), (t) => t.startsWith("No passkey"));
+    check("a request that waits ends when another comes", state.startsWith("No passkey: AbortError"), state);
+    creds = (await on("WebAuthn.getCredentials", { authenticatorId })).credentials;
+    check("the request that ended made no passkey", creds.length === 2, JSON.stringify(creds.length));
     check("no errors of the program", console_errors.length === 0, console_errors.join(" | "));
 
     // a new page with autofill: the authenticator picks a passkey of the
@@ -214,14 +251,14 @@ try {
             isUserVerified: true, automaticPresenceSimulation: true,
         },
     })).authenticatorId;
-    // the passkey of ann, moved to the authenticator of this page
+    // the passkey of ann, copied to the authenticator of this page
     const ann = (await on("WebAuthn.getCredentials", { authenticatorId })).credentials
-        .find((c) => atob(c.userHandle.replace(/-/g, "+").replace(/_/g, "/")).length > 0);
+        .find((c) => c.credentialId === annId);
     await on2("WebAuthn.addCredential", { authenticatorId: auth2, credential: ann });
     await on2("Page.navigate", { url: `http://localhost:${port}/` });
     const run2 = async (js) => (await on2("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true })).result.value;
     who = await until(() => run2(`(document.getElementById("who") || {}).textContent || ""`), (t) => t.startsWith("Signed in"));
-    check("autofill signs in by itself", who.startsWith("Signed in as "), who);
+    check("autofill signs in by itself", who === "Signed in as ann, with passkeys: 1", who);
 } catch (e) {
     console.log(`FAIL examples/passkey (Chrome): ${e.message}`);
     fails++;
