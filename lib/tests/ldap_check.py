@@ -13,7 +13,7 @@ takes no simple bind).
 
     ldap_check.py LDAP_TEST PORT       (PORT and the three above it)
 """
-import atexit, base64, hashlib, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
+import atexit, base64, hashlib, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
 prog, port = sys.argv[1], int(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))
@@ -555,6 +555,27 @@ code, got = search(r, 'ou=nowhere,dc=example,dc=org', 2, '(objectClass=*)')
 check('a base that is not there', code == 32 and got == [], code)
 resp = r.request(tlv(0x63, octets('uid=x,ou=nowhere,dc=example,dc=org') + ber_int(2, 0x0A) + ber_int(0, 0x0A) + ber_int(0) + ber_int(0) + tlv(0x01, b'\x00') + filter_ber('(objectClass=*)') + tlv(0x30, b'')))
 check('the matched DN', result(resp)[1] == b'dc=example,dc=org', result(resp)[1])
+# a filter in a filter in a filter ...: at most 100 deep.  The server read the
+# filter of a search with a function that called itself for each one and
+# had no bound, so a search of less than a megabyte ended the server.
+def nested(depth):
+    f = tlv(0x87, b'cn')
+    for _ in range(depth):
+        f = tlv(0xA2, f)
+    return f
+
+
+def search_raw(conn, f):
+    op = tlv(0x63, octets('dc=example,dc=org') + ber_int(2, 0x0A) + ber_int(0, 0x0A) + ber_int(0) + ber_int(0) + tlv(0x01, b'\x00') + f + tlv(0x30, b''))
+    return result(conn.request(op))[0]
+
+
+check('a filter 100 deep', search_raw(r, nested(100)) == 0)
+check('a filter 102 deep is refused', search_raw(r, nested(102)) == 2)
+deep = Raw(port)
+check('a filter 200000 deep is refused', search_raw(deep, nested(200000)) == 2)
+deep.close()
+check('and the server lives', srv.poll() is None and search(r, 'dc=example,dc=org', 2, '(uid=ann)', ['1.1'])[0] == 0)
 code, got = search(r, '', 0, '(objectClass=*)', ['namingContexts', 'supportedLDAPVersion'])
 check('the root DSE', code == 0 and dict(got[0][1]).get('namingcontexts') == b'dc=example,dc=org', got)
 code, got = search(r, 'dc=example,dc=org', 2, '(uid=ann)', controls=tlv(0xA0, tlv(0x30, octets('1.2.3.4') + tlv(0x01, b'\xff'))))

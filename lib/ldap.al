@@ -541,6 +541,11 @@ fn ldap_dn_in(n: [u8], base: [u8], scope: i64) (r: bool) {
 
 // === Filters (RFC 4515 and RFC 4511, 4.5.1.7) ===
 
+// How deep filters may stand in filters (&, | and !): a filter deeper
+// than this is not right, for every function that reads one.  They call
+// themselves for a filter in a filter, and the stack has an end.
+const LDAP_FILTER_DEPTH = 100
+
 // A value of a filter with \XX in it, from at on up to stop (one of the
 // bytes ")*"), at the end of b: where it ends, or -1.
 fn ldap_fvalue(t: [u8], at: i64, b: *Buf, star_ends: bool) (r: i64) {
@@ -568,7 +573,7 @@ fn ldap_fvalue(t: [u8], at: i64, b: *Buf, star_ends: bool) (r: i64) {
 // where it ends, or -1 when it is not right.
 fn ldap_filter_at(b: *Buf, t: [u8], at: i64, depth: i64) (r: i64) {
     mut r = -1
-    if depth > 100 || at >= t.len || t[at] != '(' { return }
+    if depth > LDAP_FILTER_DEPTH || at >= t.len || t[at] != '(' { return }
     let i = at + 1
     if i >= t.len { return }
     let c = t[i]
@@ -727,11 +732,20 @@ fn ldap_fvalue_put(b: *Buf, v: [u8]) {
 }
 
 // The text of the filter whose BER starts at f[at], at the end of b: where
-// it ends, or -1.
+// it ends, or -1 (also for filters in filters deeper than LDAP_FILTER_DEPTH,
+// as ldap_filter and ldap_match have it).
 fn ldap_filter_text(b: *Buf, f: [u8], at: i64) (r: i64) {
+    mut r = ldap_filter_text_at(b, f, at, 0)
+}
+
+// The same, depth filters deep.  The server reads the filter of every
+// search this way before anything else: without the bound a request of a
+// few kilobytes, (!(!(!(... ten thousand times, used up the stack and
+// ended the server.
+fn ldap_filter_text_at(b: *Buf, f: [u8], at: i64, depth: i64) (r: i64) {
     let t = ber_at(f, at, f.len)
     mut r = -1
-    if t.tag < 0 { return }
+    if t.tag < 0 || depth > LDAP_FILTER_DEPTH { return }
     mut r = t.z
     buf_byte(b, '(')
     if t.tag == 0xA0 || t.tag == 0xA1 || t.tag == 0xA2 {
@@ -740,7 +754,7 @@ fn ldap_filter_text(b: *Buf, f: [u8], at: i64) (r: i64) {
         if t.tag == 0xA2 { buf_byte(b, '!') }
         let i = t.a
         while i < t.z && r >= 0 {
-            mut i = ldap_filter_text(b, f[0..t.z], i)
+            mut i = ldap_filter_text_at(b, f[0..t.z], i, depth + 1)
             if i < 0 { mut r = -1 }
         }
     } else if t.tag == 0x87 {
@@ -977,7 +991,7 @@ fn ldap_match_sub(e: *LdapEntry, name: [u8], f: [u8], sq: BerTlv) (r: i64) {
 fn ldap_match_at(e: *LdapEntry, f: [u8], at: i64, end: i64, depth: i64) (r: i64) {
     let t = ber_at(f, at, end)
     mut r = -1
-    if t.tag < 0 || depth > 100 { return }
+    if t.tag < 0 || depth > LDAP_FILTER_DEPTH { return }
     if t.tag == 0xA0 || t.tag == 0xA1 {
         let and = t.tag == 0xA0
         mut r = 0
