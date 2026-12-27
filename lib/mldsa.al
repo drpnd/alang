@@ -515,15 +515,17 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
     let kappa: i64 = 0
     let done: i64 = 0
     let c: [i64] = mldsa_poly(w, 75)
+    // made once: __alloca in the loops would take new memory of the stack
+    // for every try
+    let seed: i64 = __alloca(72)
+    let bytes: i64 = __alloca(640)
     while done == 0 && kappa < 5 * 1000 {
         // y, and w = A y
         for j in 0..5 {
             let y: [i64] = mldsa_poly(w, 47 + j)
-            let seed: i64 = __alloca(72)
             mut e = buf8(seed, rho2, 64)
             __byte_store(seed, 64, (kappa + j) & 255)
             __byte_store(seed, 65, (kappa + j) >> 8)
-            let bytes: i64 = __alloca(640)
             mut e = mldsa_h(seed, 66, bytes, 640)
             mut e = mldsa_get(bytes, y, 20)
             mut e = mldsa_flip(y, 524288)

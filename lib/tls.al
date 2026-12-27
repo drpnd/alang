@@ -962,11 +962,13 @@ fn tls_hello(h: *TlsHello, p: i64, n: i64) (r: i64) {
     // the compression of TLS 1.3: none (one byte 0)
     mut r = 47
     if nc != 1 || __byte_load(comp, 0) != 0 { return }
+    // the reader of one extension (made once: __alloca in the loop would
+    // take 32 bytes of the stack for every extension)
+    let x: *TlsRd = __alloca(32)
     while ext.at < ext.n && ext.bad == 0 {
         let kind: i64 = tls_u16(ext)
         let len: i64 = tls_u16(ext)
         let body: i64 = tls_take(ext, len)
-        let x: *TlsRd = __alloca(32)
         mut e = tls_rd(x, body, len)
         if ext.bad == 0 {
             if kind == 43 {
@@ -2128,11 +2130,13 @@ fn tls_client_server_hello(t: *Tls, p: i64, n: i64, msg: i64, mn: i64) (r: i64) 
     let ksn: i64 = 0
     let cookie: i64 = 0
     let cn: i64 = 0
+    // the reader of one extension (made once: __alloca in the loop would
+    // take 32 bytes of the stack for every extension)
+    let x: *TlsRd = __alloca(32)
     while ext.at < ext.n && ext.bad == 0 {
         let kind: i64 = tls_u16(ext)
         let len: i64 = tls_u16(ext)
         let body: i64 = tls_take(ext, len)
-        let x: *TlsRd = __alloca(32)
         mut e = tls_rd(x, body, len)
         if kind == 43 {
             if tls_u16(x) == 0x0304 && len == 2 { mut tls13 = true }
@@ -2400,13 +2404,14 @@ fn tls_client_ee(t: *Tls, p: i64, n: i64) (r: i64) {
     mut r = 1
     let d: *TlsRd = __alloca(32)
     let e: i64 = tls_rd(d, p, n)
+    // the reader of one extension (made once, not in the loop)
+    let x: *TlsRd = __alloca(32)
     while d.at < d.n && d.bad == 0 && r == 1 {
         let kind: i64 = tls_u16(d)
         let len: i64 = tls_u16(d)
         let body: i64 = tls_take(d, len)
         if kind == 16 && d.bad == 0 {
             // a list of one name
-            let x: *TlsRd = __alloca(32)
             mut e = tls_rd(x, body, len)
             let ln: i64 = tls_u16(x)
             let nn: i64 = tls_u8(x)

@@ -1030,13 +1030,15 @@ fn from_node(n: *Node, p: *OvPeer, ip: *NetIp, m: [u8], out: *Buf) (r: i64) {
         let port: i64 = number(ov_msg_at(m, 2))
         let b: *Buf = cert_buf(256)
         let from: i64 = 0
+        // the text of one address (made once: __alloca in the loop would
+        // take 64 bytes of the stack for every address of the report)
+        let t: [u8] = view([u8], __alloca(64), 64)
         for i in 0..addrs.len + 1 {
             if i == addrs.len || addrs[i] == ',' {
                 let a: [u8] = addrs[from..i]
                 let x: *NetIp = make(NetIp)
                 let pt: i64 = ov_addr_parse(a, x)
                 if pt > 0 {
-                    let t: [u8] = view([u8], __alloca(64), 64)
                     let k: i64 = net_ip_text(x, t)
                     if cert_is(t[0..k], "0.0.0.0") || cert_is(t[0..k], "::") {
                         if b.len > 0 { mut r = buf_byte(b, ',') }
