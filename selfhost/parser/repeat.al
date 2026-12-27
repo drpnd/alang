@@ -486,9 +486,9 @@ fn rp_repeat(g: i64) (r: i64)
         } else if (__mem_load(nd + GN_FLAGS) & 2) == 2 && (__mem_load(nd + GN_COPIES) == 0 || rp_many(__mem_load(nd + GN_COPIES)) == 1) {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " starts copies that run at once, and they send in any order")
-        } else if rp_many(__mem_load(nd + GN_COPIES)) == 1 && __mem_load(__mem_load(rec + 224) + i * 48) != ORDER_KEEP {
+        } else if rp_many(__mem_load(nd + GN_COPIES)) == 1 && __mem_load(__mem_load(rec + 224) + i * 64) != ORDER_KEEP {
             mut r = 0
-            if __mem_load(__mem_load(rec + 224) + i * 48) == ORDER_BY {
+            if __mem_load(__mem_load(rec + 224) + i * 64) == ORDER_BY {
                 mut g_rp_why = str_join(__mem_load(nd), " has copies by a key, whose results mix in any order")
             } else {
                 mut g_rp_why = str_join(__mem_load(nd), " has copies, which take the values in any order")
@@ -502,7 +502,7 @@ fn rp_repeat(g: i64) (r: i64)
         } else if gp_timed(__mem_load(nd + GN_PART)) == 1 {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " sends when the time comes")
-        } else if __mem_load(__mem_load(rec + 224) + i * 48 + 16) == FAIL_RESTART {
+        } else if __mem_load(__mem_load(rec + 224) + i * 64 + 16) == FAIL_RESTART {
             mut r = 0
             mut g_rp_why = str_join(__mem_load(nd), " starts again after a failure only so many times in a time")
         } else if __mem_load(nd + GN_GRAPH) > 0 && (__mem_load(nd + GN_FLAGS) & 2) == 0 {
