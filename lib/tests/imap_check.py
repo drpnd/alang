@@ -15,7 +15,7 @@ of Gmail and Outlook over TLS.
 
     imap_check.py IMAP_TEST PORT
 """
-import base64, hashlib, imaplib, os, random, re, socket, ssl, subprocess, sys, threading, time
+import base64, hashlib, imaplib, os, random, re, select, socket, ssl, subprocess, sys, threading, time
 
 prog, port = sys.argv[1], int(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))
@@ -436,6 +436,12 @@ def parse(line):
 
 
 class Server:
+    """A server at the port, in a thread of its own.  It serves the first
+    conns connections; one that comes later is closed at once.  It listens
+    until close(), which the test calls when its client has ended: a
+    listener that closed while a client was connecting again could leave
+    that client, on Linux, with a connection that nobody answers, and one
+    closed under a thread in accept() kept the port for a moment."""
     def __init__(self, port, mode='plain', caps=('IMAP4rev1', 'IDLE', 'MOVE', 'UIDPLUS'), greet_caps=True,
                  users=(('me@example.org', 'secret'),), tokens=(), greeting=None, hook=None, whole=False,
                  idle_news=False, noop_news=False, unsolicited=False, conns=1):
@@ -445,11 +451,16 @@ class Server:
         self.boxes = Mailboxes()
         self.log, self.logins, self.mechs, self.notes, self.fetches = [], [], [], [], []
         self.idles = 0
+        self.late = 0
         self.ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.ls.bind(('127.0.0.1', port))
-        self.ls.listen(4)
+        self.ls.listen(16)
+        self.ls.setblocking(False)
         self.conns = conns
+        self.served = threading.Event()
+        self.wake, self.waker = socket.socketpair()
+        self.closed = False
         self.t = threading.Thread(target=self.serve, daemon=True)
         self.t.start()
 
@@ -461,32 +472,59 @@ class Server:
         return c
 
     def serve(self):
-        for _ in range(self.conns):
+        left = self.conns
+        while True:
+            ready, _, _ = select.select([self.ls, self.wake], [], [])
+            if self.wake in ready:
+                break
             try:
                 s, _ = self.ls.accept()
             except OSError:
-                return
-            if self.mode == 'tls':
-                ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-                ctx.load_cert_chain(chain, key)
-                try:
-                    s = ctx.wrap_socket(s, server_side=True)
-                except (ssl.SSLError, OSError) as e:
-                    self.notes.append(('tls', str(e)))
-                    continue
-            c = Conn(self, s)
-            try:
-                c.run()
-            except (EOFError, OSError, ssl.SSLError, ValueError, IndexError) as e:
-                self.notes.append(('ended', repr(e)))
-            try:
-                c.s.close()
-            except OSError:
-                pass
+                continue
+            s.setblocking(True)
+            if left == 0:
+                # the client connected again: nobody is there
+                self.late += 1
+                s.close()
+                continue
+            left -= 1
+            self.one(s)
+            if left == 0:
+                self.served.set()
         self.ls.close()
 
+    def one(self, s):
+        """Serve the connection s to its end."""
+        if self.mode == 'tls':
+            ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            ctx.load_cert_chain(chain, key)
+            try:
+                s = ctx.wrap_socket(s, server_side=True)
+            except (ssl.SSLError, OSError) as e:
+                self.notes.append(('tls', str(e)))
+                return
+        c = Conn(self, s)
+        try:
+            c.run()
+        except (EOFError, OSError, ssl.SSLError, ValueError, IndexError) as e:
+            self.notes.append(('ended', repr(e)))
+        try:
+            c.s.close()
+        except OSError:
+            pass
+
     def close(self):
-        self.ls.close()
+        """The client has ended: wait until its connections were served to
+        their end, then stop listening.  The thread closes the listener
+        itself, and it has ended when this returns."""
+        if self.closed:
+            return
+        self.closed = True
+        self.served.wait(5)
+        self.waker.send(b'x')
+        self.t.join(5)
+        self.wake.close()
+        self.waker.close()
 
 
 def client(srv_port, mode, roots, steps, timeout=60):
@@ -515,7 +553,7 @@ check('imaplib: FETCH', typ == 'OK' and data[0][1] == message(1), data[:1])
 typ, data = m.list()
 check('imaplib: LIST', typ == 'OK' and len([x for x in data if x != b'']) == 6, data)
 m.logout()
-srv.t.join(5)
+srv.close()
 
 # === Plain: LOGIN, SELECT, SEARCH, FETCH, STORE, LIST, MOVE ===
 
@@ -547,7 +585,7 @@ if len(out) == 12:
     check('plain: SEARCH in Archive', words(out[9])[:-1] == ['1', '1'], out[9])
     check('plain: FETCH of no message', words(out[10])[0] == '-6', out[10])
     check('plain: LOGOUT', out[11] == 'closed 1', out[11])
-srv.t.join(5)
+srv.close()
 
 # === TLS from the first byte: AUTHENTICATE PLAIN with SASL-IR, pieces ===
 
@@ -570,7 +608,7 @@ if len(out) == 8:
     m5 = srv.boxes.boxes['INBOX'][4]['data']
     w = words(out[6])
     check('tls: 70000 bytes in one piece of 100000', w[0] == '1' and int(w[3]) == len(m5) and w[4] == hashlib.sha256(m5).hexdigest(), out[6])
-srv.t.join(5)
+srv.close()
 
 # a server that sends the whole message for a part
 srv = Server(port, mode='plain', whole=True, unsolicited=True)
@@ -582,7 +620,7 @@ if len(out) == 6:
     check('whole: the message at once', w[0] == '1' and int(w[3]) == len(big) and w[4] == hashlib.sha256(big).hexdigest()
           and len(srv.fetches) == 1, (out[3], srv.fetches))
     check('whole: a FETCH no command asked for is news', words(out[4])[1] == '1', out[4])
-srv.t.join(5)
+srv.close()
 
 # === The first bytes of a message (imap_fetch_first) ===
 
@@ -609,7 +647,7 @@ if len(out) == 11:
     check('first: no bytes asked for', words(out[8])[0] == '-2', out[8])
     w = words(out[9])
     check('first: a whole fetch behind it', w[0] == '1' and int(w[3]) == len(m1), out[9])
-srv.t.join(5)
+srv.close()
 
 # commands that are given back when they are done (imap_forget)
 srv = Server(port, mode='plain')
@@ -623,7 +661,7 @@ if len(out) == 16:
           and words(out[5])[4] == hashlib.sha256(m1).hexdigest(), out[5:11])
     check('forget: none of them stays', int(out[11]) == held, (held, out[11]))
     check('forget: and one more without it does', words(out[13])[0] == '1' and int(out[14]) == held + 1, out[13:15])
-srv.t.join(5)
+srv.close()
 
 # a server that sends the whole message for a part: cut at the limit
 srv = Server(port, mode='plain', whole=True)
@@ -634,7 +672,7 @@ if len(out) == 4:
     w = words(out[2])
     check('first, whole: what the server sent beyond the limit is left out', w[0] == '1' and int(w[3]) == 70000
           and w[4] == hashlib.sha256(big[:70000]).hexdigest() and len(srv.fetches) == 1, (out[2], srv.fetches))
-srv.t.join(5)
+srv.close()
 
 # === STARTTLS, LOGIN after it ===
 
@@ -646,7 +684,7 @@ if len(out) == 5:
     check('starttls: CAPABILITY, STARTTLS, CAPABILITY, then LOGIN', cmds[:4] == [b'CAPABILITY', b'STARTTLS', b'CAPABILITY', b'LOGIN'], cmds)
     check('starttls: the password over TLS', srv.logins == [('me@example.org', 'secret', True)], srv.logins)
     check('starttls: the capabilities of TLS', out[2] == '0' and out[3] == '1', out[2:4])
-srv.t.join(5)
+srv.close()
 srv = Server(port, mode='plain', caps=('IMAP4rev1',))
 out, rc, err = client(port, 'starttls', ca, [f'login {ME} {PW}', 'error'])
 check('starttls: a server without STARTTLS', len(out) == 2 and words(out[0])[0] == '-4' and srv.logins == [], (out, srv.logins))
@@ -670,21 +708,21 @@ for caps, name in [(('IMAP4rev1',), 'synchronizing literals'), (('IMAP4rev1', 'L
           and srv.logins == [('me@example.org', pw, False)], (out, srv.logins))
     lit = [b for d, b in srv.log if d == 'C' and b' LOGIN ' in b]
     check(f'login: the password as a literal, {name}', lit and (b'+}' in lit[0]) == ('LITERAL+' in caps) and not srv.notes[:-1], (lit, srv.notes))
-    srv.t.join(5)
+    srv.close()
 srv = Server(port, mode='plain', users=(('q"u\\ote', 'x y'),))
 out, rc, err = client(port, 'plain', '-', [f'login {h(chr(113) + chr(34) + "u" + chr(92) + "ote")} {h("x y")}', 'logout'])
 check('login: quoted strings', len(out) == 2 and words(out[0])[0] == '1' and srv.logins == [('q"u\\ote', 'x y', False)], (out, srv.logins))
 check('login: quotes on the wire', any(d == 'C' and b'LOGIN "q\\"u\\\\ote" "x y"' in b for d, b in srv.log), srv.log[:6])
-srv.t.join(5)
+srv.close()
 srv = Server(port, mode='plain')
 out, rc, err = client(port, 'plain', '-', [f'login {ME} {h("wrong")}', f'select {h("INBOX")}', 'logout'])
 check('login: a wrong password', len(out) == 3 and words(out[0])[0] == '2' and words(out[1])[0] == '2', out)
-srv.t.join(5)
+srv.close()
 srv = Server(port, mode='plain', caps=('IMAP4rev1', 'AUTH=PLAIN'))
 out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', 'logout'])
 check('login: AUTHENTICATE PLAIN after "+"', len(out) == 2 and words(out[0])[0] == '1' and srv.mechs == ['PLAIN']
       and any(d == 'C' and b == b'A1 AUTHENTICATE PLAIN' or b.endswith(b'AUTHENTICATE PLAIN') for d, b in srv.log), (out, srv.log[:6]))
-srv.t.join(5)
+srv.close()
 for caps, mech in [(('IMAP4rev1', 'AUTH=XOAUTH2', 'SASL-IR'), 'XOAUTH2'), (('IMAP4rev1', 'AUTH=OAUTHBEARER', 'AUTH=XOAUTH2'), 'OAUTHBEARER')]:
     srv = Server(port, mode='plain', caps=caps, tokens=(('me@example.org', 'ya29.token'),), conns=2)
     out, rc, err = client(port, 'plain', '-', [f'oauth {ME} {h("ya29.token")}', 'logout'])
@@ -694,11 +732,11 @@ for caps, mech in [(('IMAP4rev1', 'AUTH=XOAUTH2', 'SASL-IR'), 'XOAUTH2'), (('IMA
     want = b'AQ==' if mech == 'OAUTHBEARER' else b''
     check(f'oauth: {mech} with a token that is not right', len(out) == 2 and words(out[0])[0] == '2'
           and ('oauth answer', mech, want) in srv.notes, (out, srv.notes))
-    srv.t.join(5)
+    srv.close()
 srv = Server(port, mode='plain', caps=('IMAP4rev1',))
 out, rc, err = client(port, 'plain', '-', [f'oauth {ME} {h("t")}', 'logout'])
 check('oauth: a server without either', len(out) == 2 and words(out[0])[0] == '-4', out)
-srv.t.join(5)
+srv.close()
 
 # === MOVE without MOVE ===
 
@@ -711,27 +749,27 @@ for caps, name, expunge in [(('IMAP4rev1', 'UIDPLUS'), 'UIDPLUS', b'UID EXPUNGE 
           and len(srv.boxes.boxes['[Gmail]/すべてのメール']) == 1, (out, cmds))
     check(f'move without MOVE, {name}: the commands', cmds[3].startswith(b'UID COPY 2 "[Gmail]/&MFkweTBmMG4w4TD8MOs-"')
           and cmds[4] == b'UID STORE 2 +FLAGS.SILENT (\\Deleted)' and cmds[5] == expunge, cmds)
-    srv.t.join(5)
+    srv.close()
 
 # === IDLE ===
 
 srv = Server(port, mode='plain', idle_news=True)
 out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', f'select {h("INBOX")}', 'idle 600', 'logout'])
 check('idle: news', len(out) == 4 and words(out[2])[:3] == ['1', '2', '6'] and srv.idles == 1, (out, srv.idles))
-srv.t.join(5)
+srv.close()
 srv = Server(port, mode='plain')
 out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', f'select {h("INBOX")}', 'idletime 250', 'idle 1100', 'logout'])
 check('idle: sent again', len(out) == 5 and words(out[3])[0] == '1' and srv.idles >= 4, (out, srv.idles))
-srv.t.join(5)
+srv.close()
 srv = Server(port, mode='plain', noop_news=True)
 out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', f'select {h("INBOX")}', 'idlecmd 300', 'logout'])
 check('idle: ended by a command', len(out) == 5 and words(out[2])[0] == '1' and words(out[3])[0] == '1'
       and int(words(out[2])[1]) + int(words(out[3])[1]) == 1 and words(out[3])[2] == '6' and srv.idles == 1, (out, srv.idles))
-srv.t.join(5)
+srv.close()
 srv = Server(port, mode='plain', caps=('IMAP4rev1',))
 out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', 'idle 100', 'logout'])
 check('idle: a server without IDLE', len(out) == 3 and words(out[1])[0] == '2', out)
-srv.t.join(5)
+srv.close()
 
 # === Commands together, a command of the caller ===
 
@@ -743,12 +781,12 @@ check('together: four commands', len(out) == 7 and [words(x)[0] for x in out[:4]
 if len(out) == 7:
     check('a command of the caller', words(out[4])[0] == '1' and bytes.fromhex(words(out[4])[1]) == b'* NAMESPACE (("" "/")) NIL NIL\r\n', out[4])
     check('BAD', words(out[5])[0] == '3', out[5])
-srv.t.join(5)
+srv.close()
 srv = Server(port, mode='plain')
 out, rc, err = client(port, 'plain', '-', [f'login {ME} {PW}', f'cmd {h("NOOP" + chr(13) + chr(10) + "A9 LOGOUT")}',
                                            f'search {h("ALL" + chr(13))}', f'flags 1 add {h("(x)")}', f'select {h("")}', 'logout'])
 check('arguments that cannot be sent', [words(x)[0] for x in out[1:5]] == ['-2', '-2', '-2', '-2'], out)
-srv.t.join(5)
+srv.close()
 
 # === Modified UTF-7 ===
 

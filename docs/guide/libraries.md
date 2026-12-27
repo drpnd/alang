@@ -769,6 +769,13 @@ fn main() (r: i64) {
 }
 ```
 
+The client has no time limit of its own: `imap_wait(c, ms)` waits that
+long for the server and says whether the connection still stands, so the
+loops above go on for as long as a server keeps a connection open and
+says nothing. A program that must not wait forever counts the time of
+its waits and gives the client back with `imap_free(c)` when a command
+took too long, as `lib/mailagent.al` does (its `run`).
+
 `lib/tests/imap_check.py` checks the client against a server of IMAP in
 Python (which Python's `imaplib` checks first): the three modes, every
 login, literals and LITERAL+, SEARCH, FETCH in pieces and whole and of
