@@ -880,7 +880,7 @@ coro obj_ender(x: *OEnd) {
         }
         mut e = __release(i64(p), __size_of(Part))
         if fd >= 0 {
-            mut e = __io_wait_until(fd, 4, due)
+            mut e = io_wait_write_until(fd, due)
             if e > 0 && net_connected(fd) >= 0 { mut ok = 1 }
         }
         if ok == 1 {
@@ -896,7 +896,7 @@ coro obj_ender(x: *OEnd) {
             mut e = buf_clear(b)
             mut e = secure_push(s, fd)
             while ok == 1 && secure_ready(s) == 0 {
-                mut e = __io_wait_until(fd, 1, due)
+                mut e = io_wait_read_until(fd, due)
                 if e <= 0 { mut ok = 0 }
                 if ok == 1 {
                     mut e = secure_recv(s, fd, b)
@@ -911,7 +911,7 @@ coro obj_ender(x: *OEnd) {
             mut e = secure_push(s, fd)
             let k: i64 = far_answer(b)
             while k == 0 && ok == 1 {
-                mut e = __io_wait_until(fd, 1, due)
+                mut e = io_wait_read_until(fd, due)
                 if e <= 0 {
                     mut ok = 0
                 } else {
@@ -1339,7 +1339,7 @@ coro obj_fetcher(f: *OFetch) {
                     }
                 }
                 while f.relay.writer != 0 && g.state < 2 && writer_left(f.relay.writer) > 8388608 {
-                    mut e = __io_wait_until(f.relay.sock, 4, __clock_ns() + 5000000)
+                    mut e = io_wait_write_until(f.relay.sock, __clock_ns() + 5000000)
                 }
                 if g.state == 2 {
                     mut more_here = 0
@@ -1375,7 +1375,7 @@ coro obj_fetcher(f: *OFetch) {
         }
         mut e = __release(i64(p), __size_of(Part))
         if fd >= 0 {
-            mut e = __io_wait_until(fd, 4, due)
+            mut e = io_wait_write_until(fd, due)
             if e > 0 && net_connected(fd) >= 0 { mut ok = 1 }
         }
         if ok == 1 {
@@ -1392,7 +1392,7 @@ coro obj_fetcher(f: *OFetch) {
             mut e = buf_clear(b)
             mut e = secure_push(s, fd)
             while ok == 1 && secure_ready(s) == 0 {
-                mut e = __io_wait_until(fd, 1, due)
+                mut e = io_wait_read_until(fd, due)
                 if e <= 0 { mut ok = 0 }
                 if ok == 1 {
                     mut e = secure_recv(s, fd, b)
@@ -1423,7 +1423,7 @@ coro obj_fetcher(f: *OFetch) {
                 // take g_read seconds
                 let k: i64 = far_answer(b)
                 while k == 0 && more == 1 {
-                    mut e = __io_wait_until(fd, 1, __clock_ns() + g_read * 1000000000)
+                    mut e = io_wait_read_until(fd, __clock_ns() + g_read * 1000000000)
                     if e <= 0 {
                         mut more = 0
                     } else {
@@ -1442,7 +1442,7 @@ coro obj_fetcher(f: *OFetch) {
                     mut e = buf_drop(b, g_ans_at + g_ans_len)
                     while f.relay != 0 && got == 0 && g.state < 2 && f.relay.writer != 0 && writer_left(f.relay.writer) > 8388608 {
                         // no faster than the daemon that asked takes them
-                        mut e = __io_wait_until(f.relay.sock, 4, __clock_ns() + 5000000)
+                        mut e = io_wait_write_until(f.relay.sock, __clock_ns() + 5000000)
                     }
                     if got == 1 {
                         mut done = 1

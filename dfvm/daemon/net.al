@@ -212,7 +212,7 @@ fn ovd_join(args: [string]) (r: i64) {
     }
     let fd: i64 = net_connect(ip, port)
     if fd >= 0 {
-        mut e = __io_wait_until(fd, 4, __clock_ns() + 10000000000)
+        mut e = io_wait_write_until(fd, __clock_ns() + 10000000000)
         if e == 0 || net_connected(fd) != 0 {
             mut e = net_close(fd)
             mut fd = -1
@@ -255,7 +255,7 @@ fn ovd_join(args: [string]) (r: i64) {
                             mut at2 = at2 + w
                         }
                         if w == -1 {
-                            mut w = __io_wait(fd, 4)
+                            mut w = io_wait_write(fd)
                         }
                         if w == -2 {
                             mut at2 = out.len
@@ -316,7 +316,7 @@ fn ovd_join(args: [string]) (r: i64) {
             }
         }
         if go && n == -1 && (step == 2 || secure_ready(s) == 0) {
-            if __io_wait_until(fd, 1, deadline) == 0 {
+            if io_wait_read_until(fd, deadline) == 0 {
                 mut e = say("dfvmd: join: no answer in time\n")
                 mut go = false
             }
@@ -461,7 +461,7 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
         let s: *Secure = 0
         let go: bool = fd >= 0
         if go {
-            mut e = __io_wait_until(fd, 4, __clock_ns() + 10000000000)
+            mut e = io_wait_write_until(fd, __clock_ns() + 10000000000)
             if e == 0 || net_connected(fd) != 0 {
                 mut go = false
             }
@@ -578,7 +578,7 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
             mut e = net_close(fd)
         }
         // try again after 1, 2, 4 and up to 30 seconds
-        mut e = __io_wait_until(sleeper, 1, __clock_ns() + pause * 1000000000)
+        mut e = io_wait_read_until(sleeper, __clock_ns() + pause * 1000000000)
         mut pause = pause * 2
         if pause > 30 {
             mut pause = 30

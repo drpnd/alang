@@ -5123,9 +5123,9 @@ coro graph_timed(p: *GraphPart) (r: stream<i32>) {
         // wait for a batch or for the time
         if dead == 0 && (open == 1 || kind == GRAPH_PART_TICKS) && (kind == GRAPH_PART_TICKS || __chan_len(p.mid) == 0) {
             if due == 0 {
-                mut s = __io_wait(p.bell, 1)
+                mut s = io_wait_read(p.bell)
             } else {
-                mut s = __io_wait_until(p.bell, 1, due)
+                mut s = io_wait_read_until(p.bell, due)
             }
             mut s = __os_read(p.bell, junk, 64)
         }
@@ -5340,7 +5340,7 @@ coro graph_accepts(p: *GraphPart) {
     if l < 0 { mut s = graph_part_fail(p, "cannot listen on", uri + 7) }
     let open: i64 = 1
     while open == 1 {
-        mut s = __io_wait(l, 1)
+        mut s = io_wait_read(l)
         let fd: i64 = __socket_accept(l)
         if fd >= 0 {
             mut s = __fcntl_set_nonblock(fd)
@@ -5385,7 +5385,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
         if graph_port_of(uri + 11) < 0 { mut s = graph_part_fail(p, "no port:", uri) }
         let l: i64 = graph_socket(graph_port_of(uri + 11), 1)
         if l < 0 { mut s = graph_part_fail(p, "cannot listen on", uri + 11) }
-        mut s = __io_wait(l, 1)
+        mut s = io_wait_read(l)
         mut fd = __socket_accept(l)
         mut s = __os_close(l)
         if fd < 0 { mut s = graph_part_fail(p, "no connection came on", uri + 11) }
@@ -5431,7 +5431,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
         if raw == 0 { mut s = graph_fail("not enough memory") }
     }
     while open == 1 && lines == 1 {
-        if waits == 1 { mut s = __io_wait(fd, 1) }
+        if waits == 1 { mut s = io_wait_read(fd) }
         let n: i64 = 0
         if kind == GRAPH_URI_FILE || kind == GRAPH_URI_STDIN {
             mut n = __os_read(fd, raw, size)
@@ -5483,7 +5483,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
             mut size = 65536
             mut have = 0
         }
-        if waits == 1 { mut s = __io_wait(fd, 1) }
+        if waits == 1 { mut s = io_wait_read(fd) }
         let n: i64 = 0
         if kind == GRAPH_URI_FILE || kind == GRAPH_URI_STDIN {
             mut n = __os_read(fd, raw + have, size - have)
@@ -5881,7 +5881,7 @@ coro graph_writer() {
             mut k = __os_write(0, buf_ptr(b) + at, buf_len(b) - at)
             if k > 0 {
                 mut at = at + k
-            } else if graph_again(k) == 1 { mut s = __io_wait(0, 4) } else { mut s = graph_lost() }
+            } else if graph_again(k) == 1 { mut s = io_wait_write(0) } else { mut s = graph_lost() }
         }
         mut s = buf_clear(b)
     }
@@ -5911,7 +5911,7 @@ fn graph_read() (r: i64) {
 coro graph_reader() {
     let s: i64 = 0
     while 1 == 1 {
-        mut s = __io_wait(0, 1)
+        mut s = io_wait_read(0)
         mut s = graph_read()
     }
 }

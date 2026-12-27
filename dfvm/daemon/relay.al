@@ -571,7 +571,7 @@ coro ovd_attach(a: *NAttach) (r: stream<i32>) {
         let s: *Secure = 0
         let go: bool = fd >= 0
         if go {
-            mut e = __io_wait_until(fd, 4, __clock_ns() + 10000000000)
+            mut e = io_wait_write_until(fd, __clock_ns() + 10000000000)
             if e == 0 || net_connected(fd) != 0 {
                 mut go = false
             }
@@ -667,7 +667,7 @@ coro ovd_attach(a: *NAttach) (r: stream<i32>) {
             mut e = net_close(fd)
         }
         if a.gone == 0 {
-            mut e = __io_wait_until(sleeper, 1, __clock_ns() + pause * 1000000000)
+            mut e = io_wait_read_until(sleeper, __clock_ns() + pause * 1000000000)
             mut pause = pause * 2
             if pause > 30 {
                 mut pause = 30
@@ -689,7 +689,7 @@ coro ovd_called(a: *NAttach, t: i64) (r: stream<i32>) {
         mut fd = net_connect(ip, port)
     }
     if fd >= 0 {
-        mut e = __io_wait_until(fd, 4, __clock_ns() + 10000000000)
+        mut e = io_wait_write_until(fd, __clock_ns() + 10000000000)
         if e == 0 || net_connected(fd) != 0 {
             mut e = net_close(fd)
             mut fd = -1

@@ -2,14 +2,14 @@
 //
 // The sockets do not block: a call that would wait gives a negative
 // number for which net_again(k) is 1, and the coroutine waits with
-// __io_wait(fd, 1) (data to read, or a connection to accept) or
-// __io_wait(fd, 4) (room to write) and tries again.  Waits stand in the
+// io_wait_read(fd) (data to read, or a connection to accept) or
+// io_wait_write(fd) (room to write) and tries again.  Waits stand in the
 // body of a coroutine: a function that waits would hold up the thread
 // (see "Waiting for descriptors" in SYNTAX.md).
 //
 //   coro serve(sfd: i64) (r: stream<i32>) {
 //       while 1 == 1 {
-//           let e: i64 = __io_wait(sfd, 1)
+//           let e: i64 = io_wait_read(sfd)
 //           let fd: i64 = net_accept(sfd)
 //           ...
 //       }
@@ -174,7 +174,7 @@ fn net_accept(sfd: i64) (r: i64) {
 // Connect to the port of the address a (16 bytes, net_ip_parse): the
 // socket, which does not block, sends small writes at once and gives an
 // error in place of SIGPIPE; or a negative error number.  The connection
-// is not there yet: wait with __io_wait(fd, 4), and net_connected says
+// is not there yet: wait with io_wait_write(fd), and net_connected says
 // how it went.
 fn net_connect(a: *NetIp, port: i64) (r: i64) {
     let sa: i64 = __alloca(32)

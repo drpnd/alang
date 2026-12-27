@@ -41,9 +41,10 @@
 //   srv_clock     every second: shuts the connections whose client is
 //                 late
 //
-// The coroutines wait with __io_wait for their sockets and with
-// __chan_recv_b for the model; the scheduler polls the sockets when no
-// coroutine can run (see "Waiting for descriptors" in SYNTAX.md).
+// The coroutines wait with io_wait_read and io_wait_write for their
+// sockets and with __chan_recv_b for the model; the scheduler polls the
+// sockets when no coroutine can run (see "Waiting for descriptors" in
+// SYNTAX.md).
 // tools/graphview draws the graph, and with --graph-live=FD the program
 // says what it does while it serves (the live view).
 //
@@ -1645,9 +1646,9 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
                 }
             } else {
                 while http_send(c) == 0 {
-                    mut e = __io_wait(fd, 4)
+                    mut e = io_wait_write(fd)
                 }
-                mut e = __io_wait(fd, 1)
+                mut e = io_wait_read(fd)
                 mut e = http_recv(c)
                 if e == 0 || e == -2 {
                     mut k = -1
@@ -1698,7 +1699,7 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
                 if strm == 1 {
                     mut e = srv_due(peer, 1)
                     while http_send(c) == 0 {
-                        mut e = __io_wait(fd, 4)
+                        mut e = io_wait_write(fd)
                     }
                     mut e = srv_due(peer, 0)
                     if http_broken(c) == 1 {
@@ -1744,7 +1745,7 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
         if go == 1 {
             mut e = srv_due(peer, 1)
             while http_send(c) == 0 {
-                mut e = __io_wait(fd, 4)
+                mut e = io_wait_write(fd)
             }
             if http_keep(c) == 0 || http_broken(c) == 1 {
                 mut go = 0
@@ -1760,7 +1761,7 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
         mut g_srv_slots[peer.slot].due = __clock_ns() + 2000000000
         mut k = 1
         while k != 0 && k != -2 {
-            mut e = __io_wait(fd, 1)
+            mut e = io_wait_read(fd)
             mut e = buf_clear(&c.got)
             mut k = http_recv(c)
         }
@@ -1779,7 +1780,7 @@ coro srv_listen(i: i64) (r: stream<*SrvPeer>) {
     let fd: i64 = 0
     let c: *Http = 0
     while 1 == 1 {
-        mut e = __io_wait(sfd, 1)
+        mut e = io_wait_read(sfd)
         mut fd = net_accept(sfd)
         while fd >= 0 {
             mut c = 0
@@ -1829,7 +1830,7 @@ coro srv_clock(fd: i64) {
     let a: i64 = __malloc(4096)
     let e: i64 = 0
     while 1 == 1 {
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = net_recv(fd, a, 4096)
         let now: i64 = __clock_ns()
         let i: i64 = 0

@@ -91,11 +91,11 @@ fn send_all(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
     while at < n && r == 0 {
         mut e = secure_send(s, fd, p + at, n - at)
         if e > 0 { mut at = at + e }
-        if e == -1 { mut e = __io_wait(fd, 4) }
+        if e == -1 { mut e = io_wait_write(fd) }
         if e == -2 { mut r = -1 }
     }
     while secure_left(s) > 0 && r == 0 {
-        mut e = __io_wait(fd, 4)
+        mut e = io_wait_write(fd)
         if secure_push(s, fd) < 0 { mut r = -1 }
     }
 }
@@ -141,7 +141,7 @@ fn talk(me: *OvSelf, fd: i64, connects: i64, how: [u8], now: i64) (r: i64) {
             mut done = true
         } else if n == -1 && ov_hello_len(buf_view(got)) == 0 && (sent || secure_ready(s) == 0) {
             // (with the end of the handshake it is this side's turn)
-            mut e = __io_wait(fd, 1)
+            mut e = io_wait_read(fd)
         }
         let k: i64 = ov_hello_len(buf_view(got))
         if !done && k < 0 {
@@ -180,7 +180,7 @@ fn talk(me: *OvSelf, fd: i64, connects: i64, how: [u8], now: i64) (r: i64) {
         }
     }
     // a little time for the other side to read before the end
-    if sent { mut e = __io_wait_until(fd, 1, __clock_ns() + 300000000) }
+    if sent { mut e = io_wait_read_until(fd, __clock_ns() + 300000000) }
     mut e = net_close(fd)
 }
 
@@ -199,7 +199,7 @@ fn main(args: [string]) (r: i32) {
         } else if cert_is(cmd, "listen") {
             let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), port, 8)
             __print_str_ln("listening")
-            let e: i64 = __io_wait(sfd, 1)
+            let e: i64 = io_wait_read(sfd)
             let fd: i64 = net_accept(sfd)
             mut e = talk(me, fd, 0, how, now)
             mut e = net_close(sfd)
@@ -207,7 +207,7 @@ fn main(args: [string]) (r: i32) {
             let ip: i64 = __alloca(16)
             let e: i64 = net_ip_parse(view([u8], "127.0.0.1", 9), ip)
             let fd: i64 = net_connect(ip, port)
-            mut e = __io_wait(fd, 4)
+            mut e = io_wait_write(fd)
             mut e = net_connected(fd)
             mut e = talk(me, fd, 1, how, now)
         }

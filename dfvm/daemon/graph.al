@@ -174,7 +174,7 @@ coro writer_run(w: *Writer) {
     while go == 1 {
         while writer_left(w) > 0 && w.state < 2 {
             if writer_push(w) == 0 {
-                mut e = __io_wait(w.fd, 4)
+                mut e = io_wait_write(w.fd)
             }
             mut e = hub_next(w.gr)
         }
@@ -2029,7 +2029,7 @@ coro part_link(p: *Part) {
     let go: i64 = 1
     let e: i64 = 0
     while go == 1 {
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = buf_room(b, 131072)
         mut e = net_recv(fd, buf_ptr(b) + buf_len(b), 131072)
         if e > 0 {
@@ -2055,7 +2055,7 @@ coro part_text(p: *Part, fd: i64, which: i64) {
     let go: i64 = 1
     let e: i64 = 0
     while go == 1 {
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = net_recv(fd, f + 16 + have, 16384 - have)
         if e > 0 {
             mut have = have + e
@@ -2085,10 +2085,10 @@ coro part_text(p: *Part, fd: i64, which: i64) {
 // Its end.
 coro part_exit(p: *Part) {
     let fd: i64 = proc_pair_fd(i64(&p.fds.w3), 0)
-    let e: i64 = __io_wait(fd, 1)
+    let e: i64 = io_wait_read(fd)
     mut e = net_recv(fd, i64(&p.how), 8)
     while net_again(e) == 1 {
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = net_recv(fd, i64(&p.how), 8)
     }
     mut e = proc_end(p.proc)
@@ -2400,7 +2400,7 @@ coro part_far(p: *Part) {
     let k: i64 = 0
     let l = link_new(3, fd, 0)
     let s: i64 = 0
-    let e: i64 = __io_wait(fd, 4)
+    let e: i64 = io_wait_write(fd)
     mut k = link_silent(l)
     mut e = link_drop(l)
     if net_connected(fd) < 0 || k == 1 {
@@ -2457,7 +2457,7 @@ coro part_far(p: *Part) {
     }
     while go == 1 {
         mut e = link_reads(l, 1)
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = secure_recv(s, fd, b)
         if step == -1 && secure_ready(s) == 1 {
             if p.ov_name != 0 {
@@ -2757,7 +2757,7 @@ coro hub_groups(g: *Graph) {
 // The time limit.
 coro hub_timer(g: *Graph) {
     let fd: i64 = proc_pair_fd(i64(&g.timer_fd), 0)
-    let e: i64 = __io_wait(fd, 1)
+    let e: i64 = io_wait_read(fd)
     let n: i64 = net_recv(fd, g.wake + 16, 0)
     mut e = proc_end(g.timer)
     mut g.timer = 0
@@ -2770,7 +2770,7 @@ coro hub_timer(g: *Graph) {
 
 // The end of the client.
 coro hub_watch(g: *Graph, cfd: i64) {
-    let e: i64 = __io_wait(cfd, 1)
+    let e: i64 = io_wait_read(cfd)
     if net_gone(cfd) == 1 {
         mut g.run.why = 2
         mut e = hub_over(g, "the client went away", 0)
@@ -4028,7 +4028,7 @@ coro part_up(g: *Graph) {
             mut e = buf_clear(&c.got)
         }
         mut e = link_reads(conn_link(c), 1)
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = conn_recv(c)
         if e == 0 || e < -1 {
             mut go = 0

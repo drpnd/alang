@@ -511,10 +511,10 @@ fn list_runs(c: *Http) (r: i64) {
 
 // Wait for the end of the program of the run j, which comes at fd.
 coro wait_end(j: *Run, fd: i64) (r: stream<i32>) {
-    let e: i64 = __io_wait(fd, 1)
+    let e: i64 = io_wait_read(fd)
     mut e = net_recv(fd, i64(&j.how), 8)
     while net_again(e) == 1 {
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = net_recv(fd, i64(&j.how), 8)
     }
     // also the processes that it has started: they would hold its output
@@ -536,7 +536,7 @@ coro pump(j: *Run, fd: i64, which: i64) (r: stream<i32>) {
     let go: i64 = 1
     let e: i64 = buf_init(line, 32768)
     while go == 1 {
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         let n: i64 = net_recv(fd, buf + have, 16384 - have)
         if n > 0 {
             mut have = have + n
@@ -562,7 +562,7 @@ coro pump(j: *Run, fd: i64, which: i64) (r: stream<i32>) {
             mut e = http_chunk(c, buf_view(line))
             // the program waits when the client does not read
             while conn_send(c) == 0 {
-                mut e = __io_wait(cfd, 4)
+                mut e = io_wait_write(cfd)
             }
         }
         if http_broken(c) == 1 {
@@ -579,7 +579,7 @@ coro pump(j: *Run, fd: i64, which: i64) (r: stream<i32>) {
 
 // Stop the run j when its client goes away.
 coro watch(j: *Run, cfd: i64) (r: stream<i32>) {
-    let e: i64 = __io_wait(cfd, 1)
+    let e: i64 = io_wait_read(cfd)
     if net_gone(cfd) == 1 {
         mut e = run_stop(j, 2)
     }
@@ -1264,10 +1264,10 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 }
             } else {
                 while conn_send(c) == 0 {
-                    mut e = __io_wait(fd, 4)
+                    mut e = io_wait_write(fd)
                 }
                 mut e = link_reads(conn_link(c), 1)
-                mut e = __io_wait(fd, 1)
+                mut e = io_wait_read(fd)
                 mut e = conn_recv(c)
                 mut k = link_reads(conn_link(c), 0)
                 if e == 0 || e == -2 {
@@ -1289,7 +1289,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
             // other, and then a process of its own has the socket
             let t: *RTicket = g_relay_wait
             while t.paired == 0 && __clock_ns() - t.made <= RELAY_TICKET_LIFE {
-                mut e = __io_wait_until(g_ovd_sleeper, 1, __clock_ns() + 20000000)
+                mut e = io_wait_read_until(g_ovd_sleeper, __clock_ns() + 20000000)
             }
             mut t.fd = -1
             mut k = -1
@@ -1325,7 +1325,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 if t != 0 {
                     let done: i64 = 0
                     while done == 0 {
-                        mut e = __io_wait(t.fd, 1)
+                        mut e = io_wait_read(t.fd)
                         mut done = load_read(t)
                     }
                     mut e = load_end(c, t, id, p)
@@ -1337,7 +1337,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     let streams: i64 = 3
                     let watched: i64 = 1
                     while conn_send(c) == 0 {
-                        mut e = __io_wait(fd, 4)
+                        mut e = io_wait_write(fd)
                     }
                     while streams > 0 {
                         mut e = __chan_recv_b(j.chan)
@@ -1349,7 +1349,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     }
                     mut e = run_end(j, p)
                     while conn_send(c) == 0 {
-                        mut e = __io_wait(fd, 4)
+                        mut e = io_wait_write(fd)
                     }
                     // this also ends the wait of watch
                     mut e = proc_shutdown(fd)
@@ -1366,7 +1366,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 if t != 0 {
                     let done: i64 = 0
                     while done == 0 {
-                        mut e = __io_wait(t.fd, 1)
+                        mut e = io_wait_read(t.fd)
                         mut done = load_read(t)
                     }
                     let g: *Graph = hub_start(c, t, id)
@@ -1434,11 +1434,11 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                             mut more = stand_frames(f, c)
                         }
                         while conn_send(c) == 0 {
-                            mut e = __io_wait(fd, 4)
+                            mut e = io_wait_write(fd)
                         }
                         if more == 1 && f.mode == 0 {
                             mut e = link_reads(l, 1)
-                            mut e = __io_wait(fd, 1)
+                            mut e = io_wait_read(fd)
                             mut e = conn_recv(c)
                             mut more = link_reads(l, 0)
                             mut more = 1
@@ -1476,7 +1476,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                         mut e = relay_lines(a)
                     }
                     if a.gone == 0 {
-                        mut e = __io_wait_until(fd, 1, __clock_ns() + 5000000000)
+                        mut e = io_wait_read_until(fd, __clock_ns() + 5000000000)
                         if e > 0 {
                             mut e = conn_recv(c)
                             if e == 0 || e < -1 {
@@ -1547,7 +1547,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                     mut more = page_take(c, pg)
                     if more == 1 {
                         mut e = link_reads(pg.page_link, 1)
-                        mut e = __io_wait(fd, 1)
+                        mut e = io_wait_read(fd)
                         mut e = conn_recv(c)
                         if e == 0 || e < -1 {
                             mut more = 0
@@ -1573,7 +1573,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 mut e = part_end(g, pg)
             }
             while conn_send(c) == 0 {
-                mut e = __io_wait(fd, 4)
+                mut e = io_wait_write(fd)
             }
             if http_keep(c) == 0 || http_broken(c) == 1 {
                 mut go = 0
@@ -1584,7 +1584,7 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
     if last_words(c, rl) == 1 {
         mut k = 1
         while k != 0 && k != -2 {
-            mut e = __io_wait(fd, 1)
+            mut e = io_wait_read(fd)
             mut e = buf_clear(&c.got)
             mut k = http_recv(c)
         }
@@ -1626,7 +1626,7 @@ coro listen(sfd: i64) (r: stream<i32>) {
     let e: i64 = 0
     let fd: i64 = 0
     while 1 == 1 {
-        mut e = __io_wait(sfd, 1)
+        mut e = io_wait_read(sfd)
         mut fd = net_accept(sfd)
         while fd >= 0 {
             let c: i64 = 0

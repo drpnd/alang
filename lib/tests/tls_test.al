@@ -20,7 +20,7 @@ let g_cfg: *TlsConfig = 0
 fn send_all(c: *Http) (r: i64) {
     let e: i64 = 0
     while http_send(c) == 0 {
-        mut e = __io_wait(http_fd(c), 4)
+        mut e = io_wait_write(http_fd(c))
     }
     mut r = 0
 }
@@ -35,7 +35,7 @@ coro conn(c: *Http) (r: stream<i32>) {
     while go == 1 {
         mut k = http_ready(c)
         while k == 0 {
-            mut e = __io_wait(fd, 1)
+            mut e = io_wait_read(fd)
             mut n = http_recv(c)
             if n == 0 || n == -2 {
                 mut k = -1
@@ -75,7 +75,7 @@ coro conn(c: *Http) (r: stream<i32>) {
                     while ws == 1 {
                         let m: i64 = ws_take(&c.got, 1 << 20)
                         if m == 0 {
-                            mut e = __io_wait(fd, 1)
+                            mut e = io_wait_read(fd)
                             mut n = http_recv(c)
                             if n == 0 || n == -2 || n == -3 { mut ws = 0 }
                         } else if m < 0 || m == 8 {
@@ -116,7 +116,7 @@ coro listener(q: i64, sfd: i64) (r: stream<i32>) {
     let fd: i64 = 0
     let c: *Http = 0
     while g_quit == 0 {
-        mut e = __io_wait(sfd, 1)
+        mut e = io_wait_read(sfd)
         mut fd = net_accept(sfd)
         while fd >= 0 {
             mut c = http_open(fd, 1 << 20)

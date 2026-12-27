@@ -23,7 +23,7 @@ coro answer(fd: i64, done: chan<i64>) {
             mut g = __os_write(fd, b, 1)
             mut g = pause(g_until)
         }
-        if g < 0 { let e: i64 = __io_wait(fd, 1) }
+        if g < 0 { let e: i64 = io_wait_read(fd) }
     }
     let e: i64 = __chan_send_b(done, n)
 }

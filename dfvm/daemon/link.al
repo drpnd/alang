@@ -250,7 +250,7 @@ coro link_ticks(fd: i64, pid: i64) {
     let last: i64 = __clock_ns()
     let e: i64 = 0
     while g_links != 0 {
-        mut e = __io_wait(fd, 1)
+        mut e = io_wait_read(fd)
         mut e = net_recv(fd, a, 4096)
         let now: i64 = __clock_ns()
         let l = g_links

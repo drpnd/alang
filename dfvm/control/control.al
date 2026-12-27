@@ -1117,7 +1117,7 @@ coro serve(fd: i64) (r: stream<i32>) {
     // the greeting says the kind
     let n: i64 = 0
     while go && n < 8 {
-        if __io_wait_until(fd, 1, deadline) == 0 {
+        if io_wait_read_until(fd, deadline) == 0 {
             mut go = false
         } else {
             let k: i64 = net_recv(fd, first.ptr + n, 8 - n)
@@ -1249,7 +1249,7 @@ coro serve(fd: i64) (r: stream<i32>) {
     if out.len > 0 && s != 0 {
         mut go = flush_out(s, fd, out)
         let t: i64 = __clock_ns() + 2000000000
-        while secure_left(s) > 0 && __io_wait_until(fd, 4, t) != 0 {
+        while secure_left(s) > 0 && io_wait_write_until(fd, t) != 0 {
             mut e = secure_push(s, fd)
         }
     }
@@ -1267,7 +1267,7 @@ coro serve(fd: i64) (r: stream<i32>) {
 coro listen(sfd: i64) (r: stream<i32>) {
     let e: i64 = 0
     while true {
-        mut e = __io_wait(sfd, 1)
+        mut e = io_wait_read(sfd)
         let fd: i64 = net_accept(sfd)
         while fd >= 0 {
             mut e = spawn(g_q, __coro_create(serve, fd))
@@ -1283,7 +1283,7 @@ coro ticker(fd: i64) (r: stream<i32>) {
     let e: i64 = 0
     let policy_at: i64 = now_s()
     while true {
-        mut e = __io_wait_until(fd, 1, __clock_ns() + 10000000000)
+        mut e = io_wait_read_until(fd, __clock_ns() + 10000000000)
         let now: i64 = now_s()
         if now - g_deny_at >= DENY_EVERY {
             mut e = deny_sign()
@@ -1419,7 +1419,7 @@ fn send_all(s: *Secure, fd: i64, b: *Buf) (r: i64) {
     while at < b.len {
         let k: i64 = secure_send(s, fd, b.ptr + at, b.len - at)
         if k > 0 { mut at = at + k }
-        if k == -1 { mut r = __io_wait(fd, 4) }
+        if k == -1 { mut r = io_wait_write(fd) }
         if k == -2 { mut at = b.len }
     }
 }
@@ -1464,7 +1464,7 @@ fn admin_cmd(args: [string], first: i64, last: i64) (r: i32) {
     mut e = ov_msg_end(out, start)
     let fd: i64 = net_connect(ip, port)
     if fd < 0 { die("cannot connect to the control plane", "") }
-    mut e = __io_wait(fd, 4)
+    mut e = io_wait_write(fd)
     if net_connected(fd) != 0 { die("the control plane does not answer (dfvm-control serve)", "") }
     let s: *Secure = 0
     if me != 0 {
@@ -1519,7 +1519,7 @@ fn admin_cmd(args: [string], first: i64, last: i64) (r: i32) {
                 mut done = true
                 mut e = say("dfvm-control: the control plane closed the connection (another token, or no admin?)\n")
             } else if n == -1 && (step > 0 || secure_ready(s) == 0) {
-                mut e = __io_wait(fd, 1)
+                mut e = io_wait_read(fd)
             }
         }
     }

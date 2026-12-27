@@ -552,7 +552,7 @@ coro direct_dial(l: *DLink) {
     // direct_end can end the wait
     mut l.fd = fd
     if fd >= 0 {
-        mut e = __io_wait_until(fd, 4, due)
+        mut e = io_wait_write_until(fd, due)
         if e > 0 && net_connected(fd) >= 0 { mut ok = 1 }
     }
     if ok == 1 {
@@ -571,7 +571,7 @@ coro direct_dial(l: *DLink) {
         mut e = secure_push(s, fd)
         let step: i64 = 0
         while ok == 1 && step < 2 {
-            mut e = __io_wait_until(fd, 1, due)
+            mut e = io_wait_read_until(fd, due)
             if e <= 0 { mut ok = 0 }
             if ok == 1 {
                 mut e = secure_recv(s, fd, b)
@@ -626,7 +626,7 @@ coro direct_read(l: *DLink) {
     let due: i64 = 0
     mut e = link_reads(l.life, 1)
     while go == 1 {
-        mut e = __io_wait_until(l.fd, 1, __clock_ns() + 100000000)
+        mut e = io_wait_read_until(l.fd, __clock_ns() + 100000000)
         if e > 0 {
             mut e = secure_recv(l.secure, l.fd, &l.got)
             if e > 0 {
@@ -641,7 +641,7 @@ coro direct_read(l: *DLink) {
     // whoever knows why says it first (see the top)
     mut due = direct_due(l, broke)
     while l.gr.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
-        mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
+        mut e = io_wait_read_until(direct_sleeper(), __clock_ns() + 20000000)
     }
     mut e = direct_why(l, broke)
     mut e = link_drop(l.life)
@@ -842,7 +842,7 @@ coro direct_accept(c: *Http, l: *DLink, done: i64) {
                 mut e = buf_clear(&c.got)
                 mut e = direct_in(l)
             }
-            mut e = __io_wait_until(fd, 1, __clock_ns() + 100000000)
+            mut e = io_wait_read_until(fd, __clock_ns() + 100000000)
             if e > 0 {
                 mut e = conn_recv(c)
                 if e == 0 || e < -1 {
@@ -855,7 +855,7 @@ coro direct_accept(c: *Http, l: *DLink, done: i64) {
         // whoever knows why says it first (see the top)
         mut due = direct_due(l, broke)
         while g.state < 2 && __clock_ns() < due && direct_sleeper() >= 0 {
-            mut e = __io_wait_until(direct_sleeper(), 1, __clock_ns() + 20000000)
+            mut e = io_wait_read_until(direct_sleeper(), __clock_ns() + 20000000)
         }
         mut e = direct_why(l, broke)
         mut e = link_reads(l.life, 0)

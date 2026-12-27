@@ -3,12 +3,12 @@
 // A connection is a record (http_open) with the bytes received and the
 // bytes to send.  Nothing here waits: the coroutine of the connection
 // reads with http_recv until http_ready says that a whole request is in,
-// and sends with http_send until all is sent, waiting with __io_wait in
-// between (lib/net.al):
+// and sends with http_send until all is sent, waiting with io_wait_read
+// and io_wait_write in between (lib/net.al):
 //
 //   let k: i64 = http_ready(c)
 //   while k == 0 {
-//       let e: i64 = __io_wait(http_fd(c), 1)
+//       let e: i64 = io_wait_read(http_fd(c))
 //       mut k = http_recv(c)
 //       ...
 //       mut k = http_ready(c)
@@ -16,7 +16,7 @@
 //   ... the method, the target, the headers and the body of the request ...
 //   mut k = http_respond(c, 200, "application/json", body, 0)
 //   while http_send(c) == 0 {
-//       let e: i64 = __io_wait(http_fd(c), 4)
+//       let e: i64 = io_wait_write(http_fd(c))
 //   }
 //   mut k = http_next(c)
 //

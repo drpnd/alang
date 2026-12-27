@@ -323,7 +323,7 @@ fn client_stop(a: *Part) (r: i64) {
 }
 
 coro client_watch(a: *Part, fd: i64) {
-    let e: i64 = __io_wait(fd, 1)
+    let e: i64 = io_wait_read(fd)
     if net_gone(fd) == 1 {
         mut e = client_stop(a)
     }

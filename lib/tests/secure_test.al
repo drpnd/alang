@@ -145,14 +145,14 @@ fn send_all(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
             mut at = at + e
         }
         if e == -1 {
-            mut e = __io_wait(fd, 4)
+            mut e = io_wait_write(fd)
         }
         if e == -2 {
             mut r = -1
         }
     }
     while secure_left(s) > 0 && r == 0 {
-        mut e = __io_wait(fd, 4)
+        mut e = io_wait_write(fd)
         if secure_push(s, fd) < 0 {
             mut r = -1
         }
@@ -162,7 +162,7 @@ fn send_all(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
 fn listen(port: i64, secret: [u8]) (r: i64) {
     let b: *Buf = __alloca(24)
     let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), port, 8)
-    let e: i64 = __io_wait(sfd, 1)
+    let e: i64 = io_wait_read(sfd)
     let fd: i64 = net_accept(sfd)
     let s = secure_new(0, secret)
     let n: i64 = 1
@@ -170,7 +170,7 @@ fn listen(port: i64, secret: [u8]) (r: i64) {
     while n != 0 && n != -2 {
         mut n = secure_recv(s, fd, b)
         if n == -1 {
-            mut e = __io_wait(fd, 1)
+            mut e = io_wait_read(fd)
         }
         if n > 0 {
             mut e = send_all(s, fd, buf_ptr(b), buf_len(b))
@@ -197,7 +197,7 @@ fn connect(port: i64, secret: [u8], total: i64) (r: i64) {
     let sent: i64 = 0
     let got: i64 = 0
     let ok: i64 = 1
-    mut e = __io_wait(fd, 4)
+    mut e = io_wait_write(fd)
     mut e = net_connected(fd)
     mut e = buf_init(b, 4096)
     mut e = secure_push(s, fd)
@@ -225,7 +225,7 @@ fn connect(port: i64, secret: [u8], total: i64) (r: i64) {
         }
         if n == -1 && (sent > got || secure_ready(s) == 0) {
             // (with the end of the handshake it is this side's turn)
-            mut e = __io_wait(fd, 1)
+            mut e = io_wait_read(fd)
         }
         if n > 0 {
             let t: [u8] = buf_view(b)

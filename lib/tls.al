@@ -28,7 +28,7 @@
 //                                       // buffer b: how many, 0 at the end,
 //                                       // -1 not yet, -2 broken
 //   mut k = tls_send(t, fd, p, n)       // n bytes to the client
-//   while tls_left(t) > 0 { ... __io_wait(fd, 4) ... tls_push(t, fd) }
+//   while tls_left(t) > 0 { ... io_wait_write(fd) ... tls_push(t, fd) }
 //   mut k = tls_close(t, fd)            // close_notify
 //   tls_free(t)
 //

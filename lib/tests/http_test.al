@@ -23,9 +23,9 @@ coro conn(c: *Http) (r: stream<i32>) {
         while k == 0 {
             // what waits to be sent first ("100 Continue")
             while http_send(c) == 0 {
-                mut e = __io_wait(fd, 4)
+                mut e = io_wait_write(fd)
             }
-            mut e = __io_wait(fd, 1)
+            mut e = io_wait_read(fd)
             mut n = http_recv(c)
             if n == 0 || n == -2 {
                 mut k = -1
@@ -64,7 +64,7 @@ coro conn(c: *Http) (r: stream<i32>) {
                         mut e = buf_str(b, "\n\n")
                         mut e = http_chunk(c, buf_view(b))
                         while http_send(c) == 0 {
-                            mut e = __io_wait(fd, 4)
+                            mut e = io_wait_write(fd)
                         }
                         yield 0
                         mut i = i + 1
@@ -78,7 +78,7 @@ coro conn(c: *Http) (r: stream<i32>) {
                 }
             }
             while http_send(c) == 0 {
-                mut e = __io_wait(fd, 4)
+                mut e = io_wait_write(fd)
             }
             if http_keep(c) == 0 || http_broken(c) == 1 || g_quit == 1 {
                 mut go = 0
@@ -101,7 +101,7 @@ coro listener(q: i64, sfd: i64) (r: stream<i32>) {
     let fd: i64 = 0
     let c: *Http = 0
     while g_quit == 0 {
-        mut e = __io_wait(sfd, 1)
+        mut e = io_wait_read(sfd)
         mut fd = net_accept(sfd)
         while fd >= 0 {
             mut c = http_open(fd, 65536)
