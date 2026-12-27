@@ -196,7 +196,9 @@ of the source:
   when each value goes to the copy of its key, `fail` what a failure in
   it does (`stop`, `skip`, `restart`, or the name of the edge that gets
   the texts), `state` 1 when the library keeps the state of its copies
-  (`args` then leaves out the last parameter, which the library gives).
+  (`args` then leaves out the last parameter, which the library gives),
+  `memo` 1 when a call of it that was done before is not done again
+  (`SYNTAX.md`, "The store in a graph").
   `fused` is the number of the first node of the run of
   functions that runs as one node with it (`SYNTAX.md`, "Parts of the
   library"). `kind` says what `fn` names:
@@ -359,6 +361,8 @@ values went through:
   `full`: the share in percent of the looks that found it full;
   `dropped`: on an edge with `full:`, how many values it dropped.
 - `failed`: on a node with `fail:`, how many failures it had.
+- `memo`: on a node that says `memo`, `{"hits": N, "misses": M}`: the
+  calls that the memo table of the store had, and those that ran.
 - `last`: with `--graph-tap` too, on an edge of numbers or `bool`, the last
   values that went into it, up to 4, the newest last (a float as its
   digits, `null` for one that JSON cannot write). The editor writes them on

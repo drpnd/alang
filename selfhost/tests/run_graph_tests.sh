@@ -187,7 +187,9 @@ fi
 
 # Whether a graph gives the same output in every run: one that does, one
 # whose node reads the clock (in a function it calls), one with merge, one
-# whose edge has two writers, and one with a graph in it that does not.
+# whose edge has two writers, one with a graph in it that does not, one
+# whose second node has copies that keep the order, and one whose node
+# calls a function that says repeatable.  A node that says memo has "memo".
 cat > "$TMPDIR/repeat.al" << 'EOF'
 coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
 fn now() (r: i64) { mut r = __clock_ns() }
@@ -209,19 +211,28 @@ graph two(n: i64) {
 }
 graph inner(from: stream<i64>) (to: stream<i64>) { from |> map[2](|v| v) |> to }
 graph outer(n: i64) { count(n) |> inner |> sink("stdout") }
+graph order(n: i64) { count(n) |> map[2, ordered](|v| v + 1) |> sink("stdout") }
+fn frozen() (r: i64) repeatable { mut r = __clock_ns() * 0 }
+fn calm(v: i64) (r: i64) { mut r = v + frozen() }
+graph word(n: i64) { count(n) |> calm |> sink("stdout") }
+graph kept(n: i64) { count(n) |> calm[memo] |> sink("stdout") }
 fn main() { }
 EOF
 if "$COMPILER" --emit-graph "$TMPDIR/repeat.al" "$TMPDIR/repeat.json" > "$TMPDIR/log" 2>&1 \
     && python3 - "$TMPDIR/repeat.json" << 'EOF'
 import json, sys
-g = {x['graph']: x for x in json.load(open(sys.argv[1]))['checks']['repeat']}
+whole = json.load(open(sys.argv[1]))
+g = {x['graph']: x for x in whole['checks']['repeat']}
 got = {k: (v['repeatable'], v.get('why'), v.get('node')) for k, v in g.items()}
+memo = {x['name']: [n.get('memo') for n in x['nodes']] for x in whole['graphs']}
+assert memo['kept'] == [None, 1, None] and memo['word'] == [None, None, None], memo
 want = {'same': (True, None, None),
         'clock': (False, 'stamp uses __clock_ns, whose value depends on time or chance', 1),
         'mix': (False, 'merge takes the values of its edges as they come', 2),
         'two': (False, 'the edge a has several nodes that write it, whose values mix in any order', 1),
         'inner': (False, 'map has copies, which take the values in any order', 0),
-        'outer': (False, 'the graph inner in it does not: map has copies, which take the values in any order', 1)}
+        'outer': (False, 'the graph inner in it does not: map has copies, which take the values in any order', 1),
+        'order': (True, None, None), 'word': (True, None, None), 'kept': (True, None, None)}
 assert got == want, got
 EOF
 then

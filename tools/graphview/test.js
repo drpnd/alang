@@ -336,6 +336,11 @@ for (const ent of Deno.readDirSync(dir)) {
         {time: {run: 97, value: 0, room: 2, io: 0}, slow: true}));
     expect('live: the slow node', LT.cls == 'slow' && LT.text.startsWith('limits the graph') && LT.text.includes('busy 97%'), JSON.stringify(LT));
     expect('live: values a second', api.gvRate(1333333) == '1.3M/s' && api.gvRate(950) == '950/s' && api.gvRate(12345) == '12k/s');
+    // a node that says memo: its hits and misses, and one that did not run
+    const VM = api.gvLiveOf(main, {nodes: [{name: 'numbers', in: [['main', 0]], copies: 2, run: 0, value: 0, room: 0, io: 0, done: 2, memo: {hits: 5, misses: 3}},
+        {name: 'steps', in: [['main', 1]], copies: 1, run: 0, value: 0, room: 0, io: 0, done: 1, memo: {hits: 8, misses: 0}}], edges: []});
+    expect('live: memo hits and misses', api.gvLiveText(VM.nodes.get(0)).text == 'ended · memo: 5 hits, 3 ran'
+        && api.gvLiveText(VM.nodes.get(1)).text == 'ended · did not run: 8 calls from the memo table', JSON.stringify([...VM.nodes]));
     api.gvLiveApply(S, main, null);
     expect('live: without a line, nothing', S.nodes.every(n => !n.lv) && !api.gvRender(S, api.gvBounds(S), null).svg.includes('lvt'));
 }

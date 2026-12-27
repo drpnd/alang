@@ -925,6 +925,8 @@ function gvGraphScene(M, g) {
         if (n.spawn) l.push('a new one for every value' + (n.copies != null ? ', ' + n.copies + ' at once' : ''));
         if (n.host != null) l.push('on ' + n.host + (n.group ? ', a group of hosts' : ''));
         if (n.copies != null && !n.spawn) l.push('copies: ' + (n.copies == '0' ? 'one a host' : n.copies));
+        // NAME[memo]: a call that was done before is not done again
+        if (n.memo) l.push('memo: calls are remembered');
         if (n.args) l.push((kind == 'part' ? '' : 'args: ') + gvArgs(M, g, n));
         const extra = {many: !!(n.spawn || n.group || (n.copies != null && n.copies != '1')),
             gnode: i, graph: g.name, line: n.line, spawn: !!n.spawn};
@@ -1012,7 +1014,7 @@ function gvRouteScene(M, r) {
 // and edges of one graph block: a node of the block also stands for the
 // nodes of a graph that it is or that it starts with spawn.
 
-const gvLiveSum = () => ({n: 0, copies: 0, run: 0, value: 0, room: 0, io: 0, done: 0, live: 0, made: 0, spawn: false, waits: null, time: null, slow: false});
+const gvLiveSum = () => ({n: 0, copies: 0, run: 0, value: 0, room: 0, io: 0, done: 0, live: 0, made: 0, spawn: false, waits: null, time: null, slow: false, hits: null, misses: null});
 
 function gvLiveOf(g, L) {
     const nodes = new Map(), edges = new Map();
@@ -1028,6 +1030,9 @@ function gvLiveOf(g, L) {
         a.n++;
         for (const f of ['copies', 'run', 'value', 'room', 'io', 'done']) a[f] += n[f] || 0;
         if (n.spawn) { a.spawn = true; a.live += n.spawn.live || 0; a.made += n.spawn.made || 0; }
+        // a node that says memo: the calls that the memo table had, and
+        // those that ran
+        if (n.memo) { a.hits = (a.hits || 0) + (n.memo.hits || 0); a.misses = (a.misses || 0) + (n.memo.misses || 0); }
         if (!a.waits && n.waits) a.waits = n.waits;
         // the shares of the time since the line before, and the node that
         // limits the graph (only the nodes of the graph have them)
@@ -1064,6 +1069,9 @@ function gvLiveText(a) {
     else one('done', 'ended', 'ended');
     // how it spent the time since the line before
     if (a.time) w.push('busy ' + a.time.run + '%' + (a.time.room ? ', room ' + a.time.room + '%' : '') + (a.time.value ? ', value ' + a.time.value + '%' : ''));
+    if (a.hits != null)
+        w.push(a.hits && !a.misses ? 'did not run: ' + a.hits + ' calls from the memo table'
+            : 'memo: ' + a.hits + ' hits, ' + a.misses + ' ran');
     if (a.slow) w.unshift('limits the graph');
     const cls = a.slow ? 'slow' : a.room ? 'room' : a.run ? 'run' : a.io ? 'io' : a.value ? 'value' : a.live ? 'run' : 'done';
     return {text: w.join(' · '), cls, waits: a.waits};
