@@ -106,6 +106,15 @@ if go and gohp and os.path.isdir(gohp):
 else:
     print('hpack: Go\'s decoder left out (set HPACK_GO to the folder of the program of Go)')
 
+# a block that names one long field of the table again and again: one byte
+# of block for 4,000 bytes of field.  More than a megabyte of fields from
+# one block is refused (HPACK_MOST): a server could make a few kilobytes of
+# block into gigabytes in the memory of a client.
+long_field = bytes([0x40, 0x01, 0x61, 0x7f, 0xa1, 0x1e]) + b'x' * 4000      # a: xxx..., added to the table
+out = run(['new 4096', 'decode ' + (long_field + bytes([0xbe]) * 200).hex(), 'new 4096', 'decode ' + (long_field + bytes([0xbe]) * 300).hex()])
+check('a field of the table 200 times: 800,000 bytes of fields', len(out) == 4 and out[1].count('a: ') == 201, f'{[len(x) for x in out]}')
+check('300 times, more than a megabyte: refused', len(out) == 4 and out[3] == 'error', f'{[len(x) for x in out]}')
+
 if fails:
     print(f'{fails} of {count} checks of lib/hpack.al failed')
     sys.exit(1)

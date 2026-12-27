@@ -122,6 +122,11 @@ struct Hc {
 
 let g_hc_err: string = ""
 
+// The most bytes of one header block of HTTP/2 (HEADERS and the
+// CONTINUATION frames behind it) that the client takes; lib/hpack.al
+// bounds what such a block may decode to (HPACK_MOST).
+const HC_BLOCK_MAX = 262144
+
 // A client of the server host at port: with TLS by cfg (its roots; the
 // protocols are set here), or plain TCP when cfg is 0.
 fn hc_new(cfg: *TlsConfig, host: string, port: i64) (r: *Hc) {
@@ -792,6 +797,12 @@ fn hc2_frame_in(c: *Hc, kind: i64, flags: i64, stream: i64, p: [u8]) (r: i64) {
             mut q = q[at..q.len - pad]
             mut e = buf_clear(&c.blk)
             mut c.cont_end = flags & 1
+        }
+        // a header block goes on in as many CONTINUATION frames as the
+        // server likes: not without an end
+        if buf_len(&c.blk) + q.len > HC_BLOCK_MAX {
+            mut r = hc2_error(c, 11, "a header block larger than the client takes")
+            return
         }
         mut e = buf_add(&c.blk, q)
         if (flags & 4) == 0 {

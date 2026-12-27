@@ -32,8 +32,16 @@ struct Hpack {
     count: i64,
     size: i64,          // its size as RFC 7541 counts it (32 per entry)
     max: i64,           // its largest size now
-    limit: i64          // the largest it may be (the SETTINGS of it)
+    limit: i64,         // the largest it may be (the SETTINGS of it)
+    most: i64           // the most bytes that the fields of one block may
+                        // be, decoded (HPACK_MOST; a program may set it)
 }
+
+// The most bytes of fields that one header block decodes to.  A block
+// names a field of the table with one byte, so a server could make a few
+// kilobytes of block into gigabytes of fields: a block that gives more
+// than this is not right.
+const HPACK_MOST = 1048576
 
 let g_hp_tree: [i64]    // the code of Huffman as a tree: node k has its
                         // children at 2k and 2k + 1; a leaf is -1 - symbol
@@ -623,6 +631,7 @@ fn hpack_new(limit: i64) (r: *Hpack) {
     mut d.values = make([[u8]], 16)
     mut d.max = limit
     mut d.limit = limit
+    mut d.most = HPACK_MOST
     mut r = d
 }
 
@@ -825,6 +834,7 @@ fn hpack_decode(d: *Hpack, b: [u8], out: *Buf) (r: i64) {
     mut g_hp_bad = false
     let first: bool = true
     let e: i64 = 0
+    let start: i64 = buf_len(out)
     while g_hp_at < b.len && !g_hp_bad {
         let x: i64 = b[g_hp_at]
         let at: i64 = buf_len(out)
@@ -865,6 +875,8 @@ fn hpack_decode(d: *Hpack, b: [u8], out: *Buf) (r: i64) {
             mut first = false
         }
         if !g_hp_bad && buf_len(out) > at && !hpack_field_ok(out, at) { mut g_hp_bad = true }
+        // more fields than a block may give
+        if buf_len(out) - start > d.most { mut g_hp_bad = true }
     }
     mut r = 0
     if g_hp_bad { mut r = -1 }
