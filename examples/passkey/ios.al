@@ -35,12 +35,12 @@ fn member(name: string) (r: string) {
     let tape: [i64] = make([i64], json_tape_words(s.len))
     if json_parse(s, tape) > 0 {
         let n: i64 = json_member(s, tape, 0, name)
-        if json_kind(tape, n) == 5 {
+        if json_kind(tape, n) == JSON_STRING {
             let out: [u8] = make([u8], json_str_max(tape, n) + 1)
             let k: i64 = json_str(s, tape, n, out)
             if k > 0 { mut r = str_from(out[0..k]) }
             free(out)
-        } else if json_kind(tape, n) == 4 {
+        } else if json_kind(tape, n) == JSON_NUMBER {
             mut r = str_of_int(json_int(s, tape, n))
         }
     }

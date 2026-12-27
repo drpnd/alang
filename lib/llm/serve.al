@@ -487,15 +487,15 @@ fn srv_read_config(model: i64) (r: i64) {
             let tape: [i64] = make([i64], json_tape_words(size))
             if json_parse(s, tape) > 0 {
                 let v: i64 = json_member(s, tape, 0, "temperature")
-                if json_kind(tape, v) == 4 {
+                if json_kind(tape, v) == JSON_NUMBER {
                     mut g_srv_temp = __f2i(json_f64(s, tape, v) * 1000000.0 + 0.5)
                 }
                 mut v = json_member(s, tape, 0, "top_p")
-                if json_kind(tape, v) == 4 {
+                if json_kind(tape, v) == JSON_NUMBER {
                     mut g_srv_top_p = __f2i(json_f64(s, tape, v) * 1000000.0 + 0.5)
                 }
                 mut v = json_member(s, tape, 0, "top_k")
-                if json_kind(tape, v) == 4 {
+                if json_kind(tape, v) == JSON_NUMBER {
                     mut g_srv_top_k = json_int(s, tape, v)
                 }
                 mut v = json_member(s, tape, 0, "do_sample")
@@ -1140,19 +1140,19 @@ fn srv_content(c: *Http, s: [u8], tape: [i64], v: i64, b: *Buf) (r: i64) {
     let kind: i64 = json_kind(tape, v)
     mut r = buf_clear(b)
     mut r = 1
-    if kind == 5 {
+    if kind == JSON_STRING {
         mut r = buf_need(b, json_str_max(tape, v))
         let k: i64 = json_str(s, tape, v, view([u8], buf_ptr(b), json_str_max(tape, v)))
         mut b.len = k
         mut r = 1
-    } else if kind == 6 {
+    } else if kind == JSON_ARRAY {
         let i: i64 = 0
         let n: i64 = json_count(tape, v)
         while i < n && r == 1 {
             let part: i64 = json_item(tape, v, i)
             let ty: i64 = json_member(s, tape, part, "type")
             let tx: i64 = json_member(s, tape, part, "text")
-            if json_str_is(s, tape, ty, "text") == 1 && json_kind(tape, tx) == 5 {
+            if json_str_is(s, tape, ty, "text") == 1 && json_kind(tape, tx) == JSON_STRING {
                 let len: i64 = buf_len(b)
                 mut r = buf_need(b, json_str_max(tape, tx))
                 let k: i64 = json_str(s, tape, tx, view([u8], buf_ptr(b) + len, json_str_max(tape, tx)))
@@ -1164,7 +1164,7 @@ fn srv_content(c: *Http, s: [u8], tape: [i64], v: i64, b: *Buf) (r: i64) {
             }
             mut i = i + 1
         }
-    } else if kind != 1 {
+    } else if kind != JSON_NULL {
         mut r = srv_bad(c, "the content of a message must be a string or an array of text parts", "messages")
         mut r = 0
     }
@@ -1177,7 +1177,7 @@ fn srv_param(c: *Http, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, 
     let v: i64 = json_member(s, tape, 0, name)
     let kind: i64 = json_kind(tape, v)
     mut r = dflt
-    if kind == 4 {
+    if kind == JSON_NUMBER {
         if scale == 1 {
             mut r = json_int(s, tape, v)
         } else {
@@ -1187,7 +1187,7 @@ fn srv_param(c: *Http, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, 
             mut r = srv_bad(c, "a number is out of range", name)
             mut r = -1
         }
-    } else if kind != 0 && kind != 1 {
+    } else if kind != 0 && kind != JSON_NULL {
         mut r = srv_bad(c, "a number is expected", name)
         mut r = -1
     }
@@ -1212,7 +1212,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
         mut ok = 0
     } else {
         mut n = json_parse(s, tape)
-        if n < 0 || json_kind(tape, 0) != 7 {
+        if n < 0 || json_kind(tape, 0) != JSON_OBJECT {
             mut ok = srv_bad(c, "the body is not a JSON object", 0)
             mut ok = 0
         }
@@ -1220,7 +1220,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     let msgs: i64 = -1
     if ok == 1 {
         mut msgs = json_member(s, tape, 0, "messages")
-        if json_kind(tape, msgs) != 6 || json_count(tape, msgs) == 0 {
+        if json_kind(tape, msgs) != JSON_ARRAY || json_count(tape, msgs) == 0 {
             mut ok = srv_bad(c, "messages must be a non-empty array", "messages")
             mut ok = 0
         }
@@ -1228,7 +1228,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     let v: i64 = 0
     if ok == 1 {
         mut v = json_member(s, tape, 0, "n")
-        if json_kind(tape, v) == 4 && json_int(s, tape, v) != 1 {
+        if json_kind(tape, v) == JSON_NUMBER && json_int(s, tape, v) != 1 {
             mut ok = srv_bad(c, "only n = 1 is supported", "n")
             mut ok = 0
         }
@@ -1242,19 +1242,19 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     }
     if ok == 1 {
         mut v = json_member(s, tape, 0, "tools")
-        if json_kind(tape, v) == 6 && json_count(tape, v) > 0 {
+        if json_kind(tape, v) == JSON_ARRAY && json_count(tape, v) > 0 {
             mut ok = srv_bad(c, "tools are not supported", "tools")
             mut ok = 0
         }
         mut v = json_member(s, tape, 0, "functions")
-        if json_kind(tape, v) == 6 && json_count(tape, v) > 0 {
+        if json_kind(tape, v) == JSON_ARRAY && json_count(tape, v) > 0 {
             mut ok = srv_bad(c, "functions are not supported", "functions")
             mut ok = 0
         }
     }
     if ok == 1 {
         mut v = json_member(s, tape, 0, "response_format")
-        if json_kind(tape, v) == 7 {
+        if json_kind(tape, v) == JSON_OBJECT {
             if json_str_is(s, tape, json_member(s, tape, v, "type"), "text") == 0 {
                 mut ok = srv_bad(c, "only the response_format text is supported", "response_format")
                 mut ok = 0
@@ -1298,7 +1298,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
         mut g_srv_seq = g_srv_seq + 1
         let x: i64 = (__clock_ns() ^ (g_srv_seq * 7046029254386353131)) * 2685821657736338717
         mut j.id = x & 9223372036854775807
-        if json_kind(tape, seed) == 4 {
+        if json_kind(tape, seed) == JSON_NUMBER {
             mut x = json_int(s, tape, seed) * 7046029254386353131 + 1442695040888963407
         }
         if x == 0 {
@@ -1321,10 +1321,10 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
         mut v = json_member(s, tape, 0, "stop")
         let ns: i64 = 0
         let first: i64 = v
-        if json_kind(tape, v) == 6 {
+        if json_kind(tape, v) == JSON_ARRAY {
             mut ns = json_count(tape, v)
             mut first = v + 1
-        } else if json_kind(tape, v) == 5 {
+        } else if json_kind(tape, v) == JSON_STRING {
             mut ns = 1
         }
         if ns > 4 {
@@ -1336,7 +1336,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
             let k: i64 = 0
             let e: i64 = first
             while k < ns {
-                if json_kind(tape, e) != 5 {
+                if json_kind(tape, e) != JSON_STRING {
                     mut ok = 0
                 } else {
                     mut size = size + json_str_max(tape, e)
@@ -1413,7 +1413,7 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
             if json_str_is(s, tape, role, "assistant") == 1 {
                 mut name = "assistant"
             }
-            if json_kind(tape, m) != 7 || name == 0 {
+            if json_kind(tape, m) != JSON_OBJECT || name == 0 {
                 mut ok = srv_bad(c, "a message must have the role system, developer, user or assistant", "messages")
                 mut ok = 0
             } else {

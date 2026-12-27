@@ -147,7 +147,7 @@ fn rope_named(name: string) (r: i64) {
         if a < 0 {
             mut a = json_member(g_cfg, g_cfg_tape, n, "type")
         }
-        if a >= 0 && json_kind(g_cfg_tape, a) == 5 {
+        if a >= 0 && json_kind(g_cfg_tape, a) == JSON_STRING {
             if json_str_is(g_cfg, g_cfg_tape, a, "default") == 0 {
                 mut r = 1
             }

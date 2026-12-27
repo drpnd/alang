@@ -457,7 +457,7 @@ fn passkey_login_options(rp: *PasskeyRp, b: *Buf, user: [u8], allow: [[u8]]) (r:
 fn pk_b64(s: [u8], tape: [i64], n: i64) (bytes: [u8], ok: bool) {
     mut ok = false
     mut bytes = pk_empty()
-    if json_kind(tape, n) != 5 { return }
+    if json_kind(tape, n) != JSON_STRING { return }
     let text: [u8] = make([u8], json_str_max(tape, n) + 1)
     let k: i64 = json_str(s, tape, n, text)
     if k >= 0 {
@@ -476,7 +476,7 @@ fn pk_b64(s: [u8], tape: [i64], n: i64) (bytes: [u8], ok: bool) {
 // when n is no string or an empty one.
 fn pk_str(s: [u8], tape: [i64], n: i64) (r: string) {
     mut r = ""
-    if json_kind(tape, n) != 5 { return }
+    if json_kind(tape, n) != JSON_STRING { return }
     let text: [u8] = make([u8], json_str_max(tape, n) + 1)
     let k: i64 = json_str(s, tape, n, text)
     if k > 0 { mut r = str_from(text[0..k]) }
@@ -490,7 +490,7 @@ fn pk_client(rp: *PasskeyRp, kind: i64, c: [u8]) (r: i64, user: [u8]) {
     mut user = pk_empty()
     mut r = pk_fail(rp, PK_BAD, "the client data is not JSON of WebAuthn")
     let tape: [i64] = make([i64], json_tape_words(c.len))
-    if json_parse(c, tape) < 1 || json_kind(tape, 0) != 7 {
+    if json_parse(c, tape) < 1 || json_kind(tape, 0) != JSON_OBJECT {
         free(tape)
         return
     }
@@ -499,7 +499,7 @@ fn pk_client(rp: *PasskeyRp, kind: i64, c: [u8]) (r: i64, user: [u8]) {
     let o: i64 = json_member(c, tape, 0, "origin")
     let x: i64 = json_member(c, tape, 0, "crossOrigin")
     let (challenge, ok) = pk_b64(c, tape, ch)
-    if json_kind(tape, t) != 5 || json_kind(tape, o) != 5 || !ok {
+    if json_kind(tape, t) != JSON_STRING || json_kind(tape, o) != JSON_STRING || !ok {
         free(tape)
         free(challenge)
         return
@@ -508,7 +508,7 @@ fn pk_client(rp: *PasskeyRp, kind: i64, c: [u8]) (r: i64, user: [u8]) {
         mut r = pk_fail(rp, PK_TYPE, "the client data is not of a new passkey (webauthn.create)")
     } else if kind == PK_LOGIN && json_str_is(c, tape, t, "webauthn.get") != 1 {
         mut r = pk_fail(rp, PK_TYPE, "the client data is not of a sign-in (webauthn.get)")
-    } else if json_kind(tape, x) == 3 {
+    } else if json_kind(tape, x) == JSON_TRUE {
         mut r = pk_fail(rp, PK_ORIGIN, "a page of another origin asked (crossOrigin)")
     } else {
         let known: bool = false
@@ -894,12 +894,12 @@ fn pk_attestation(rp: *PasskeyRp, ao: [u8], fmt: Cbor, stmt: Cbor, auth: [u8], h
 fn pk_transports(s: [u8], tape: [i64], resp: i64) (r: string) {
     mut r = ""
     let t: i64 = json_member(s, tape, resp, "transports")
-    if json_kind(tape, t) != 6 { return }
+    if json_kind(tape, t) != JSON_ARRAY { return }
     let b = make(Buf)
     buf_init(b, 64)
     for i in 0..json_count(tape, t) {
         let w: i64 = json_item(tape, t, i)
-        let ok: bool = json_kind(tape, w) == 5 && tape[w * 4 + 2] - tape[w * 4 + 1] <= 16
+        let ok: bool = json_kind(tape, w) == JSON_STRING && tape[w * 4 + 2] - tape[w * 4 + 1] <= 16
         if ok {
             for k in tape[w * 4 + 1]..tape[w * 4 + 2] {
                 let ch: i64 = s[k]
@@ -924,7 +924,7 @@ fn passkey_register(rp: *PasskeyRp, body: [u8], cred: *PasskeyCred) (r: i64) {
     mut *cred = PasskeyCred { transports: "" }
     mut r = pk_fail(rp, PK_BAD, "the answer is not JSON of a new passkey")
     let tape: [i64] = make([i64], json_tape_words(body.len))
-    if json_parse(body, tape) < 1 || json_kind(tape, 0) != 7 {
+    if json_parse(body, tape) < 1 || json_kind(tape, 0) != JSON_OBJECT {
         free(tape)
         return
     }
@@ -1017,7 +1017,7 @@ fn passkey_login_read(rp: *PasskeyRp, body: [u8], a: *PasskeyAssertion) (r: i64)
     mut *a = PasskeyAssertion { want: pk_empty() }
     mut r = pk_fail(rp, PK_BAD, "the answer is not JSON of a sign-in")
     let tape: [i64] = make([i64], json_tape_words(body.len))
-    if json_parse(body, tape) < 1 || json_kind(tape, 0) != 7 {
+    if json_parse(body, tape) < 1 || json_kind(tape, 0) != JSON_OBJECT {
         free(tape)
         return
     }
@@ -1030,7 +1030,7 @@ fn passkey_login_read(rp: *PasskeyRp, body: [u8], a: *PasskeyAssertion) (r: i64)
     let uh: i64 = json_member(body, tape, resp, "userHandle")
     let (user, ok6) = pk_b64(body, tape, uh)
     // no userHandle, or null, is no user
-    if json_kind(tape, uh) != 5 { mut ok6 = true }
+    if json_kind(tape, uh) != JSON_STRING { mut ok6 = true }
     let typed: bool = json_str_is(body, tape, json_member(body, tape, 0, "type"), "public-key") == 1
     mut a.id = id
     mut a.client = client
@@ -1138,7 +1138,7 @@ fn passkey_cred_read(s: [u8], cred: *PasskeyCred) (ok: bool) {
     mut *cred = PasskeyCred { transports: "" }
     mut ok = false
     let tape: [i64] = make([i64], json_tape_words(s.len))
-    if json_parse(s, tape) < 1 || json_kind(tape, 0) != 7 {
+    if json_parse(s, tape) < 1 || json_kind(tape, 0) != JSON_OBJECT {
         free(tape)
         return
     }
@@ -1155,12 +1155,12 @@ fn passkey_cred_read(s: [u8], cred: *PasskeyCred) (ok: bool) {
     mut cred.key = key
     mut cred.user = user
     mut cred.aaguid = aaguid
-    if ok1 && ok2 && ok3 && ok4 && json_kind(tape, alg) == 4 && json_kind(tape, count) == 4 && json_kind(tape, flags) == 4 {
+    if ok1 && ok2 && ok3 && ok4 && json_kind(tape, alg) == JSON_NUMBER && json_kind(tape, count) == JSON_NUMBER && json_kind(tape, flags) == JSON_NUMBER {
         mut cred.alg = json_int(s, tape, alg)
         mut cred.count = json_int(s, tape, count)
         mut cred.flags = json_int(s, tape, flags)
-        if json_kind(tape, att) == 4 { mut cred.attestation = json_int(s, tape, att) }
-        if json_kind(tape, tr) == 5 { mut cred.transports = pk_str(s, tape, tr) }
+        if json_kind(tape, att) == JSON_NUMBER { mut cred.attestation = json_int(s, tape, att) }
+        if json_kind(tape, tr) == JSON_STRING { mut cred.transports = pk_str(s, tape, tr) }
         mut ok = id.len > 0 && key.len > 0
     }
     if !ok { passkey_cred_free(cred) }

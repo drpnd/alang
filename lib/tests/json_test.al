@@ -44,7 +44,7 @@ fn main(args: [string]) (r: i64) {
                 mut r = buf_num(b, n)
                 let k: i64 = 0
                 while k < n {
-                    if json_kind(tape, k) == 4 {
+                    if json_kind(tape, k) == JSON_NUMBER {
                         mut r = buf_str(b, " num ")
                         mut r = buf_num(b, __f2i(json_f64(t, tape, k) * 1000000.0))
                         mut r = buf_str(b, " int ")

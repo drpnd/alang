@@ -25,7 +25,7 @@ let g_list_count: i64 = 0   //   the first g_list_count of them
 fn notes_read(json: [u8]) (r: i64) {
     let tape: [i64] = make([i64], json_tape_words(json.len))
     mut r = -1
-    if json_parse(json, tape) > 0 && json_kind(tape, 0) == 6 {
+    if json_parse(json, tape) > 0 && json_kind(tape, 0) == JSON_ARRAY {
         // the texts of the list before are given back
         for i in 0..g_list_count {
             str_free(g_list[i].text)

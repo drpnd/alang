@@ -176,7 +176,7 @@ fn load() (r: i64) {
             let (handle, ok2) = pk_b64(line, tape, json_member(line, tape, 0, "handle"))
             let key: i64 = json_member(line, tape, 0, "key")
             let cred = make(PasskeyCred)
-            if ok && ok2 && json_kind(tape, key) == 7 && passkey_cred_read(line[tape[key * 4 + 1]..tape[key * 4 + 2]], cred) {
+            if ok && ok2 && json_kind(tape, key) == JSON_OBJECT && passkey_cred_read(line[tape[key * 4 + 1]..tape[key * 4 + 2]], cred) {
                 let u: i64 = user_named(name)
                 if u < 0 { mut u = user_new(name, handle) }
                 if u >= 0 && g_users[u].n < MAX_KEYS {

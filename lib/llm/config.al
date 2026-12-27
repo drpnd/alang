@@ -74,7 +74,7 @@ fn cfg_load(model: i64) (r: i64) {
             mut r = fail_about(p.ptr, ": not JSON")
         }
         mut g_cfg_text = json_member(g_cfg, g_cfg_tape, 0, "text_config")
-        if g_cfg_text < 0 || json_kind(g_cfg_tape, g_cfg_text) != 7 {
+        if g_cfg_text < 0 || json_kind(g_cfg_tape, g_cfg_text) != JSON_OBJECT {
             mut g_cfg_text = 0
         }
         mut g_cfg_on = 1
@@ -91,7 +91,7 @@ fn cfg_node(name: string) (r: i64) {
         if r < 0 && g_cfg_text != 0 {
             mut r = json_member(g_cfg, g_cfg_tape, 0, name)
         }
-        if r >= 0 && json_kind(g_cfg_tape, r) == 1 {
+        if r >= 0 && json_kind(g_cfg_tape, r) == JSON_NULL {
             mut r = -1
         }
     }
@@ -102,7 +102,7 @@ fn cfg_top_node(name: string) (r: i64) {
     mut r = -1
     if g_cfg_on == 1 {
         mut r = json_member(g_cfg, g_cfg_tape, 0, name)
-        if r >= 0 && json_kind(g_cfg_tape, r) == 1 {
+        if r >= 0 && json_kind(g_cfg_tape, r) == JSON_NULL {
             mut r = -1
         }
     }
@@ -118,7 +118,7 @@ fn cfg_has(name: string) (r: i64) {
 fn cfg_int(name: string, d: i64) (r: i64) {
     let n: i64 = cfg_node(name)
     mut r = d
-    if n >= 0 && json_kind(g_cfg_tape, n) == 4 {
+    if n >= 0 && json_kind(g_cfg_tape, n) == JSON_NUMBER {
         mut r = json_int(g_cfg, g_cfg_tape, n)
     }
 }
@@ -126,7 +126,7 @@ fn cfg_int(name: string, d: i64) (r: i64) {
 fn cfg_f64(name: string, d: f64) (r: f64) {
     let n: i64 = cfg_node(name)
     mut r = d
-    if n >= 0 && json_kind(g_cfg_tape, n) == 4 {
+    if n >= 0 && json_kind(g_cfg_tape, n) == JSON_NUMBER {
         mut r = json_f64(g_cfg, g_cfg_tape, n)
     }
 }
@@ -162,7 +162,7 @@ fn cfg_top_is(name: string, text: string) (r: i64) {
 fn cfg_list_len(name: string) (r: i64) {
     let n: i64 = cfg_node(name)
     mut r = 0
-    if n >= 0 && json_kind(g_cfg_tape, n) == 6 {
+    if n >= 0 && json_kind(g_cfg_tape, n) == JSON_ARRAY {
         mut r = json_count(g_cfg_tape, n)
     }
 }
@@ -192,7 +192,7 @@ fn cfg_sub_f64(name: string, member: string, key: string, d: f64) (r: f64) {
         }
         if n >= 0 {
             let v: i64 = json_member(g_cfg, g_cfg_tape, n, key)
-            if v >= 0 && json_kind(g_cfg_tape, v) == 4 {
+            if v >= 0 && json_kind(g_cfg_tape, v) == JSON_NUMBER {
                 mut r = json_f64(g_cfg, g_cfg_tape, v)
             }
         }

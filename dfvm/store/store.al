@@ -176,13 +176,13 @@ fn link_safetensors(path: string) (r: Result<StoreObj, string>) {
     let tape: [i64] = make([i64], json_tape_words(hlen))
     let nodes: i64 = json_parse(h, tape)
     let ts: *Vec<Tensor> = Vec::new()
-    let fine: bool = nodes > 0 && json_kind(tape, 0) == 7
+    let fine: bool = nodes > 0 && json_kind(tape, 0) == JSON_OBJECT
     if fine {
         let m: i64 = 1
         while m < nodes {
             let v: i64 = m + 1
             let off: i64 = json_member(h, tape, v, "data_offsets")
-            if json_kind(tape, v) == 7 && off >= 0 && json_count(tape, off) == 2 {
+            if json_kind(tape, v) == JSON_OBJECT && off >= 0 && json_count(tape, off) == 2 {
                 let name: [u8] = make([u8], json_str_max(tape, m) + 1)
                 let n: i64 = json_str(h, tape, m, name)
                 ts.push(Tensor {

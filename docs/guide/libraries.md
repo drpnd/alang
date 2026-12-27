@@ -440,7 +440,7 @@ is then where reading stopped), -2 when it nests deeper than 64.
 
 | Call | |
 |---|---|
-| `json_kind(tape, n)` | 1 null, 2 false, 3 true, 4 number, 5 string, 6 array, 7 object |
+| `json_kind(tape, n)` | `JSON_NULL`, `JSON_FALSE`, `JSON_TRUE`, `JSON_NUMBER`, `JSON_STRING`, `JSON_ARRAY` or `JSON_OBJECT` (the numbers 1 to 7), and 0 for a member that is not there |
 | `json_member(s, tape, n, "name")` | the node of a member of object `n`, or -1 |
 | `json_count(tape, n)`, `json_item(tape, n, i)` | the number of values of an array (members of an object), value `i` |
 | `json_int(s, tape, n)`, `json_f64(s, tape, n)`, `json_bool(tape, n)` | a number as an `i64` (fraction cut off) or an `f64`; 1, 0 or -1 |

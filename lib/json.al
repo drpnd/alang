@@ -5,7 +5,8 @@
 // tape, four words for every value, in the order the values stand in the
 // text:
 //
-//   kind   1 null, 2 false, 3 true, 4 number, 5 string, 6 array, 7 object
+//   kind   JSON_NULL, JSON_FALSE, JSON_TRUE, JSON_NUMBER, JSON_STRING,
+//          JSON_ARRAY or JSON_OBJECT (1 to 7; json_kind(tape, n))
 //   start  where the value starts in s (a string: behind its quote)
 //   end    where it ends (a string: at its closing quote; an array or an
 //          object: behind its bracket)
@@ -33,6 +34,16 @@
 // Import it as import "lib/json.al" (it imports lib/buf.al).
 
 import "lib/buf.al"
+
+// What a value is: the kind of its node (json_kind).  0 is no value: the
+// node of a member that is not there.
+const JSON_NULL = 1
+const JSON_FALSE = 2
+const JSON_TRUE = 3
+const JSON_NUMBER = 4
+const JSON_STRING = 5
+const JSON_ARRAY = 6
+const JSON_OBJECT = 7
 
 
 // The words a tape needs for any JSON text of n bytes: n bytes hold at
@@ -224,11 +235,11 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
         if c == '{' || c == '[' {
             // an object or an array: its members or values, then the
             // node behind them is its next
-            let kind: i64 = 6
-            let close: i64 = 93
+            let kind: i64 = JSON_ARRAY
+            let close: i64 = ']'
             if c == '{' {
-                mut kind = 7
-                mut close = 125
+                mut kind = JSON_OBJECT
+                mut close = '}'
             }
             let me: i64 = json_node(tape, cx, kind, p, 0)
             mut r = me
@@ -239,7 +250,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                 mut r = q + 1
             }
             while go == 1 && r >= 0 {
-                if kind == 7 {
+                if kind == JSON_OBJECT {
                     // a name and a colon
                     if json_at(s, q) == '"' {
                         let e: i64 = json_str_end(s, q)
@@ -247,7 +258,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                             __mem_store(cx + 8, q)
                             mut r = -1
                         } else {
-                            mut r = json_node(tape, cx, 5, q + 1, e)
+                            mut r = json_node(tape, cx, JSON_STRING, q + 1, e)
                             mut q = json_ws(s, e + 1)
                             if r >= 0 {
                                 if json_at(s, q) == ':' {
@@ -288,28 +299,28 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
             let a: i64 = p
             let e: i64 = -1
             if c == '"' {
-                mut kind = 5
+                mut kind = JSON_STRING
                 mut a = p + 1
                 mut e = json_str_end(s, p)
                 mut r = e + 1
             }
             if c == 't' {
-                mut kind = 3
+                mut kind = JSON_TRUE
                 mut e = json_word(s, p, "true", 4)
                 mut r = e
             }
             if c == 'f' {
-                mut kind = 2
+                mut kind = JSON_FALSE
                 mut e = json_word(s, p, "false", 5)
                 mut r = e
             }
             if c == 'n' {
-                mut kind = 1
+                mut kind = JSON_NULL
                 mut e = json_word(s, p, "null", 4)
                 mut r = e
             }
             if c == '-' || (c >= '0' && c <= '9') {
-                mut kind = 4
+                mut kind = JSON_NUMBER
                 mut e = json_num_end(s, p)
                 mut r = e
             }
@@ -374,11 +385,11 @@ fn json_next(tape: [i64], n: i64) (r: i64) {
 fn json_count(tape: [i64], n: i64) (r: i64) {
     let kind: i64 = json_kind(tape, n)
     mut r = 0
-    if kind == 6 || kind == 7 {
+    if kind == JSON_ARRAY || kind == JSON_OBJECT {
         let k: i64 = n + 1
         let end: i64 = json_next(tape, n)
         while k < end {
-            if kind == 7 {
+            if kind == JSON_OBJECT {
                 mut k = k + 1
             }
             mut k = json_next(tape, k)
@@ -390,7 +401,7 @@ fn json_count(tape: [i64], n: i64) (r: i64) {
 // Value i of the array n, or -1.
 fn json_item(tape: [i64], n: i64, i: i64) (r: i64) {
     mut r = -1
-    if json_kind(tape, n) == 6 {
+    if json_kind(tape, n) == JSON_ARRAY {
         let k: i64 = n + 1
         let end: i64 = json_next(tape, n)
         let j: i64 = 0
@@ -410,7 +421,7 @@ fn json_item(tape: [i64], n: i64, i: i64) (r: i64) {
 // object n, or -1.  The last of equal names counts, as in most readers.
 fn json_member(s: [u8], tape: [i64], n: i64, name: string) (r: i64) {
     mut r = -1
-    if json_kind(tape, n) == 7 {
+    if json_kind(tape, n) == JSON_OBJECT {
         let k: i64 = n + 1
         let end: i64 = json_next(tape, n)
         while k < end {
@@ -451,7 +462,7 @@ fn json_utf8(dst: [u8], i: i64, cp: i64) (r: i64) {
 // U+FFFD.
 fn json_str(s: [u8], tape: [i64], n: i64, dst: [u8]) (r: i64) {
     mut r = -1
-    if json_kind(tape, n) == 5 {
+    if json_kind(tape, n) == JSON_STRING {
         let i: i64 = tape[n * 4 + 1]
         let end: i64 = tape[n * 4 + 2]
         if dst.len >= end - i {
@@ -510,7 +521,7 @@ fn json_str(s: [u8], tape: [i64], n: i64, dst: [u8]) (r: i64) {
 // The most bytes the string node n decodes to.
 fn json_str_max(tape: [i64], n: i64) (r: i64) {
     mut r = 0
-    if json_kind(tape, n) == 5 {
+    if json_kind(tape, n) == JSON_STRING {
         mut r = tape[n * 4 + 2] - tape[n * 4 + 1]
     }
 }
@@ -518,7 +529,7 @@ fn json_str_max(tape: [i64], n: i64) (r: i64) {
 // 1 when the string node n is the zero-ended string w.
 fn json_str_is(s: [u8], tape: [i64], n: i64, w: string) (r: i64) {
     mut r = 0
-    if json_kind(tape, n) == 5 {
+    if json_kind(tape, n) == JSON_STRING {
         let a: i64 = tape[n * 4 + 1]
         let e: i64 = tape[n * 4 + 2]
         let t: [u8] = s[a..e]
@@ -564,7 +575,7 @@ fn json_str_is(s: [u8], tape: [i64], n: i64, w: string) (r: i64) {
 // The number node n as a float (0 when n is no number).
 fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
     mut r = 0.0
-    if json_kind(tape, n) == 4 {
+    if json_kind(tape, n) == JSON_NUMBER {
         let i: i64 = tape[n * 4 + 1]
         let end: i64 = tape[n * 4 + 2]
         let neg: i64 = 0
@@ -667,7 +678,7 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
 // no number).
 fn json_int(s: [u8], tape: [i64], n: i64) (r: i64) {
     mut r = 0
-    if json_kind(tape, n) == 4 {
+    if json_kind(tape, n) == JSON_NUMBER {
         let a: i64 = tape[n * 4 + 1]
         let e: i64 = tape[n * 4 + 2]
         let whole: i64 = 1
@@ -768,19 +779,19 @@ fn json_put_key(b: *Buf, name: string) (r: i64) {
 fn json_put_node(b: *Buf, s: [u8], tape: [i64], n: i64) (r: i64) {
     let kind: i64 = json_kind(tape, n)
     mut r = json_next(tape, n)
-    if kind == 1 {
+    if kind == JSON_NULL {
         mut r = buf_str(b, "null")
     }
-    if kind == 2 {
+    if kind == JSON_FALSE {
         mut r = buf_str(b, "false")
     }
-    if kind == 3 {
+    if kind == JSON_TRUE {
         mut r = buf_str(b, "true")
     }
-    if kind == 4 {
+    if kind == JSON_NUMBER {
         mut r = buf_add(b, s[tape[n * 4 + 1]..tape[n * 4 + 2]])
     }
-    if kind == 5 {
+    if kind == JSON_STRING {
         let t: [u8] = make([u8], 0)
         let m: i64 = json_str_max(tape, n)
         if m > 0 {
@@ -792,10 +803,10 @@ fn json_put_node(b: *Buf, s: [u8], tape: [i64], n: i64) (r: i64) {
             mut r = buf_str(b, "\"\"")
         }
     }
-    if kind == 6 || kind == 7 {
+    if kind == JSON_ARRAY || kind == JSON_OBJECT {
         let end: i64 = json_next(tape, n)
         let k: i64 = n + 1
-        if kind == 6 {
+        if kind == JSON_ARRAY {
             mut r = buf_byte(b, '[')
         } else {
             mut r = buf_byte(b, '{')
@@ -804,13 +815,13 @@ fn json_put_node(b: *Buf, s: [u8], tape: [i64], n: i64) (r: i64) {
             if k > n + 1 {
                 mut r = buf_byte(b, ',')
             }
-            if kind == 7 {
+            if kind == JSON_OBJECT {
                 mut k = json_put_node(b, s, tape, k)
                 mut r = buf_byte(b, ':')
             }
             mut k = json_put_node(b, s, tape, k)
         }
-        if kind == 6 {
+        if kind == JSON_ARRAY {
             mut r = buf_byte(b, ']')
         } else {
             mut r = buf_byte(b, '}')

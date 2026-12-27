@@ -2906,7 +2906,7 @@ fn hub_args(s: [u8], tape: [i64]) (r: i64) {
     mut r = 0
     if list >= 0 {
         mut n = json_count(tape, list)
-        if json_kind(tape, list) != 6 || n > 1000 {
+        if json_kind(tape, list) != JSON_ARRAY || n > 1000 {
             mut n = -1
         }
     }
@@ -2922,9 +2922,9 @@ fn hub_args(s: [u8], tape: [i64]) (r: i64) {
             let a: i64 = json_item(tape, list, i)
             let k: i64 = 0
             __mem_store(r + 16 + i * 8, text)
-            if json_kind(tape, a) == 5 {
+            if json_kind(tape, a) == JSON_STRING {
                 mut k = json_str(s, tape, a, view([u8], text, room - 1))
-            } else if json_kind(tape, a) == 4 {
+            } else if json_kind(tape, a) == JSON_NUMBER {
                 let from: i64 = tape[a * 4 + 1]
                 mut k = tape[a * 4 + 2] - from
                 let e: i64 = buf_copy(text, s.ptr + from, k)
@@ -3123,11 +3123,11 @@ fn hub_places(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64) (r: 
     let e: i64 = 0
     let members: *Buf = 0   // the nodes of a group of the overlay network
     if v >= 0 {
-        if json_kind(tape, v) == 6 {
+        if json_kind(tape, v) == JSON_ARRAY {
             mut list = 1
             mut n = json_count(tape, v)
         }
-        if json_kind(tape, v) == 5 && g_ov != 0 {
+        if json_kind(tape, v) == JSON_STRING && g_ov != 0 {
             let w: i64 = hub_string(s, tape, v)
             let wv: [u8] = cs(w)
             if wv.len > 10 && same(wv[..10], "net:group:") == 1 {
@@ -3193,7 +3193,7 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
     if v < 0 {
         mut kind = 1
     } else {
-        if json_kind(tape, v) == 5 {
+        if json_kind(tape, v) == JSON_STRING {
             if json_str_is(s, tape, v, "here") == 1 {
                 mut kind = 1
             } else if json_str_is(s, tape, v, "join") == 1 {
@@ -3227,7 +3227,7 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
                 mut e = cat_free(w)
             }
         }
-        if json_kind(tape, v) == 7 {
+        if json_kind(tape, v) == JSON_OBJECT {
             mut url = json_member(s, tape, v, "url")
             mut token = json_member(s, tape, v, "token")
             if url >= 0 && token >= 0 {
@@ -3482,19 +3482,19 @@ fn hub_ask(c: *Http, id: i64) (r: *Load) {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
     } else if json_parse(s, tape) < 1 {
         mut e = refuse(c, 400, "the body is no JSON object: {\"hosts\":{NAME:PLACE,...},\"args\":[...],\"seconds\":N}")
-    } else if json_kind(tape, 0) != 7 {
+    } else if json_kind(tape, 0) != JSON_OBJECT {
         mut e = refuse(c, 400, "the body is no JSON object: {\"hosts\":{NAME:PLACE,...},\"args\":[...],\"seconds\":N}")
     } else {
         mut e = json_member(s, tape, 0, "seconds")
         if e >= 0 {
             mut seconds = json_int(s, tape, e)
-            if json_kind(tape, e) != 4 || seconds < 1 || (g_max_seconds > 0 && seconds > g_max_seconds) {
+            if json_kind(tape, e) != JSON_NUMBER || seconds < 1 || (g_max_seconds > 0 && seconds > g_max_seconds) {
                 mut seconds = -1
             }
         }
         mut e = json_member(s, tape, 0, "hosts")
         if e >= 0 {
-            if json_kind(tape, e) != 7 {
+            if json_kind(tape, e) != JSON_OBJECT {
                 mut seconds = -2
             }
         }
@@ -3579,7 +3579,7 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
     mut r = 0
     if k == 0 {
         if json_parse(d, desc) > 0 {
-            if json_kind(desc, 0) == 7 && json_member(d, desc, 0, "graph") > 0 {
+            if json_kind(desc, 0) == JSON_OBJECT && json_member(d, desc, 0, "graph") > 0 {
                 mut nodes = json_member(d, desc, 0, "nodes")
                 mut version = json_member(d, desc, 0, "version")
                 if version > 0 {

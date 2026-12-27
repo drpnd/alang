@@ -536,7 +536,7 @@ fn stand_places(g: *Graph, c: *Http, s: [u8], tape: [i64], v: i64) (r: i64) {
     let e: i64 = 0
     let list: *Standby = __malloc(8 * __size_of(Standby))
     let probe: *Part = __alloca(__size_of(Part))
-    if json_kind(tape, v) == 6 {
+    if json_kind(tape, v) == JSON_ARRAY {
         mut n = json_count(tape, v)
     }
     mut g.standbys = list
@@ -547,12 +547,12 @@ fn stand_places(g: *Graph, c: *Http, s: [u8], tape: [i64], v: i64) (r: i64) {
     }
     while i < n && r == 1 {
         let o: i64 = v
-        if json_kind(tape, v) == 6 {
+        if json_kind(tape, v) == JSON_ARRAY {
             mut o = json_item(tape, v, i)
         }
         let url: i64 = 0
         let token: i64 = 0
-        if json_kind(tape, o) == 5 {
+        if json_kind(tape, o) == JSON_STRING {
             let w: i64 = hub_string(s, tape, o)
             if hosts_file(cs(w)) == 1 {
                 mut url = g_host_url
@@ -560,7 +560,7 @@ fn stand_places(g: *Graph, c: *Http, s: [u8], tape: [i64], v: i64) (r: i64) {
             }
             mut e = cat_free(w)
         }
-        if json_kind(tape, o) == 7 {
+        if json_kind(tape, o) == JSON_OBJECT {
             let a: i64 = json_member(s, tape, o, "url")
             let b: i64 = json_member(s, tape, o, "token")
             if a >= 0 && b >= 0 {
