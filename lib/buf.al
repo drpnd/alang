@@ -156,7 +156,7 @@ fn buf_num(b: *Buf, v: i64) (r: i64) {
         mut n = 0 - n
     }
     if n == 0 {
-        __byte_store(t, i, 48)
+        __byte_store(t, i, '0')
         mut i = i - 1
     }
     while n != 0 {
@@ -165,7 +165,7 @@ fn buf_num(b: *Buf, v: i64) (r: i64) {
         mut i = i - 1
     }
     if v < 0 {
-        __byte_store(t, i, 45)
+        __byte_store(t, i, '-')
         mut i = i - 1
     }
     mut r = buf_bytes(b, t + i + 1, 31 - i)

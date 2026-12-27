@@ -32,7 +32,7 @@ fn put_num(fd: i64, n: i64) (r: i64) {
         mut n = 0 - n
     }
     if n == 0 {
-        __byte_store(g_out, i, 48)
+        __byte_store(g_out, i, '0')
         mut i = i - 1
     }
     while n > 0 {
@@ -41,7 +41,7 @@ fn put_num(fd: i64, n: i64) (r: i64) {
         mut i = i - 1
     }
     if neg == 1 {
-        __byte_store(g_out, i, 45)
+        __byte_store(g_out, i, '-')
         mut i = i - 1
     }
     mut r = __os_write(fd, g_out + i + 1, 30 - i)

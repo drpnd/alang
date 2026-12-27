@@ -1422,7 +1422,7 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
     let content: i64 = __alloca(152)
     let cn: i64 = 98 + hl
     for i in 0..64 {
-        __byte_store(content, i, 32)
+        __byte_store(content, i, ' ')
     }
     mut e = buf_copy(content + 64, "TLS 1.3, server CertificateVerify", 33)
     __byte_store(content, 97, 0)
