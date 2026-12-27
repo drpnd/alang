@@ -406,6 +406,7 @@ every push, on macOS and Linux.
 ./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)
 ./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
 bash lib/tests/run.sh                  # the libraries (among them BLAKE3, the store with dfvm-store, and the store in a graph)
+bash lib/tests/run.sh json tls         # the tests of some libraries, by name
 bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
 bash examples/mailagent/tests/run.sh   # the mail agent of examples/mailagent, with the IMAP server of examples/mail and a server that plays the model
 bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python
@@ -432,7 +433,7 @@ alang/
 │   ├── daemon/         # dfvmd: runs DFVM programs that come over HTTP
 │   ├── control/        # dfvm-control: the control plane of an overlay network of daemons
 │   └── store/          # dfvm-store: the store of objects from the shell
-├── lib/                # Libraries: buffers, lists and maps, JSON, a line editor for the terminal, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, an agent that reads mail, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries (lib/README.md is their map): buffers, lists and maps, JSON, a line editor for the terminal, a store of objects named by their hash, sockets, datagrams, HTTP, mail (SMTP, IMAP, mailboxes), LDAP, TLS, QUIC, encrypted connections, language models, agents and bots, an agent that reads mail, processes, file systems in user space (FUSE), Apple's GPU (MLX and Metal), graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # Example programs (examples/README.md is their map)
@@ -519,7 +520,7 @@ writes the same assembly.
   [quick reference](docs/guide/quickref.md)); `docs/guide/make_html.py`
   writes it and the manual as HTML pages
 - [Syntax (EBNF)](SYNTAX.md)
-- [DFVM assembly](dfvm/ASSEMBLY.md) and [DFVM instructions](dfvm/Instruction.md)
+- [DFVM assembly](dfvm/ASSEMBLY.md): the text format and every instruction
 - [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)
 - [A library for LLM inference](lib/llm/README.md): Gemma 4, GLM-5, Llama,
   Qwen 3.5 and others on the CPU and on Apple's GPU

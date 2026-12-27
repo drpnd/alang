@@ -24,3 +24,6 @@ xcuserdata/
 
 # The HTML pages of the guide (docs/guide/make_html.py)
 docs/guide/html/
+
+# The working folder of tools and tests (AGENTS.md, "Boundaries")
+tmp/

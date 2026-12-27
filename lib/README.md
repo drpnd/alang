@@ -108,7 +108,8 @@ script writes, the comment at the top of that file names the script.
 
 ## Tests
 
-`lib/tests/run.sh [PORT]` runs them all (`selfhost/tests/run_all.sh lib`).
+`lib/tests/run.sh [PORT]` runs them all (`selfhost/tests/run_all.sh lib`),
+and `lib/tests/run.sh [PORT] json tls` the tests named.
 The test of a library `NAME` is a program `tests/NAME_test.al`, which
 reads commands from its standard input and prints one line for each, and
 a check `tests/NAME_check.py` (or `.js`), which sends the commands and
