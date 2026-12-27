@@ -18,7 +18,7 @@ class Between:
     is passed on; None: nothing from now on, but the connection stays."""
     def __init__(self, d, change=lambda way, at, data: data):
         self.d, self.change = d, change
-        self.seen = [b'', b'']
+        self.conns = []         # what went each way through every connection
         self.s = socket.create_server(('127.0.0.1', 0))
         self.place = dict(d.place, url='http://127.0.0.1:%d' % self.s.getsockname()[1])
         self.all = []
@@ -32,16 +32,29 @@ class Between:
                 return
             t = socket.create_connection(('127.0.0.1', self.d.port))
             self.all += [c, t]
-            self.seen = [b'', b'']
-            threading.Thread(target=self.pump, args=(0, c, t), daemon=True).start()
-            threading.Thread(target=self.pump, args=(1, t, c), daemon=True).start()
+            seen = [b'', b'']
+            self.conns.append(seen)
+            threading.Thread(target=self.pump, args=(0, c, t, seen), daemon=True).start()
+            threading.Thread(target=self.pump, args=(1, t, c, seen), daemon=True).start()
 
-    def pump(self, way, a, b):
+    @property
+    def seen(self):
+        """What went each way through the last connection that began as an
+        encrypted link (the last connection, when none did).  A daemon may
+        open another connection to the same place while that one is in
+        use, the link of a run for objects of the store: its bytes are its
+        own, and it does not take the place of the link that is looked at."""
+        for seen in reversed(self.conns):
+            if seen[0][:8] == noise.HELLO:
+                return seen
+        return self.conns[-1] if self.conns else [b'', b'']
+
+    def pump(self, way, a, b, seen):
         silent = False
         try:
             while data := a.recv(65536):
-                at = len(self.seen[way])
-                self.seen[way] += data
+                at = len(seen[way])
+                seen[way] += data
                 if not silent:
                     data = self.change(way, at, data)
                     silent = data is None
