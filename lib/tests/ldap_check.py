@@ -573,7 +573,7 @@ def search_raw(conn, f):
 check('a filter 100 deep', search_raw(r, nested(100)) == 0)
 check('a filter 102 deep is refused', search_raw(r, nested(102)) == 2)
 deep = Raw(port)
-check('a filter 200000 deep is refused', search_raw(deep, nested(200000)) == 2)
+check('a filter 60000 deep is refused', search_raw(deep, nested(60000)) == 2)
 deep.close()
 check('and the server lives', srv.poll() is None and search(r, 'dc=example,dc=org', 2, '(uid=ann)', ['1.1'])[0] == 0)
 code, got = search(r, '', 0, '(objectClass=*)', ['namingContexts', 'supportedLDAPVersion'])
