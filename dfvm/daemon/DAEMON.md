@@ -614,10 +614,13 @@ other daemon at the address that the hub has for it, sends `dfvm-l1`, a
 line end and the id, makes the encrypted connection of "Between daemons"
 with the secret of the link in the place of the token, and asks `POST
 /v1/links/ID` with `Upgrade: dfvm-edge`. After the answer 101 the frames
-of `lib/graph.al` for these edges go both ways. A connection that came
-with the id of a link may make this one request only, and only while that
-graph waits for it; the secret opens nothing else, and only for this
-graph.
+of `lib/graph.al` for these edges go both ways. The reader's daemon drops
+one: how many more values the reader may have (C) after the reader said
+that it reads the edge no more (K). A part may send them in that order;
+the hub ignores such a C, and the writer would stop at it. A connection
+that came with the id of a link may make this one request only, and only
+while that graph waits for it; the secret opens nothing else, and only
+for this graph.
 
 So the daemon that dials must reach the other one at the address in the
 request (with the hosts of `DIR/hosts`, at that address on the hub). When

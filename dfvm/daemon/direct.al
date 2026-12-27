@@ -80,6 +80,10 @@ const DIRECT_GRACE_SILENT = 4000000000
 // because nothing came over it, and say so.
 const DIRECT_GRACE = 5000000000
 
+// The bit of an edge's word in droles once the K of its reader has gone
+// over the link (direct_from_part); below it the role and the link.
+const DIRECT_K_SENT = 65536
+
 // === The hub: which edges, and their links ===
 
 // The hub plans the edges of g that go directly (the request had
@@ -314,7 +318,7 @@ fn direct_role(g: *Graph, e: i64) (r: i64) {
     if g.droles != 0 && e >= 0 && e < 1024 { mut r = __mem_load(g.droles + e * 8) & 255 }
 }
 fn direct_link(g: *Graph, e: i64) (r: *DLink) {
-    mut r = g.dlinks + ((__mem_load(g.droles + e * 8) >> 8) - 1) * __size_of(DLink)
+    mut r = g.dlinks + (((__mem_load(g.droles + e * 8) >> 8) & 255) - 1) * __size_of(DLink)
 }
 
 // A frame for the link l: now, or when it is there.
@@ -330,6 +334,14 @@ fn direct_out(l: *DLink, f: i64, n: i64) (r: i64) {
 
 // A frame of the part, on the daemon that runs it for another one: 1 when
 // it goes over a link (or nowhere), 0 when it goes to the hub.
+//
+// A part says how many more values of an edge it may have (C) in one
+// coroutine (graph_receiver of lib/graph.al), and that no node of it reads
+// the edge any more (K) in another (graph_ends): its last C may come after
+// its K.  The hub takes such a C and does nothing with it; the part that
+// writes the edge has closed its channel of C at the K, and a C then would
+// end it ("the daemon sent something that does not fit this graph").  So a
+// C after the K of its edge goes nowhere.
 fn direct_from_part(g: *Graph, f: i64, n: i64) (r: i64) {
     let kind: i64 = (__mem_load(f) >> 32) & 255
     let e: i64 = (__mem_load(f) >> 48) & 65535
@@ -337,7 +349,11 @@ fn direct_from_part(g: *Graph, f: i64, n: i64) (r: i64) {
     mut r = 0
     // D and E of the writer, C and K of the reader; B and F nobody wants
     if (role == 1 && (kind == 'D' || kind == 'E')) || (role == 2 && (kind == 'C' || kind == 'K')) {
-        mut r = direct_out(direct_link(g, e), f, n)
+        let word: i64 = __mem_load(g.droles + e * 8)
+        if kind != 'C' || (word & DIRECT_K_SENT) == 0 {
+            mut r = direct_out(direct_link(g, e), f, n)
+        }
+        if kind == 'K' { __mem_store(g.droles + e * 8, word | DIRECT_K_SENT) }
         mut r = 1
     }
     if role == 2 && (kind == 'B' || kind == 'F') { mut r = 1 }
