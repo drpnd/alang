@@ -117,19 +117,30 @@ when the assembler writes the program).
 ```alang
 import "lib/sys.al"
 
-fn main() (r: i64) {
+// Whether the program was built for a system with files and processes.
+fn has_files() (r: bool) {
     match sys_os() {
-        SysMacos => println("macOS"),
-        SysLinux => println("Linux"),
-        _ => println("another system")
+        SysMacos | SysLinux | SysFreebsd => true,
+        SysWeb => false,
+    }
+}
+
+fn main() (r: i64) {
+    if has_files() {
+        println("files and processes")
+    } else {
+        println("a page")
     }
     mut r = 0
 }
 ```
 
 ```output
-macOS
+files and processes
 ```
+
+It prints the same on macOS, Linux and FreeBSD, and `a page` when it is
+built with `--target=web`.
 
 ## A project of your own
 
