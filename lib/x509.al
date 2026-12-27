@@ -904,8 +904,17 @@ struct X509Path {
     used: [bool],
     now: i64,
     depth: i64,         // the certificates of the path found
-    any_use: bool       // CAs need not allow serverAuth (x509_check_chain)
+    any_use: bool,      // CAs need not allow serverAuth (x509_check_chain)
+    checks: i64         // the signatures checked so far, at most
+                        // X509_MAX_CHECKS
 }
+
+// The most signatures that the search for a path checks.  A chain that is
+// right needs one for each certificate.  The search tries every
+// certificate that may have issued the one before, so certificates that
+// all issue each other (one name, one key) could be put in every order:
+// fifteen of them, which any server can send, took days.
+const X509_MAX_CHECKS = 100
 
 // true when the certificate k may issue c, at the depth d of c (0 the
 // server's certificate): a CA that may sign certificates, whose path
@@ -923,6 +932,8 @@ fn x509_issues(st: *X509Path, k: *X509, c: *X509, d: i64, root: bool, leaf: *X50
     }
     if k.path_len >= 0 && k.path_len < d { return }
     if !x509_within(leaf, k) { return }
+    mut st.checks = st.checks + 1
+    if st.checks > X509_MAX_CHECKS { return }
     mut r = x509_signed_by(c, k)
 }
 
@@ -987,6 +998,7 @@ fn x509_check(s: *X509Store, chain: [[u8]], host: [u8], now: i64) (r: i64) {
         } else {
             mut r = 2
             mut g_x509_err = "the certificates do not go up to a known root"
+            if st.checks > X509_MAX_CHECKS { mut g_x509_err = "the certificates can be put in too many orders: no path to a root was found in the first 100 signatures" }
         }
     }
     free(st.certs)
@@ -1030,6 +1042,7 @@ fn x509_check_chain(s: *X509Store, chain: [[u8]], now: i64) (r: i64) {
         } else {
             mut r = 2
             mut g_x509_err = "the certificates do not go up to a known root"
+            if st.checks > X509_MAX_CHECKS { mut g_x509_err = "the certificates can be put in too many orders: no path to a root was found in the first 100 signatures" }
         }
     }
     free(st.certs)

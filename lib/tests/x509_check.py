@@ -256,6 +256,22 @@ for a, w, name in zip(out, want, names):
     else:
         check(name, a == w, f'{a!r}, not {w!r}')
 
+# certificates that all issue each other: twelve of one name and one key,
+# and a server's certificate of that issuer.  No path goes to a root, and
+# the search for one tried them in every order: seven took 43 seconds,
+# every one more seven times as long.  It checks 100 signatures at most.
+mk = key('P-256')
+many = [root(mk, 'many of one name') for _ in range(12)]
+ml = issue(key('P-256'), 'test.example', many[0], mk, leaf_lines())
+t0 = time.time()
+try:
+    p = subprocess.run(cmd, input=f'roots {der(r1).hex()}\ncheck 0 test.example {chain(ml, *many)}\n', capture_output=True, text=True, timeout=60)
+    out, code = p.stdout.split('\n')[:-1], p.returncode
+except subprocess.TimeoutExpired:
+    out, code = ['no answer in a minute'], -1
+took = time.time() - t0
+check('twelve certificates that issue each other: no path, soon', code == 0 and out[-1:] == ['2'] and took < 20, f'{out[-1:]} {took:.1f} s')
+
 # the roots of the system: they parse, and a chain of a public server goes
 # up to one of them when the network lets openssl fetch it
 out, code = run(['system'])
