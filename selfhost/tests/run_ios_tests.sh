@@ -169,7 +169,7 @@ if [ -n "$SIM_SDK" ]; then
     done
     if python3 "$ROOT/ios/alang-xcode.py" --check --project Examples --root "$ROOT" \
             "$ROOT/examples/ios" "$ROOT/examples/ios/life.al" "$ROOT/examples/ios/gallery.al" \
-            "$ROOT/examples/ios/notes.al:::local"; then
+            --plist "$ROOT/examples/ios/gallery.plist" "$ROOT/examples/ios/notes.al:::local"; then
         pass "examples/ios: Examples.xcodeproj is what ios/alang-xcode.py writes"
     else
         fail "examples/ios: Examples.xcodeproj differs (examples/ios/build.sh --project)"
