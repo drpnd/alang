@@ -44,6 +44,7 @@ verify|the proofs of contracts (needs Z3)|selfhost/tests/run_verify_tests.sh
 lib|the libraries in lib/|lib/tests/run.sh
 zkp|the zero-knowledge proofs of examples/zkp|examples/zkp/tests/run.sh
 trie|Poptrie and Palmtrie of examples/trie, also against Python|examples/trie/tests/run.sh
+totp|the one-time passwords of examples/totp, against Python|examples/totp/tests/run.sh
 net|the servers and clients of examples/net|examples/net/tests/run.sh
 fuse|file systems in user space: lib/fuse.al and examples/fuse, mounted where FUSE is there|examples/fuse/tests/run.sh
 mail|the mail system of examples/mail: SMTP, IMAP and LDAP|examples/mail/tests/run.sh
@@ -57,7 +58,7 @@ mlx|lib/mlx.al and examples/mlx on the GPU of Apple silicon, against NumPy (macO
 llm|the LLM library against transformers and tokenizers (needs torch)|lib/llm/tests/run.sh
 qemu|machine code for other processors under QEMU|selfhost/tests/run_qemu_tests.sh
 '
-DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp trie net fuse mail agent mailagent guide daemon"
+DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp trie totp net fuse mail agent mailagent guide daemon"
 SLOW="daemon"
 EXTRA="ios gemma mlx llm qemu"
 

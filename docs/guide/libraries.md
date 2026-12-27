@@ -29,12 +29,14 @@ that before you use one.
 | `lib/spawn.al` | coroutines whose memory is given back at their end | |
 | `lib/msg.al` | messages: blocks of bytes for channels (`chan<msg>`) | |
 | `lib/graph.al` | runs a `graph` block, here or over several hosts; the parts of a graph (`source`, `map`, `merge`, ...) | buf, msg |
-| `lib/sha256.al`, `lib/sha512.al`, `lib/sha3.al` | SHA-256 (also in pieces), HMAC-SHA256 and HKDF-SHA256; SHA-512, SHA-384 and HMAC-SHA384; SHA-3 and SHAKE | |
+| `lib/sha256.al`, `lib/sha512.al`, `lib/sha3.al` | SHA-256 (also in pieces), HMAC-SHA256 and HKDF-SHA256; SHA-512, SHA-384, HMAC-SHA384 and HMAC-SHA512; SHA-3 and SHAKE | |
+| `lib/sha1.al` | SHA-1 and HMAC-SHA1, for the protocols that still name them (one-time passwords) | |
 | `lib/aes.al` | AES (128, 192 and 256 bits) and AES-GCM, in constant time | |
 | `lib/blake2b.al` | BLAKE2b, with a key or without, at once or in pieces | |
 | `lib/blake3.al` | BLAKE3: plain, with a key, as a key derivation; any length of output; large inputs on every processor; the tree of an input and proofs of its ranges | |
 | `lib/store.al` | the store: objects that never change, named by the hash of their bytes (blobs, trees), references of five numbers, names that swap, pins, a collector ([below](#the-store-objects-and-names)) | blake3, os, str, buf, set |
 | `lib/argon2.al` | Argon2id: a key from a password, with as much memory as you say | blake2b |
+| `lib/totp.al` | one-time passwords: TOTP (RFC 6238) and HOTP (RFC 4226), the codes of authenticator apps, with HMAC-SHA1, -SHA256 or -SHA512; secrets in base32, otpauth:// URIs, a check of the codes that takes each once ([below](#one-time-passwords)) | sha1, sha256, sha512, base32, str, sys |
 | `lib/bls12381.al` | the curve BLS12-381: its fields, the groups G1 and G2, the pairing, hashing to G1 (RFC 9380) | sha256 |
 | `lib/bbs.al` | BBS signatures and their proofs that show some messages and hide the rest | bls12381 |
 | `lib/ristretto255.al` | the group ristretto255 (RFC 9496): a group of prime order on edwards25519 | secure |
@@ -54,6 +56,7 @@ that before you use one.
 | `lib/mime.al` | a mail read and written with MIME: the tree of its parts, their texts in UTF-8, encoded words, the parameters of RFC 2231; a message from its fields and parts | mail, charset, base64 |
 | `lib/charset.al` | text in the character sets of mail and the web to UTF-8, as the Encoding Standard of WHATWG decodes it (ISO-2022-JP, Shift_JIS, EUC-JP, GB18030, Big5, EUC-KR, KOI8, ISO-8859, windows-125x, UTF-16) | buf |
 | `lib/base64.al` | base64, written and read (with the folds of MIME) | buf |
+| `lib/base32.al` | base32 (RFC 4648), written and read, the reading in a time that does not depend on the text | buf |
 | `lib/mail.al` | the header of a mail: its fields, unfolded, and the addresses in them (RFC 5322); the words of the results of checks | buf |
 | `lib/spf.al`, `lib/dkim.al`, `lib/dmarc.al` | the checks of a mail's sender: SPF, DKIM signatures, DMARC and organizational domains | mail, dns, base64, x509, map |
 | `lib/mailauth.al` | the three checks at once, and the field Authentication-Results | dmarc |
@@ -74,8 +77,9 @@ is read once. The functions of a library carry its name as a prefix
 (`g_net_step`): do not use these names in your program. The tests of the
 libraries are `bash lib/tests/run.sh`.
 
-`lib/json.al`, `lib/sha256.al`, `lib/sha512.al` and `lib/blake2b.al`
-keep nothing between calls (what a call needs is in the memory you give
+`lib/json.al`, `lib/sha1.al`, `lib/sha256.al`, `lib/sha512.al`,
+`lib/blake2b.al`, `lib/base32.al` and `lib/totp.al` keep nothing between
+calls (what a call needs is in the memory you give
 it and on its stack), so several threads may parse and hash at once, each
 with a tape or a state of its own; `lib/tests/threads_test.al` does that
 on every processor. Most other libraries keep a little in globals (an
@@ -97,6 +101,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [The store: objects and names](#the-store-objects-and-names) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
+[One-time passwords](#one-time-passwords) ·
 [Pairings and BBS](#pairings-and-bbs) ·
 [Zero-knowledge proofs](#zero-knowledge-proofs) ·
 [Language models](#language-models) ·
@@ -2509,6 +2514,8 @@ machine and [distributed](distributed.md) over several.
 | `hkdf_sha256(salt, ikm, info, out)` | HKDF-SHA256 (RFC 5869): `out.len` bytes, at most 8160 |
 | `sha512(data, d)`; `sha512_init`, `sha512_add`, `sha512_end` (`sha512_size()`) | SHA-512 |
 | `sha384(data, d)`, `sha384_init`, `sha384_end`; `hmac_sha384(key, message, mac)`, `hmac_sha384_init`, `_add`, `_end` | SHA-384 (48 bytes) and HMAC-SHA384 |
+| `hmac_sha512(key, message, mac)`; `hmac_sha512_init(st, key, kn)`, `_add`, `_end` (`hmac_sha512_size()`) | HMAC-SHA512 (64 bytes) |
+| `sha1(data, d)`; `sha1_init`, `sha1_add`, `sha1_end` (`sha1_size()`); `hmac_sha1(key, message, mac)`, `hmac_sha1_init`, `_add`, `_end` | SHA-1 (20 bytes) and HMAC-SHA1, of `lib/sha1.al`. SHA-1 is broken for collisions; HMAC-SHA1 is not, and one-time passwords use it. Nothing new should use SHA-1 |
 | `aes_key(ctx, key)`, `aes_gcm_seal(ctx, iv, aad, src, n, dst, tag)`, `aes_gcm_open(...)`, `aes_wipe(ctx)` | AES-GCM with a key of 16, 24 or 32 bytes and a nonce of 12 (`ctx` of `aes_size()` bytes); `open` gives 1 and decrypts only when the tag is right. Bitsliced, so no table is read at an index that depends on a secret; about 70 MB/s on an M-series Mac |
 | `sha3_256(data, d)`, `sha3_512(data, d)`, `shake256(data, out)` | SHA-3, SHAKE |
 | `blake2b(d, key, data)`; `blake2b_init(st, outlen, key, kn)`, `blake2b_add(st, p, n)`, `blake2b_end(st, out)` (`blake2b_size()`) | BLAKE2b (RFC 7693): `d.len` bytes (1 to 64) of the hash, with a key of 0 to 64 bytes (an empty one: none); 0, or -1 for lengths outside these. The key is marked `secret`; `blake2b_end` wipes the state |
@@ -2647,6 +2654,96 @@ outside this project has reviewed it. Its pieces (`x25519`,
 `lib/mlkem.al`) work on the web too, with the same results and the same
 time for any secret; a connection needs sockets, which a page does not
 have.
+
+## One-time passwords
+
+`lib/totp.al` makes and checks the codes of six or eight digits that an
+authenticator app shows for an account: TOTP (RFC 6238), a code for each
+step of 30 seconds of the time, and HOTP (RFC 4226), a code for each
+value of a counter. A server makes a secret for an account once, gives
+it to the app (an otpauth:// URI in a QR code, or the secret in base32
+to type), keeps it, and checks the codes that the person types after the
+password. An `Otp` is a secret and how its codes are made:
+
+| Call | |
+|---|---|
+| `Otp::totp(key)`, `Otp::hotp(key, counter)` | an `Otp` with a copy of the key (bytes): SHA-1, 6 digits, steps of 30 seconds from 1970, what every app does without being told otherwise |
+| `Otp::create(issuer, account)` | `Some(o)`: TOTP with a new random key of 20 bytes and its names; `None` when the system gave no random bytes |
+| `Otp::parse(uri)` | `Ok(o)` from an otpauth:// URI (the Key Uri Format of Google Authenticator: its label, `secret`, `issuer`, `algorithm`, `digits`, `period`, `counter`), or `Err(text)` that says what was not right |
+| `o.code(t)`, `o.text(t)`, `o.left(t)` | the code at the time `t` (seconds since 1970; HOTP: of `o.counter`) as a number, or -1; as text with its zeros (a new string); the seconds until it changes |
+| `o.verify(text, t, window)` | takes the code that a person typed (spaces between its digits are passed over): its step or counter, or -1 |
+| `o.uri()`, `o.secret_text()` | the otpauth:// URI, the key in base32 (new strings) |
+| `o.name(issuer, account)`, `o.free()` | names the account (copies); wipes the key and gives the memory back |
+| fields `key`, `alg` (`TOTP_SHA1`, `TOTP_SHA256`, `TOTP_SHA512`), `digits` (6 to 10), `period`, `t0`, `counter`, `hotp`, `issuer`, `account` | how the codes are made; set them after `Otp::totp` |
+
+`o.counter` is the first counter (HOTP) or step of the time (TOTP) whose
+code `verify` still takes. `verify` takes the codes of the steps from
+`window` before the step of `t` to `window` after it (1 for the delay of
+a network: RFC 6238, 5.2, asks for at most one step back), or of the
+counters from `counter` to `window` ahead of it (RFC 4226, 7.4), and
+moves `counter` past the code it took, so that no code is taken twice:
+keep `counter` with the account, beside its key.
+
+<!-- check: run -->
+```alang
+import "lib/totp.al"
+
+fn main() (r: i64) {
+    // the URI that an app reads from a QR code; the secret of RFC 6238
+    let uri = "otpauth://totp/Example:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example&digits=8"
+    let Ok(o) = Otp::parse(uri) else {
+        return 1
+    }
+    println(o.text(59))                     // the code at 00:00:59 UTC on 1970-01-01
+    println(o.left(59))                     // the seconds it stays
+    println(o.verify("9428 7082", 59, 1))   // the step it is of
+    println(o.verify("94287082", 59, 1))    // not twice
+    println(o.counter)
+    println(o.uri())
+    o.free()
+}
+```
+
+```output
+94287082
+1
+1
+-1
+2
+otpauth://totp/Example:alice%40example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example&digits=8
+```
+
+The functions under the methods are there for a program that keeps the
+parameters itself:
+
+| Call | |
+|---|---|
+| `hotp(key, c, digits, alg)` | the code of the counter `c`, or -1 for `digits` outside 6 to 10, an `alg` that is not one, or `c` below 0 |
+| `totp_step(t, t0, period)` | the step of the time `t`: `(t - t0) / period`, or -1 |
+| `hotp_find(key, code, from, to, digits, alg)` | the counter from `from` to `to` whose code is `code`, the first one, or -1 |
+| `totp_code(text, digits)`, `totp_text(code, digits)` | the number of a code as a person typed it (exactly `digits` digits), or -1; a code as text with its zeros |
+| `b32_put(b, bytes, pad)`, `b32_into(out, text)`, `b32_size(text)` | base32 of `lib/base32.al`: written at the end of a `Buf` (with `=` when `pad`), read (small letters, spaces and `-` are fine; the bytes, or -1) |
+
+The key is marked `secret` (and so is the text that `b32_into` reads),
+and the compiler checks that the time does not depend on it
+([language](language.md)): the four bytes of the HMAC are taken from
+every place and those of the right one kept with a mask, and the modulo
+10^digits is made by subtraction with masks. `hotp_find` and `verify`
+make and compare every code of the window, so their time does not tell
+whether, or where, the code was right. The code that the person typed is
+no secret, nor is whether it was right; the URI and `secret_text` show
+the key, and say so with `public(...)`. Give `b32_into` a text that your
+program also reads in other ways as `b32_into(out, public(text))`.
+
+The tests, `lib/tests/totp_check.py`, check 3,813 things against the
+values printed in RFC 4226 (appendix D) and RFC 6238 (appendix B),
+against a second implementation on Python's `hmac` (random keys,
+counters up to 2^63, times past 2038, every number of digits and every
+hash), base32 against `base64.b32encode` and `b32decode`, and the URIs
+against `urllib.parse`, also as WebAssembly. `examples/totp` has a
+command-line authenticator (both sides: `new`, `code`, `verify` with a
+file that keeps the counter) and the tables of the two RFCs made again
+([its README](../../examples/totp/README.md)).
 
 ## TLS
 

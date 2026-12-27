@@ -45,7 +45,9 @@ alang is a data flow programming language with a self-hosting compiler.
 
 Other directories: `lib/` (libraries in alang: buffers, lists and maps,
 JSON, a store of objects named by their BLAKE3 hash (`lib/store.al`,
-`lib/blake3.al`; its tool `dfvm-store` is `dfvm/store/store.al`), sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
+`lib/blake3.al`; its tool `dfvm-store` is `dfvm/store/store.al`),
+one-time passwords (`lib/totp.al`: HOTP, TOTP and otpauth:// URIs, with
+`lib/base32.al` and `lib/sha1.al`), sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
 servers, mailboxes on the disk), directories (LDAP), TLS, QUIC, encrypted
 connections, clients of language models, agents and bots, an agent that
 reads mail (`lib/mailagent.al`, with `lib/mailtext.al`), processes,
@@ -150,6 +152,9 @@ every push.
   against the plainest way to find the same, with their loops as written
   and interleaved (`--pipeline=0`, `1`, `2`), and against a second
   implementation in Python
+- `examples/totp/tests/run.sh`: the one-time passwords of
+  `examples/totp`: the tables of RFC 4226 and RFC 6238, and the
+  authenticator against a second implementation in Python
 - `examples/net/tests/run.sh`: the servers and clients of `examples/net`
   (UDP, QUIC, mail, HTTP, the notes server with its WebSocket) against
   each other

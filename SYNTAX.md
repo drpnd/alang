@@ -3619,6 +3619,9 @@ and the PEM and DER it is read from, their shape public) with
 `lib/dkim.al` (the key of a signer), the hashes and HMAC, the key of `lib/blake2b.al`,
 `lib/argon2.al` (the password, the secret and the tag; the blocks that
 its second half reads by their data are public, as RFC 9106 has it),
+`lib/totp.al` (the key of one-time passwords: the code is shown, and
+whether a code was right is public) with `lib/base32.al` (the text that
+`b32_into` reads),
 `lib/bls12381.al` and `lib/ristretto255.al` (the scalars of a product),
 `lib/bbs.al` (the secret key, the signature, the messages and the random
 scalars of a proof) and `lib/zkp.al` (the numbers and blindings of

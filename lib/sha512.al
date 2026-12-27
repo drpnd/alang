@@ -1,10 +1,12 @@
 // lib/sha512.al: SHA-512 (FIPS 180-4), which Ed25519 (lib/ed25519.al)
-// needs, SHA-384 and HMAC-SHA384 (TLS_AES_256_GCM_SHA384 of lib/tls.al).
+// needs, SHA-384, HMAC-SHA384 (TLS_AES_256_GCM_SHA384 of lib/tls.al) and
+// HMAC-SHA512 (one-time passwords of lib/totp.al).
 //
 //   let d: [u8] = make([u8], 64)
 //   let e: i64 = sha512(data, d)          // the 64 bytes of the digest
 //   mut e = sha384(data, d)               // the 48 bytes of SHA-384
 //   mut e = hmac_sha384(key, data, d)     // the 48 bytes of HMAC-SHA384
+//   mut e = hmac_sha512(key, data, d)     // the 64 bytes of HMAC-SHA512
 //
 // A message in pieces, in a state the caller keeps (sha512_size() bytes,
 // which hold the constants too, so no global is shared):
@@ -16,7 +18,8 @@
 //
 // sha384_init and sha384_end in place of sha512_init and sha512_end give
 // SHA-384; hmac_sha384_init (a state of hmac_sha384_size() bytes),
-// hmac_sha384_add and hmac_sha384_end give HMAC-SHA384 in pieces.
+// hmac_sha384_add and hmac_sha384_end give HMAC-SHA384 in pieces, and
+// hmac_sha512_init, _add and _end (hmac_sha512_size()) HMAC-SHA512.
 //
 // The state at st:
 //   0      8 words   the hash so far
@@ -315,4 +318,61 @@ fn hmac_sha384(key: [u8], message: [u8], out: [u8]) (r: i64) {
     mut r = hmac_sha384_init(st, key.ptr, key.len)
     mut r = hmac_sha384_add(st, message.ptr, message.len)
     mut r = hmac_sha384_end(st, out.ptr)
+}
+
+// === HMAC-SHA512 ===
+
+fn hmac_sha512_size() (r: i64) {
+    mut r = 2976
+}
+
+// A state of HMAC-SHA512 for the key of kn bytes at key (any length; a
+// key longer than 128 bytes is hashed first).
+fn hmac_sha512_init(st: i64, key: i64, kn: i64) (r: i64) {
+    let k: i64 = __alloca(128)
+    let pad: i64 = __alloca(128)
+    mut r = sha512_zero(k, 128)
+    if kn > 128 {
+        mut r = sha512_init(st)
+        mut r = sha512_add(st, key, kn)
+        mut r = sha512_end(st, k)
+    } else {
+        for i in 0..kn {
+            __byte_store(k, i, __byte_load(key, i))
+        }
+    }
+    for i in 0..128 {
+        __byte_store(pad, i, __byte_load(k, i) ^ 54)
+    }
+    mut r = sha512_init(st)
+    mut r = sha512_add(st, pad, 128)
+    for i in 0..128 {
+        __byte_store(pad, i, __byte_load(k, i) ^ 92)
+    }
+    mut r = sha512_init(st + 1488)
+    mut r = sha512_add(st + 1488, pad, 128)
+    mut r = sha512_zero(k, 128)
+    mut r = sha512_zero(pad, 128)
+}
+
+fn hmac_sha512_add(st: i64, p: i64, n: i64) (r: i64) {
+    mut r = sha512_add(st, p, n)
+}
+
+// The 64 bytes of the code at out; the state is wiped.
+fn hmac_sha512_end(st: i64, out: i64) (r: i64) {
+    let inner: i64 = __alloca(64)
+    mut r = sha512_end(st, inner)
+    mut r = sha512_add(st + 1488, inner, 64)
+    mut r = sha512_end(st + 1488, out)
+    mut r = sha512_zero(st, 2976)
+    mut r = sha512_zero(inner, 64)
+}
+
+// The code of message under key into the 64 bytes of out.
+fn hmac_sha512(key: [u8], message: [u8], out: [u8]) (r: i64) {
+    let st: i64 = __alloca(2976)
+    mut r = hmac_sha512_init(st, key.ptr, key.len)
+    mut r = hmac_sha512_add(st, message.ptr, message.len)
+    mut r = hmac_sha512_end(st, out.ptr)
 }

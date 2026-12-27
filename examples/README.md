@@ -57,3 +57,4 @@ runs them as WebAssembly, and `run_ios_tests.sh` in the iOS simulator.
 | [`fuse/`](fuse/README.md) | file systems in user space: `hellofs.al` and `memfs.al` |
 | [`trie/`](trie/README.md) | Poptrie and Palmtrie, the tables of routers and packet filters, with lookups of many keys at once |
 | [`zkp/`](zkp/README.md) | zero-knowledge proofs on the Ed25519 group: Schnorr, a range proof, 3-coloring, Bulletproofs |
+| [`totp/`](totp/README.md) | one-time passwords (TOTP and HOTP): an authenticator on the command line, the server's side too, and the tables of RFC 4226 and RFC 6238 |

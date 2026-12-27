@@ -208,8 +208,10 @@ signing), `dmarc`, `mailauth` (all three, Authentication-Results);
 of five numbers, `r.view()` maps it; trees, names that swap, pins, a
 collector; `dfvm-store` in the shell), `blake3` (also large inputs on
 every processor, and proofs of ranges);
-`sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `blake2b`,
-`argon2` (Argon2id, for passwords), `aes` (AES-GCM), `mlkem`, `secure`
+`sha256` (and HMAC, HKDF), `sha512` (and SHA-384, HMAC-SHA512), `sha1`
+(and HMAC-SHA1), `sha3`, `blake2b`, `argon2` (Argon2id, for passwords),
+`totp` (one-time passwords: `Otp::parse(uri)`, `o.text(time_now_s())`,
+`o.verify(code, t, 1)`; HOTP, otpauth:// URIs), `base32`, `aes` (AES-GCM), `mlkem`, `secure`
 (encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`
 (checks, and signatures in constant time), `p384`, `x509` (Web PKI),
 `tls` (TLS 1.3 server and client, post-quantum), `bls12381` (pairings),
