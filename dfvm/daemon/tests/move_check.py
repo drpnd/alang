@@ -333,15 +333,28 @@ try:
             # outside a group the graph ends, as for any node
             g.all()
             check('spawn: a killed process outside a group', g.end.get('error') == 'ended by signal 9', g.lines[1:])
-    g = Spawning([b.place, c.place, 'here'], (1500, 8, 3, 2))
-    g.until(lambda l: l.get('started'))
-    time.sleep(0.7)
-    b.stop(signal.SIGKILL)
-    l = g.until(lambda l: 'lost' in l)
-    check('spawn: a killed daemon', l and b.place['url'] in l['lost'] and l['moved'] > 0, g.lines[1:])
-    b.start()
-    g.all()
-    check('spawn: work of a killed daemon', spawned(g) == spawns(1500) and g.end.get('status') == 0, (g.out, g.lines[1:]))
+    # A daemon that is killed: the values of its host go to the others.
+    # At some moments the host has none (it has answered all that it had,
+    # and the next are on their way to it: two times in ten on a machine
+    # with two processors), and then there is nothing to move.  The step
+    # is done again then, up to five times, until values moved; the work
+    # must be right every time.
+    tries = []
+    for _ in range(5):
+        g = Spawning([b.place, c.place, 'here'], (1500, 8, 3, 2))
+        g.until(lambda l: l.get('started'))
+        time.sleep(0.7)
+        b.stop(signal.SIGKILL)
+        l = g.until(lambda l: 'lost' in l)
+        b.start()
+        g.all()
+        tries.append((l, g))
+        if not (l and b.place['url'] in l['lost'] and l['moved'] == 0):
+            break
+        wait_for(lambda: not parts() and not any(d.runs() for d in (a, b, c)), 8)
+    check('spawn: a killed daemon', l and b.place['url'] in l['lost'] and l['moved'] > 0, (len(tries), g.lines[1:]))
+    check('spawn: work of a killed daemon', all(spawned(g) == spawns(1500) and g.end.get('status') == 0 for _, g in tries),
+          [(g.out, g.lines[1:]) for _, g in tries if spawned(g) != spawns(1500) or g.end.get('status') != 0][:1])
     quiet('after spawn on a group')
 
     # --- by chance ---
