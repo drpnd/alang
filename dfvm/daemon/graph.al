@@ -44,6 +44,7 @@
 // also hosts outside groups may be lost for a while: standby.al and
 // again.al.
 
+import "lib/target.al"
 import "lib/msg.al"
 
 let g_graphs: *Graph = 0    // the graphs that run, a list through next
@@ -2138,7 +2139,7 @@ fn part_start(p: *Part) (r: i64) {
         let linux: i64 = __target_os()
         mut k = 0
         while k < 2 {
-            if linux == 1 {
+            if linux == TARGET_LINUX {
                 mut e = net_opt(proc_pair_fd(pairs, k), 1, 7, 524288)
                 mut e = net_opt(proc_pair_fd(pairs, k), 1, 8, 524288)
             } else {

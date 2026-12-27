@@ -22,19 +22,20 @@
 //
 // Import it as import "lib/proc.al".
 
+import "lib/target.al"
 import "lib/net.al"
 
 // The number of a system call: on macOS, on Linux x86-64 and aarch64, on
 // FreeBSD.
 fn proc_nr(mac: i64, x64: i64, a64: i64, bsd: i64) (r: i64) {
     mut r = mac
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut r = a64
-        if __target_cpu() == 1 {
+        if __target_cpu() == TARGET_X86_64 {
             mut r = x64
         }
     }
-    if __target_os() == 2 {
+    if __target_os() == TARGET_FREEBSD {
         mut r = bsd
     }
 }
@@ -45,7 +46,7 @@ fn proc_self() (r: i64) {
 
 // Make the descriptor to a copy of fd.
 fn proc_dup(fd: i64, to: i64) (r: i64) {
-    if __target_os() == 1 && __target_cpu() == 0 {
+    if __target_os() == TARGET_LINUX && __target_cpu() == TARGET_AARCH64 {
         mut r = __syscall(24, fd, to, 0)
     } else {
         mut r = __syscall(proc_nr(90, 33, 24, 90), fd, to)
@@ -62,7 +63,7 @@ fn proc_pair(p: i64) (r: i64) {
     if r >= 0 {
         mut r = 0
         mut k = __fcntl_set_nonblock(proc_pair_fd(p, 0))
-        if __target_os() == 0 {
+        if __target_os() == TARGET_MACOS {
             mut k = net_opt(proc_pair_fd(p, 0), 65535, 4130, 1)
         }
     }
@@ -116,7 +117,7 @@ fn proc_fd_top() (r: i64) {
     let lim: i64 = __alloca(16)
     let e: i64 = 0
     let which: i64 = 8
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut which = 7
     }
     __mem_store(lim, 0)
@@ -141,7 +142,7 @@ fn proc_close_from(first: i64, keep: i64) (r: i64) {
     let top: i64 = 0
     let nr: i64 = proc_nr(0, 436, 436, 575)
     let e: i64 = -1
-    if __target_os() != 0 {
+    if __target_os() != TARGET_MACOS {
         if keep >= first {
             mut e = 0
             if keep > first {
@@ -170,7 +171,7 @@ fn proc_close_from(first: i64, keep: i64) (r: i64) {
 // name for it.
 fn proc_cwd(p: i64) (r: i64) {
     let k: i64 = -1
-    if __target_os() == 0 {
+    if __target_os() == TARGET_MACOS {
         // fcntl(F_GETPATH) of the open folder
         let fd: i64 = __os_open(".", 0)
         if fd >= 0 {
@@ -188,7 +189,7 @@ fn proc_cwd(p: i64) (r: i64) {
 }
 
 fn proc_fork() (r: i64) {
-    if __target_os() == 1 && __target_cpu() == 0 {
+    if __target_os() == TARGET_LINUX && __target_cpu() == TARGET_AARCH64 {
         // clone with SIGCHLD (17) is fork
         mut r = __syscall(220, 17, 0, 0, 0, 0)
     } else {
@@ -199,7 +200,7 @@ fn proc_fork() (r: i64) {
 // On Linux: end this process when the one that started it ends.
 fn proc_follow() (r: i64) {
     mut r = 0
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         // prctl(PR_SET_PDEATHSIG, SIGKILL)
         mut r = __syscall(proc_nr(0, 157, 167, 0), 1, 9, 0, 0, 0)
     }

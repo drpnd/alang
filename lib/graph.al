@@ -99,6 +99,7 @@
 // Import it as import "lib/graph.al" (it imports lib/msg.al and
 // lib/buf.al).
 
+import "lib/target.al"
 import "lib/buf.al"
 import "lib/msg.al"
 
@@ -719,7 +720,7 @@ fn graph_keep() (r: i64) {
 // how many coroutines have not finished.
 fn graph_go() (r: i64) {
     mut r = 0
-    if __target_os() == 3 && g_gr_q != 0 {
+    if __target_os() == TARGET_WEB && g_gr_q != 0 {
         mut r = __mem_load(g_gr_q)
         if g_gr_busy == 0 && (g_gr_part == 0 || g_gr_run == 1) {
             mut g_gr_busy = 1
@@ -1435,7 +1436,7 @@ fn graph_link() (r: i64) {
     mut r = graph_firsts_in()
     mut g_gr_q = __sched_create()
     // a failure in a coroutine ends it, not the program (graph_failed)
-    if g_gr_guards == 1 && __target_os() != 3 { __mem_store(g_gr_q + 2296, 1) }
+    if g_gr_guards == 1 && __target_os() != TARGET_WEB { __mem_store(g_gr_q + 2296, 1) }
     // the values of the sources into a record, or from one
     if g_gr_record != 0 || g_gr_replay != 0 { mut r = graph_rec_start() }
     mut g_gr_room = g_gr_left + 8
@@ -1651,7 +1652,7 @@ fn graph_help(c: i64) (r: i64) {
 fn graph_run() (r: i64) {
     let i: i64 = 0
     let web: i64 = 0
-    if __target_os() == 3 { mut web = 1 }
+    if __target_os() == TARGET_WEB { mut web = 1 }
     mut r = graph_link()
     while i < g_gr_nodes {
         while graph_more(i) == 1 {
@@ -2214,7 +2215,7 @@ fn graph_link_drop(c: i64) (r: i64) {
 // that form, and stays.
 fn graph_free_co(c: i64) (r: i64) {
     mut r = 0
-    if __target_os() != 3 { mut r = __release(c, __mem_load(__mem_load(c + 8) - 8) & 4294967295) }
+    if __target_os() != TARGET_WEB { mut r = __release(c, __mem_load(__mem_load(c + 8) - 8) & 4294967295) }
 }
 
 // A new GraphInst in a free slot.
@@ -3269,7 +3270,7 @@ fn graph_live_loop(x: i64) (r: i64) {
 
 fn graph_live_start() (r: i64) {
     mut r = 0
-    if (g_gr_live > 0 || g_gr_stats == 1) && __target_os() != 3 {
+    if (g_gr_live > 0 || g_gr_stats == 1) && __target_os() != TARGET_WEB {
         mut g_gr_t0 = __clock_ns()
         mut g_gr_lt = g_gr_t0
         mut g_gr_stat = __malloc(g_gr_nodes * 64 + 64)
@@ -3286,7 +3287,7 @@ fn graph_live_start() (r: i64) {
 fn graph_live_stop() (r: i64) {
     let k: i64 = 0
     mut r = 0
-    if (g_gr_live > 0 || g_gr_stats == 1) && __target_os() != 3 {
+    if (g_gr_live > 0 || g_gr_stats == 1) && __target_os() != TARGET_WEB {
         __atomic_store(g_gr_lockw + 8, 1)
         while __atomic_load(g_gr_lockw + 16) == 0 && k < 5000 {
             mut r = __poll(0, 0, 1)
@@ -3461,7 +3462,7 @@ fn graph_no_record(e: i64) (r: i64) {
 // with --graph-replay the sources that do not start.
 fn graph_rec_prepare() (r: i64) {
     mut r = 0
-    if g_gr_part != 0 || __target_os() == 3 { mut r = graph_fail("--graph-record and --graph-replay are for a graph that runs in one process") }
+    if g_gr_part != 0 || __target_os() == TARGET_WEB { mut r = graph_fail("--graph-record and --graph-replay are for a graph that runs in one process") }
     // for each edge: 1 when a source writes it, 2 when another node does
     let w: i64 = __malloc(g_gr_edges * 8 + 8)
     for k in 0..g_gr_edges { __mem_store(w + k * 8, 0) }
@@ -4248,7 +4249,7 @@ fn graph_part_new(kind: i64, i: i64, f: i64, x: i64, y: i64, z: i64) (p: *GraphP
     let room: i64 = (nin + nout * 3 + 2) * 8 + (nout + 1) * 512
     let m: i64 = graph_mem(room)
     mut *p = GraphPart { kind: kind, node: i, f: f, x: x, nin: nin, nout: nout, open: nout, type: "i64", name: n.name, y: y, z: z, memo: n.memo }
-    if n.fail > GRAPH_FAIL_STOP && __target_os() != 3 { mut p.guard = 1 }
+    if n.fail > GRAPH_FAIL_STOP && __target_os() != TARGET_WEB { mut p.guard = 1 }
     mut p.ins = m
     mut p.outs = m + (nin + 1) * 8
     mut p.dead = p.outs + nout * 8
@@ -4774,7 +4775,7 @@ fn graph_paired(p: *GraphPart, bell: i64) (r: i64) {
     mut p.mid = __chan_create(4)
     if p.mid == 0 { mut r = graph_fail("not enough memory") }
     if bell == 1 {
-        if __target_os() == 3 { mut r = graph_part_fail(p, "a page has no clock for parts of time such as", p.name) }
+        if __target_os() == TARGET_WEB { mut r = graph_part_fail(p, "a page has no clock for parts of time such as", p.name) }
         let fds: i64 = __alloca(8)
         if __socket_pair(1, 1, 0, fds) != 0 { mut r = graph_fail("graph: no socket pair for a part of time") }
         mut p.bell = __mem_load(fds) & 4294967295
@@ -4782,7 +4783,7 @@ fn graph_paired(p: *GraphPart, bell: i64) (r: i64) {
         mut r = __fcntl_set_nonblock(p.bell)
         mut r = __fcntl_set_nonblock(p.ring)
         // SO_NOSIGPIPE on macOS; MSG_NOSIGNAL does it elsewhere
-        if __target_os() == 0 {
+        if __target_os() == TARGET_MACOS {
             let o: i64 = __alloca(8)
             __mem_store(o, 1)
             mut r = __socket_setsockopt(p.ring, 65535, 4130, o, 4)
@@ -4811,8 +4812,8 @@ coro graph_batcher(p: *GraphPart, k: i64) {
     let go: i64 = 1
     let s: i64 = 0
     let flags: i64 = 0
-    if __target_os() == 1 { mut flags = 16384 }
-    if __target_os() == 2 { mut flags = 131072 }
+    if __target_os() == TARGET_LINUX { mut flags = 16384 }
+    if __target_os() == TARGET_FREEBSD { mut flags = 131072 }
     let one: i64 = __malloc(8)
     __mem_store(one, 1)
     while go == 1 {
@@ -5271,7 +5272,7 @@ fn graph_socket(port: i64, listen: i64) (r: i64) {
         __mem_store(o, 1)
         if listen == 1 {
             // SO_REUSEADDR: 2 on Linux, 4 on macOS and FreeBSD
-            if __target_os() == 1 {
+            if __target_os() == TARGET_LINUX {
                 mut k = __socket_setsockopt(r, 1, 2, o, 4)
             } else {
                 mut k = __socket_setsockopt(r, 65535, 4, o, 4)
@@ -5280,7 +5281,7 @@ fn graph_socket(port: i64, listen: i64) (r: i64) {
             if k >= 0 { mut k = __socket_listen(r, 16) }
         } else {
             // SO_NOSIGPIPE on macOS; MSG_NOSIGNAL does it elsewhere
-            if __target_os() == 0 { mut k = __socket_setsockopt(r, 65535, 4130, o, 4) }
+            if __target_os() == TARGET_MACOS { mut k = __socket_setsockopt(r, 65535, 4130, o, 4) }
             mut k = __socket_connect(r, a, 16)
         }
         if k < 0 {
@@ -5333,7 +5334,7 @@ coro graph_accepts(p: *GraphPart) {
     let uri: i64 = p.x
     let to: i64 = __mem_load(p.outs)
     let s: i64 = 0
-    if __target_os() == 3 { mut s = graph_part_fail(p, "a page has no", "sockets") }
+    if __target_os() == TARGET_WEB { mut s = graph_part_fail(p, "a page has no", "sockets") }
     if graph_port_of(uri + 7) < 0 { mut s = graph_part_fail(p, "no port:", uri) }
     let l: i64 = graph_socket(graph_port_of(uri + 7), 1)
     if l < 0 { mut s = graph_part_fail(p, "cannot listen on", uri + 7) }
@@ -5367,7 +5368,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
     let s: i64 = 0
     let waits: i64 = 1
     let web: i64 = 0
-    if __target_os() == 3 { mut web = 1 }
+    if __target_os() == TARGET_WEB { mut web = 1 }
     if web == 1 && (kind == GRAPH_URI_TCP_LISTEN || kind == GRAPH_URI_TCP) { mut s = graph_part_fail(p, "a page has no", "sockets") }
     if kind == GRAPH_URI_FILE {
         mut fd = __os_open(uri + 5, 0)
@@ -5549,8 +5550,8 @@ fn graph_bytes_out(fd: i64, sock: i64, at: i64, n: i64) (r: i64) {
     let done: i64 = 0
     let flags: i64 = 0
     // MSG_NOSIGNAL
-    if __target_os() == 1 { mut flags = 16384 }
-    if __target_os() == 2 { mut flags = 131072 }
+    if __target_os() == TARGET_LINUX { mut flags = 16384 }
+    if __target_os() == TARGET_FREEBSD { mut flags = 131072 }
     mut r = 0
     while done < n && r == 0 {
         let k: i64 = 0
@@ -5604,14 +5605,14 @@ coro graph_sink(p: *GraphPart) {
         if fd < 0 { mut s = graph_part_fail(p, "cannot write the file", uri + 5) }
     }
     if kind == GRAPH_URI_TCP {
-        if __target_os() == 3 { mut s = graph_part_fail(p, "a page has no", "sockets") }
+        if __target_os() == TARGET_WEB { mut s = graph_part_fail(p, "a page has no", "sockets") }
         if graph_port_of(uri + 4) < 0 { mut s = graph_part_fail(p, "no port:", uri) }
         mut fd = graph_socket(graph_port_of(uri + 4), 0)
         mut sock = 1
         if fd < 0 { mut s = graph_part_fail(p, "cannot connect to", uri + 4) }
     }
     if kind == GRAPH_URI_UDP {
-        if __target_os() == 3 { mut s = graph_part_fail(p, "a page has no", "sockets") }
+        if __target_os() == TARGET_WEB { mut s = graph_part_fail(p, "a page has no", "sockets") }
         if graph_port_of(uri + 4) < 0 { mut s = graph_part_fail(p, "no port:", uri) }
         mut fd = graph_udp(graph_port_of(uri + 4), 0)
         mut sock = 1
@@ -5698,7 +5699,7 @@ coro graph_sink(p: *GraphPart) {
 fn graph_again(n: i64) (r: i64) {
     mut r = 0
     if n == -4 { mut r = 1 }
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         if n == -11 { mut r = 1 }
     } else if n == -35 { mut r = 1 }
 }
@@ -5884,7 +5885,7 @@ coro graph_writer() {
         }
         mut s = buf_clear(b)
     }
-    if __target_os() != 3 { mut s = __os_exit(0) }
+    if __target_os() != TARGET_WEB { mut s = __os_exit(0) }
 }
 fn graph_gather(b: *Buf) (r: i64) {
     while __chan_len(g_gr_out) > 0 && buf_len(b) < 65536 {

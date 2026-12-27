@@ -92,6 +92,7 @@
 //
 // Import it as import "lib/fuse.al".
 
+import "lib/target.al"
 import "lib/buf.al"
 import "lib/str.al"
 import "lib/os.al"
@@ -240,17 +241,17 @@ fn fuse_perm(owner: i64, group: i64, other: i64) (r: i64) {
 // The errors whose number depends on the system.
 fn fuse_enosys() (r: i64) {
     mut r = -78
-    if __target_os() == 1 { mut r = -38 }
+    if __target_os() == TARGET_LINUX { mut r = -38 }
 }
 
 fn fuse_enotempty() (r: i64) {
     mut r = -66
-    if __target_os() == 1 { mut r = -39 }
+    if __target_os() == TARGET_LINUX { mut r = -39 }
 }
 
 fn fuse_enametoolong() (r: i64) {
     mut r = -63
-    if __target_os() == 1 { mut r = -36 }
+    if __target_os() == TARGET_LINUX { mut r = -36 }
 }
 
 // For read: the part of the bytes of text from offset on that fits in
@@ -1199,11 +1200,11 @@ impl Fuse {
         mut self.mountpoint = fuse_absolute(mountpoint)
         mut self.stopped = false
         mut self.gone = false
-        if __target_os() == 1 {
+        if __target_os() == TARGET_LINUX {
             mut r = self.mount_linux()
-        } else if __target_os() == 2 {
+        } else if __target_os() == TARGET_FREEBSD {
             mut r = self.mount_freebsd()
-        } else if __target_os() == 0 {
+        } else if __target_os() == TARGET_MACOS {
             mut r = self.mount_relay()
         } else {
             mut r = fuse_enosys()
@@ -1459,7 +1460,7 @@ impl Fuse {
     // Unmount: 0, or a negative error number.  serve() then returns.
     fn unmount(self: *Fuse) (r: i64) {
         mut r = 0
-        if __target_os() == 1 && self.fd >= 0 {
+        if __target_os() == TARGET_LINUX && self.fd >= 0 {
             let prog = fuse_find(["/usr/bin/fusermount3", "/bin/fusermount3", "/usr/local/bin/fusermount3",
                                   "/usr/bin/fusermount", "/bin/fusermount"])
             if prog != 0 {
@@ -1471,7 +1472,7 @@ impl Fuse {
                     __release(st, 16)
                 }
             }
-        } else if __target_os() == 2 && self.fd >= 0 {
+        } else if __target_os() == TARGET_FREEBSD && self.fd >= 0 {
             // unmount(2)
             mut r = __syscall(22, self.mountpoint, 0)
         } else if self.relay && self.fd >= 0 {
@@ -1687,7 +1688,7 @@ fn fuse_recv_fd(fd: i64) (r: i64) {
     __mem_store(msg + 40, 24)
     // recvmsg
     let nr = 47
-    if __target_cpu() == 0 { mut nr = 212 }
+    if __target_cpu() == TARGET_AARCH64 { mut nr = 212 }
     mut r = __syscall(nr, fd, msg, 0)
     while r == -4 {
         mut r = __syscall(nr, fd, msg, 0)
@@ -1732,7 +1733,7 @@ fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
         // Linux, whose SIG_BLOCK is 0.
         __mem_store(all, -1)
         __mem_store(all + 8, -1)
-        if __target_os() == 1 {
+        if __target_os() == TARGET_LINUX {
             mut e = __syscall(proc_nr(48, 14, 135, 340), 0, all, 0, 8)
         } else {
             mut e = __syscall(proc_nr(48, 14, 135, 340), 1, all, 0)
@@ -1740,7 +1741,7 @@ fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
         // a session of its own, which Ctrl-C at the terminal does not
         // reach, and on Linux a name of its own (PR_SET_NAME)
         mut e = __syscall(proc_nr(147, 112, 157, 147))
-        if __target_os() == 1 {
+        if __target_os() == TARGET_LINUX {
             mut e = __syscall(proc_nr(0, 157, 167, 0), 15, "fuse-guard", 0, 0, 0)
         }
         // the device is the file system's process's only, or the kernel

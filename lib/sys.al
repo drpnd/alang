@@ -12,7 +12,8 @@
 //   if !sys_random(key) { println("no random bytes") }
 //   println(sys_cpus())
 
-// The system: a value of the enum, whose number is that of __target_os.
+// The system: a value of the enum, whose number is that of __target_os
+// (lib/target.al has the numbers by name, for the libraries).
 enum SysOs { SysMacos, SysLinux, SysFreebsd, SysWeb }
 
 // The processor, numbered as __target_cpu.

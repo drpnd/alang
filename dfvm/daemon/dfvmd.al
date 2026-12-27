@@ -48,6 +48,7 @@
 // coroutines more: two that pass its output on, one that waits for its
 // end, and one that looks whether the client is still there.
 
+import "lib/target.al"
 import "lib/buf.al"
 import "lib/json.al"
 import "lib/net.al"
@@ -382,12 +383,12 @@ fn about(c: *Http) (r: i64) {
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"name\":\"dfvmd\",\"system\":")
     let os: string = "macos"
-    if __target_os() == 1 { mut os = "linux" }
-    if __target_os() == 2 { mut os = "freebsd" }
+    if __target_os() == TARGET_LINUX { mut os = "linux" }
+    if __target_os() == TARGET_FREEBSD { mut os = "freebsd" }
     mut r = json_put_cstr(b, os)
     mut r = buf_str(b, ",\"processor\":")
     let cpu: string = "aarch64"
-    if __target_cpu() == 1 { mut cpu = "x86-64" }
+    if __target_cpu() == TARGET_X86_64 { mut cpu = "x86-64" }
     mut r = json_put_cstr(b, cpu)
     mut r = put_num(b, 0, "cpus", __cpu_count())
     mut r = put_num(b, 0, "runs", g_nruns)

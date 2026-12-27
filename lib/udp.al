@@ -27,6 +27,7 @@
 //
 // Import it as import "lib/udp.al" (it imports lib/net.al).
 
+import "lib/target.al"
 import "lib/net.al"
 
 // The socket kind of datagrams (SOCK_DGRAM).
@@ -92,7 +93,7 @@ fn udp_recv(fd: i64, buf: [u8], from: *NetIp) (n: i64, port: i64) {
         }
         // the family: two bytes on Linux, the second byte elsewhere
         let fam: i64 = sa[1]
-        if __target_os() == 1 { mut fam = sa[0] | (sa[1] << 8) }
+        if __target_os() == TARGET_LINUX { mut fam = sa[0] | (sa[1] << 8) }
         mut port = (sa[2] << 8) | sa[3]
         if fam == 2 {
             mut p[10] = 255

@@ -50,6 +50,7 @@
 // ~/.alang/store, the one in the variable ALANG_STORE, or DIR.  The status
 // is 0, or 1 with a line on the standard error.
 
+import "lib/target.al"
 import "lib/store.al"
 import "lib/json.al"
 import "lib/vec.al"
@@ -87,7 +88,7 @@ fn whole_path(path: string) (r: string) {
     }
     let p: i64 = __malloc(1024)
     let k: i64 = -1
-    if __target_os() == 0 {
+    if __target_os() == TARGET_MACOS {
         // macOS: fcntl(F_GETPATH) of the open folder
         let fd: i64 = os_open(".")
         if fd >= 0 {
@@ -97,9 +98,9 @@ fn whole_path(path: string) (r: string) {
     } else {
         // getcwd (Linux x86-64 and aarch64), __getcwd (FreeBSD)
         let nr: i64 = 17
-        if __target_os() == 2 {
+        if __target_os() == TARGET_FREEBSD {
             mut nr = 326
-        } else if __target_cpu() == 1 {
+        } else if __target_cpu() == TARGET_X86_64 {
             mut nr = 79
         }
         mut k = __syscall(nr, p, 1024)

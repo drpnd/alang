@@ -22,6 +22,7 @@ script writes, the comment at the top of that file names the script.
 | `vec.al`, `map.al`, `set.al` | `Vec<T>`, `Map<K, V>`, `Set<T>` |
 | `time.al` | clocks |
 | `sys.al` | the system and the processor the program runs on, random bytes |
+| `target.al` | the numbers of the systems and processors by name (`TARGET_LINUX`), for libraries that differ between them |
 | `proc.al` | start programs, wait for them, stop them |
 | `spawn.al` | coroutines whose memory goes back at their end |
 | `msg.al` | messages, blocks of bytes that coroutines hand to each other |

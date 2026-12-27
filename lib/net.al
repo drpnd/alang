@@ -29,6 +29,8 @@
 // Import it as import "lib/net.al".
 
 // An address: 16 bytes in network order.
+import "lib/target.al"
+
 struct NetIp { a: i64, b: i64 }
 
 let g_net_step: i64 = 0     // what net_listen did last: 1 socket, 2 bind, 3 listen
@@ -40,7 +42,7 @@ fn net_again(k: i64) (r: i64) {
     if k == -4 {
         mut r = 1
     }
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         if k == -11 {
             mut r = 1
         }
@@ -105,7 +107,7 @@ fn net_opt(fd: i64, level: i64, name: i64, v: i64) (r: i64) {
 // SOL_SOCKET: 1 on Linux, 0xffff on macOS and FreeBSD.
 fn net_sol() (r: i64) {
     mut r = 65535
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut r = 1
     }
 }
@@ -116,7 +118,7 @@ fn net_sol() (r: i64) {
 fn net_listen_fd(fd: i64, sa: i64, n: i64, backlog: i64) (r: i64) {
     let k: i64 = 0
     // SO_REUSEADDR: 2 on Linux, 4 on macOS and FreeBSD
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut k = net_opt(fd, 1, 2, 1)
     } else {
         mut k = net_opt(fd, 65535, 4, 1)
@@ -162,7 +164,7 @@ fn net_accept(sfd: i64) (r: i64) {
         mut k = __fcntl_set_nonblock(r)
         // IPPROTO_TCP 6, TCP_NODELAY 1
         mut k = net_opt(r, 6, 1, 1)
-        if __target_os() == 0 {
+        if __target_os() == TARGET_MACOS {
             // SO_NOSIGPIPE
             mut k = net_opt(r, 65535, 4130, 1)
         }
@@ -190,7 +192,7 @@ fn net_connect(a: *NetIp, port: i64) (r: i64) {
     if r >= 0 {
         mut k = __fcntl_set_nonblock(r)
         mut k = net_opt(r, 6, 1, 1)
-        if __target_os() == 0 {
+        if __target_os() == TARGET_MACOS {
             mut k = net_opt(r, 65535, 4130, 1)
         }
         mut k = __socket_connect(r, sa, n)
@@ -209,7 +211,7 @@ fn net_connected(fd: i64) (r: i64) {
     __mem_store(a, 0)
     __mem_store(a + 8, 4)
     // SO_ERROR: 4 on Linux, 0x1007 on macOS and FreeBSD
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut r = __socket_getsockopt(fd, 1, 4, a, a + 8)
     } else {
         mut r = __socket_getsockopt(fd, 65535, 4103, a, a + 8)
@@ -230,10 +232,10 @@ fn net_recv(fd: i64, p: i64, n: i64) (r: i64) {
 fn net_send(fd: i64, p: i64, n: i64) (r: i64) {
     let flags: i64 = 0
     // MSG_NOSIGNAL
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut flags = 16384
     }
-    if __target_os() == 2 {
+    if __target_os() == TARGET_FREEBSD {
         mut flags = 131072
     }
     mut r = __socket_send(fd, p, n, flags)
@@ -315,10 +317,10 @@ fn net_hex(c: i64) (r: i64) {
 // FreeBSD (IPv4 is 2 on all three).
 fn net_af6() (r: i64) {
     mut r = 30
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut r = 10
     }
-    if __target_os() == 2 {
+    if __target_os() == TARGET_FREEBSD {
         mut r = 28
     }
 }
@@ -606,7 +608,7 @@ fn net_sockaddr6(sa: i64, a: *NetIp, port: i64) (r: i64) {
         mut s[k] = 0
         mut k = k + 1
     }
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut s[0] = net_af6()
     } else {
         mut s[0] = 28
@@ -637,7 +639,7 @@ fn net_listen_at(a: *NetIp, port: i64, backlog: i64) (r: i64) {
         if r >= 0 {
             // IPPROTO_IPV6 41; IPV6_V6ONLY 26 on Linux, 27 on macOS and
             // FreeBSD
-            if __target_os() == 1 {
+            if __target_os() == TARGET_LINUX {
                 mut k = net_opt(r, 41, 26, 1)
             } else {
                 mut k = net_opt(r, 41, 27, 1)
@@ -662,7 +664,7 @@ fn net_peer(fd: i64, a: *NetIp) (r: i64) {
     mut r = __socket_peername(fd, sa.ptr, size)
     if r >= 0 {
         let fam: i64 = sa[1]
-        if __target_os() == 1 {
+        if __target_os() == TARGET_LINUX {
             mut fam = sa[0] | (sa[1] << 8)
         }
         mut r = -1

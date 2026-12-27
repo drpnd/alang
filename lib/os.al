@@ -35,6 +35,8 @@
 // for the lock of a whole file (flock).
 
 // The standard input, output and error.
+import "lib/target.al"
+
 fn os_stdin() (r: i64) { mut r = 0 }
 fn os_stdout() (r: i64) { mut r = 1 }
 fn os_stderr() (r: i64) { mut r = 2 }
@@ -281,11 +283,11 @@ fn os_dir_next(d: *OsDir) (ok: bool) {
             let at = 19
             let kind = __byte_load(p, 18)
             let n = 0
-            if os == 0 {
+            if os == TARGET_MACOS {
                 mut at = 21
                 mut kind = __byte_load(p, 20)
                 mut n = __byte_load(p, 18) | (__byte_load(p, 19) << 8)
-            } else if os == 2 {
+            } else if os == TARGET_FREEBSD {
                 mut at = 24
                 mut n = __byte_load(p, 20) | (__byte_load(p, 21) << 8)
             } else {

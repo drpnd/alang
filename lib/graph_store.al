@@ -48,6 +48,7 @@
 // Import it as import "lib/graph_store.al" where a program wants it by
 // hand.
 
+import "lib/target.al"
 import "lib/graph.al"
 import "lib/store.al"
 
@@ -118,7 +119,7 @@ fn graph_store_fail(p: *GraphPart, e: string) (r: i64) {
 // when it uses it.
 fn graph_store_begin() (r: i64) {
     mut r = 0
-    if g_gr_show == 0 && __target_os() != 3 {
+    if g_gr_show == 0 && __target_os() != TARGET_WEB {
         if let Err(e) = store_dir() { str_free(e) }
     }
 }
@@ -132,7 +133,7 @@ fn graph_store_io(kind: i64, i: i64, uri: string, form: i64, bytes: i64, num: i6
     let p: *GraphPart = graph_part_new(kind, i, 0, i64(uri), 0, 0)
     let io: *GraphStoreIo = graph_mem(__size_of(GraphStoreIo))
     mut *io = GraphStoreIo { part: p, name: uri + 6, form: form, bytes: bytes, num: num, type: type_text }
-    if __target_os() == 3 { mut r = graph_part_fail(p, "a page has no store:", uri) }
+    if __target_os() == TARGET_WEB { mut r = graph_part_fail(p, "a page has no store:", uri) }
     if g_gr_mk != 0 { mut r = graph_part_fail(p, "a source or a sink of the store does not run in a graph that spawn starts: it is for one object, not one for every value", uri) }
     if g_gs_lock == 0 {
         mut g_gs_lock = __malloc(8)
@@ -523,7 +524,7 @@ fn graph_memo_edge(e: *GraphEdge, refs: string) (r: GraphMemoEdge) {
 fn graph_memo(i: i64, id: string, code: string, floats: i64, err: i64, refs: string, refs1: string) (r: i64) {
     let n = graph_n(i)
     let m: *GraphMemo = graph_mem(__size_of(GraphMemo))
-    if __target_os() == 3 { mut r = graph_fail(__str_cat(n.name, ": a page has no store, so no node of it says memo")) }
+    if __target_os() == TARGET_WEB { mut r = graph_fail(__str_cat(n.name, ": a page has no store, so no node of it says memo")) }
     mut m.node = n
     mut m.code = graph_keep_str(__str_cat(__str_cat(id, "/"), code))
     mut m.at = ""

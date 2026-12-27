@@ -37,6 +37,7 @@
 //
 // Import it as import "lib/term.al" (it imports lib/os.al).
 
+import "lib/target.al"
 import "lib/os.al"
 import "lib/term_width.al"
 
@@ -57,17 +58,17 @@ let g_term_two: [i64]               //   two columns
 // FreeBSD.
 fn term_sys(mac: i64, x64: i64, a64: i64, bsd: i64) (r: i64) {
     mut r = mac
-    if __target_os() == 1 {
+    if __target_os() == TARGET_LINUX {
         mut r = a64
-        if __target_cpu() == 1 { mut r = x64 }
+        if __target_cpu() == TARGET_X86_64 { mut r = x64 }
     }
-    if __target_os() == 2 { mut r = bsd }
+    if __target_os() == TARGET_FREEBSD { mut r = bsd }
 }
 
 // A value of macOS and FreeBSD, or the one of Linux.
 fn term_bsd_or(bsd: i64, linux: i64) (r: i64) {
     mut r = bsd
-    if __target_os() == 1 { mut r = linux }
+    if __target_os() == TARGET_LINUX { mut r = linux }
 }
 
 // ioctl: the request what about the descriptor, with the memory at p.
@@ -79,14 +80,14 @@ fn term_ioctl(fd: i64, what: i64, p: i64) (r: i64) {
 // from memory at once (TIOCSETA, TCSETS), and its size (TIOCGWINSZ).
 fn term_req_get() (r: i64) {
     mut r = 0x40487413
-    if __target_os() == 1 { mut r = 0x5401 }
-    if __target_os() == 2 { mut r = 0x402c7413 }
+    if __target_os() == TARGET_LINUX { mut r = 0x5401 }
+    if __target_os() == TARGET_FREEBSD { mut r = 0x402c7413 }
 }
 
 fn term_req_set() (r: i64) {
     mut r = 0x80487414
-    if __target_os() == 1 { mut r = 0x5402 }
-    if __target_os() == 2 { mut r = 0x802c7414 }
+    if __target_os() == TARGET_LINUX { mut r = 0x5402 }
+    if __target_os() == TARGET_FREEBSD { mut r = 0x802c7414 }
 }
 
 fn term_req_size() (r: i64) {
@@ -101,7 +102,7 @@ const TERM_CONTROL = 2      // of the control flags
 const TERM_LOCAL = 3        // of the local flags
 
 fn term_flags(t: i64, which: i64) (v: i64) {
-    if __target_os() == 0 {
+    if __target_os() == TARGET_MACOS {
         mut v = __mem_load(t + which * 8)
     } else {
         let p: i64 = t + which * 4
@@ -110,7 +111,7 @@ fn term_flags(t: i64, which: i64) (v: i64) {
 }
 
 fn term_flags_put(t: i64, which: i64, v: i64) {
-    if __target_os() == 0 {
+    if __target_os() == TARGET_MACOS {
         __mem_store(t + which * 8, v)
     } else {
         let p: i64 = t + which * 4
@@ -124,8 +125,8 @@ fn term_flags_put(t: i64, which: i64, v: i64) {
 // The control character number bsd (macOS, FreeBSD) or linux is c.
 fn term_char_put(t: i64, bsd: i64, linux: i64, c: i64) {
     let base: i64 = 32
-    if __target_os() == 1 { mut base = 17 }
-    if __target_os() == 2 { mut base = 16 }
+    if __target_os() == TARGET_LINUX { mut base = 17 }
+    if __target_os() == TARGET_FREEBSD { mut base = 16 }
     __byte_store(t, base + term_bsd_or(bsd, linux), c)
 }
 
@@ -135,7 +136,7 @@ fn term_on() (r: bool) {
     if !g_term_known {
         mut g_term_known = true
         mut g_term_is = false
-        if __target_os() <= 2 {
+        if __target_os() <= TARGET_FREEBSD {
             mut g_term_saved = __malloc(TERM_MODES_SIZE)
             mut g_term_work = __malloc(TERM_MODES_SIZE)
             let i: i64 = 0

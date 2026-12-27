@@ -28,6 +28,7 @@
 // To see where in a program the time goes, build it with
 // `dfvm-as --profile` (dfvm/ASSEMBLY.md, "Profiles").
 
+import "lib/target.al"
 import "lib/time.al"
 
 struct Perf {
@@ -60,7 +61,7 @@ fn perf_new() (p: *Perf) {
     mut p = make(Perf)
     mut p.buf = make([u8], 320)
     // macOS, and a kernel that answers with counters that run
-    mut p.counters = __target_os() == 0
+    mut p.counters = __target_os() == TARGET_MACOS
     let (i, c) = perf_counts(p)
     if i <= 0 || c <= 0 {
         mut p.counters = false

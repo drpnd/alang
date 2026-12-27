@@ -140,6 +140,7 @@
 // The names, the pins, has() and the collector do not: what they give
 // changes.
 
+import "lib/target.al"
 import "lib/blake3.al"
 import "lib/os.al"
 import "lib/str.al"
@@ -538,13 +539,13 @@ fn store_fstat(fd: i64) (ns: i64, ino: i64) {
     let os: i64 = __target_os()
     let nr: i64 = 339
     let off: i64 = 48
-    if os == 1 {
+    if os == TARGET_LINUX {
         mut off = 88
         mut nr = 80
-        if __target_cpu() == 1 {
+        if __target_cpu() == TARGET_X86_64 {
             mut nr = 5
         }
-    } else if os == 2 {
+    } else if os == TARGET_FREEBSD {
         mut nr = 551
         mut off = 64
     }
@@ -1697,10 +1698,10 @@ fn name_swap(name: string, old: StoreName, new: StoreObj) (r: Result<bool, strin
 // to (link): 0, -17 when there is one, or another error.
 fn store_hard_link(from: string, to: string) (r: i64) {
     let os: i64 = __target_os()
-    if os == 1 && __target_cpu() != 1 {
+    if os == TARGET_LINUX && __target_cpu() != TARGET_X86_64 {
         // Linux on aarch64 has linkat only: -100 is the working folder
         mut r = __syscall(37, -100, from, -100, to, 0)
-    } else if os == 1 {
+    } else if os == TARGET_LINUX {
         mut r = __syscall(86, from, to)
     } else {
         mut r = __syscall(9, from, to)
@@ -2128,17 +2129,17 @@ fn store_processor() (s: string) {
     }
     let os: i64 = __target_os()
     let arch: string = "aarch64"
-    if __target_cpu() == 1 {
+    if __target_cpu() == TARGET_X86_64 {
         mut arch = "x86-64"
-    } else if __target_cpu() == 2 {
+    } else if __target_cpu() == TARGET_WASM {
         mut arch = "wasm"
     }
     let name: string = 0
-    if os == 0 || os == 2 {
+    if os == TARGET_MACOS || os == TARGET_FREEBSD {
         // sysctlbyname: 274 on macOS, 570 on FreeBSD
         let key: string = "machdep.cpu.brand_string"
         let nr: i64 = 274
-        if os == 2 {
+        if os == TARGET_FREEBSD {
             mut key = "hw.model"
             mut nr = 570
         }
@@ -2155,7 +2156,7 @@ fn store_processor() (s: string) {
             }
         }
         free(buf)
-    } else if os == 1 {
+    } else if os == TARGET_LINUX {
         // the first "model name" of /proc/cpuinfo, or the implementer and
         // the part of an Arm processor (the file says no size: its first
         // 16 KiB are read as they come)
@@ -2985,14 +2986,14 @@ fn store_is_dir(path: string) (r: bool) {
     let os: i64 = __target_os()
     let nr: i64 = 339
     let off: i64 = 4
-    if os == 1 {
+    if os == TARGET_LINUX {
         mut off = 16
         mut nr = 80
-        if __target_cpu() == 1 {
+        if __target_cpu() == TARGET_X86_64 {
             mut nr = 5
             mut off = 24
         }
-    } else if os == 2 {
+    } else if os == TARGET_FREEBSD {
         mut nr = 551
         mut off = 24
     }

@@ -62,6 +62,7 @@
 // without MLX) ends at the first call of MLX with "this host has no
 // function amx_...".
 
+import "lib/target.al"
 import "lib/mlx.al"
 
 let g_mx_bits: i64 = 8      // the bits of a weight on the GPU; 16: the file's (--bf16)
@@ -405,7 +406,7 @@ fn mx_check_model() {
 // (model_read), put its weights onto the GPU, make the caches, and say
 // so; returns the path of the model's file.
 fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
-    if __target_os() != 0 {
+    if __target_os() != TARGET_MACOS {
         mut r = fail("the MLX backend runs on macOS with Apple silicon: --backend cpu")
     }
     // the first call of MLX: in a program built without it, the end
