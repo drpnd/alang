@@ -905,7 +905,8 @@ struct X509Path {
     n: i64,
     used: [bool],
     now: i64,
-    depth: i64          // the certificates of the path found
+    depth: i64,         // the certificates of the path found
+    any_use: bool       // CAs need not allow serverAuth (x509_check_chain)
 }
 
 // true when the certificate k may issue c, at the depth d of c (0 the
@@ -920,7 +921,7 @@ fn x509_issues(st: *X509Path, k: *X509, c: *X509, d: i64, root: bool, leaf: *X50
     if !root {
         if k.ca != 1 { return }
         if k.usage >= 0 && (k.usage & 0x0400) == 0 { return }
-        if k.eku == 2 { return }
+        if k.eku == 2 && !st.any_use { return }
     }
     if k.path_len >= 0 && k.path_len < d { return }
     if !x509_within(leaf, k) { return }
@@ -994,6 +995,49 @@ fn x509_check(s: *X509Store, chain: [[u8]], host: [u8], now: i64) (r: i64) {
                     }
                 }
             }
+        }
+    }
+    free(st.certs)
+    free(st.used)
+    free(st)
+}
+
+// The check of a chain (DER, the first certificate the one to check)
+// against the roots of s at the time now (seconds since 1970; 0: the
+// clock), for certificates that are not those of servers (the
+// attestations of WebAuthn, lib/passkey.al): as x509_check without the
+// name and without serverAuth: 0, or 1 a certificate is not right, 2 no
+// path to a root, 3 the first certificate is not valid now; g_x509_err
+// says it in words.
+fn x509_check_chain(s: *X509Store, chain: [[u8]], now: i64) (r: i64) {
+    mut r = 1
+    if chain.len == 0 || chain.len > 16 {
+        mut g_x509_err = "no certificate, or too many"
+        return
+    }
+    let st = make(X509Path)
+    mut st.s = s
+    mut st.n = chain.len
+    mut st.certs = make([X509], chain.len)
+    mut st.used = make([bool], chain.len)
+    mut st.now = now
+    mut st.any_use = true
+    if now == 0 { mut st.now = __time_ns() / 1000000000 }
+    let ok: bool = true
+    for i in 0..chain.len {
+        mut st.used[i] = false
+        if ok && !x509_parse(chain[i], &st.certs[i]) { mut ok = false }
+    }
+    if ok {
+        let leaf: *X509 = &st.certs[0]
+        if st.now < leaf.not_before || st.now > leaf.not_after {
+            mut r = 3
+            mut g_x509_err = "the certificate is not valid now"
+        } else if x509_path(st, leaf, 0) {
+            mut r = 0
+        } else {
+            mut r = 2
+            mut g_x509_err = "the certificates do not go up to a known root"
         }
     }
     free(st.certs)

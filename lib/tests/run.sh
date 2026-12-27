@@ -31,7 +31,12 @@
 # Python's hmac, base64 and urllib (totp_check.py), lib/hpack.al against
 # the encoder and decoder of Go (hpack_check.py), all also as
 # WebAssembly with deno, lib/x509.al with chains that openssl makes
-# (x509_check.py), lib/dns.al with name servers in Python (dns_check.py),
+# (x509_check.py), lib/cbor.al and the base64url of lib/base64.al
+# against a second reader and writer of CBOR and Python's base64
+# (cbor_check.py, also as WebAssembly), lib/passkey.al against the test
+# vectors of WebAuthn Level 3 and an authenticator in Python, with
+# certificates of attestation it makes and answers that must be refused
+# (passkey_check.py), lib/dns.al with name servers in Python (dns_check.py),
 # lib/tls.al with clients of OpenSSL, Python and deno (tls_check.py, which
 # also sends what is not right, and certificates of ECDSA and ML-DSA-65),
 # its client side with openssl s_server, its own server, Python after
@@ -141,7 +146,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -212,6 +217,8 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         python3 "$ROOT/lib/tests/bot_check.py" "$WORK/bot_test" "$((PORT + 29))" || failed
     elif [ "$t" = x509 ]; then
         python3 "$ROOT/lib/tests/x509_check.py" "$WORK/x509_test" || failed
+    elif [ "$t" = passkey ]; then
+        python3 "$ROOT/lib/tests/passkey_check.py" "$WORK/passkey_test" || failed
     elif [ "$t" = dns ]; then
         python3 "$ROOT/lib/tests/dns_check.py" "$WORK/dns_test" "$((PORT + 14))" || failed
     elif [ "$t" = collections ]; then
@@ -226,7 +233,7 @@ for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
             python3 "$ROOT/lib/tests/collections_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || failed
         fi
-    elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = cert ] || [ "$t" = aes ] || [ "$t" = pubkey ] || [ "$t" = hpack ] || [ "$t" = blake2b ] || [ "$t" = blake3 ] || [ "$t" = argon2 ] || [ "$t" = totp ] || [ "$t" = bls12381 ] || [ "$t" = bbs ] || [ "$t" = ristretto255 ] || [ "$t" = zkp ]; then
+    elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = cert ] || [ "$t" = aes ] || [ "$t" = pubkey ] || [ "$t" = hpack ] || [ "$t" = blake2b ] || [ "$t" = blake3 ] || [ "$t" = argon2 ] || [ "$t" = totp ] || [ "$t" = bls12381 ] || [ "$t" = bbs ] || [ "$t" = ristretto255 ] || [ "$t" = zkp ] || [ "$t" = cbor ]; then
         python3 "$ROOT/lib/tests/${t}_check.py" "$WORK/${t}_test" || failed
         # and as WebAssembly
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
