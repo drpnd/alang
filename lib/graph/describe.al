@@ -719,7 +719,7 @@ fn graph_link() (r: i64) {
         mut r = buf_init(g_gr_in, 131072)
         let b: *Buf = __malloc(24)
         mut r = buf_init(b, 4096)
-        mut r = buf_room(b, 16)
+        mut r = buf_need(b, 16)
         mut r = graph_head(buf_ptr(b), 'G', 0, 0, 0)
         mut b.len = 16
         mut r = graph_json(b)

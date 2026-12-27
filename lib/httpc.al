@@ -551,7 +551,7 @@ fn hc_read(c: *Hc) (r: i64) {
     } else {
         let go: bool = true
         while go {
-            let e: i64 = buf_room(&c.inb, 16384)
+            let e: i64 = buf_need(&c.inb, 16384)
             let k: i64 = net_recv(c.fd, buf_ptr(&c.inb) + buf_len(&c.inb), 16384)
             if k > 0 {
                 mut c.inb.len = c.inb.len + k

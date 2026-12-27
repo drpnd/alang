@@ -285,7 +285,7 @@ fn relay_splice(a0: i64, b0: i64, from_a: [u8], from_b: [u8]) (r: i64) {
         let ra: i64 = (__mem_load(fds) >> 48) & 65535
         let rb: i64 = (__mem_load(fds + 8) >> 48) & 65535
         if ra != 0 && a_end == 0 {
-            mut e = buf_room(ab, 65536)
+            mut e = buf_need(ab, 65536)
             let n: i64 = net_recv(3, buf_ptr(ab) + buf_len(ab), 65536)
             if n > 0 {
                 mut ab.len = ab.len + n
@@ -294,7 +294,7 @@ fn relay_splice(a0: i64, b0: i64, from_a: [u8], from_b: [u8]) (r: i64) {
             }
         }
         if rb != 0 && b_end == 0 {
-            mut e = buf_room(ba, 65536)
+            mut e = buf_need(ba, 65536)
             let n: i64 = net_recv(4, buf_ptr(ba) + buf_len(ba), 65536)
             if n > 0 {
                 mut ba.len = ba.len + n

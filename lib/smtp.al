@@ -125,7 +125,7 @@ fn smtp_io_read(io: *SmtpIo) (r: i64) {
     } else {
         let go: bool = true
         while go {
-            let e: i64 = buf_room(&io.inb, 4096)
+            let e: i64 = buf_need(&io.inb, 4096)
             let k: i64 = net_recv(io.fd, buf_ptr(&io.inb) + buf_len(&io.inb), 4096)
             if k > 0 {
                 mut io.inb.len = io.inb.len + k

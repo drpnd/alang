@@ -6,7 +6,10 @@
 // full gets twice the room (a new block, the bytes copied, the old block
 // given back).  A Buf of zeros is an empty buffer, and buf_init gives it
 // room from the start.  Every function that adds bytes gives 1, or 0 when
-// the kernel had no memory (then nothing was added).
+// the kernel had no memory (then nothing was added).  buf_room(b, n)
+// makes room for n more bytes in the same way; buf_need(b, n) does, or
+// ends the program when there is no memory, for a caller that then writes
+// to the memory of the buffer itself.
 //
 //   let b = make(Buf)
 //   buf_init(b, 4096)
@@ -108,6 +111,20 @@ fn buf_room(b: *Buf, n: i64) (r: i64) {
             mut b.ptr = p
             mut b.cap = cap
         }
+    }
+}
+
+// Room for n more bytes, for a caller that writes them to the memory of
+// the buffer itself (a read from a socket to buf_ptr(b) + buf_len(b)) and
+// cannot go on without: 1, and when the kernel has no memory the program
+// ends with status 101 and says so, as it does when make([T], n) gets no
+// memory.  Writing behind a buffer that did not grow would be worse.
+fn buf_need(b: *Buf, n: i64) (r: i64) {
+    mut r = buf_room(b, n)
+    if r == 0 {
+        let text: string = "error: no memory for a buffer to grow\n"
+        mut r = __os_write(2, text, __str_len(text))
+        __os_exit(101)
     }
 }
 

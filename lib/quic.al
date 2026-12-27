@@ -615,7 +615,7 @@ fn quic_in_put(q: *QuicIn, off: i64, p: i64, n: i64, fin: i64) (r: i64) {
     if end > a {
         let need: i64 = end - q.base
         if need > q.data.len {
-            buf_room(&q.data, need - q.data.len)
+            buf_need(&q.data, need - q.data.len)
             // the gap in front of the new bytes is no data: zeros
             for i in q.data.len..need {
                 __byte_store(q.data.ptr, i, 0)

@@ -1141,7 +1141,7 @@ fn srv_content(c: *Http, s: [u8], tape: [i64], v: i64, b: *Buf) (r: i64) {
     mut r = buf_clear(b)
     mut r = 1
     if kind == 5 {
-        mut r = buf_room(b, json_str_max(tape, v))
+        mut r = buf_need(b, json_str_max(tape, v))
         let k: i64 = json_str(s, tape, v, view([u8], buf_ptr(b), json_str_max(tape, v)))
         mut b.len = k
         mut r = 1
@@ -1154,7 +1154,7 @@ fn srv_content(c: *Http, s: [u8], tape: [i64], v: i64, b: *Buf) (r: i64) {
             let tx: i64 = json_member(s, tape, part, "text")
             if json_str_is(s, tape, ty, "text") == 1 && json_kind(tape, tx) == 5 {
                 let len: i64 = buf_len(b)
-                mut r = buf_room(b, json_str_max(tape, tx))
+                mut r = buf_need(b, json_str_max(tape, tx))
                 let k: i64 = json_str(s, tape, tx, view([u8], buf_ptr(b) + len, json_str_max(tape, tx)))
                 mut b.len = len + k
                 mut r = 1

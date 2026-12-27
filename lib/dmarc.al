@@ -127,7 +127,7 @@ fn dmarc_psl_file(path: string) (r: *DmarcPsl) {
     let k: i64 = buf_init(b, 1 << 18)
     let go: bool = true
     while go {
-        mut k = buf_room(b, 65536)
+        mut k = buf_need(b, 65536)
         let n: i64 = __os_read(fd, b.ptr + b.len, 65536)
         if n > 0 {
             mut b.len = b.len + n

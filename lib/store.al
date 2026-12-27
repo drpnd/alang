@@ -2850,7 +2850,7 @@ fn store_far(o: StoreObj, from: i64, to: i64) (r: Result<i64, string>) {
             mut go = false
             mut fine = false
         } else {
-            buf_room(b, 1024)
+            buf_need(b, 1024)
             let k: i64 = net_recv(fd, buf_ptr(b) + buf_len(b), 1024)
             if k > 0 {
                 mut b.len = b.len + k

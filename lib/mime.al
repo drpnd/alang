@@ -1110,7 +1110,7 @@ fn mime_set_addrs(w: *MimeOut, name: string, a: [MailAddr], n: i64) {
 
 // One part: its header lines and its body, at the end of the parts of w.
 fn mime_part_end(w: *MimeOut) (r: i64) {
-    mut r = buf_room(&w.ends, 8)
+    mut r = buf_need(&w.ends, 8)
     __mem_store(w.ends.ptr + w.ends.len, w.parts.len)
     mut w.ends.len = w.ends.len + 8
     mut w.count = w.count + 1

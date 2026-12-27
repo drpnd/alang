@@ -419,7 +419,7 @@ fn tls_file(path: string, b: *Buf) (r: i64) {
     if fd >= 0 {
         let k: i64 = 1
         while k > 0 {
-            let e: i64 = buf_room(b, 4096)
+            let e: i64 = buf_need(b, 4096)
             mut k = __os_read(fd, buf_ptr(b) + buf_len(b), b.cap - buf_len(b))
             if k > 0 { mut b.len = b.len + k }
         }
@@ -766,7 +766,7 @@ fn tls_record(t: *Tls, kind: i64, p: i64, n: i64) (r: i64) {
     // QUIC has no records: no ChangeCipherSpec, and its own alerts
     if t.quic == 1 { return }
     let b: *Buf = &t.out
-    mut r = buf_room(b, n + 32)
+    mut r = buf_need(b, n + 32)
     let h: i64 = buf_ptr(b) + buf_len(b)
     if t.wkeys == 0 {
         __byte_store(h, 0, kind)
@@ -1072,7 +1072,7 @@ fn tls_server_hello(t: *Tls, b: *Buf, h: *TlsHello, hrr: i64, ks: i64, n: i64) (
     mut r = tls_w24(b, 0)
     let at: i64 = buf_len(b)
     mut r = tls_w16(b, 0x0303)
-    mut r = buf_room(b, 32)
+    mut r = buf_need(b, 32)
     if hrr == 1 {
         let m: i64 = buf_ptr(b) + buf_len(b)
         mut r = buf_bytes(b, "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c", 32)

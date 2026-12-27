@@ -2030,7 +2030,7 @@ coro part_link(p: *Part) {
     let e: i64 = 0
     while go == 1 {
         mut e = io_wait_read(fd)
-        mut e = buf_room(b, 131072)
+        mut e = buf_need(b, 131072)
         mut e = net_recv(fd, buf_ptr(b) + buf_len(b), 131072)
         if e > 0 {
             mut b.len = b.len + e

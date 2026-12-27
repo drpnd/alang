@@ -911,7 +911,7 @@ fn load_read(t: *Load) (r: i64) {
             mut n = buf_copy(buf_ptr(b) + 65536, buf_ptr(b) + buf_len(b) - 8, 8)
             mut n = buf_cut(b, 65536 + 8)
         }
-        mut n = buf_room(b, 4096)
+        mut n = buf_need(b, 4096)
         mut n = net_recv(t.fd, buf_ptr(b) + buf_len(b), 4096)
         if n > 0 {
             __mem_store(b + 8, buf_len(b) + n)

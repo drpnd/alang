@@ -1236,7 +1236,7 @@ coro serve(fd: i64) (r: stream<i32>) {
                 mut e = secure_push(s, fd)
             }
             if go {
-                let room: i64 = buf_room(&s.got, 65536)
+                let room: i64 = buf_need(&s.got, 65536)
                 let k2: i64 = net_recv(fd, s.got.ptr + s.got.len, 65536)
                 if k2 > 0 {
                     mut s.got.len = s.got.len + k2

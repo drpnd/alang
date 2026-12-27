@@ -273,7 +273,7 @@ fn ber_close(b: *Buf, a: i64) {
         mut k = k + 1
         mut x = x >> 8
     }
-    buf_room(b, k)
+    buf_need(b, k)
     let p = buf_ptr(b)
     let i = buf_len(b) - 1
     while i >= a {
@@ -1400,7 +1400,7 @@ fn ldap_io_read(io: *LdapIo) (r: i64) {
     } else {
         let go = true
         while go {
-            buf_room(&io.inb, 65536)
+            buf_need(&io.inb, 65536)
             let k = net_recv(io.fd, buf_ptr(&io.inb) + buf_len(&io.inb), 65536)
             if k > 0 {
                 mut io.inb.len = io.inb.len + k

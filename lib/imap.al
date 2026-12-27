@@ -152,7 +152,7 @@ fn imap_io_read(io: *ImapIo) (r: i64) {
     } else {
         let go: bool = true
         while go {
-            let e: i64 = buf_room(&io.inb, 65536)
+            let e: i64 = buf_need(&io.inb, 65536)
             let k: i64 = net_recv(io.fd, buf_ptr(&io.inb) + buf_len(&io.inb), 65536)
             if k > 0 {
                 mut io.inb.len = io.inb.len + k
@@ -1603,7 +1603,7 @@ fn imap_untagged(c: *Imap, m: *ImapCmd, p: [u8], at: i64, end: i64) (r: i64) {
             while go {
                 let t: i64 = imap_token(p, i, te)
                 if t == IMAP_T_ATOM && g_imap_num >= 0 {
-                    let e: i64 = buf_room(&m.uids, 8)
+                    let e: i64 = buf_need(&m.uids, 8)
                     __mem_store(m.uids.ptr + m.uids.len, g_imap_num)
                     mut m.uids.len = m.uids.len + 8
                     mut i = g_imap_next
@@ -1662,7 +1662,7 @@ fn imap_list_item(m: *ImapCmd, p: [u8], at: i64, end: i64) (r: i64) {
         mut e = buf_add(&m.data, buf_view(raw))
     }
     mut e = buf_add(&m.meta, p[fs..fe])
-    mut e = buf_room(&m.ends, 16)
+    mut e = buf_need(&m.ends, 16)
     __mem_store(m.ends.ptr + m.ends.len, m.data.len)
     __mem_store(m.ends.ptr + m.ends.len + 8, m.meta.len)
     mut m.ends.len = m.ends.len + 16
