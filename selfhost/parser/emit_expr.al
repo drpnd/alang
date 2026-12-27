@@ -868,51 +868,17 @@ fn dfvm_unsigned_op(op: i64, nd: i64, a: i64, b: i64) (r: i64)
 
 fn dfvm_binop(op: i64) (r: i64)
 {
-    if op == '+' { mut r = dfvm_ins(INS_I64_ADD) } else {
-    if op == '-' { mut r = dfvm_ins(INS_I64_SUB) } else {
-    if op == '*' { mut r = dfvm_ins(INS_I64_MUL) } else {
-    if op == '/' { mut r = dfvm_ins(INS_I64_DIV) } else {
-    if op == '%' { mut r = dfvm_ins(INS_I64_REM) } else {
-    if op == OP_EQ { mut r = dfvm_ins(INS_I64_EQ) } else {
-    if op == OP_NE { mut r = dfvm_ins(INS_I64_NE) } else {
-    if op == '<' { mut r = dfvm_ins(INS_I64_LT) } else {
-    if op == '>' { mut r = dfvm_ins(INS_I64_GT) } else {
-    if op == OP_LE { mut r = dfvm_ins(INS_I64_LE) } else {
-    if op == OP_GE { mut r = dfvm_ins(INS_I64_GE) } else {
-    if op == '&' { mut r = dfvm_ins(INS_I64_AND) } else {
-    if op == '|' { mut r = dfvm_ins(INS_I64_OR) } else {
-    if op == '^' { mut r = dfvm_ins(INS_I64_XOR) } else {
-    if op == OP_SHR { mut r = dfvm_ins(INS_I64_SHR) } else {
-    if op == OP_SHL { mut r = dfvm_ins(INS_I64_SHL) } else {
+    if op == '+' { mut r = dfvm_ins(INS_I64_ADD) } else if op == '-' { mut r = dfvm_ins(INS_I64_SUB) } else if op == '*' { mut r = dfvm_ins(INS_I64_MUL) } else if op == '/' { mut r = dfvm_ins(INS_I64_DIV) } else if op == '%' { mut r = dfvm_ins(INS_I64_REM) } else if op == OP_EQ { mut r = dfvm_ins(INS_I64_EQ) } else if op == OP_NE { mut r = dfvm_ins(INS_I64_NE) } else if op == '<' { mut r = dfvm_ins(INS_I64_LT) } else if op == '>' { mut r = dfvm_ins(INS_I64_GT) } else if op == OP_LE { mut r = dfvm_ins(INS_I64_LE) } else if op == OP_GE { mut r = dfvm_ins(INS_I64_GE) } else if op == '&' { mut r = dfvm_ins(INS_I64_AND) } else if op == '|' { mut r = dfvm_ins(INS_I64_OR) } else if op == '^' { mut r = dfvm_ins(INS_I64_XOR) } else if op == OP_SHR { mut r = dfvm_ins(INS_I64_SHR) } else if op == OP_SHL { mut r = dfvm_ins(INS_I64_SHL) } else {
     // && and || of a kernel fn work on the bits and evaluate both sides
     // (dfvm_short_circuit elsewhere)
-    if op == OP_AND_AND { mut r = dfvm_ins(INS_I64_AND) } else {
-    if op == OP_OR_OR { mut r = dfvm_ins(INS_I64_OR) }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
-    }
+    if op == OP_AND_AND { mut r = dfvm_ins(INS_I64_AND) } else if op == OP_OR_OR { mut r = dfvm_ins(INS_I64_OR) }
     }
     mut r = 0
 }
 
 fn dfvm_unop(op: i64) (r: i64)
 {
-    if op == '-' { mut r = dfvm_ins(INS_I64_NEG) } else {
-    if op == '!' { mut r = dfvm_ins(INS_I64_EQZ) }
-    }
+    if op == '-' { mut r = dfvm_ins(INS_I64_NEG) } else if op == '!' { mut r = dfvm_ins(INS_I64_EQZ) }
     // The bitwise not, ! of an integer: there is no opcode for it, so x ^ -1
     if op == '~' {
         mut r = dfvm_ins_i64(-1)

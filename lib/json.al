@@ -118,28 +118,22 @@ fn json_str_end(s: [u8], p: i64) (r: i64) {
         if c == '"' {
             mut r = i
             mut i = s.len
-        } else {
-            if c < ' ' {
-                mut i = s.len
-            } else {
-                if c == '\\' {
-                    let e: i64 = 0
-                    if i + 1 < s.len {
-                        mut e = s[i + 1]
-                    }
-                    if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
-                        mut i = i + 2
-                    } else {
-                        if e == 'u' && json_hex4(s, i + 2) >= 0 {
-                            mut i = i + 6
-                        } else {
-                            mut i = s.len
-                        }
-                    }
-                } else {
-                    mut i = i + 1
-                }
+        } else if c < ' ' {
+            mut i = s.len
+        } else if c == '\\' {
+            let e: i64 = 0
+            if i + 1 < s.len {
+                mut e = s[i + 1]
             }
+            if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
+                mut i = i + 2
+            } else if e == 'u' && json_hex4(s, i + 2) >= 0 {
+                mut i = i + 6
+            } else {
+                mut i = s.len
+            }
+        } else {
+            mut i = i + 1
         }
     }
 }
@@ -168,16 +162,14 @@ fn json_num_end(s: [u8], p: i64) (r: i64) {
     }
     if i >= s.len {
         mut ok = 0
+    } else if s[i] == '0' {
+        mut i = i + 1
     } else {
-        if s[i] == '0' {
-            mut i = i + 1
-        } else {
-            let e: i64 = json_digits(s, i)
-            if e == i {
-                mut ok = 0
-            }
-            mut i = e
+        let e: i64 = json_digits(s, i)
+        if e == i {
+            mut ok = 0
         }
+        mut i = e
     }
     if ok == 1 && json_at(s, i) == '.' {
         let e: i64 = json_digits(s, i + 1)
@@ -227,8 +219,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
     __mem_store(cx + 8, p)
     if depth > 64 {
         mut r = -2
-    } else {
-    if p < s.len {
+    } else if p < s.len {
         let c: i64 = s[p]
         if c == '{' || c == '[' {
             // an object or an array: its members or values, then the
@@ -279,14 +270,12 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                     mut q = json_ws(s, r)
                     if json_at(s, q) == ',' {
                         mut q = json_ws(s, q + 1)
+                    } else if json_at(s, q) == close {
+                        mut go = 0
+                        mut r = q + 1
                     } else {
-                        if json_at(s, q) == close {
-                            mut go = 0
-                            mut r = q + 1
-                        } else {
-                            __mem_store(cx + 8, q)
-                            mut r = -1
-                        }
+                        __mem_store(cx + 8, q)
+                        mut r = -1
                     }
                 }
             }
@@ -333,7 +322,6 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
                 }
             }
         }
-    }
     }
 }
 
@@ -439,25 +427,21 @@ fn json_utf8(dst: [u8], i: i64, cp: i64) (r: i64) {
     if cp < 128 {
         mut dst[i] = cp
         mut r = 1
+    } else if cp < 2048 {
+        mut dst[i] = 192 | (cp >> 6)
+        mut dst[i + 1] = 128 | (cp & 63)
+        mut r = 2
+    } else if cp < 65536 {
+        mut dst[i] = 224 | (cp >> 12)
+        mut dst[i + 1] = 128 | ((cp >> 6) & 63)
+        mut dst[i + 2] = 128 | (cp & 63)
+        mut r = 3
     } else {
-        if cp < 2048 {
-            mut dst[i] = 192 | (cp >> 6)
-            mut dst[i + 1] = 128 | (cp & 63)
-            mut r = 2
-        } else {
-            if cp < 65536 {
-                mut dst[i] = 224 | (cp >> 12)
-                mut dst[i + 1] = 128 | ((cp >> 6) & 63)
-                mut dst[i + 2] = 128 | (cp & 63)
-                mut r = 3
-            } else {
-                mut dst[i] = 240 | (cp >> 18)
-                mut dst[i + 1] = 128 | ((cp >> 12) & 63)
-                mut dst[i + 2] = 128 | ((cp >> 6) & 63)
-                mut dst[i + 3] = 128 | (cp & 63)
-                mut r = 4
-            }
-        }
+        mut dst[i] = 240 | (cp >> 18)
+        mut dst[i + 1] = 128 | ((cp >> 12) & 63)
+        mut dst[i + 2] = 128 | ((cp >> 6) & 63)
+        mut dst[i + 3] = 128 | (cp & 63)
+        mut r = 4
     }
 }
 
@@ -605,19 +589,15 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
                     if frac == 1 {
                         mut e10 = e10 - 1
                     }
-                } else {
-                    if frac == 0 {
-                        mut e10 = e10 + 1
-                    }
+                } else if frac == 0 {
+                    mut e10 = e10 + 1
                 }
                 mut i = i + 1
+            } else if c == '.' {
+                mut frac = 1
+                mut i = i + 1
             } else {
-                if c == '.' {
-                    mut frac = 1
-                    mut i = i + 1
-                } else {
-                    mut go = 0
-                }
+                mut go = 0
             }
         }
         if i < end {
@@ -753,21 +733,15 @@ fn json_put_str(b: *Buf, t: [u8]) (r: i64) {
             mut r = buf_byte(b, 92)
             if c == 34 || c == 92 {
                 mut r = buf_byte(b, c)
+            } else if c == 10 {
+                mut r = buf_byte(b, 110)
+            } else if c == 13 {
+                mut r = buf_byte(b, 114)
+            } else if c == 9 {
+                mut r = buf_byte(b, 116)
             } else {
-                if c == 10 {
-                    mut r = buf_byte(b, 110)
-                } else {
-                    if c == 13 {
-                        mut r = buf_byte(b, 114)
-                    } else {
-                        if c == 9 {
-                            mut r = buf_byte(b, 116)
-                        } else {
-                            mut r = buf_str(b, "u00")
-                            mut r = buf_hex(b, c, 2)
-                        }
-                    }
-                }
+                mut r = buf_str(b, "u00")
+                mut r = buf_hex(b, c, 2)
             }
             mut run = i + 1
         }

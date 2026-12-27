@@ -227,9 +227,7 @@ fn main() (r: i64) {
                 mut e = put(b, public(out), ok)
                 mut e = bls_drop(f, bls_gt_size())
                 free(out)
-            } else {
-                if ok < 0 { println(ok) } else { println(public(bls_pairing_check(b, ps, qs, m))) }
-            }
+            } else if ok < 0 { println(ok) } else { println(public(bls_pairing_check(b, ps, qs, m))) }
             mut e = bls_drop(ps, m * 360 + 8)
             mut e = bls_drop(qs, m * 720 + 8)
         }

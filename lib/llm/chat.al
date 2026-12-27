@@ -227,11 +227,9 @@ fn answer(system: i64, t: [u8], reply_max: i64) (r: i64) {
             if go == 1 {
                 if count >= reply_max {
                     mut go = 0
-                } else {
-                    if g_pos + 2 >= g_max_pos {
-                        mut go = 0
-                        mut r = put_str(2, " (the conversation is full)")
-                    }
+                } else if g_pos + 2 >= g_max_pos {
+                    mut go = 0
+                    mut r = put_str(2, " (the conversation is full)")
                 }
             }
             if go == 1 {
@@ -378,10 +376,8 @@ fn encode_file(path: i64) (r: i64) {
         let end: i64 = 0
         if i == size {
             mut end = 1
-        } else {
-            if m[i] == 0 {
-                mut end = 1
-            }
+        } else if m[i] == 0 {
+            mut end = 1
         }
         if end == 1 {
             let n: i64 = tk_encode(m[s..i], ids)

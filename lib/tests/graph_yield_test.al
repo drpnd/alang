@@ -41,12 +41,10 @@ coro thirds(from: chan<i64>) (a: stream<i64>, b: stream<i64>) {
     for v in from {
         if v % 3 == 0 {
             yield a <- v
+        } else if v % 3 == 1 {
+            yield b <- v
         } else {
-            if v % 3 == 1 {
-                yield b <- v
-            } else {
-                yield v
-            }
+            yield v
         }
     }
 }

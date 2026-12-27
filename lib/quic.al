@@ -1023,12 +1023,10 @@ fn quic_open(c: *Quic, both: bool) (r: i64) {
             mut c.next_bidi = c.next_bidi + 1
             let s: *QuicStream = quic_stream_add(c, r, c.p_sd_bidi_remote, QUIC_WINDOW)
         }
-    } else {
-        if c.next_uni < c.p_streams_uni {
-            mut r = c.next_uni * 4 + c.server + 2
-            mut c.next_uni = c.next_uni + 1
-            let s: *QuicStream = quic_stream_add(c, r, c.p_sd_uni, -1)
-        }
+    } else if c.next_uni < c.p_streams_uni {
+        mut r = c.next_uni * 4 + c.server + 2
+        mut c.next_uni = c.next_uni + 1
+        let s: *QuicStream = quic_stream_add(c, r, c.p_sd_uni, -1)
     }
 }
 

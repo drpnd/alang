@@ -31,11 +31,7 @@ fn is_ident_char(c: i64) (r: i64)
 
 fn is_space(c: i64) (r: i64)
 {
-    if c == ' ' { mut r = 1 } else {
-        if c == '\n' { mut r = 1 } else {
-            if c == '\t' { mut r = 1 } else { mut r = 0 }
-        }
-    }
+    if c == ' ' { mut r = 1 } else if c == '\n' { mut r = 1 } else if c == '\t' { mut r = 1 } else { mut r = 0 }
 }
 
 fn peek(off: i64) (r: i64)

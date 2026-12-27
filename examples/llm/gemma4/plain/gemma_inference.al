@@ -190,18 +190,16 @@ fn gelu(x: f64) (r: f64) {
     let tanh_val: f64 = 0.0
     if inner > 3.0 {
         mut tanh_val = 1.0
+    } else if inner < 0 - 3.0 {
+        mut tanh_val = 0 - 1.0
     } else {
-        if inner < 0 - 3.0 {
-            mut tanh_val = 0 - 1.0
-        } else {
-            let i2: f64 = 0.0
-            mut i2 = inner * inner
-            let i3: f64 = 0.0
-            mut i3 = i2 * inner
-            let i5: f64 = 0.0
-            mut i5 = i3 * i2
-            mut tanh_val = inner - i3 / 3.0 + i5 / 5.0
-        }
+        let i2: f64 = 0.0
+        mut i2 = inner * inner
+        let i3: f64 = 0.0
+        mut i3 = i2 * inner
+        let i5: f64 = 0.0
+        mut i5 = i3 * i2
+        mut tanh_val = inner - i3 / 3.0 + i5 / 5.0
     }
     mut r = 0.5 * x * (1.0 + tanh_val)
 }
@@ -262,18 +260,16 @@ fn logit_softcap(logits: i64, n: i64, cap: f64) (r: i64) {
         let capped: f64 = 0.0
         if scaled > 3.0 {
             mut capped = 1.0
+        } else if scaled < 0 - 3.0 {
+            mut capped = 0 - 1.0
         } else {
-            if scaled < 0 - 3.0 {
-                mut capped = 0 - 1.0
-            } else {
-                let s2: f64 = 0.0
-                mut s2 = scaled * scaled
-                let s3: f64 = 0.0
-                mut s3 = s2 * scaled
-                let s5: f64 = 0.0
-                mut s5 = s3 * s2
-                mut capped = scaled - s3 / 3.0 + s5 / 5.0
-            }
+            let s2: f64 = 0.0
+            mut s2 = scaled * scaled
+            let s3: f64 = 0.0
+            mut s3 = s2 * scaled
+            let s5: f64 = 0.0
+            mut s5 = s3 * s2
+            mut capped = scaled - s3 / 3.0 + s5 / 5.0
         }
         mut r = __mem_store_f32(logits + i * 4, capped * cap)
         mut i = i + 1

@@ -286,12 +286,10 @@ fn binary_search(arr: i64, n: i64, val: i64) (r: i64) {
         if arr[mid] == val {
             mut r = mid
             mut lo = hi + 1
+        } else if arr[mid] < val {
+            mut lo = mid + 1
         } else {
-            if arr[mid] < val {
-                mut lo = mid + 1
-            } else {
-                mut hi = mid - 1
-            }
+            mut hi = mid - 1
         }
     }
 }
@@ -303,27 +301,25 @@ fn str_contains(haystack: string, needle: string) (r: i64) {
     let hl = strlen(haystack)
     let nl = strlen(needle)
     mut r = 0
-    if nl == 0 { mut r = 1 } else {
-        if nl > hl { mut r = 0 } else {
-            let i = 0
-            let found = 0
-            while i <= hl - nl {
-                if found == 0 {
-                    let j = 0
-                    let match_ok = 1
-                    while j < nl {
-                        if __byte_load(haystack, i + j) != __byte_load(needle, j) {
-                            mut match_ok = 0
-                        }
-                        mut j = j + 1
+    if nl == 0 { mut r = 1 } else if nl > hl { mut r = 0 } else {
+        let i = 0
+        let found = 0
+        while i <= hl - nl {
+            if found == 0 {
+                let j = 0
+                let match_ok = 1
+                while j < nl {
+                    if __byte_load(haystack, i + j) != __byte_load(needle, j) {
+                        mut match_ok = 0
                     }
-                    if match_ok == 1 {
-                        mut found = 1
-                        mut r = 1
-                    }
+                    mut j = j + 1
                 }
-                mut i = i + 1
+                if match_ok == 1 {
+                    mut found = 1
+                    mut r = 1
+                }
             }
+            mut i = i + 1
         }
     }
 }
@@ -360,9 +356,7 @@ fn str_ends_with(s: string, suffix: string) (r: i64) {
 
 // clamp(val, lo, hi): clamp value to range [lo, hi]
 fn clamp(val: i64, lo: i64, hi: i64) (r: i64) {
-    if val < lo { mut r = lo } else {
-        if val > hi { mut r = hi } else { mut r = val }
-    }
+    if val < lo { mut r = lo } else if val > hi { mut r = hi } else { mut r = val }
 }
 
 // lerp(a, b, t): linear interpolation (integer)
@@ -925,18 +919,16 @@ fn hashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
             __mem_store(m + 32, __mem_load(m + 32) + 1)
             mut r = 0
             mut i = cap
+        } else if __mem_load(keys + idx * 8) == key {
+            __mem_store(vals + idx * 8, val)
+            mut r = 0
+            mut i = cap
         } else {
-            if __mem_load(keys + idx * 8) == key {
-                __mem_store(vals + idx * 8, val)
-                mut r = 0
-                mut i = cap
-            } else {
-                mut idx = idx + 1
-                if idx >= cap {
-                    mut idx = 0
-                }
-                mut i = i + 1
+            mut idx = idx + 1
+            if idx >= cap {
+                mut idx = 0
             }
+            mut i = i + 1
         }
     }
     mut r = 0
@@ -962,17 +954,15 @@ fn hashmap_get(m: i64, key: i64) (r: i64) {
     while i < cap {
         if __byte_load(used, idx) == 0 {
             mut i = cap
+        } else if __mem_load(keys + idx * 8) == key {
+            mut r = __mem_load(vals + idx * 8)
+            mut i = cap
         } else {
-            if __mem_load(keys + idx * 8) == key {
-                mut r = __mem_load(vals + idx * 8)
-                mut i = cap
-            } else {
-                mut idx = idx + 1
-                if idx >= cap {
-                    mut idx = 0
-                }
-                mut i = i + 1
+            mut idx = idx + 1
+            if idx >= cap {
+                mut idx = 0
             }
+            mut i = i + 1
         }
     }
 }
@@ -995,17 +985,15 @@ fn hashmap_contains(m: i64, key: i64) (r: i64) {
     while i < cap {
         if __byte_load(used, idx) == 0 {
             mut i = cap
+        } else if __mem_load(keys + idx * 8) == key {
+            mut r = 1
+            mut i = cap
         } else {
-            if __mem_load(keys + idx * 8) == key {
-                mut r = 1
-                mut i = cap
-            } else {
-                mut idx = idx + 1
-                if idx >= cap {
-                    mut idx = 0
-                }
-                mut i = i + 1
+            mut idx = idx + 1
+            if idx >= cap {
+                mut idx = 0
             }
+            mut i = i + 1
         }
     }
 }
@@ -1032,19 +1020,17 @@ fn hashmap_remove(m: i64, key: i64) (r: i64) {
     while i < cap {
         if __byte_load(used, idx) == 0 {
             mut i = cap
+        } else if __mem_load(keys + idx * 8) == key {
+            __byte_store(used, idx, 0)
+            __mem_store(m + 32, __mem_load(m + 32) - 1)
+            mut found = 1
+            mut i = cap
         } else {
-            if __mem_load(keys + idx * 8) == key {
-                __byte_store(used, idx, 0)
-                __mem_store(m + 32, __mem_load(m + 32) - 1)
-                mut found = 1
-                mut i = cap
-            } else {
-                mut idx = idx + 1
-                if idx >= cap {
-                    mut idx = 0
-                }
-                mut i = i + 1
+            mut idx = idx + 1
+            if idx >= cap {
+                mut idx = 0
             }
+            mut i = i + 1
         }
     }
     mut r = found
@@ -1260,18 +1246,14 @@ fn str_trim(s: i64) (r: i64) {
             if ec == 32 {
                 mut end = end - 1
                 mut ec = __byte_load(s, end)
+            } else if ec == 10 {
+                mut end = end - 1
+                mut ec = __byte_load(s, end)
+            } else if ec == 9 {
+                mut end = end - 1
+                mut ec = __byte_load(s, end)
             } else {
-                if ec == 10 {
-                    mut end = end - 1
-                    mut ec = __byte_load(s, end)
-                } else {
-                    if ec == 9 {
-                        mut end = end - 1
-                        mut ec = __byte_load(s, end)
-                    } else {
-                        mut end = -1
-                    }
-                }
+                mut end = -1
             }
         }
     }
@@ -1340,10 +1322,8 @@ fn constrain(val: i64, min_val: i64, max_val: i64) (r: i64) {
     mut r = val
     if val < min_val {
         mut r = min_val
-    } else {
-        if val > max_val {
-            mut r = max_val
-        }
+    } else if val > max_val {
+        mut r = max_val
     }
 }
 
@@ -1603,16 +1583,14 @@ fn arr_median(arr: i64, n: i64) (r: i64) {
     mut r = quicksort(arr, n)
     if n == 0 {
         mut r = 0
+    } else if (n & 1) == 1 {
+        mut r = __mem_load(arr + (n / 2) * 8)
     } else {
-        if (n & 1) == 1 {
-            mut r = __mem_load(arr + (n / 2) * 8)
-        } else {
-            let a: i64 = 0
-            let b: i64 = 0
-            mut a = __mem_load(arr + (n / 2 - 1) * 8)
-            mut b = __mem_load(arr + (n / 2) * 8)
-            mut r = (a + b) / 2
-        }
+        let a: i64 = 0
+        let b: i64 = 0
+        mut a = __mem_load(arr + (n / 2 - 1) * 8)
+        mut b = __mem_load(arr + (n / 2) * 8)
+        mut r = (a + b) / 2
     }
 }
 
@@ -1772,28 +1750,18 @@ fn json_parse(s: i64, pos: i64) (r: i64) {
     mut c = __byte_load(s, p)
     if c == 123 {
         mut r = json_parse_object(s, p)
+    } else if c == 91 {
+        mut r = json_parse_array(s, p)
+    } else if c == 34 {
+        mut r = json_parse_string(s, p)
+    } else if c == 116 {
+        mut r = json_parse_true(s, p)
+    } else if c == 102 {
+        mut r = json_parse_false(s, p)
+    } else if c == 110 {
+        mut r = json_parse_null(s, p)
     } else {
-        if c == 91 {
-            mut r = json_parse_array(s, p)
-        } else {
-            if c == 34 {
-                mut r = json_parse_string(s, p)
-            } else {
-                if c == 116 {
-                    mut r = json_parse_true(s, p)
-                } else {
-                    if c == 102 {
-                        mut r = json_parse_false(s, p)
-                    } else {
-                        if c == 110 {
-                            mut r = json_parse_null(s, p)
-                        } else {
-                            mut r = json_parse_number(s, p)
-                        }
-                    }
-                }
-            }
-        }
+        mut r = json_parse_number(s, p)
     }
 }
 
@@ -1900,13 +1868,11 @@ fn json_parse_array(s: i64, pos: i64) (r: i64) {
                 mut p = p + 1
                 mut r = json_skip_ws(s, p)
                 mut p = r
+            } else if c2 == 93 {
+                mut p = p + 1
+                mut done = 1
             } else {
-                if c2 == 93 {
-                    mut p = p + 1
-                    mut done = 1
-                } else {
-                    mut done = 1
-                }
+                mut done = 1
             }
         }
         mut r = p
@@ -1942,13 +1908,11 @@ fn json_parse_object(s: i64, pos: i64) (r: i64) {
                     mut p = p + 1
                     mut r = json_skip_ws(s, p)
                     mut p = r
+                } else if c3 == 125 {
+                    mut p = p + 1
+                    mut done = 1
                 } else {
-                    if c3 == 125 {
-                        mut p = p + 1
-                        mut done = 1
-                    } else {
-                        mut done = 1
-                    }
+                    mut done = 1
                 }
             } else {
                 mut done = 1
@@ -2485,20 +2449,14 @@ fn crc32(data: string, len: i64) (r: i64) {
 fn base64_encode_char(val: i64) (r: i64) {
     if val < 26 {
         mut r = val + 65
+    } else if val < 52 {
+        mut r = val + 71
+    } else if val < 62 {
+        mut r = val - 4
+    } else if val == 62 {
+        mut r = 43
     } else {
-        if val < 52 {
-            mut r = val + 71
-        } else {
-            if val < 62 {
-                mut r = val - 4
-            } else {
-                if val == 62 {
-                    mut r = 43
-                } else {
-                    mut r = 47
-                }
-            }
-        }
+        mut r = 47
     }
 }
 
@@ -2636,15 +2594,13 @@ fn strhashmap_insert(m: i64, key: string, val: i64) (r: i64) {
             __mem_store(vals + idx * 8, val)
             __mem_store(m + 32, __mem_load(m + 32) + 1)
             mut i = cap
+        } else if str_eq(__mem_load(keys + idx * 8), key) == 1 {
+            __mem_store(vals + idx * 8, val)
+            mut i = cap
         } else {
-            if str_eq(__mem_load(keys + idx * 8), key) == 1 {
-                __mem_store(vals + idx * 8, val)
-                mut i = cap
-            } else {
-                mut idx = idx + 1
-                if idx >= cap { mut idx = 0 }
-                mut i = i + 1
-            }
+            mut idx = idx + 1
+            if idx >= cap { mut idx = 0 }
+            mut i = i + 1
         }
     }
     mut r = 0
@@ -2670,15 +2626,13 @@ fn strhashmap_get(m: i64, key: string) (r: i64) {
     while i < cap {
         if __byte_load(used, idx) == 0 {
             mut i = cap
+        } else if str_eq(__mem_load(keys + idx * 8), key) == 1 {
+            mut r = __mem_load(vals + idx * 8)
+            mut i = cap
         } else {
-            if str_eq(__mem_load(keys + idx * 8), key) == 1 {
-                mut r = __mem_load(vals + idx * 8)
-                mut i = cap
-            } else {
-                mut idx = idx + 1
-                if idx >= cap { mut idx = 0 }
-                mut i = i + 1
-            }
+            mut idx = idx + 1
+            if idx >= cap { mut idx = 0 }
+            mut i = i + 1
         }
     }
 }
@@ -2701,15 +2655,13 @@ fn strhashmap_contains(m: i64, key: i64) (r: i64) {
     while i < cap {
         if __byte_load(used, idx) == 0 {
             mut i = cap
+        } else if str_eq(__mem_load(keys + idx * 8), key) == 1 {
+            mut r = 1
+            mut i = cap
         } else {
-            if str_eq(__mem_load(keys + idx * 8), key) == 1 {
-                mut r = 1
-                mut i = cap
-            } else {
-                mut idx = idx + 1
-                if idx >= cap { mut idx = 0 }
-                mut i = i + 1
-            }
+            mut idx = idx + 1
+            if idx >= cap { mut idx = 0 }
+            mut i = i + 1
         }
     }
 }
@@ -2802,15 +2754,13 @@ fn http_status_line(code: i64, buf: i64) (r: i64) {
         __byte_store(buf, rpos, 79)
         __byte_store(buf, rpos + 1, 75)
         mut rpos = rpos + 2
+    } else if code == 404 {
+        __byte_store(buf, rpos, 78)
+        __byte_store(buf, rpos + 1, 70)
+        mut rpos = rpos + 2
     } else {
-        if code == 404 {
-            __byte_store(buf, rpos, 78)
-            __byte_store(buf, rpos + 1, 70)
-            mut rpos = rpos + 2
-        } else {
-            __byte_store(buf, rpos, 69)
-            mut rpos = rpos + 1
-        }
+        __byte_store(buf, rpos, 69)
+        mut rpos = rpos + 1
     }
     __byte_store(buf, rpos, 13)
     __byte_store(buf, rpos + 1, 10)
@@ -2873,15 +2823,13 @@ fn url_parse_host(url: i64, start: i64, buf: i64) (r: i64) {
     while c != 47 {
         if c == 58 {
             mut c = 47
+        } else if c == 0 {
+            mut c = 47
         } else {
-            if c == 0 {
-                mut c = 47
-            } else {
-                __byte_store(buf, pos, c)
-                mut pos = pos + 1
-                mut i = i + 1
-                mut c = __byte_load(url, i)
-            }
+            __byte_store(buf, pos, c)
+            mut pos = pos + 1
+            mut i = i + 1
+            mut c = __byte_load(url, i)
         }
     }
     __byte_store(buf, pos, 0)

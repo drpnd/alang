@@ -2,12 +2,10 @@
 fn classify(n: i64) (r: i64) {
     if n == 0 {
         mut r = 0
+    } else if n < 10 {
+        mut r = 1
     } else {
-        if n < 10 {
-            mut r = 1
-        } else {
-            mut r = 2
-        }
+        mut r = 2
     }
 }
 

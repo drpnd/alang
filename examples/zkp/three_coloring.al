@@ -72,17 +72,15 @@ fn parse_edges(s: [u8], e: [i64]) (r: i64) {
             if c == '-' && half == 0 && digits > 0 {
                 mut e[2 * m] = cur
                 mut half = 1
-            } else {
-                if c == ',' && half == 1 && digits > 0 {
-                    mut e[2 * m + 1] = cur
-                    if e[2 * m] == cur {
-                        mut ok = 0
-                    }
-                    mut m = m + 1
-                    mut half = 0
-                } else {
+            } else if c == ',' && half == 1 && digits > 0 {
+                mut e[2 * m + 1] = cur
+                if e[2 * m] == cur {
                     mut ok = 0
                 }
+                mut m = m + 1
+                mut half = 0
+            } else {
+                mut ok = 0
             }
             mut cur = 0
             mut digits = 0

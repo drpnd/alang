@@ -51,18 +51,16 @@ fn main() (r: i64)
     } else {
         if bind_local(sfd, 8080) < 0 {
             mut r = 2
+        } else if __socket_listen(sfd, 5) < 0 {
+            mut r = 3
         } else {
-            if __socket_listen(sfd, 5) < 0 {
-                mut r = 3
+            mut cfd = __socket_accept(sfd)
+            if cfd < 0 {
+                mut r = 4
             } else {
-                mut cfd = __socket_accept(sfd)
-                if cfd < 0 {
-                    mut r = 4
-                } else {
-                    mut r = echo(cfd)
-                    mut cfd = __socket_close(cfd)
-                    mut r = 0
-                }
+                mut r = echo(cfd)
+                mut cfd = __socket_close(cfd)
+                mut r = 0
             }
         }
         mut sfd = __socket_close(sfd)

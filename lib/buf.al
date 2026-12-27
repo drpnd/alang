@@ -195,11 +195,9 @@ fn buf_hex(b: *Buf, v: i64, digits: i64) (r: i64) {
 fn buf_drop(b: *Buf, n: i64) (r: i64) {
     if n >= b.len {
         mut b.len = 0
-    } else {
-        if n > 0 {
-            buf_copy(b.ptr, b.ptr + n, b.len - n)
-            mut b.len -= n
-        }
+    } else if n > 0 {
+        buf_copy(b.ptr, b.ptr + n, b.len - n)
+        mut b.len -= n
     }
     mut r = 0
 }

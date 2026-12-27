@@ -244,9 +244,7 @@ fn tls_der(d: *TlsRd) (r: i64) {
         for i in 0..k {
             mut n = (n << 8) | tls_u8(d)
         }
-    } else {
-        if n == 128 { mut d.bad = 1 }
-    }
+    } else if n == 128 { mut d.bad = 1 }
     mut g_tls_len = n
     mut r = tls_take(d, n)
     if d.bad == 1 { mut r = -1 }
@@ -299,13 +297,11 @@ fn tls_ml_key(key: [u8], ml: i64) (r: i64) {
     if full != 0 {
         mut e = buf_copy(ml, full, 4032)
         mut r = 1
-    } else {
-        if seed != 0 {
-            let pk: i64 = __malloc(1952)
-            mut e = mldsa_keys(view([u8], seed, 32), view([u8], pk, 1952), view([u8], ml, 4032))
-            mut e = __release(pk, 1952)
-            mut r = 1
-        }
+    } else if seed != 0 {
+        let pk: i64 = __malloc(1952)
+        mut e = mldsa_keys(view([u8], seed, 32), view([u8], pk, 1952), view([u8], ml, 4032))
+        mut e = __release(pk, 1952)
+        mut r = 1
     }
 }
 
@@ -1586,16 +1582,14 @@ fn tls_content(t: *Tls, kind: i64, p: i64, n: i64, b: *Buf) (r: i64) {
             let len: i64 = (__byte_load(q, 1) << 16) | (__byte_load(q, 2) << 8) | __byte_load(q, 3)
             if len > 65536 {
                 mut r = 22
+            } else if buf_len(hs) >= 4 + len {
+                let keys: i64 = t.rkeys
+                mut r = tls_handshake(t, q, 4 + len)
+                mut e = buf_drop(hs, 4 + len)
+                // no message may go on across new keys
+                if r == 1 && keys != t.rkeys && buf_len(hs) > 0 { mut r = 10 }
             } else {
-                if buf_len(hs) >= 4 + len {
-                    let keys: i64 = t.rkeys
-                    mut r = tls_handshake(t, q, 4 + len)
-                    mut e = buf_drop(hs, 4 + len)
-                    // no message may go on across new keys
-                    if r == 1 && keys != t.rkeys && buf_len(hs) > 0 { mut r = 10 }
-                } else {
-                    mut r = 2
-                }
+                mut r = 2
             }
         }
         if r == 2 { mut r = 1 }
@@ -1634,50 +1628,44 @@ fn tls_records(t: *Tls, b: *Buf) (r: i64) {
         let len: i64 = (__byte_load(q, 3) << 8) | __byte_load(q, 4)
         if len > 16384 + 256 {
             mut r = 22
+        } else if buf_len(inb) < 5 + len {
+            mut go = 0
         } else {
-            if buf_len(inb) < 5 + len {
-                mut go = 0
-            } else {
-                if kind == 20 {
-                    // ChangeCipherSpec of compatibility: one byte 1, before the
-                    // client's Finished
-                    let early: bool = t.state < 1 || t.state > 2
-                    if t.client == 1 { mut early = t.state < 11 || t.state > 15 }
-                    if early || len != 1 || __byte_load(q, 5) != 1 { mut r = 10 }
+            if kind == 20 {
+                // ChangeCipherSpec of compatibility: one byte 1, before the
+                // client's Finished
+                let early: bool = t.state < 1 || t.state > 2
+                if t.client == 1 { mut early = t.state < 11 || t.state > 15 }
+                if early || len != 1 || __byte_load(q, 5) != 1 { mut r = 10 }
+            } else if t.rkeys == 0 {
+                if kind == 23 || len > 16384 {
+                    mut r = 10
                 } else {
-                    if t.rkeys == 0 {
-                        if kind == 23 || len > 16384 {
-                            mut r = 10
-                        } else {
-                            mut r = tls_content(t, kind, q + 5, len, b)
-                        }
+                    mut r = tls_content(t, kind, q + 5, len, b)
+                }
+            } else if kind != 23 || len < 17 {
+                mut r = 10
+                if kind == 21 { mut r = 0 }
+            } else {
+                // open it with the keys of the client
+                let n: i64 = len - 16
+                if tls_open(t, q, n) == 0 {
+                    mut r = 20
+                } else {
+                    // the type is the last byte that is not 0
+                    let end: i64 = n - 1
+                    while end >= 0 && __byte_load(q + 5, end) == 0 {
+                        mut end = end - 1
+                    }
+                    if end < 0 || end > 16384 {
+                        mut r = 10
                     } else {
-                        if kind != 23 || len < 17 {
-                            mut r = 10
-                            if kind == 21 { mut r = 0 }
-                        } else {
-                            // open it with the keys of the client
-                            let n: i64 = len - 16
-                            if tls_open(t, q, n) == 0 {
-                                mut r = 20
-                            } else {
-                                // the type is the last byte that is not 0
-                                let end: i64 = n - 1
-                                while end >= 0 && __byte_load(q + 5, end) == 0 {
-                                    mut end = end - 1
-                                }
-                                if end < 0 || end > 16384 {
-                                    mut r = 10
-                                } else {
-                                    mut r = tls_content(t, __byte_load(q + 5, end), q + 5, end, b)
-                                }
-                            }
-                        }
+                        mut r = tls_content(t, __byte_load(q + 5, end), q + 5, end, b)
                     }
                 }
-                if r == 1 || r == 0 { let e: i64 = buf_drop(inb, 5 + len) }
-                if t.closed == 1 || t.state == 5 { mut go = 0 }
             }
+            if r == 1 || r == 0 { let e: i64 = buf_drop(inb, 5 + len) }
+            if t.closed == 1 || t.state == 5 { mut go = 0 }
         }
     }
 }
@@ -1706,13 +1694,9 @@ fn tls_recv(t: *Tls, fd: i64, b: *Buf) (r: i64) {
                     mut e = tls_fail(t, res)
                     if t.client == 0 { mut g_tls_err = "the client sent what TLS 1.3 does not allow here" }
                 }
-            } else {
-                if k == 0 {
-                    mut eof = 1
-                } else {
-                    if net_again(k) == 1 { mut again = 1 } else { mut eof = 2 }
-                }
-            }
+            } else if k == 0 {
+                mut eof = 1
+            } else if net_again(k) == 1 { mut again = 1 } else { mut eof = 2 }
         }
     }
     mut e = tls_push(t, fd)

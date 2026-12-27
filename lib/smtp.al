@@ -153,12 +153,10 @@ fn smtp_io_flush(io: *SmtpIo) (r: i64) {
             mut r = tls_push(io.t, io.fd)
             if r > 0 { mut r = 0 }
         }
-    } else {
-        if n > 0 {
-            let k: i64 = net_send(io.fd, buf_ptr(&io.out), n)
-            if k > 0 { let e: i64 = buf_drop(&io.out, k) }
-            if k < 0 && net_again(k) == 0 { mut r = -1 }
-        }
+    } else if n > 0 {
+        let k: i64 = net_send(io.fd, buf_ptr(&io.out), n)
+        if k > 0 { let e: i64 = buf_drop(&io.out, k) }
+        if k < 0 && net_again(k) == 0 { mut r = -1 }
     }
     if r < 0 { mut io.ended = 1 }
 }

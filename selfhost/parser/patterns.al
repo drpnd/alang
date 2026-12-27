@@ -1497,9 +1497,7 @@ fn pt_emit(p: i64, mname: string, off: i64, t: i64, fails: i64) (r: i64)
         mut r = dfvm_ins_i64(ast_val(ast_b(p)))
         if ast_c(p) == 1 {
             if u == 1 { mut r = dfvm_ins(INS_I64_LE_U) } else { mut r = dfvm_ins(INS_I64_LE) }
-        } else {
-            if u == 1 { mut r = dfvm_ins(INS_I64_LT_U) } else { mut r = dfvm_ins(INS_I64_LT) }
-        }
+        } else if u == 1 { mut r = dfvm_ins(INS_I64_LT_U) } else { mut r = dfvm_ins(INS_I64_LT) }
         mut r = pt_fail(fails)
     } else if k == PT_VARIANT {
         mut g = ast_c(p) - 1

@@ -390,9 +390,7 @@ fn ov_rules(text: [u8], action: [u8], peer: *Cert, me: *Cert) (r: i64) {
                         mut on = true
                     } else if on {
                         if !ov_meets(me, w[j]) { mut ok = false }
-                    } else {
-                        if !ov_meets(peer, w[j]) { mut ok = false }
-                    }
+                    } else if !ov_meets(peer, w[j]) { mut ok = false }
                 }
                 if ok { mut r = 2 }
             }

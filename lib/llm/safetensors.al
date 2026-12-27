@@ -67,10 +67,8 @@ fn object_end(s: [u8], p: i64) (r: i64) {
         if instr == 1 {
             if c == 92 {
                 mut p = p + 1
-            } else {
-                if c == 34 {
-                    mut instr = 0
-                }
+            } else if c == 34 {
+                mut instr = 0
             }
         } else {
             if c == 34 {

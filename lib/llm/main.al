@@ -76,99 +76,75 @@ fn main(args: [string]) (r: i64) {
         if arg_is(a, "--tokens") == 1 {
             mut ntok = arg_num(v)
             mut i = i + 1
-        } else {
-        if arg_is(a, "--batch") == 1 {
+        } else if arg_is(a, "--batch") == 1 {
             mut g_bmax = arg_num(v)
             mut g_bmax_set = 1
             mut i = i + 1
             if g_bmax < 1 {
                 mut r = fail("--batch takes a number from 1")
             }
+        } else if arg_is(a, "--max-pos") == 1 {
+            mut g_max_pos = arg_num(v)
+            mut maxpos_given = 1
+            mut i = i + 1
+        } else if arg_is(a, "--chat") == 1 {
+            mut chat_mode = 1
+        } else if arg_is(a, "--tokenizer") == 1 {
+            mut tokenizer = v
+            mut i = i + 1
+        } else if arg_is(a, "--system") == 1 {
+            mut system = v
+            mut i = i + 1
+        } else if arg_is(a, "--reply") == 1 {
+            mut reply_max = arg_num(v)
+            mut i = i + 1
+        } else if arg_is(a, "--history") == 1 {
+            if v == 0 {
+                mut r = fail("--history takes a file")
+            }
+            mut history = v
+            mut i = i + 1
+        } else if arg_is(a, "--encode") == 1 {
+            mut encode = v
+            mut i = i + 1
+        } else if arg_is(a, "--decode") == 1 {
+            mut decode = 1
+        } else if arg_is(a, "--logits") == 1 {
+            mut logits_to = v
+            mut i = i + 1
+        } else if arg_is(a, "--trace") == 1 {
+            mut trace = 1
+        } else if arg_is(a, "--prompt") == 1 {
+            // whole numbers with anything between them
+            mut np = 0
+            let pv: [u8] = cs(v)
+            let p: i64 = 0
+            while p < pv.len {
+                if is_digit(pv[p]) == 1 {
+                    mut prompt[np] = read_num(pv, p)
+                    mut np = np + 1
+                    mut p = g_num_end
+                } else {
+                    mut p = p + 1
+                }
+            }
+            mut i = i + 1
+        } else if __byte_load(a, 0) == 45 {
+            // the backend's options, then those
+            // of --serve (serve.al)
+            let so: i64 = be_option(a, v)
+            if so == 0 {
+                mut so = tpl_option(a, v)
+            }
+            if so == 0 {
+                mut so = srv_option(a, v)
+            }
+            if so == 0 {
+                mut r = fail_about(a, ": unknown option")
+            }
+            mut i = i + so - 1
         } else {
-                if arg_is(a, "--max-pos") == 1 {
-                    mut g_max_pos = arg_num(v)
-                    mut maxpos_given = 1
-                    mut i = i + 1
-                } else {
-                if arg_is(a, "--chat") == 1 {
-                    mut chat_mode = 1
-                } else {
-                if arg_is(a, "--tokenizer") == 1 {
-                    mut tokenizer = v
-                    mut i = i + 1
-                } else {
-                if arg_is(a, "--system") == 1 {
-                    mut system = v
-                    mut i = i + 1
-                } else {
-                if arg_is(a, "--reply") == 1 {
-                    mut reply_max = arg_num(v)
-                    mut i = i + 1
-                } else if arg_is(a, "--history") == 1 {
-                    if v == 0 {
-                        mut r = fail("--history takes a file")
-                    }
-                    mut history = v
-                    mut i = i + 1
-                } else {
-                if arg_is(a, "--encode") == 1 {
-                    mut encode = v
-                    mut i = i + 1
-                } else {
-                if arg_is(a, "--decode") == 1 {
-                    mut decode = 1
-                } else {
-                if arg_is(a, "--logits") == 1 {
-                    mut logits_to = v
-                    mut i = i + 1
-                } else {
-                        if arg_is(a, "--trace") == 1 {
-                            mut trace = 1
-                        } else {
-                            if arg_is(a, "--prompt") == 1 {
-                                // whole numbers with anything between them
-                                mut np = 0
-                                let pv: [u8] = cs(v)
-                                let p: i64 = 0
-                                while p < pv.len {
-                                    if is_digit(pv[p]) == 1 {
-                                        mut prompt[np] = read_num(pv, p)
-                                        mut np = np + 1
-                                        mut p = g_num_end
-                                    } else {
-                                        mut p = p + 1
-                                    }
-                                }
-                                mut i = i + 1
-                            } else {
-                                if __byte_load(a, 0) == 45 {
-                                    // the backend's options, then those
-                                    // of --serve (serve.al)
-                                    let so: i64 = be_option(a, v)
-                                    if so == 0 {
-                                        mut so = tpl_option(a, v)
-                                    }
-                                    if so == 0 {
-                                        mut so = srv_option(a, v)
-                                    }
-                                    if so == 0 {
-                                        mut r = fail_about(a, ": unknown option")
-                                    }
-                                    mut i = i + so - 1
-                                } else {
-                                    mut model = a
-                                }
-                            }
-                        }
-                }
-                }
-                }
-                }
-                }
-                }
-                }
-                }
-        }
+            mut model = a
         }
         mut i = i + 1
     }

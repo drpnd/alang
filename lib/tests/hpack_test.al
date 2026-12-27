@@ -98,9 +98,7 @@ fn main() (r: i64) {
                     if p[i] == 0 {
                         if name {
                             mut e = buf_add(text, str_bytes(": "))
-                        } else {
-                            if i + 1 < p.len { mut e = buf_add(text, str_bytes(" | ")) }
-                        }
+                        } else if i + 1 < p.len { mut e = buf_add(text, str_bytes(" | ")) }
                         mut name = !name
                     } else {
                         mut e = buf_byte(text, p[i])

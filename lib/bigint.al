@@ -70,9 +70,7 @@ fn bn_from_bytes(p: [u8], out: [i64]) (r: i64) {
         let d: i64 = k / 4
         if d < out.len {
             mut out[d] = out[d] | (v << (8 * (k % 4)))
-        } else {
-            if v != 0 { mut r = -1 }
-        }
+        } else if v != 0 { mut r = -1 }
     }
 }
 

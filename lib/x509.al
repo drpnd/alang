@@ -443,9 +443,7 @@ fn x509_parse(der: [u8], c: *X509) (r: bool) {
                 }
                 mut k = oe
             }
-        } else {
-            if g_der_tag != 0x81 && g_der_tag != 0x82 { return }
-        }
+        } else if g_der_tag != 0x81 && g_der_tag != 0x82 { return }
         mut q = xe
     }
     mut r = true
@@ -978,23 +976,17 @@ fn x509_check(s: *X509Store, chain: [[u8]], host: [u8], now: i64) (r: i64) {
         if st.now < leaf.not_before || st.now > leaf.not_after {
             mut r = 3
             mut g_x509_err = "the server's certificate is not valid now"
+        } else if !x509_host_ok(leaf, host) {
+            mut r = 4
+            mut g_x509_err = "the server's certificate is not for this name"
+        } else if (leaf.usage >= 0 && (leaf.usage & 0x8000) == 0) || leaf.eku == 2 {
+            mut r = 5
+            mut g_x509_err = "the server's certificate is not for a server"
+        } else if x509_path(st, leaf, 0) {
+            mut r = 0
         } else {
-            if !x509_host_ok(leaf, host) {
-                mut r = 4
-                mut g_x509_err = "the server's certificate is not for this name"
-            } else {
-                if (leaf.usage >= 0 && (leaf.usage & 0x8000) == 0) || leaf.eku == 2 {
-                    mut r = 5
-                    mut g_x509_err = "the server's certificate is not for a server"
-                } else {
-                    if x509_path(st, leaf, 0) {
-                        mut r = 0
-                    } else {
-                        mut r = 2
-                        mut g_x509_err = "the certificates do not go up to a known root"
-                    }
-                }
-            }
+            mut r = 2
+            mut g_x509_err = "the certificates do not go up to a known root"
         }
     }
     free(st.certs)

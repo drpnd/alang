@@ -3,20 +3,16 @@
 // Tests: arrays, nested loops, functions, string formatting
 fn is_prime(n: i64) (r: i64) {
     mut r = 0
-    if n < 2 { mut r = 0 } else {
-        if n == 2 { mut r = 1 } else {
-            if n % 2 == 0 { mut r = 0 } else {
-                let i = 3
-                let is_p = 1
-                while i * i <= n {
-                    if n % i == 0 {
-                        mut is_p = 0
-                    }
-                    mut i = i + 2
-                }
-                mut r = is_p
+    if n < 2 { mut r = 0 } else if n == 2 { mut r = 1 } else if n % 2 == 0 { mut r = 0 } else {
+        let i = 3
+        let is_p = 1
+        while i * i <= n {
+            if n % i == 0 {
+                mut is_p = 0
             }
+            mut i = i + 2
         }
+        mut r = is_p
     }
 }
 

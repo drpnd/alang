@@ -597,13 +597,11 @@ fn argon2id(tag: [u8], pass: [u8], salt: [u8], secret: [u8], ad: [u8], m: i64, t
                             mut area = s * seg
                             if k == 0 { mut area = area - 1 }
                         }
+                    } else if rl == l {
+                        mut area = q - seg + k - 1
                     } else {
-                        if rl == l {
-                            mut area = q - seg + k - 1
-                        } else {
-                            mut area = q - seg
-                            if k == 0 { mut area = area - 1 }
-                        }
+                        mut area = q - seg
+                        if k == 0 { mut area = area - 1 }
                     }
                     // nearer blocks more often: area - 1 - area j1^2 / 2^64
                     let x: i64 = ((j1 * j1) >> 32) & 4294967295

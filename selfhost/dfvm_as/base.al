@@ -1552,22 +1552,16 @@ fn string_byte() (r: i64)
         } else if c == '\\' {
             mut c = __byte_load(g_src, g_lp)
             mut g_lp = g_lp + 1
-            if c == 'n' { mut c = '\n' } else {
-                if c == 't' { mut c = '\t' } else {
-                    if c == 'r' { mut c = '\r' } else {
-                        if c == 'x' {
-                            mut hi = hex_value(__byte_load(g_src, g_lp))
-                            mut lo = hex_value(__byte_load(g_src, g_lp + 1))
-                            mut g_lp = g_lp + 2
-                            if hi < 0 { mut lo = -1 }
-                            if lo < 0 {
-                                mut r = fail("bad hexadecimal escape in string")
-                                mut c = '?'
-                            } else {
-                                mut c = hi * 16 + lo
-                            }
-                        }
-                    }
+            if c == 'n' { mut c = '\n' } else if c == 't' { mut c = '\t' } else if c == 'r' { mut c = '\r' } else if c == 'x' {
+                mut hi = hex_value(__byte_load(g_src, g_lp))
+                mut lo = hex_value(__byte_load(g_src, g_lp + 1))
+                mut g_lp = g_lp + 2
+                if hi < 0 { mut lo = -1 }
+                if lo < 0 {
+                    mut r = fail("bad hexadecimal escape in string")
+                    mut c = '?'
+                } else {
+                    mut c = hi * 16 + lo
                 }
             }
         }

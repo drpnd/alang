@@ -755,12 +755,10 @@ fn gp_check(before: i64) (r: i64)
                 } else if __mem_load(e + GE_READERS) == 0 {
                     mut r = error_at(g_gp_line, "no node of the graph uses this parameter", __mem_load(e))
                 }
-            } else {
-                if __mem_load(e + GE_READERS) > 0 {
-                    mut r = error_at(g_gp_line, "a graph writes the edges that are its results, and this one is read in it (the edges it reads are its parameters stream<T>)", __mem_load(e))
-                } else if __mem_load(e + GE_WRITERS) == 0 {
-                    mut r = error_at(g_gp_line, "no node of the graph writes this result", __mem_load(e))
-                }
+            } else if __mem_load(e + GE_READERS) > 0 {
+                mut r = error_at(g_gp_line, "a graph writes the edges that are its results, and this one is read in it (the edges it reads are its parameters stream<T>)", __mem_load(e))
+            } else if __mem_load(e + GE_WRITERS) == 0 {
+                mut r = error_at(g_gp_line, "no node of the graph writes this result", __mem_load(e))
             }
         } else if __mem_load(e + GE_SIZE) == 0 {
             if __mem_load(e + GE_WRITERS) > 0 {

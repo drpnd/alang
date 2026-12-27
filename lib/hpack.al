@@ -757,9 +757,7 @@ fn hpack_str(b: [u8], out: *Buf) (r: i64) {
                 mut node = 1
                 mut depth = 0
                 mut ones = true
-            } else {
-                if next == 0 { mut g_hp_bad = true } else { mut node = next }
-            }
+            } else if next == 0 { mut g_hp_bad = true } else { mut node = next }
         }
         if depth > 7 || !ones { mut g_hp_bad = true }
     }
@@ -835,40 +833,36 @@ fn hpack_decode(d: *Hpack, b: [u8], out: *Buf) (r: i64) {
             let i: i64 = hpack_int(b, 7)
             if i == 0 || !hpack_entry(d, i, out, true) { mut g_hp_bad = true }
             mut first = false
-        } else {
-            if (x & 224) == 32 {
-                // a new size of the dynamic table: only at the start
-                let n: i64 = hpack_int(b, 5)
-                if !first || n > d.limit {
-                    mut g_hp_bad = true
-                } else {
-                    mut d.max = n
-                    mut e = hpack_evict(d, n)
-                }
+        } else if (x & 224) == 32 {
+            // a new size of the dynamic table: only at the start
+            let n: i64 = hpack_int(b, 5)
+            if !first || n > d.limit {
+                mut g_hp_bad = true
             } else {
-                // a literal: with indexing (01), without (0000), never
-                // indexed (0001)
-                let add: bool = (x & 192) == 64
-                let bits: i64 = 4
-                if add { mut bits = 6 }
-                let i: i64 = hpack_int(b, bits)
-                if i == 0 {
-                    mut e = hpack_str(b, out)
-                    mut e = buf_byte(out, 0)
-                } else {
-                    if !hpack_entry(d, i, out, false) { mut g_hp_bad = true }
-                }
-                if !g_hp_bad {
-                    let vat: i64 = buf_len(out)
-                    mut e = hpack_str(b, out)
-                    mut e = buf_byte(out, 0)
-                    if add && !g_hp_bad {
-                        let p: [u8] = buf_view(out)
-                        mut e = hpack_insert(d, p[at..vat - 1], p[vat..p.len - 1])
-                    }
-                }
-                mut first = false
+                mut d.max = n
+                mut e = hpack_evict(d, n)
             }
+        } else {
+            // a literal: with indexing (01), without (0000), never
+            // indexed (0001)
+            let add: bool = (x & 192) == 64
+            let bits: i64 = 4
+            if add { mut bits = 6 }
+            let i: i64 = hpack_int(b, bits)
+            if i == 0 {
+                mut e = hpack_str(b, out)
+                mut e = buf_byte(out, 0)
+            } else if !hpack_entry(d, i, out, false) { mut g_hp_bad = true }
+            if !g_hp_bad {
+                let vat: i64 = buf_len(out)
+                mut e = hpack_str(b, out)
+                mut e = buf_byte(out, 0)
+                if add && !g_hp_bad {
+                    let p: [u8] = buf_view(out)
+                    mut e = hpack_insert(d, p[at..vat - 1], p[vat..p.len - 1])
+                }
+            }
+            mut first = false
         }
         if !g_hp_bad && buf_len(out) > at && !hpack_field_ok(out, at) { mut g_hp_bad = true }
     }

@@ -241,14 +241,12 @@ fn srv_host_add(t: [u8]) (r: i64) {
                 }
             }
         }
-    } else {
-        if colons == 1 {
-            // IPv4:port
-            mut a = t[..last]
-            mut port = srv_port_num(t[last + 1..])
-            if port < 0 {
-                mut r = 0
-            }
+    } else if colons == 1 {
+        // IPv4:port
+        mut a = t[..last]
+        mut port = srv_port_num(t[last + 1..])
+        if port < 0 {
+            mut r = 0
         }
     }
     if g_srv_hosts.len == 0 {
@@ -414,19 +412,17 @@ fn srv_origin_ok(c: *Http) (r: i64) {
     if g_srv_any_origin == 1 {
         mut r = http_cors(c, 0)
         mut r = 1
-    } else {
-        if v >= 0 {
-            mut r = 0
-            while i < g_srv_norigins {
-                if http_same(c.got.ptr + v, n, g_srv_origins[i]) == 1 {
-                    mut r = 1
-                }
-                mut i = i + 1
-            }
-            if r == 1 {
-                mut r = http_cors(c, 2)
+    } else if v >= 0 {
+        mut r = 0
+        while i < g_srv_norigins {
+            if http_same(c.got.ptr + v, n, g_srv_origins[i]) == 1 {
                 mut r = 1
             }
+            mut i = i + 1
+        }
+        if r == 1 {
+            mut r = http_cors(c, 2)
+            mut r = 1
         }
     }
 }
@@ -610,31 +606,29 @@ fn srv_heap_put(n: i64, cap: i64, id: i64, v: f64) (r: i64) {
         mut g_srv_hv[i] = v
         mut g_srv_hid[i] = id
         mut r = n + 1
-    } else {
-        if v > g_srv_hv[0] {
-            // the smallest goes: sift the new one down from the top
-            mut i = 0
-            let go: i64 = 1
-            while go == 1 {
-                let c: i64 = i * 2 + 1
-                if c >= n {
-                    mut go = 0
+    } else if v > g_srv_hv[0] {
+        // the smallest goes: sift the new one down from the top
+        mut i = 0
+        let go: i64 = 1
+        while go == 1 {
+            let c: i64 = i * 2 + 1
+            if c >= n {
+                mut go = 0
+            } else {
+                if c + 1 < n && g_srv_hv[c + 1] < g_srv_hv[c] {
+                    mut c = c + 1
+                }
+                if g_srv_hv[c] < v {
+                    mut g_srv_hv[i] = g_srv_hv[c]
+                    mut g_srv_hid[i] = g_srv_hid[c]
+                    mut i = c
                 } else {
-                    if c + 1 < n && g_srv_hv[c + 1] < g_srv_hv[c] {
-                        mut c = c + 1
-                    }
-                    if g_srv_hv[c] < v {
-                        mut g_srv_hv[i] = g_srv_hv[c]
-                        mut g_srv_hid[i] = g_srv_hid[c]
-                        mut i = c
-                    } else {
-                        mut go = 0
-                    }
+                    mut go = 0
                 }
             }
-            mut g_srv_hv[i] = v
-            mut g_srv_hid[i] = id
         }
+        mut g_srv_hv[i] = v
+        mut g_srv_hid[i] = id
     }
 }
 
@@ -665,10 +659,8 @@ fn srv_sample(j: *SrvJob) (r: i64) {
         for x in lg {
             if n < k {
                 mut n = srv_heap_put(n, k, id, x)
-            } else {
-                if x > g_srv_hv[0] {
-                    mut n = srv_heap_put(n, k, id, x)
-                }
+            } else if x > g_srv_hv[0] {
+                mut n = srv_heap_put(n, k, id, x)
             }
             mut id = id + 1
         }
@@ -927,11 +919,9 @@ coro srv_model(jobs: chan<*SrvJob>) {
             if tpl_stop(tok) == 1 {
                 mut j.why = 1
                 mut go = 0
-            } else {
-                if count >= j.max_tokens || g_pos + 2 >= g_max_pos {
-                    mut j.why = 2
-                    mut go = 0
-                }
+            } else if count >= j.max_tokens || g_pos + 2 >= g_max_pos {
+                mut j.why = 2
+                mut go = 0
             }
             if go == 1 {
                 let from: i64 = j.text.len
@@ -1154,32 +1144,28 @@ fn srv_content(c: *Http, s: [u8], tape: [i64], v: i64, b: *Buf) (r: i64) {
         let k: i64 = json_str(s, tape, v, view([u8], buf_ptr(b), json_str_max(tape, v)))
         mut b.len = k
         mut r = 1
-    } else {
-        if kind == 6 {
-            let i: i64 = 0
-            let n: i64 = json_count(tape, v)
-            while i < n && r == 1 {
-                let part: i64 = json_item(tape, v, i)
-                let ty: i64 = json_member(s, tape, part, "type")
-                let tx: i64 = json_member(s, tape, part, "text")
-                if json_str_is(s, tape, ty, "text") == 1 && json_kind(tape, tx) == 5 {
-                    let len: i64 = buf_len(b)
-                    mut r = buf_room(b, json_str_max(tape, tx))
-                    let k: i64 = json_str(s, tape, tx, view([u8], buf_ptr(b) + len, json_str_max(tape, tx)))
-                    mut b.len = len + k
-                    mut r = 1
-                } else {
-                    mut r = srv_bad(c, "only parts of type text are supported", "messages")
-                    mut r = 0
-                }
-                mut i = i + 1
-            }
-        } else {
-            if kind != 1 {
-                mut r = srv_bad(c, "the content of a message must be a string or an array of text parts", "messages")
+    } else if kind == 6 {
+        let i: i64 = 0
+        let n: i64 = json_count(tape, v)
+        while i < n && r == 1 {
+            let part: i64 = json_item(tape, v, i)
+            let ty: i64 = json_member(s, tape, part, "type")
+            let tx: i64 = json_member(s, tape, part, "text")
+            if json_str_is(s, tape, ty, "text") == 1 && json_kind(tape, tx) == 5 {
+                let len: i64 = buf_len(b)
+                mut r = buf_room(b, json_str_max(tape, tx))
+                let k: i64 = json_str(s, tape, tx, view([u8], buf_ptr(b) + len, json_str_max(tape, tx)))
+                mut b.len = len + k
+                mut r = 1
+            } else {
+                mut r = srv_bad(c, "only parts of type text are supported", "messages")
                 mut r = 0
             }
+            mut i = i + 1
         }
+    } else if kind != 1 {
+        mut r = srv_bad(c, "the content of a message must be a string or an array of text parts", "messages")
+        mut r = 0
     }
 }
 
@@ -1200,11 +1186,9 @@ fn srv_param(c: *Http, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, 
             mut r = srv_bad(c, "a number is out of range", name)
             mut r = -1
         }
-    } else {
-        if kind != 0 && kind != 1 {
-            mut r = srv_bad(c, "a number is expected", name)
-            mut r = -1
-        }
+    } else if kind != 0 && kind != 1 {
+        mut r = srv_bad(c, "a number is expected", name)
+        mut r = -1
     }
 }
 
@@ -1339,10 +1323,8 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
         if json_kind(tape, v) == 6 {
             mut ns = json_count(tape, v)
             mut first = v + 1
-        } else {
-            if json_kind(tape, v) == 5 {
-                mut ns = 1
-            }
+        } else if json_kind(tape, v) == 5 {
+            mut ns = 1
         }
         if ns > 4 {
             mut ok = srv_bad(c, "stop takes at most 4 strings", "stop")
@@ -1481,12 +1463,10 @@ fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
         mut g_srv_waiting = g_srv_waiting + 1
         mut ok = __chan_send(jobs, j)
         mut r = j
-    } else {
-        if j != 0 {
-            // no model has it: both references go
-            mut ok = srv_job_release(j)
-            mut ok = srv_job_release(j)
-        }
+    } else if j != 0 {
+        // no model has it: both references go
+        mut ok = srv_job_release(j)
+        mut ok = srv_job_release(j)
     }
     if mem >= 4096 {
         mut ok = __release(mem, words * 8)
@@ -1573,54 +1553,44 @@ fn srv_route(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     mut r = 0
     if http_method_is(c, "OPTIONS") == 1 {
         mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Max-Age: 86400\r\n")
+    } else if srv_path_is(p, "/health") == 1 {
+        mut e = http_respond(c, 200, "application/json", view([u8], "{\"status\":\"ok\"}\n", 16), 0)
+    } else if srv_path_is(p, "/v1/chat/completions") == 1 {
+        if post == 0 {
+            mut e = srv_error(c, 405, "use POST", "invalid_request_error", 0, 0)
+        } else if srv_auth(c) == 1 {
+            mut r = srv_chat(c, jobs)
+        }
     } else {
-        if srv_path_is(p, "/health") == 1 {
-            mut e = http_respond(c, 200, "application/json", view([u8], "{\"status\":\"ok\"}\n", 16), 0)
-        } else {
-            if srv_path_is(p, "/v1/chat/completions") == 1 {
-                if post == 0 {
-                    mut e = srv_error(c, 405, "use POST", "invalid_request_error", 0, 0)
+        let models: i64 = 0
+        if srv_path_is(p, "/v1/models") == 1 {
+            mut models = 1
+        }
+        let one: i64 = 0
+        if p.len > 11 && http_same(p.ptr, 11, "/v1/models/") == 1 {
+            mut one = 1
+        }
+        if models + one > 0 && get == 0 {
+            mut e = srv_error(c, 405, "use GET", "invalid_request_error", 0, 0)
+        } else if models + one > 0 {
+            if srv_auth(c) == 1 {
+                let b = http_scratch(c)
+                mut e = buf_clear(b)
+                if models == 1 {
+                    mut e = buf_str(b, "{\"object\":\"list\",\"data\":[")
+                    mut e = srv_put_model(b)
+                    mut e = buf_str(b, "]}\n")
+                    mut e = http_respond(c, 200, "application/json", buf_view(b), 0)
+                } else if srv_model_is(p, 11) == 1 {
+                    mut e = srv_put_model(b)
+                    mut e = buf_byte(b, 10)
+                    mut e = http_respond(c, 200, "application/json", buf_view(b), 0)
                 } else {
-                    if srv_auth(c) == 1 {
-                        mut r = srv_chat(c, jobs)
-                    }
-                }
-            } else {
-                let models: i64 = 0
-                if srv_path_is(p, "/v1/models") == 1 {
-                    mut models = 1
-                }
-                let one: i64 = 0
-                if p.len > 11 && http_same(p.ptr, 11, "/v1/models/") == 1 {
-                    mut one = 1
-                }
-                if models + one > 0 && get == 0 {
-                    mut e = srv_error(c, 405, "use GET", "invalid_request_error", 0, 0)
-                } else {
-                    if models + one > 0 {
-                        if srv_auth(c) == 1 {
-                            let b = http_scratch(c)
-                            mut e = buf_clear(b)
-                            if models == 1 {
-                                mut e = buf_str(b, "{\"object\":\"list\",\"data\":[")
-                                mut e = srv_put_model(b)
-                                mut e = buf_str(b, "]}\n")
-                                mut e = http_respond(c, 200, "application/json", buf_view(b), 0)
-                            } else {
-                                if srv_model_is(p, 11) == 1 {
-                                    mut e = srv_put_model(b)
-                                    mut e = buf_byte(b, 10)
-                                    mut e = http_respond(c, 200, "application/json", buf_view(b), 0)
-                                } else {
-                                    mut e = srv_error(c, 404, "The model does not exist.", "invalid_request_error", "model", "model_not_found")
-                                }
-                            }
-                        }
-                    } else {
-                        mut e = srv_error(c, 404, "Not found.", "invalid_request_error", 0, 0)
-                    }
+                    mut e = srv_error(c, 404, "The model does not exist.", "invalid_request_error", "model", "model_not_found")
                 }
             }
+        } else {
+            mut e = srv_error(c, 404, "Not found.", "invalid_request_error", 0, 0)
         }
     }
 }
@@ -1681,16 +1651,14 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
                 mut e = http_recv(c)
                 if e == 0 || e == -2 {
                     mut k = -1
+                } else if e == -3 {
+                    mut k = -413
                 } else {
-                    if e == -3 {
-                        mut k = -413
-                    } else {
-                        if e > 0 && c.hold == 2 {
-                            // the body goes on
-                            mut e = srv_due(peer, 1)
-                        }
-                        mut k = http_ready(c)
+                    if e > 0 && c.hold == 2 {
+                        // the body goes on
+                        mut e = srv_due(peer, 1)
                     }
+                    mut k = http_ready(c)
                 }
             }
         }
@@ -1698,33 +1666,25 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
         mut j = 0
         if k == -1 {
             mut go = 0
+        } else if peer.allowed == 0 {
+            // a client that the access list keeps out: 403, then the
+            // connection ends
+            mut e = http_last(c)
+            mut e = srv_error(c, 403, "Access denied for this client address.", "request_forbidden", 0, "access_denied")
+            mut e = srv_log_peer(peer)
+            mut e = put_str(2, "denied\n")
+        } else if early == 2 {
+            mut e = http_last(c)
+            mut e = srv_error(c, 403, "Requests from pages of this origin are not allowed (see --origin).", "request_forbidden", 0, "origin_not_allowed")
+            mut e = srv_log_peer(peer)
+            mut e = put_str(2, "origin not allowed\n")
+        } else if early == 1 {
+            mut e = http_last(c)
+            mut e = srv_auth(c)
+        } else if k < 0 {
+            mut e = srv_error(c, 0 - k, http_reason(0 - k), "invalid_request_error", 0, 0)
         } else {
-            if peer.allowed == 0 {
-                // a client that the access list keeps out: 403, then the
-                // connection ends
-                mut e = http_last(c)
-                mut e = srv_error(c, 403, "Access denied for this client address.", "request_forbidden", 0, "access_denied")
-                mut e = srv_log_peer(peer)
-                mut e = put_str(2, "denied\n")
-            } else {
-                if early == 2 {
-                    mut e = http_last(c)
-                    mut e = srv_error(c, 403, "Requests from pages of this origin are not allowed (see --origin).", "request_forbidden", 0, "origin_not_allowed")
-                    mut e = srv_log_peer(peer)
-                    mut e = put_str(2, "origin not allowed\n")
-                } else {
-                if early == 1 {
-                    mut e = http_last(c)
-                    mut e = srv_auth(c)
-                } else {
-                    if k < 0 {
-                        mut e = srv_error(c, 0 - k, http_reason(0 - k), "invalid_request_error", 0, 0)
-                    } else {
-                        mut j = srv_route(c, jobs)
-                    }
-                }
-                }
-            }
+            mut j = srv_route(c, jobs)
         }
         if j != 0 {
             // the answer, as the model writes it
@@ -1757,10 +1717,8 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
                             mut e = srv_event(c, j, txt[sent..safe], 0, 0)
                             mut sent = safe
                         }
-                    } else {
-                        if net_gone(fd) == 1 {
-                            mut j.gone = 1
-                        }
+                    } else if net_gone(fd) == 1 {
+                        mut j.gone = 1
                     }
                 }
             }

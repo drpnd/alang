@@ -170,12 +170,10 @@ fn js_ws(s: [u8], p: i64) (r: i64) {
     while go == 1 {
         if r >= s.len {
             mut go = 0
+        } else if s[r] > 32 {
+            mut go = 0
         } else {
-            if s[r] > 32 {
-                mut go = 0
-            } else {
-                mut r = r + 1
-            }
+            mut r = r + 1
         }
     }
 }
@@ -191,12 +189,10 @@ fn js_str_end(s: [u8], p: i64) (r: i64) {
             let c: i64 = s[q]
             if c == 92 {
                 mut q = q + 2
+            } else if c == 34 {
+                mut go = 0
             } else {
-                if c == 34 {
-                    mut go = 0
-                } else {
-                    mut q = q + 1
-                }
+                mut q = q + 1
             }
         }
     }
@@ -219,36 +215,32 @@ fn js_skip(s: [u8], p: i64) (r: i64) {
                 if depth == 0 {
                     mut go = 0
                 }
+            } else if c == 123 || c == 91 {
+                mut depth = depth + 1
+                mut q = q + 1
             } else {
-                if c == 123 || c == 91 {
-                    mut depth = depth + 1
-                    mut q = q + 1
-                } else {
-                    mut close = 0
-                    if c == 125 || c == 93 {
-                        mut close = 1
-                    }
-                    if close == 1 {
+                mut close = 0
+                if c == 125 || c == 93 {
+                    mut close = 1
+                }
+                if close == 1 {
+                    if depth == 0 {
+                        mut go = 0
+                    } else {
+                        mut depth = depth - 1
+                        mut q = q + 1
                         if depth == 0 {
                             mut go = 0
-                        } else {
-                            mut depth = depth - 1
-                            mut q = q + 1
-                            if depth == 0 {
-                                mut go = 0
-                            }
-                        }
-                    } else {
-                        if depth == 0 {
-                            if c == 44 || c <= 32 {
-                                mut go = 0
-                            } else {
-                                mut q = q + 1
-                            }
-                        } else {
-                            mut q = q + 1
                         }
                     }
+                } else if depth == 0 {
+                    if c == 44 || c <= 32 {
+                        mut go = 0
+                    } else {
+                        mut q = q + 1
+                    }
+                } else {
+                    mut q = q + 1
                 }
             }
         }
@@ -281,25 +273,21 @@ fn put_utf8(dst: [u8], cp: i64) (r: i64) {
     if cp < 128 {
         mut dst[0] = cp
         mut r = 1
+    } else if cp < 2048 {
+        mut dst[0] = 192 + (cp >> 6)
+        mut dst[1] = 128 + (cp & 63)
+        mut r = 2
+    } else if cp < 65536 {
+        mut dst[0] = 224 + (cp >> 12)
+        mut dst[1] = 128 + ((cp >> 6) & 63)
+        mut dst[2] = 128 + (cp & 63)
+        mut r = 3
     } else {
-        if cp < 2048 {
-            mut dst[0] = 192 + (cp >> 6)
-            mut dst[1] = 128 + (cp & 63)
-            mut r = 2
-        } else {
-            if cp < 65536 {
-                mut dst[0] = 224 + (cp >> 12)
-                mut dst[1] = 128 + ((cp >> 6) & 63)
-                mut dst[2] = 128 + (cp & 63)
-                mut r = 3
-            } else {
-                mut dst[0] = 240 + (cp >> 18)
-                mut dst[1] = 128 + ((cp >> 12) & 63)
-                mut dst[2] = 128 + ((cp >> 6) & 63)
-                mut dst[3] = 128 + (cp & 63)
-                mut r = 4
-            }
-        }
+        mut dst[0] = 240 + (cp >> 18)
+        mut dst[1] = 128 + ((cp >> 12) & 63)
+        mut dst[2] = 128 + ((cp >> 6) & 63)
+        mut dst[3] = 128 + (cp & 63)
+        mut r = 4
     }
 }
 
@@ -316,46 +304,44 @@ fn js_str(s: [u8], p: i64, dst: [u8]) (r: i64) {
             let c: i64 = s[q]
             if c == 34 {
                 mut go = 0
-            } else {
-                if c == 92 {
-                    let d: i64 = s[q + 1]
-                    mut q = q + 2
-                    if d == 117 {
-                        let cp: i64 = hex4(s, q)
-                        mut q = q + 4
-                        if cp >= 55296 && cp < 56320 && q + 6 <= s.len {
-                            if s[q] == 92 && s[q + 1] == 117 {
-                                let lo: i64 = hex4(s, q + 2)
-                                mut q = q + 6
-                                mut cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
-                            }
+            } else if c == 92 {
+                let d: i64 = s[q + 1]
+                mut q = q + 2
+                if d == 117 {
+                    let cp: i64 = hex4(s, q)
+                    mut q = q + 4
+                    if cp >= 55296 && cp < 56320 && q + 6 <= s.len {
+                        if s[q] == 92 && s[q + 1] == 117 {
+                            let lo: i64 = hex4(s, q + 2)
+                            mut q = q + 6
+                            mut cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
                         }
-                        mut n = n + put_utf8(dst[n..], cp)
-                    } else {
-                        let v: i64 = d
-                        if d == 110 {
-                            mut v = 10
-                        }
-                        if d == 116 {
-                            mut v = 9
-                        }
-                        if d == 114 {
-                            mut v = 13
-                        }
-                        if d == 98 {
-                            mut v = 8
-                        }
-                        if d == 102 {
-                            mut v = 12
-                        }
-                        mut dst[n] = v
-                        mut n = n + 1
                     }
+                    mut n = n + put_utf8(dst[n..], cp)
                 } else {
-                    mut dst[n] = c
+                    let v: i64 = d
+                    if d == 110 {
+                        mut v = 10
+                    }
+                    if d == 116 {
+                        mut v = 9
+                    }
+                    if d == 114 {
+                        mut v = 13
+                    }
+                    if d == 98 {
+                        mut v = 8
+                    }
+                    if d == 102 {
+                        mut v = 12
+                    }
+                    mut dst[n] = v
                     mut n = n + 1
-                    mut q = q + 1
                 }
+            } else {
+                mut dst[n] = c
+                mut n = n + 1
+                mut q = q + 1
             }
         }
     }
@@ -895,35 +881,33 @@ fn tk_encode(s: [u8], out: [i64]) (r: i64) {
     if whole >= 0 {
         mut out[0] = whole
         mut r = 1
-    } else {
-        if m > 0 {
-            // the characters, or the bytes of those that are no token
-            let ns: i64 = 0
-            let i: i64 = 0
-            while i < m {
-                let csz: i64 = utf8_size(norm[i])
-                if i + csz > m {
-                    mut csz = m - i
-                }
-                let ch: [u8] = norm[i..i + csz]
-                let id: i64 = tk_find(ch)
-                if id >= 0 {
-                    mut g_sy_id[ns] = id
-                    mut ns = ns + 1
-                } else {
-                    for c in ch {
-                        let bid: i64 = g_tk_byte[c]
-                        if bid < 0 {
-                            mut bid = g_tk_unk
-                        }
-                        mut g_sy_id[ns] = bid
-                        mut ns = ns + 1
-                    }
-                }
-                mut i = i + csz
+    } else if m > 0 {
+        // the characters, or the bytes of those that are no token
+        let ns: i64 = 0
+        let i: i64 = 0
+        while i < m {
+            let csz: i64 = utf8_size(norm[i])
+            if i + csz > m {
+                mut csz = m - i
             }
-            mut r = tk_bpe(ns, out)
+            let ch: [u8] = norm[i..i + csz]
+            let id: i64 = tk_find(ch)
+            if id >= 0 {
+                mut g_sy_id[ns] = id
+                mut ns = ns + 1
+            } else {
+                for c in ch {
+                    let bid: i64 = g_tk_byte[c]
+                    if bid < 0 {
+                        mut bid = g_tk_unk
+                    }
+                    mut g_sy_id[ns] = bid
+                    mut ns = ns + 1
+                }
+            }
+            mut i = i + csz
         }
+        mut r = tk_bpe(ns, out)
     }
 }
 
@@ -984,22 +968,20 @@ fn tk_piece(id: i64, dst: [u8]) (r: i64) {
         if (f & 2) != 0 {
             mut dst[0] = g_tk_bval[id]
             mut r = 1
-        } else {
-            if (f & 1) == 0 {
-                let t: [u8] = tk_text(id)
-                let i: i64 = 0
-                while i < t.len {
-                    let c: i64 = t[i]
-                    if g_tk_kind == TK_SPM && c == 226 && i + 2 < t.len {
-                        if t[i + 1] == 150 && t[i + 2] == 129 {
-                            mut c = 32
-                            mut i = i + 2
-                        }
+        } else if (f & 1) == 0 {
+            let t: [u8] = tk_text(id)
+            let i: i64 = 0
+            while i < t.len {
+                let c: i64 = t[i]
+                if g_tk_kind == TK_SPM && c == 226 && i + 2 < t.len {
+                    if t[i + 1] == 150 && t[i + 2] == 129 {
+                        mut c = 32
+                        mut i = i + 2
                     }
-                    mut dst[r] = c
-                    mut r = r + 1
-                    mut i = i + 1
                 }
+                mut dst[r] = c
+                mut r = r + 1
+                mut i = i + 1
             }
         }
     }
@@ -1059,24 +1041,22 @@ fn utf8_ok(t: [u8]) (r: i64) {
         }
         if k == 0 {
             mut r = 0
+        } else if i + k > t.len {
+            mut r = 0
         } else {
-            if i + k > t.len {
-                mut r = 0
-            } else {
-                if k >= 2 {
-                    if utf8_cont(t, i + 1, lo, hi) == 0 {
-                        mut r = 0
-                    }
+            if k >= 2 {
+                if utf8_cont(t, i + 1, lo, hi) == 0 {
+                    mut r = 0
                 }
-                if k >= 3 {
-                    if utf8_cont(t, i + 2, 128, 191) == 0 {
-                        mut r = 0
-                    }
+            }
+            if k >= 3 {
+                if utf8_cont(t, i + 2, 128, 191) == 0 {
+                    mut r = 0
                 }
-                if k == 4 {
-                    if utf8_cont(t, i + 3, 128, 191) == 0 {
-                        mut r = 0
-                    }
+            }
+            if k == 4 {
+                if utf8_cont(t, i + 3, 128, 191) == 0 {
+                    mut r = 0
                 }
             }
         }

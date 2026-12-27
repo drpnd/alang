@@ -838,18 +838,16 @@ fn job_run() (r: i64) {
     __atomic_store(g_job, g_gen * JOB_GEN)
     if g_team_n == 0 {
         mut r = job_part(g_job, g_gen)
+    } else if __mem_load(g_job + 24) < 262144 {
+        mut r = job_part(g_job, g_gen)
     } else {
-        if __mem_load(g_job + 24) < 262144 {
-            mut r = job_part(g_job, g_gen)
-        } else {
-            __atomic_store(g_team, g_gen)
-            if __atomic_load(g_team + 8) > 0 {
-                mut r = __thread_wake(g_team, 1024)
-            }
-            mut r = job_part(g_job, g_gen)
-            while __atomic_load(g_job + 32) < total {
-                mut r = r + 1
-            }
+        __atomic_store(g_team, g_gen)
+        if __atomic_load(g_team + 8) > 0 {
+            mut r = __thread_wake(g_team, 1024)
+        }
+        mut r = job_part(g_job, g_gen)
+        while __atomic_load(g_job + 32) < total {
+            mut r = r + 1
         }
     }
     mut r = 0

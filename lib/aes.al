@@ -782,9 +782,7 @@ fn aes_key(ctx: i64, key: [u8]) (r: i64) secret key {
             mut tmp = aes_subword(w, sk, tmp) ^ rc
             mut rc = rc << 1
             if rc > 255 { mut rc = rc ^ 283 }
-        } else {
-            if nk > 6 && j == 4 { mut tmp = aes_subword(w, sk, tmp) }
-        }
+        } else if nk > 6 && j == 4 { mut tmp = aes_subword(w, sk, tmp) }
         mut tmp = tmp ^ wk[i - nk]
         mut wk[i] = tmp
         mut j = j + 1

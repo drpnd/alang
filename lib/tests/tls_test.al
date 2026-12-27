@@ -39,9 +39,7 @@ coro conn(c: *Http) (r: stream<i32>) {
             mut n = http_recv(c)
             if n == 0 || n == -2 {
                 mut k = -1
-            } else {
-                if n == -3 { mut k = -413 } else { mut k = http_ready(c) }
-            }
+            } else if n == -3 { mut k = -413 } else { mut k = http_ready(c) }
         }
         if k == -1 {
             mut go = 0
@@ -53,8 +51,7 @@ coro conn(c: *Http) (r: stream<i32>) {
                 let p: i64 = path.ptr
                 if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/hello") == 1 {
                     mut e = http_respond(c, 200, "text/plain", view([u8], "hello over TLS\n", 15), 0)
-                } else {
-                if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/info") == 1 {
+                } else if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/info") == 1 {
                     let b = http_scratch(c)
                     mut e = buf_clear(b)
                     mut e = buf_str(b, "group ")
@@ -67,11 +64,9 @@ coro conn(c: *Http) (r: stream<i32>) {
                     mut e = buf_hex(b, tls_suite(t), 4)
                     mut e = buf_str(b, "\n")
                     mut e = http_respond(c, 200, "text/plain", buf_view(b), 0)
-                } else {
-                if http_method_is(c, "POST") == 1 && http_same(p, path.len, "/echo") == 1 {
+                } else if http_method_is(c, "POST") == 1 && http_same(p, path.len, "/echo") == 1 {
                     mut e = http_respond(c, 200, "application/octet-stream", http_body(c), 0)
-                } else {
-                if http_same(p, path.len, "/ws") == 1 && ws_asked(c) == 1 {
+                } else if http_same(p, path.len, "/ws") == 1 && ws_asked(c) == 1 {
                     mut e = ws_accept(c)
                     mut e = http_next(c)
                     mut e = send_all(c)
@@ -83,29 +78,22 @@ coro conn(c: *Http) (r: stream<i32>) {
                             mut e = __io_wait(fd, 1)
                             mut n = http_recv(c)
                             if n == 0 || n == -2 || n == -3 { mut ws = 0 }
+                        } else if m < 0 || m == 8 {
+                            mut ws = 0
                         } else {
-                            if m < 0 || m == 8 {
-                                mut ws = 0
-                            } else {
-                                if m == 1 || m == 2 {
-                                    mut e = ws_put(&c.out, m, view([u8], buf_ptr(&c.got) + g_ws_at, g_ws_len))
-                                }
-                                mut e = ws_drop(&c.got)
-                                mut e = send_all(c)
+                            if m == 1 || m == 2 {
+                                mut e = ws_put(&c.out, m, view([u8], buf_ptr(&c.got) + g_ws_at, g_ws_len))
                             }
+                            mut e = ws_drop(&c.got)
+                            mut e = send_all(c)
                         }
                     }
                     mut go = 0
-                } else {
-                if http_same(p, path.len, "/quit") == 1 {
+                } else if http_same(p, path.len, "/quit") == 1 {
                     mut e = http_respond(c, 200, "text/plain", view([u8], "bye\n", 4), 0)
                     mut g_quit = 1
                 } else {
                     mut e = http_respond(c, 404, "text/plain", view([u8], "not found\n", 10), 0)
-                }
-                }
-                }
-                }
                 }
             }
             if go == 1 {

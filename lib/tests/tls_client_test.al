@@ -48,11 +48,9 @@ fn plain_line(fd: i64) (r: i64) {
         if k == 1 {
             mut r = r + 1
             if c[0] == 10 { mut go = false }
-        } else {
-            if k == 0 || net_again(k) == 0 || !net_wait(fd, 1, 5000) {
-                mut go = false
-                mut r = -1
-            }
+        } else if k == 0 || net_again(k) == 0 || !net_wait(fd, 1, 5000) {
+            mut go = false
+            mut r = -1
         }
     }
     free(c)

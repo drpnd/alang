@@ -274,26 +274,24 @@ fn dns_name(m: [u8], at: i64, out: [u8]) (r: i64) {
         if len == 0 {
             mut go = false
             if end < 0 { mut end = p + 1 }
+        } else if len >= 192 {
+            if p + 1 >= m.len { return }
+            if end < 0 { mut end = p + 2 }
+            mut p = ((len & 63) << 8) | m[p + 1]
+            mut jumps = jumps + 1
         } else {
-            if len >= 192 {
-                if p + 1 >= m.len { return }
-                if end < 0 { mut end = p + 2 }
-                mut p = ((len & 63) << 8) | m[p + 1]
-                mut jumps = jumps + 1
-            } else {
-                if len > 63 || p + 1 + len > m.len { return }
-                if n > 0 {
-                    if n >= out.len { return }
-                    mut out[n] = 46
-                    mut n = n + 1
-                }
-                if n + len > out.len { return }
-                for i in 0..len {
-                    mut out[n + i] = u8(dns_lower(m[p + 1 + i]))
-                }
-                mut n = n + len
-                mut p = p + 1 + len
+            if len > 63 || p + 1 + len > m.len { return }
+            if n > 0 {
+                if n >= out.len { return }
+                mut out[n] = 46
+                mut n = n + 1
             }
+            if n + len > out.len { return }
+            for i in 0..len {
+                mut out[n + i] = u8(dns_lower(m[p + 1 + i]))
+            }
+            mut n = n + len
+            mut p = p + 1 + len
         }
     }
     mut g_dns_len = n

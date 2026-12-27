@@ -29,12 +29,10 @@ coro conn(c: *Http) (r: stream<i32>) {
             mut n = http_recv(c)
             if n == 0 || n == -2 {
                 mut k = -1
+            } else if n == -3 {
+                mut k = -413
             } else {
-                if n == -3 {
-                    mut k = -413
-                } else {
-                    mut k = http_ready(c)
-                }
+                mut k = http_ready(c)
             }
         }
         if k == -1 {
@@ -51,40 +49,32 @@ coro conn(c: *Http) (r: stream<i32>) {
                     mut e = http_cors(c, __byte_load(p, 6) - '0')
                     mut e = http_respond(c, 200, "text/plain", view([u8], "cors\n", 5), 0)
                     mut e = http_cors(c, 0)
-                } else {
-                if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/hello") == 1 {
+                } else if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/hello") == 1 {
                     mut e = http_respond(c, 200, "text/plain", view([u8], "hello\n", 6), 0)
-                } else {
-                    if http_method_is(c, "POST") == 1 && http_same(p, path.len, "/echo") == 1 {
-                        mut e = http_respond(c, 200, "application/octet-stream", http_body(c), 0)
-                    } else {
-                        if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/stream") == 1 {
-                            mut e = http_head(c, 200, "text/event-stream", -1, "Cache-Control: no-cache\r\n")
-                            let i: i64 = 0
-                            while i < 5 {
-                                let b = http_scratch(c)
-                                mut e = buf_clear(b)
-                                mut e = buf_str(b, "data: chunk ")
-                                mut e = buf_num(b, i)
-                                mut e = buf_str(b, "\n\n")
-                                mut e = http_chunk(c, buf_view(b))
-                                while http_send(c) == 0 {
-                                    mut e = __io_wait(fd, 4)
-                                }
-                                yield 0
-                                mut i = i + 1
-                            }
-                            mut e = http_chunk_end(c)
-                        } else {
-                            if http_same(p, path.len, "/quit") == 1 {
-                                mut e = http_respond(c, 200, "text/plain", view([u8], "bye\n", 4), 0)
-                                mut g_quit = 1
-                            } else {
-                                mut e = http_respond(c, 404, "text/plain", view([u8], "not found\n", 10), 0)
-                            }
+                } else if http_method_is(c, "POST") == 1 && http_same(p, path.len, "/echo") == 1 {
+                    mut e = http_respond(c, 200, "application/octet-stream", http_body(c), 0)
+                } else if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/stream") == 1 {
+                    mut e = http_head(c, 200, "text/event-stream", -1, "Cache-Control: no-cache\r\n")
+                    let i: i64 = 0
+                    while i < 5 {
+                        let b = http_scratch(c)
+                        mut e = buf_clear(b)
+                        mut e = buf_str(b, "data: chunk ")
+                        mut e = buf_num(b, i)
+                        mut e = buf_str(b, "\n\n")
+                        mut e = http_chunk(c, buf_view(b))
+                        while http_send(c) == 0 {
+                            mut e = __io_wait(fd, 4)
                         }
+                        yield 0
+                        mut i = i + 1
                     }
-                }
+                    mut e = http_chunk_end(c)
+                } else if http_same(p, path.len, "/quit") == 1 {
+                    mut e = http_respond(c, 200, "text/plain", view([u8], "bye\n", 4), 0)
+                    mut g_quit = 1
+                } else {
+                    mut e = http_respond(c, 404, "text/plain", view([u8], "not found\n", 10), 0)
                 }
             }
             while http_send(c) == 0 {

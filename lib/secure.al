@@ -1288,25 +1288,23 @@ fn secure_send(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
     mut r = 0
     if k < 0 || s.state >= 2 {
         mut r = -2
+    } else if k == 0 || s.state == 0 {
+        mut r = -1
     } else {
-        if k == 0 || s.state == 0 {
-            mut r = -1
-        } else {
-            while r < n && r < 262076 {
-                mut k = n - r
-                if k > 65519 {
-                    mut k = 65519
-                }
-                if secure_record(s, p + r, k) == 0 {
-                    mut n = r
-                } else {
-                    mut r = r + k
-                }
+        while r < n && r < 262076 {
+            mut k = n - r
+            if k > 65519 {
+                mut k = 65519
             }
-            mut k = secure_push(s, fd)
-            if k < 0 {
-                mut r = -2
+            if secure_record(s, p + r, k) == 0 {
+                mut n = r
+            } else {
+                mut r = r + k
             }
+        }
+        mut k = secure_push(s, fd)
+        if k < 0 {
+            mut r = -2
         }
     }
 }
@@ -1382,28 +1380,24 @@ fn secure_read(s: *Secure, fd: i64, out: *Buf) (r: i64) {
                     mut go = 1
                 }
             }
-        } else {
-            if n >= 18 {
-                let len: i64 = __byte_load(p, 0) * 256 + __byte_load(p, 1)
-                if len < 16 {
+        } else if n >= 18 {
+            let len: i64 = __byte_load(p, 0) * 256 + __byte_load(p, 1)
+            if len < 16 {
+                mut r = -2
+            } else if n >= len + 2 {
+                mut e = buf_room(out, len)
+                if e == 1 {
+                    mut e = secure_open(&s.in_key, s.came, view([u8], 0, 0), p + 2, len, out.ptr + out.len)
+                }
+                if e == 0 {
                     mut r = -2
                 } else {
-                if n >= len + 2 {
-                    mut e = buf_room(out, len)
-                    if e == 1 {
-                        mut e = secure_open(&s.in_key, s.came, view([u8], 0, 0), p + 2, len, out.ptr + out.len)
-                    }
-                    if e == 0 {
-                        mut r = -2
-                    } else {
-                        mut s.came += 1
-                        mut s.last_in = __clock_ns()
-                        mut out.len += len - 16
-                        mut r = r + len - 16
-                        mut at = at + len + 2
-                        mut go = 1
-                    }
-                }
+                    mut s.came += 1
+                    mut s.last_in = __clock_ns()
+                    mut out.len += len - 16
+                    mut r = r + len - 16
+                    mut at = at + len + 2
+                    mut go = 1
                 }
             }
         }

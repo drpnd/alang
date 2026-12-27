@@ -206,17 +206,15 @@ fn ws_take(b: *Buf, max: i64) (r: i64) {
             }
             if n < 0 || n > max {
                 mut r = -1
-            } else {
-                if s.len >= head + 4 + n {
-                    mut r = s[0] & 15
-                    mut g_ws_at = head + 4
-                    mut g_ws_len = n
-                    mut g_ws_end = head + 4 + n
-                    mut i = 0
-                    while i < n {
-                        mut s[head + 4 + i] = s[head + 4 + i] ^ s[head + (i & 3)]
-                        mut i = i + 1
-                    }
+            } else if s.len >= head + 4 + n {
+                mut r = s[0] & 15
+                mut g_ws_at = head + 4
+                mut g_ws_len = n
+                mut g_ws_end = head + 4 + n
+                mut i = 0
+                while i < n {
+                    mut s[head + 4 + i] = s[head + 4 + i] ^ s[head + (i & 3)]
+                    mut i = i + 1
                 }
             }
         }

@@ -161,18 +161,14 @@ fn http_recv(c: *Http) (r: i64) {
         if k > 0 {
             mut b.len = len + k
             mut r = k
+        } else if k == 0 {
+            mut c.broken = 1
+            mut r = 0
+        } else if net_again(k) == 1 {
+            mut r = -1
         } else {
-            if k == 0 {
-                mut c.broken = 1
-                mut r = 0
-            } else {
-                if net_again(k) == 1 {
-                    mut r = -1
-                } else {
-                    mut c.broken = 1
-                    mut r = -2
-                }
-            }
+            mut c.broken = 1
+            mut r = -2
         }
     }
 }
@@ -470,16 +466,14 @@ fn http_ready(c: *Http) (r: i64) {
             if len > 65536 {
                 mut r = -431
             }
+        } else if he > 65536 {
+            mut r = -431
         } else {
-            if he > 65536 {
-                mut r = -431
+            mut r = http_parse_head(c, he)
+            if r != 0 {
+                mut r = 0 - r
             } else {
-                mut r = http_parse_head(c, he)
-                if r != 0 {
-                    mut r = 0 - r
-                } else {
-                    mut c.head = he
-                }
+                mut c.head = he
             }
         }
         if r < 0 {

@@ -2753,9 +2753,7 @@ fn const_binop(op: i64, a: i64, b: i64) (r: i64)
     }
     if op == '%' {
         mut known = 1
-        if b == 0 { mut g_const_bad = 2 } else {
-            if b == -1 { mut v = 0 } else { mut v = a % b }
-        }
+        if b == 0 { mut g_const_bad = 2 } else if b == -1 { mut v = 0 } else { mut v = a % b }
     }
     if op == '&' { mut v = a & b  mut known = 1 }
     if op == '|' { mut v = a | b  mut known = 1 }

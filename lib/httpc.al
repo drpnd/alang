@@ -465,13 +465,11 @@ fn hc_lost(c: *Hc, opened: bool) (r: i64) {
                 // HTTP/1.1: the end of the connection ends a body of mode 3
                 if p.mode == 3 && p.hdone == 1 {
                     mut p.state = 3
+                } else if p.status == 0 && buf_len(&p.rbody) == 0 && c.reused > 1 && p.retried == 0 {
+                    let e: i64 = hc_again(p)
+                    mut p.retried = 1
                 } else {
-                    if p.status == 0 && buf_len(&p.rbody) == 0 && c.reused > 1 && p.retried == 0 {
-                        let e: i64 = hc_again(p)
-                        mut p.retried = 1
-                    } else {
-                        let e: i64 = hc_fail(p, -1)
-                    }
+                    let e: i64 = hc_fail(p, -1)
                 }
             }
         }
@@ -536,12 +534,10 @@ fn hc_flush(c: *Hc) (r: i64) {
         } else {
             mut r = tls_push(c.t, c.fd)
         }
-    } else {
-        if n > 0 && c.fd >= 0 {
-            let k: i64 = net_send(c.fd, buf_ptr(&c.out), n)
-            if k > 0 { let e: i64 = buf_drop(&c.out, k) }
-            if k < 0 && net_again(k) == 0 { mut r = -1 }
-        }
+    } else if n > 0 && c.fd >= 0 {
+        let k: i64 = net_send(c.fd, buf_ptr(&c.out), n)
+        if k > 0 { let e: i64 = buf_drop(&c.out, k) }
+        if k < 0 && net_again(k) == 0 { mut r = -1 }
     }
 }
 
@@ -608,13 +604,11 @@ fn hc_step(c: *Hc) (r: i64) {
                 return
             }
             mut e = hc_ready(c)
-        } else {
-            if k == 0 || k == -2 {
-                mut g_hc_err = g_tls_err
-                mut e = hc_lost(c, false)
-                mut r = -1
-                return
-            }
+        } else if k == 0 || k == -2 {
+            mut g_hc_err = g_tls_err
+            mut e = hc_lost(c, false)
+            mut r = -1
+            return
         }
     }
     if c.state >= 3 {
@@ -747,16 +741,14 @@ fn hc2_input(c: *Hc) (r: i64) {
             let len: i64 = (b[0] << 16) | (b[1] << 8) | b[2]
             if len > 16384 {
                 mut r = hc2_error(c, 6, "a frame of HTTP/2 larger than the client takes")
+            } else if b.len < 9 + len {
+                mut go = false
             } else {
-                if b.len < 9 + len {
-                    mut go = false
-                } else {
-                    let kind: i64 = b[3]
-                    let flags: i64 = b[4]
-                    let stream: i64 = hc_u32(b, 5) & 2147483647
-                    mut r = hc2_frame_in(c, kind, flags, stream, b[9..9 + len])
-                    let e: i64 = buf_drop(&c.inb, 9 + len)
-                }
+                let kind: i64 = b[3]
+                let flags: i64 = b[4]
+                let stream: i64 = hc_u32(b, 5) & 2147483647
+                mut r = hc2_frame_in(c, kind, flags, stream, b[9..9 + len])
+                let e: i64 = buf_drop(&c.inb, 9 + len)
             }
         }
     }
@@ -958,10 +950,8 @@ fn hc2_headers(c: *Hc, stream: i64, end: i64) (r: i64) {
             } else {
                 mut bad = true
             }
-        } else {
-            if status >= 200 || q.hdone == 1 {
-                mut e = buf_add(&q.rhead, f[s..ve + 1])
-            }
+        } else if status >= 200 || q.hdone == 1 {
+            mut e = buf_add(&q.rhead, f[s..ve + 1])
         }
         mut i = ve + 1
     }
@@ -1023,11 +1013,9 @@ fn hc2_data(c: *Hc, flags: i64, stream: i64, p: [u8]) (r: i64) {
     if (flags & 1) != 0 {
         mut s.state = 3
         mut c.open = c.open - 1
-    } else {
-        if s.got >= 524288 {
-            mut e = hc2_window(c, stream, s.got)
-            mut s.got = 0
-        }
+    } else if s.got >= 524288 {
+        mut e = hc2_window(c, stream, s.got)
+        mut s.got = 0
     }
 }
 
@@ -1290,19 +1278,15 @@ fn hc1_head(c: *Hc, q: *HcReq, he: i64) (r: i64) {
     let head: bool = str_len(q.method) == 4 && str_at(q.method, 0) == 72
     if head || status == 204 || status == 304 {
         mut q.mode = 0
+    } else if chunked {
+        mut q.mode = 2
+        mut q.chunk = 0
+    } else if length >= 0 {
+        mut q.mode = 1
+        mut q.left = length
     } else {
-        if chunked {
-            mut q.mode = 2
-            mut q.chunk = 0
-        } else {
-            if length >= 0 {
-                mut q.mode = 1
-                mut q.left = length
-            } else {
-                mut q.mode = 3
-                mut q.close = 1
-            }
-        }
+        mut q.mode = 3
+        mut q.close = 1
     }
 }
 
@@ -1361,15 +1345,13 @@ fn hc1_input(c: *Hc, eof: bool) (r: i64) {
                     mut c.cur = 0
                     mut r = -1
                 }
+            } else if hc1_head(c, q, he) < 0 {
+                mut e = hc_fail(q, -3)
+                mut c.cur = 0
+                mut r = -1
+                mut go = false
             } else {
-                if hc1_head(c, q, he) < 0 {
-                    mut e = hc_fail(q, -3)
-                    mut c.cur = 0
-                    mut r = -1
-                    mut go = false
-                } else {
-                    mut e = buf_drop(&c.inb, he + 4)
-                }
+                mut e = buf_drop(&c.inb, he + 4)
             }
         } else {
             if q.mode == 0 {
@@ -1394,42 +1376,36 @@ fn hc1_input(c: *Hc, eof: bool) (r: i64) {
                     let le: i64 = hc_crlf(p, 0)
                     if le < 0 {
                         mut go = false
+                    } else if q.chunk == 3 {
+                        // trailers, up to an empty line
+                        mut e = buf_drop(&c.inb, le + 2)
+                        if le == 0 { mut q.state = 3 }
                     } else {
-                        if q.chunk == 3 {
-                            // trailers, up to an empty line
-                            mut e = buf_drop(&c.inb, le + 2)
-                            if le == 0 { mut q.state = 3 }
-                        } else {
-                            let size: i64 = hc_hex(p[0..le])
-                            mut e = buf_drop(&c.inb, le + 2)
-                            if size < 0 {
-                                mut e = hc_fail(q, -3)
-                                mut c.cur = 0
-                                mut r = -1
-                                mut go = false
-                            } else {
-                                mut q.left = size
-                                mut q.chunk = 1
-                                if size == 0 { mut q.chunk = 3 }
-                            }
-                        }
-                    }
-                } else {
-                    if q.chunk == 1 {
-                        let n: i64 = p.len
-                        if n > q.left { mut n = q.left }
-                        mut e = buf_add(&q.rbody, p[0..n])
-                        mut e = buf_drop(&c.inb, n)
-                        mut q.left = q.left - n
-                        if q.left == 0 { mut q.chunk = 2 } else { mut go = false }
-                    } else {
-                        if p.len < 2 {
+                        let size: i64 = hc_hex(p[0..le])
+                        mut e = buf_drop(&c.inb, le + 2)
+                        if size < 0 {
+                            mut e = hc_fail(q, -3)
+                            mut c.cur = 0
+                            mut r = -1
                             mut go = false
                         } else {
-                            mut e = buf_drop(&c.inb, 2)
-                            mut q.chunk = 0
+                            mut q.left = size
+                            mut q.chunk = 1
+                            if size == 0 { mut q.chunk = 3 }
                         }
                     }
+                } else if q.chunk == 1 {
+                    let n: i64 = p.len
+                    if n > q.left { mut n = q.left }
+                    mut e = buf_add(&q.rbody, p[0..n])
+                    mut e = buf_drop(&c.inb, n)
+                    mut q.left = q.left - n
+                    if q.left == 0 { mut q.chunk = 2 } else { mut go = false }
+                } else if p.len < 2 {
+                    mut go = false
+                } else {
+                    mut e = buf_drop(&c.inb, 2)
+                    mut q.chunk = 0
                 }
             }
             if q.state == 3 {

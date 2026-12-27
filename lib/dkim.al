@@ -1113,9 +1113,7 @@ fn dkim_sign(k: *DkimSigner, msg: [u8], fields: string, now: i64, out: *Buf) (r:
         let sn: i64 = -1
         if k.algorithm == DKIM_RSA_SHA256 {
             if rsa_sign_pkcs1(k.rsa.n, k.rsa.e, k.rsa.d, 256, digest, sig[0..k.rsa.k]) == 0 { mut sn = k.rsa.k }
-        } else {
-            if ed25519_sign(sig[0..64], k.ed, digest) == 0 { mut sn = 64 }
-        }
+        } else if ed25519_sign(sig[0..64], k.ed, digest) == 0 { mut sn = 64 }
         if sn < 0 {
             mut g_dkim_err = "the signature could not be made"
             mut r = -2

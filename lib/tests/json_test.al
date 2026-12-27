@@ -24,10 +24,8 @@ fn main(args: [string]) (r: i64) {
         let end: i64 = 0
         if i == size {
             mut end = 1
-        } else {
-            if m[i] == 0 {
-                mut end = 1
-            }
+        } else if m[i] == 0 {
+            mut end = 1
         }
         if end == 1 {
             let t: [u8] = m[s..i]

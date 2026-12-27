@@ -736,7 +736,7 @@ fn ck_gen_fn_arg(args: i64, line: i64) (r: i64)
             mut g_gn_conflict = 0
             mut i = 0
             while i < np {
-                if __mem_load(binds + i * 8) == 0 { mut ok = 0 } else { if gn_open(__mem_load(binds + i * 8)) == 1 { mut ok = 0 } }
+                if __mem_load(binds + i * 8) == 0 { mut ok = 0 } else if gn_open(__mem_load(binds + i * 8)) == 1 { mut ok = 0 }
                 mut i = i + 1
             }
             if ok == 1 { mut ok = gn_cons_ok(g, binds, line, ast_val(first)) }
@@ -1192,7 +1192,7 @@ fn gt_all_bound(g: i64, binds: i64) (r: i64)
     mut r = 1
     while j < __mem_load(g_gn_np + g * 8) {
         mut c = __mem_load(binds + j * 8)
-        if c == 0 { mut r = 0 } else { if gn_open(c) == 1 { mut r = 0 } }
+        if c == 0 { mut r = 0 } else if gn_open(c) == 1 { mut r = 0 }
         mut j = j + 1
     }
 }

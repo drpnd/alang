@@ -44,10 +44,8 @@ fn net_again(k: i64) (r: i64) {
         if k == -11 {
             mut r = 1
         }
-    } else {
-        if k == -35 {
-            mut r = 1
-        }
+    } else if k == -35 {
+        mut r = 1
     }
 }
 
@@ -69,15 +67,13 @@ fn net_ipv4(s: string) (r: i64) {
             if v > 255 || digits > 3 {
                 mut ok = 0
             }
+        } else if (c == '.' || c == 0) && digits > 0 && parts < 4 {
+            mut part = part | (v << (parts * 8))
+            mut parts = parts + 1
+            mut v = 0
+            mut digits = 0
         } else {
-            if (c == '.' || c == 0) && digits > 0 && parts < 4 {
-                mut part = part | (v << (parts * 8))
-                mut parts = parts + 1
-                mut v = 0
-                mut digits = 0
-            } else {
-                mut ok = 0
-            }
+            mut ok = 0
         }
         if c == 0 || ok == 0 {
             mut go = 0
@@ -370,15 +366,13 @@ fn net_ip4_bytes(s: [u8], p: [u8]) (r: i64) {
             if digits > 1 && first == '0' {
                 mut r = 0
             }
+        } else if c == '.' && digits > 0 && parts < 4 {
+            mut p[parts] = v
+            mut parts = parts + 1
+            mut v = 0
+            mut digits = 0
         } else {
-            if c == '.' && digits > 0 && parts < 4 {
-                mut p[parts] = v
-                mut parts = parts + 1
-                mut v = 0
-                mut digits = 0
-            } else {
-                mut r = 0
-            }
+            mut r = 0
         }
         mut i = i + 1
     }
@@ -425,39 +419,33 @@ fn net_ip6_bytes(s: [u8], p: [u8]) (r: i64) {
                 mut n = n + 2
             }
             mut go = 0
+        } else if j == i || j - i > 4 || n >= 8 {
+            mut r = 0
         } else {
-            if j == i || j - i > 4 || n >= 8 {
+            let v: i64 = 0
+            while i < j {
+                mut v = v * 16 + net_hex(s[i])
+                mut i = i + 1
+            }
+            mut g[n] = v
+            mut n = n + 1
+            if i == s.len {
+                mut go = 0
+            } else if s[i] != ':' {
                 mut r = 0
-            } else {
-                let v: i64 = 0
-                while i < j {
-                    mut v = v * 16 + net_hex(s[i])
-                    mut i = i + 1
+            } else if net_at(s, i + 1) == ':' {
+                if dc >= 0 {
+                    mut r = 0
                 }
-                mut g[n] = v
-                mut n = n + 1
+                mut dc = n
+                mut i = i + 2
                 if i == s.len {
                     mut go = 0
-                } else {
-                    if s[i] != ':' {
-                        mut r = 0
-                    } else {
-                        if net_at(s, i + 1) == ':' {
-                            if dc >= 0 {
-                                mut r = 0
-                            }
-                            mut dc = n
-                            mut i = i + 2
-                            if i == s.len {
-                                mut go = 0
-                            }
-                        } else {
-                            mut i = i + 1
-                            if i == s.len {
-                                mut r = 0
-                            }
-                        }
-                    }
+                }
+            } else {
+                mut i = i + 1
+                if i == s.len {
+                    mut r = 0
                 }
             }
         }
@@ -762,10 +750,8 @@ fn net_cidr_parse(s: [u8], a: *NetIp) (r: i64) {
             while i < 16 {
                 if i * 8 >= n {
                     mut p[i] = 0
-                } else {
-                    if i * 8 + 8 > n {
-                        mut p[i] = p[i] & (255 - ((1 << (i * 8 + 8 - n)) - 1))
-                    }
+                } else if i * 8 + 8 > n {
+                    mut p[i] = p[i] & (255 - ((1 << (i * 8 + 8 - n)) - 1))
                 }
                 mut i = i + 1
             }

@@ -205,9 +205,7 @@ fn serve(args: [string]) (r: i64) {
                     }
                 } else if k == SMTPD_CLOSED {
                     mut go = false
-                } else {
-                    if net_wait(smtpd_fd(s), smtpd_events(s), 5000) { mut idle = 0 } else { mut idle = idle + 1 }
-                }
+                } else if net_wait(smtpd_fd(s), smtpd_events(s), 5000) { mut idle = 0 } else { mut idle = idle + 1 }
             }
             let e: i64 = smtpd_close(s)
             mut served = served + 1

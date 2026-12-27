@@ -1297,9 +1297,7 @@ fn graph_write(fd: i64, p: i64, n: i64) (r: i64) {
         let k: i64 = __os_write(fd, p + at, n - at)
         if k > 0 {
             mut at = at + k
-        } else {
-            if graph_again(k) == 0 { mut r = -1 }
-        }
+        } else if graph_again(k) == 0 { mut r = -1 }
     }
 }
 
@@ -1590,12 +1588,10 @@ fn graph_copy_of(i: i64) (r: i64) {
         let from: i64 = e.rd
         if s.group == 0 { mut from = graph_reads(p.edge) }
         mut r = __coro_create(graph_spawner, from, s)
+    } else if n.first != 0 && n.started == 0 {
+        mut r = n.first
     } else {
-        if n.first != 0 && n.started == 0 {
-            mut r = n.first
-        } else {
-            mut r = __call_fn(n.made)
-        }
+        mut r = __call_fn(n.made)
     }
 }
 
@@ -1812,19 +1808,15 @@ fn graph_wait_line(b: *Buf, n: *GraphNode, co: i64, same: i64) (r: i64) {
     if why == 1 {
         mut r = buf_str(b, " waits for room in ")
         mut r = graph_edge_text(b, ch)
+    } else if why == 2 && s != 0 && ch == s.room {
+        mut r = buf_str(b, " waits for one of the ")
+        mut r = buf_num(b, s.live)
+        mut r = buf_str(b, " it started to end")
+    } else if why == 2 {
+        mut r = buf_str(b, " waits for a value of ")
+        mut r = graph_edge_text(b, ch)
     } else {
-        if why == 2 && s != 0 && ch == s.room {
-            mut r = buf_str(b, " waits for one of the ")
-            mut r = buf_num(b, s.live)
-            mut r = buf_str(b, " it started to end")
-        } else {
-            if why == 2 {
-                mut r = buf_str(b, " waits for a value of ")
-                mut r = graph_edge_text(b, ch)
-            } else {
-                mut r = buf_str(b, " waits")
-            }
-        }
+        mut r = buf_str(b, " waits")
     }
     mut r = buf_byte(b, 10)
 }
@@ -2054,11 +2046,9 @@ fn graph_to_tell() (r: msg) {
         if (k & 1) == 1 {
             mut e.tell = k - 1
             mut r = graph_frame(75, i, 0, 0)
-        } else {
-            if k == 2 {
-                mut e.tell = 0
-                mut r = graph_frame(69, i, 0, 0)
-            }
+        } else if k == 2 {
+            mut e.tell = 0
+            mut r = graph_frame(69, i, 0, 0)
         }
         mut i = i + 1
     }
@@ -2642,36 +2632,34 @@ fn graph_live_count(a: *GraphLive, c: *GraphCopy) (r: i64) {
     mut r = 0
     if c.co == 0 {
         mut a.done = a.done + 1
+    } else if __coro_done(c.co) == 1 {
+        mut a.done = a.done + 1
     } else {
-        if __coro_done(c.co) == 1 {
-            mut a.done = a.done + 1
-        } else {
-            let co: i64 = graph_waiter(c)
-            let why: i64 = __mem_load(co + 32)
-            // a coroutine that a send or a receive let go on keeps its
-            // note until it runs again: what it waited for is there, so it
-            // may run (the words of a channel: ASSEMBLY.md).  The thread
-            // that looks every 2 ms (graph_sample) holds no lock, and the
-            // word +40 may be a value already: it looks into the channel
-            // only when it is one of an edge of the graph.
-            let ch: i64 = __mem_load(co + 40)
-            let look: i64 = 1
-            if g_gr_sampling == 1 {
-                if graph_main_chan(ch) == 0 { mut look = 0 }
-            }
-            if (why == 1 || why == 2) && look == 1 {
-                if __mem_load(ch + 40) != 0 { mut why = 0 }
-                if why == 2 && __chan_len(ch) > 0 { mut why = 0 }
-                if why == 1 && __chan_len(ch) < __mem_load(ch) { mut why = 0 }
-            }
-            if why == 1 || why == 4 { mut a.room = a.room + 1 }
-            if why == 2 { mut a.value = a.value + 1 }
-            // a descriptor until a time: 5 + 256 * the time
-            if why > 4 && (why & 255) == 5 { mut why = 3 }
-            if why == 3 { mut a.io = a.io + 1 }
-            if why != 1 && why != 2 && why != 3 && why != 4 { mut a.run = a.run + 1 }
-            if (why == 1 || why == 2) && a.wait == 0 { mut a.wait = co }
+        let co: i64 = graph_waiter(c)
+        let why: i64 = __mem_load(co + 32)
+        // a coroutine that a send or a receive let go on keeps its
+        // note until it runs again: what it waited for is there, so it
+        // may run (the words of a channel: ASSEMBLY.md).  The thread
+        // that looks every 2 ms (graph_sample) holds no lock, and the
+        // word +40 may be a value already: it looks into the channel
+        // only when it is one of an edge of the graph.
+        let ch: i64 = __mem_load(co + 40)
+        let look: i64 = 1
+        if g_gr_sampling == 1 {
+            if graph_main_chan(ch) == 0 { mut look = 0 }
         }
+        if (why == 1 || why == 2) && look == 1 {
+            if __mem_load(ch + 40) != 0 { mut why = 0 }
+            if why == 2 && __chan_len(ch) > 0 { mut why = 0 }
+            if why == 1 && __chan_len(ch) < __mem_load(ch) { mut why = 0 }
+        }
+        if why == 1 || why == 4 { mut a.room = a.room + 1 }
+        if why == 2 { mut a.value = a.value + 1 }
+        // a descriptor until a time: 5 + 256 * the time
+        if why > 4 && (why & 255) == 5 { mut why = 3 }
+        if why == 3 { mut a.io = a.io + 1 }
+        if why != 1 && why != 2 && why != 3 && why != 4 { mut a.run = a.run + 1 }
+        if (why == 1 || why == 2) && a.wait == 0 { mut a.wait = co }
     }
 }
 
@@ -3368,15 +3356,13 @@ coro graph_worker(w: *GraphWork) (r: stream<i32>) {
                 } else {
                     mut s = __chan_close(in_c)
                 }
-            } else {
-                if why != 1 || graph_mine(w, __mem_load(c + 40)) == 0 {
-                    // it waits for something else, or lets others run
-                    __mem_store(me + 32, why)
-                    __mem_store(me + 40, __mem_load(c + 40))
-                    yield 0
-                    __mem_store(me + 32, 0)
-                    __mem_store(me + 40, 0)
-                }
+            } else if why != 1 || graph_mine(w, __mem_load(c + 40)) == 0 {
+                // it waits for something else, or lets others run
+                __mem_store(me + 32, why)
+                __mem_store(me + 40, __mem_load(c + 40))
+                yield 0
+                __mem_store(me + 32, 0)
+                __mem_store(me + 40, 0)
             }
         }
     }
@@ -3786,15 +3772,13 @@ coro graph_oworker(w: *GraphWork, n: *GraphNode) (r: stream<i32>) {
                 } else {
                     mut s = __chan_close(in_c)
                 }
-            } else {
-                if why != 1 || graph_mine(w, __mem_load(c + 40)) == 0 {
-                    // it waits for something else, or lets others run
-                    __mem_store(me + 32, why)
-                    __mem_store(me + 40, __mem_load(c + 40))
-                    yield 0
-                    __mem_store(me + 32, 0)
-                    __mem_store(me + 40, 0)
-                }
+            } else if why != 1 || graph_mine(w, __mem_load(c + 40)) == 0 {
+                // it waits for something else, or lets others run
+                __mem_store(me + 32, why)
+                __mem_store(me + 40, __mem_load(c + 40))
+                yield 0
+                __mem_store(me + 32, 0)
+                __mem_store(me + 40, 0)
             }
         }
     }
@@ -4535,12 +4519,10 @@ fn graph_step_guarded(p: *GraphPart, m: i64) (r: i64) {
                     }
                 } else if kind == 9 {
                     if w != 0 { mut r = graph_put(p, 0, v) } else { mut r = graph_put(p, 1, v) }
+                } else if w >= 0 && w < p.nout {
+                    mut r = graph_put(p, w, v)
                 } else {
-                    if w >= 0 && w < p.nout {
-                        mut r = graph_put(p, w, v)
-                    } else {
-                        mut r = graph_drop(p, v)
-                    }
+                    mut r = graph_drop(p, v)
                 }
             }
         }
@@ -4596,17 +4578,15 @@ coro graph_flow(p: *GraphPart) (r: stream<i32>) {
                         let w: i64 = __chan_send_n(to, at + sent * 8, n - sent)
                         if w > 0 {
                             mut sent = sent + w
+                        } else if w < 0 {
+                            mut s = graph_unsent(p, j, at + sent * 8, n - sent)
+                            mut sent = n
                         } else {
-                            if w < 0 {
-                                mut s = graph_unsent(p, j, at + sent * 8, n - sent)
-                                mut sent = n
-                            } else {
-                                // wait for room in the edge
-                                __mem_store(me + 40, to)
-                                __mem_store(me + 32, 1)
-                                yield 0
-                                __mem_store(me + 32, 0)
-                            }
+                            // wait for room in the edge
+                            __mem_store(me + 40, to)
+                            __mem_store(me + 32, 1)
+                            yield 0
+                            __mem_store(me + 32, 0)
                         }
                     }
                 }
@@ -4698,13 +4678,11 @@ fn graph_win_put(p: *GraphPart, v: i64) (r: i64) {
     if p.in_box > 0 {
         mut r = msg_move(at, v, size)
         mut r = __heap_free(v, p.in_box)
+    } else if p.z == 1 {
+        let fs: [f32] = view([f32], at, 1)
+        mut fs[0] = f32(__f64_from_bits(v))
     } else {
-        if p.z == 1 {
-            let fs: [f32] = view([f32], at, 1)
-            mut fs[0] = f32(__f64_from_bits(v))
-        } else {
-            for k in 0..size { __byte_store(at, k, (v >> (k * 8)) & 255) }
-        }
+        for k in 0..size { __byte_store(at, k, (v >> (k * 8)) & 255) }
     }
     mut p.wn = p.wn + 1
     mut r = 0
@@ -4802,16 +4780,12 @@ coro graph_batcher(p: *GraphPart, k: i64) {
         if m < 0 { mut go = 0 }
         if m == 0 {
             mut s = __heap_free(b, GRAPH_BATCH)
-        } else {
-            if __chan_send_b(p.mid, b) != 1 {
-                // the part has ended
-                for i in 0..m { mut s = graph_drop_in(p, k, __mem_load(b + 16 + i * 8)) }
-                mut s = __heap_free(b, GRAPH_BATCH)
-                mut go = 0
-            } else {
-                if p.ring > 0 { mut s = __socket_send(p.ring, one, 1, flags) }
-            }
-        }
+        } else if __chan_send_b(p.mid, b) != 1 {
+            // the part has ended
+            for i in 0..m { mut s = graph_drop_in(p, k, __mem_load(b + 16 + i * 8)) }
+            mut s = __heap_free(b, GRAPH_BATCH)
+            mut go = 0
+        } else if p.ring > 0 { mut s = __socket_send(p.ring, one, 1, flags) }
     }
     if p.ring > 0 { mut s = __os_close(p.ring) }
     mut s = __release(one, 8)
@@ -4860,17 +4834,15 @@ coro graph_zip(p: *GraphPart) (r: stream<i32>) {
             let w: i64 = __chan_send_n(to, va + sent * 8, got - sent)
             if w > 0 {
                 mut sent = sent + w
+            } else if w < 0 {
+                for i in sent..got { mut s = graph_drop_out(p, __mem_load(va + i * 8)) }
+                mut sent = got
+                mut open = 0
             } else {
-                if w < 0 {
-                    for i in sent..got { mut s = graph_drop_out(p, __mem_load(va + i * 8)) }
-                    mut sent = got
-                    mut open = 0
-                } else {
-                    __mem_store(me + 40, to)
-                    __mem_store(me + 32, 1)
-                    yield 0
-                    __mem_store(me + 32, 0)
-                }
+                __mem_store(me + 40, to)
+                __mem_store(me + 32, 1)
+                yield 0
+                __mem_store(me + 32, 0)
             }
         }
     }
@@ -4965,17 +4937,15 @@ coro graph_pairs(p: *GraphPart) (r: stream<i32>) {
                         let w: i64 = __chan_send_n(to, out + sent * 8, cnt - sent)
                         if w > 0 {
                             mut sent = sent + w
+                        } else if w < 0 {
+                            for j in sent..cnt { mut s = graph_drop_out(p, __mem_load(out + j * 8)) }
+                            mut sent = cnt
+                            mut dead = 1
                         } else {
-                            if w < 0 {
-                                for j in sent..cnt { mut s = graph_drop_out(p, __mem_load(out + j * 8)) }
-                                mut sent = cnt
-                                mut dead = 1
-                            } else {
-                                __mem_store(me + 40, to)
-                                __mem_store(me + 32, 1)
-                                yield 0
-                                __mem_store(me + 32, 0)
-                            }
+                            __mem_store(me + 40, to)
+                            __mem_store(me + 32, 1)
+                            yield 0
+                            __mem_store(me + 32, 0)
                         }
                     }
                     mut cnt = 0
@@ -5092,17 +5062,15 @@ coro graph_timed(p: *GraphPart) (r: stream<i32>) {
             let w: i64 = __chan_send_n(to, out + sent * 8, cnt - sent)
             if w > 0 {
                 mut sent = sent + w
+            } else if w < 0 {
+                for j in sent..cnt { mut s = graph_drop_out(p, __mem_load(out + j * 8)) }
+                mut sent = cnt
+                mut dead = 1
             } else {
-                if w < 0 {
-                    for j in sent..cnt { mut s = graph_drop_out(p, __mem_load(out + j * 8)) }
-                    mut sent = cnt
-                    mut dead = 1
-                } else {
-                    __mem_store(me + 40, to)
-                    __mem_store(me + 32, 1)
-                    yield 0
-                    __mem_store(me + 32, 0)
-                }
+                __mem_store(me + 40, to)
+                __mem_store(me + 32, 1)
+                yield 0
+                __mem_store(me + 32, 0)
             }
         }
         mut cnt = 0
@@ -5225,11 +5193,9 @@ fn graph_part_fail(p: *GraphPart, text: string, name: string) (r: i64) {
     // an argument of the program that is not there is the address 0
     if i64(name) == 0 {
         mut r = buf_str(b, " nothing")
-    } else {
-        if __byte_load(name, 0) != 0 {
-            mut r = buf_byte(b, 32)
-            mut r = buf_str(b, name)
-        }
+    } else if __byte_load(name, 0) != 0 {
+        mut r = buf_byte(b, 32)
+        mut r = buf_str(b, name)
     }
     mut r = buf_byte(b, 0)
     mut r = graph_fail(buf_ptr(b))
@@ -5426,9 +5392,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
         } else {
             mut n = __socket_recv(fd, raw, size, 0)
         }
-        if n == -4 { mut n = 0 } else {
-            if n <= 0 { mut open = 0 }
-        }
+        if n == -4 { mut n = 0 } else if n <= 0 { mut open = 0 }
         // the lines, 64 at a time, and at the end what follows the last one
         let i: i64 = 0
         let more: i64 = 1
@@ -5480,9 +5444,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
         } else {
             mut n = __socket_recv(fd, raw + have, size - have, 0)
         }
-        if n == -4 { mut n = -1 } else {
-            if n <= 0 { mut open = 0 }
-        }
+        if n == -4 { mut n = -1 } else if n <= 0 { mut open = 0 }
         let k: i64 = 0
         if p.out_msg == 1 {
             if n > 0 {
@@ -5504,17 +5466,15 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
             let w: i64 = __chan_send_n(to, at + sent * 8, k - sent)
             if w > 0 {
                 mut sent = sent + w
+            } else if w < 0 {
+                for i in sent..k { mut s = graph_drop_out(p, __mem_load(at + i * 8)) }
+                mut open = 0
+                mut sent = k
             } else {
-                if w < 0 {
-                    for i in sent..k { mut s = graph_drop_out(p, __mem_load(at + i * 8)) }
-                    mut open = 0
-                    mut sent = k
-                } else {
-                    __mem_store(me + 40, to)
-                    __mem_store(me + 32, 1)
-                    yield 0
-                    __mem_store(me + 32, 0)
-                }
+                __mem_store(me + 40, to)
+                __mem_store(me + 32, 1)
+                yield 0
+                __mem_store(me + 32, 0)
             }
         }
         if p.out_msg == 0 && k > 0 {
@@ -5556,9 +5516,7 @@ fn graph_bytes_out(fd: i64, sock: i64, at: i64, n: i64) (r: i64) {
         }
         if k > 0 {
             mut done = done + k
-        } else {
-            if k != -4 { mut r = -1 }
-        }
+        } else if k != -4 { mut r = -1 }
     }
 }
 
@@ -5571,12 +5529,10 @@ fn graph_text(b: *Buf, type: string, v: i64) (r: i64) {
         } else {
             mut r = buf_str(b, __str_fmt_f64(__f64_from_bits(v)))
         }
+    } else if c == 117 && __byte_load(type, 1) == 54 {
+        mut r = buf_str(b, __str_fmt_u64(v))
     } else {
-        if c == 117 && __byte_load(type, 1) == 54 {
-            mut r = buf_str(b, __str_fmt_u64(v))
-        } else {
-            mut r = buf_num(b, v)
-        }
+        mut r = buf_num(b, v)
     }
     mut r = buf_byte(b, 10)
 }
@@ -5666,20 +5622,16 @@ coro graph_sink(p: *GraphPart) {
                         mut s = buf_add(b, msg_bytes(v))
                         mut s = msg_free(v)
                     }
+                } else if p.in_box > 0 {
+                    if buf_room(b, p.in_box) == 0 { mut s = graph_fail("not enough memory") }
+                    mut s = msg_move(buf_ptr(b) + buf_len(b), v, p.in_box)
+                    mut b.len = buf_len(b) + p.in_box
+                    mut s = __heap_free(v, p.in_box)
+                } else if text == 2 {
+                    if v != 0 { mut s = buf_str(b, v) }
+                    mut s = buf_byte(b, 10)
                 } else {
-                    if p.in_box > 0 {
-                        if buf_room(b, p.in_box) == 0 { mut s = graph_fail("not enough memory") }
-                        mut s = msg_move(buf_ptr(b) + buf_len(b), v, p.in_box)
-                        mut b.len = buf_len(b) + p.in_box
-                        mut s = __heap_free(v, p.in_box)
-                    } else {
-                        if text == 2 {
-                            if v != 0 { mut s = buf_str(b, v) }
-                            mut s = buf_byte(b, 10)
-                        } else {
-                            mut s = graph_text(b, p.type, v)
-                        }
-                    }
+                    mut s = graph_text(b, p.type, v)
                 }
             }
             mut at = buf_ptr(b)
@@ -5703,9 +5655,7 @@ fn graph_again(n: i64) (r: i64) {
     if n == -4 { mut r = 1 }
     if __target_os() == 1 {
         if n == -11 { mut r = 1 }
-    } else {
-        if n == -35 { mut r = 1 }
-    }
+    } else if n == -35 { mut r = 1 }
 }
 
 fn graph_lost() (r: i64) {
@@ -5845,25 +5795,21 @@ coro graph_receiver(i: i64) (r: stream<i32>) {
         if v > 0 && (left == 0 || v * 2 >= size) {
             mut s = __chan_send_b(g_gr_out, graph_frame(67, i, v, 0))
             mut told = told + v
-        } else {
-            if __chan_len(came) == 0 && left > 0 && __atomic_load(&e.gone) == 0 {
-                // wait until a node takes one
-                __mem_store(me + 40, c)
-                __mem_store(me + 32, 4)
-                yield 0
-                __mem_store(me + 32, 0)
+        } else if __chan_len(came) == 0 && left > 0 && __atomic_load(&e.gone) == 0 {
+            // wait until a node takes one
+            __mem_store(me + 40, c)
+            __mem_store(me + 32, 4)
+            yield 0
+            __mem_store(me + 32, 0)
+        } else if __chan_wait_recv(came) == 1 {
+            mut v = __chan_recv(came)
+            if __chan_send_b(c, v) == 1 {
+                mut passed = passed + 1
             } else {
-                if __chan_wait_recv(came) == 1 {
-                    mut v = __chan_recv(came)
-                    if __chan_send_b(c, v) == 1 {
-                        mut passed = passed + 1
-                    } else {
-                        mut s = __chan_send_b(g_gr_out, graph_one(66, i, v))
-                    }
-                } else {
-                    mut open = 0
-                }
+                mut s = __chan_send_b(g_gr_out, graph_one(66, i, v))
             }
+        } else {
+            mut open = 0
         }
     }
     if __atomic_load(&e.gone) == 1 {
@@ -5889,9 +5835,7 @@ coro graph_writer() {
             mut k = __os_write(0, buf_ptr(b) + at, buf_len(b) - at)
             if k > 0 {
                 mut at = at + k
-            } else {
-                if graph_again(k) == 1 { mut s = __io_wait(0, 4) } else { mut s = graph_lost() }
-            }
+            } else if graph_again(k) == 1 { mut s = __io_wait(0, 4) } else { mut s = graph_lost() }
         }
         mut s = buf_clear(b)
     }
@@ -5916,9 +5860,7 @@ fn graph_read() (r: i64) {
     if n > 0 {
         mut g_gr_in.len = buf_len(g_gr_in) + n
         mut r = graph_frames()
-    } else {
-        if graph_again(n) == 1 { mut r = -1 } else { mut r = graph_lost() }
-    }
+    } else if graph_again(n) == 1 { mut r = -1 } else { mut r = graph_lost() }
 }
 coro graph_reader() {
     let s: i64 = 0
@@ -5970,9 +5912,7 @@ fn graph_got(p: i64, len: i64) (r: i64) {
     } else if kind == 87 {
         // every other part has ended well (graph_ends)
         if g_gr_word == 0 || __chan_send(g_gr_word, 1) != 1 { mut bad = 1 }
-    } else {
-        if i >= g_gr_edges { mut bad = 1 } else { mut e = &g_gr_edge[i] }
-    }
+    } else if i >= g_gr_edges { mut bad = 1 } else { mut e = &g_gr_edge[i] }
     if e != 0 {
         let came: i64 = e.came
         let more: i64 = e.may

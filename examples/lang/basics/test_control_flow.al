@@ -5,16 +5,12 @@ fn main() (r: i64) {
     let score = 85
     if score >= 90 {
         mut grade = 4
+    } else if score >= 80 {
+        mut grade = 3
+    } else if score >= 70 {
+        mut grade = 2
     } else {
-        if score >= 80 {
-            mut grade = 3
-        } else {
-            if score >= 70 {
-                mut grade = 2
-            } else {
-                mut grade = 1
-            }
-        }
+        mut grade = 1
     }
     
     // Test while with break

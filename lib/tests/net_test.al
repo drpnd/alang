@@ -73,10 +73,8 @@ fn main(args: [string]) (r: i64) {
                     let end: i64 = 0
                     if j == sp {
                         mut end = 1
-                    } else {
-                        if t[j] == ';' {
-                            mut end = 1
-                        }
+                    } else if t[j] == ';' {
+                        mut end = 1
                     }
                     if end == 1 {
                         if j > st + 1 {
