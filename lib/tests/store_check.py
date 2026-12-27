@@ -254,6 +254,17 @@ for k in range(20):
 else:
     check('four swaps at once, 20 rounds: one wins each', one('name race').startswith('21 b '))
 check('the names', run('names') == ['race', NAME])
+# the names "." and "..": folders of their own (%2E, %2E%2E).  As they
+# were, ".." was the folder of the store itself, and its versions files
+# 1, 2, ... beside objects/ and names/.
+before = sorted(os.listdir(store))
+check('a name ".."', one(f'swap .. 0 b:{ids[0]}:0') == 'true' and one('name ..') == f'1 b {ids[0]} 0 -', one('name ..'))
+check('a name "."', one(f'swap . 0 b:{ids[1]}:1') == 'true' and one('name .') == f'1 b {ids[1]} 1 -', one('name .'))
+check('their versions are in folders of their own', sorted(os.listdir(store)) == before
+      and os.listdir(os.path.join(store, 'names', '%2E%2E')) == ['1'] and os.listdir(os.path.join(store, 'names', '%2E')) == ['1']
+      and not os.path.exists(os.path.join(store, 'names', '1')), f'{sorted(os.listdir(store))} {sorted(os.listdir(os.path.join(store, "names")))}')
+check('and they are among the names', run('names') == ['.', '..', 'race', NAME], run('names'))
+check('they are taken away again', one('swap .. 1 none') == 'true' and one('swap . 1 none') == 'true')
 check('a name of nothing', one('name ').startswith('error:') or one('name ') == '')
 
 # --- pins

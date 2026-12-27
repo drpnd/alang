@@ -1431,14 +1431,18 @@ fn tree_read(t: Ref<Tree>) (r: Result<*Tree, string>) repeatable {
 // === Names ===
 
 // The folder of a name (a new string): "/" as %2F, and every byte but
-// letters, digits, ".", "_" and "-" as %XX.
+// letters, digits, ".", "_" and "-" as %XX.  The names "." and ".." are
+// %2E and %2E%2E: as they are they would be the folder names/ itself and
+// the folder of the store, and the versions of such a name files among
+// the folders there.
 fn store_name_dir(dir: string, name: string) (p: string) {
     let b = make(Buf)
     buf_init(b, 256)
     buf_str(b, dir)
     buf_str(b, "/names/")
+    let dots: bool = str_eq(name, ".") || str_eq(name, "..")
     for c in str_bytes(name) {
-        let plain: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.'
+        let plain: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c == '.' && !dots)
             || c == '_' || c == '-'
         if plain {
             buf_byte(b, c)
