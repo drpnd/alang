@@ -124,6 +124,14 @@ const SK_UID = 22
 const SK_NONE = 23          // nothing matches (KEYWORD)
 
 const IMAPD_LINE_MAX = 65536
+// The keys of a SEARCH: how deep they may stand in each other (in ( ),
+// behind NOT and OR), and how many nodes they may make (a key is one,
+// and so is the AND of two keys that stand side by side: about a
+// thousand keys).  The reader and the search call themselves for a key
+// in a key, and the stack has an end: a command of 60,000 "(" ended the
+// server before these bounds.
+const IMAPD_SEARCH_DEPTH = 32
+const IMAPD_SEARCH_NODES = 2000
 const IMAPD_IDLE_CHECK = 2000           // ms between looks at a mailbox in IDLE
 const IMAPD_AUTOLOGOUT = 1800000        // 30 minutes
 
@@ -462,7 +470,8 @@ fn imapd_is_recent(s: *Imapd, uid: i64) (r: bool) {
 struct Ia {
     p: [u8],
     at: i64,
-    bad: bool
+    bad: bool,
+    depth: i64      // SEARCH: how many keys in keys the reader is in
 }
 
 fn ia_upper(c: i64) (r: i64) {
@@ -758,28 +767,37 @@ fn imapd_strs_free(v: *Vec<string>) {
 
 // true when the name matches the pattern of LIST: "*" anything, "%"
 // anything without the delimiter "."; INBOX in any case.
-fn imapd_match(name: [u8], pat: [u8], ni: i64, pi: i64) (r: bool) {
-    if pi == pat.len {
-        mut r = ni == name.len
-        return
-    }
-    let c = pat[pi]
-    if c == '*' || c == '%' {
-        let k = ni
-        while true {
-            if imapd_match(name, pat, k, pi + 1) {
-                mut r = true
-                return
+//
+// can[k] says whether the pattern so far matches the first k bytes of the
+// name; every byte of the pattern makes the next can from it, so the time
+// is the length of the pattern times that of the name.  (Trying every
+// place for every "*" in turn took a time that doubled with each one:
+// LIST "" "*a*a*a*a*a*a*a*a*b" held the server for minutes.)
+fn imapd_match(name: [u8], pat: [u8]) (r: bool) {
+    let n = name.len
+    let can = make([bool], n + 1)
+    let next = make([bool], n + 1)
+    mut can[0] = true
+    for k in 1..n + 1 { mut can[k] = false }
+    for c in pat {
+        if c == '*' || c == '%' {
+            mut next[0] = can[0]
+            for k in 1..n + 1 {
+                mut next[k] = can[k] || (next[k - 1] && (c == '*' || name[k - 1] != '.'))
             }
-            if k >= name.len || (c == '%' && name[k] == '.') {
-                mut r = false
-                return
+        } else {
+            mut next[0] = false
+            for k in 1..n + 1 {
+                mut next[k] = can[k - 1] && name[k - 1] == c
             }
-            mut k = k + 1
         }
+        let t = can
+        mut can = next
+        mut next = t
     }
-    mut r = ni < name.len && name[ni] == c
-    if r { mut r = imapd_match(name, pat, ni + 1, pi + 1) }
+    mut r = can[n]
+    free(can)
+    free(next)
 }
 
 fn imapd_matches(name: [u8], pat: [u8]) (r: bool) {
@@ -789,11 +807,11 @@ fn imapd_matches(name: [u8], pat: [u8]) (r: bool) {
         buf_init(b, pat.len)
         buf_str(b, "INBOX")
         buf_add(b, pat[5..pat.len])
-        mut r = imapd_match(name, buf_view(b), 0, 0)
+        mut r = imapd_match(name, buf_view(b))
         buf_free(b)
         free(b)
     } else {
-        mut r = imapd_match(name, pat, 0, 0)
+        mut r = imapd_match(name, pat)
     }
 }
 
@@ -2238,6 +2256,10 @@ fn imapd_sent_day(v: [u8]) (r: i64) {
 fn ia_search_key(c: *Ia, nodes: *Vec<SNode>) (r: i64) {
     mut r = -1
     if c.bad { return }
+    if c.depth > IMAPD_SEARCH_DEPTH || nodes.len() >= IMAPD_SEARCH_NODES {
+        mut c.bad = true
+        return
+    }
     let ch = ia_peek(c)
     let n: SNode
     mut n.text = make([u8], 0)
@@ -2245,7 +2267,9 @@ fn ia_search_key(c: *Ia, nodes: *Vec<SNode>) (r: i64) {
     mut n.set = make([i64], 0)
     if ch == '(' {
         mut c.at = c.at + 1
+        mut c.depth = c.depth + 1
         mut r = ia_search_keys(c, nodes, ')')
+        mut c.depth = c.depth - 1
         ia_want(c, ')')
         return
     }
@@ -2346,13 +2370,17 @@ fn ia_search_key(c: *Ia, nodes: *Vec<SNode>) (r: i64) {
     } else if imapd_is(w, "NOT") {
         mut n.kind = SK_NOT
         ia_sp(c)
+        mut c.depth = c.depth + 1
         mut n.a = ia_search_key(c, nodes)
+        mut c.depth = c.depth - 1
     } else if imapd_is(w, "OR") {
         mut n.kind = SK_OR
         ia_sp(c)
+        mut c.depth = c.depth + 1
         mut n.a = ia_search_key(c, nodes)
         ia_sp(c)
         mut n.b = ia_search_key(c, nodes)
+        mut c.depth = c.depth - 1
     } else {
         mut c.bad = true
     }

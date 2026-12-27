@@ -16,7 +16,7 @@ of the library, against this server.
     imapd_check.py IMAPD_TEST IMAP_TEST PORT       (PORT and the two above it)
 """
 import atexit, base64, email, email.header, email.utils, hashlib, imaplib, mailbox, os, re, shutil, socket, ssl
-import subprocess, sys, tempfile, threading, time
+import subprocess, sys, tempfile, time
 from email.mime.application import MIMEApplication
 from email.mime.message import MIMEMessage
 from email.mime.multipart import MIMEMultipart
@@ -553,6 +553,20 @@ lines, t = r.cmd('SEARCH CHARSET KOI8-R ALL')
 check('SEARCH with a charset that is not known', b'BADCHARSET' in t, t)
 lines, t = r.cmd('SEARCH FROM')
 check('SEARCH that is wrong: BAD', b' BAD ' in t, t)
+# keys in keys: at most 32 deep, and about a thousand keys.  The reader and the
+# search call themselves for a key in a key, and a command of 60,000 "("
+# ended the server.
+check('SEARCH keys 30 deep', search('(' * 30 + 'ALL' + ')' * 30) == [1, 2, 3, 4, 5])
+lines, t = r.cmd('SEARCH ' + '(' * 40 + 'ALL' + ')' * 40)
+check('SEARCH keys 40 deep: BAD', b' BAD ' in t, t)
+lines, t = r.cmd('SEARCH ' + '(' * 30000 + 'ALL' + ')' * 30000)
+check('SEARCH keys 30000 deep: BAD', b' BAD ' in t, t)
+lines, t = r.cmd('SEARCH ' + 'NOT ' * 15000 + 'ALL')
+check('SEARCH with 15000 NOT: BAD', b' BAD ' in t, t)
+lines, t = r.cmd('SEARCH ' + ' '.join(['ALL'] * 1500))
+check('SEARCH with 1500 keys: BAD', b' BAD ' in t, t)
+check('SEARCH with 900 keys', search(' '.join(['ALL'] * 900)) == [1, 2, 3, 4, 5])
+check('and the server lives', srv.poll() is None and search('ALL') == [1, 2, 3, 4, 5])
 
 # --- STORE ---
 
@@ -602,6 +616,25 @@ lines, t = r.cmd('LIST "" ""')
 check('LIST "" "": the delimiter', lines == [b'* LIST (\\Noselect) "." ""\r\n'], lines)
 lines, t = r.cmd('LIST "" inbox')
 check('LIST of INBOX in any case', len(lines) == 1 and b'"INBOX"' in lines[0], lines)
+# many "*" against a long name: the time must not double with each of them
+# (the server tried every place for every "*" in turn, and this pattern held
+# it, and every other connection with it, for longer than anybody waits)
+long_name = 'a' * 200
+lines, t = r.cmd(f'CREATE {long_name}')
+check('CREATE of a name of 200 letters', ok(t), t)
+t0 = time.time()
+lines, t = r.cmd('LIST "" "' + '*a' * 30 + 'b"')
+check('LIST with thirty * that finds nothing', ok(t) and lines == [] and time.time() - t0 < 5, (len(lines), time.time() - t0))
+lines, t = r.cmd('LIST "" "' + '*a' * 30 + '"')
+check('LIST with thirty * that finds the name', ok(t) and len(lines) == 1 and long_name.encode() in lines[0], lines)
+lines, t = r.cmd('LIST "" "' + '%a' * 30 + '%"')
+check('LIST with thirty % that finds the name', ok(t) and len(lines) == 1, lines)
+lines, t = r.cmd('LIST "" "L%.%l*g"')
+check('LIST with % on both sides of the delimiter', ok(t) and [parse(l, parse(l, parse(l, 7)[1])[1])[0] for l in lines] == [b'Lists.alang'], lines)
+lines, t = r.cmd('LIST "" "L%g"')
+check('LIST: % does not pass the delimiter', ok(t) and lines == [], lines)
+lines, t = r.cmd(f'DELETE {long_name}')
+check('DELETE of the long name', ok(t), t)
 r.cmd('SUBSCRIBE Archive')
 r.cmd(f'SUBSCRIBE {name7}')
 lines, t = r.cmd('LSUB "" "*"')
