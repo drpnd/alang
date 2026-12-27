@@ -66,6 +66,7 @@ PAGES = [
     ("Guide", "examples/net/README.md", "net-examples.html", "Network examples"),
     ("Guide", "examples/agent/README.md", "agent-examples.html", "Agents and bots"),
     ("Guide", "examples/mailagent/README.md", "mailagent-example.html", "A mail agent"),
+    ("Guide", "examples/store/README.md", "store-example.html", "The store in a graph"),
     ("Manual", "SYNTAX.md", "syntax.html", "Syntax"),
     ("Manual", "dfvm/ASSEMBLY.md", "assembly.html", "DFVM assembly"),
     ("Manual", "dfvm/daemon/DAEMON.md", "daemon.html", "The daemon and the page"),

@@ -17,7 +17,11 @@ export fn on_resize(width: i64, height: i64) {       // the host calls it
 Parameters and results may be whole numbers, floats, `bool`, `string` and
 slices. A function value or closure goes to the host as a number, and
 comes back through an `export fn` that calls it with `__call_fn`; the
-libraries for the page and the screen do this for you.
+libraries for the page and the screen do this for you. `repeatable`
+behind an `extern fn` says that it gives the same result for the same
+arguments, so that a node of a graph that says `memo` may call it
+([memo](concurrency.md#calls-that-are-remembered-memo)): `extern fn
+blur(px: [f32], w: i64) (r: i64) repeatable`.
 
 Contents: [The web](#the-web) · [A page](#a-page) ·
 [Your own JavaScript functions](#your-own-javascript-functions) ·

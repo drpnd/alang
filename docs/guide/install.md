@@ -10,7 +10,7 @@ HTTP and runs graphs over several machines.
 | `dfvm-as` | `selfhost/dfvm_as.al` | the assembler: DFVM assembly to an executable, an object file, WebAssembly, or a run from memory |
 | `dfvmd` | `dfvm/daemon/dfvmd.al` | the daemon: takes DFVM assembly over HTTP, assembles it and runs it |
 | `dfvm-control` | `dfvm/control/control.al` | the control plane of an overlay network of daemons: certificates, policy, map, deny list |
-| `dfvm-store` | `dfvm/store/store.al` | the store of this machine from the shell: objects named by their hash, names, pins, the collector ([the store](libraries.md#the-store-objects-and-names)) |
+| `dfvm-store` | `dfvm/store/store.al` | the store of this machine from the shell: objects named by their hash, names, pins, the memo table, the collector ([the store](libraries.md#the-store-objects-and-names)) |
 | `alang-verify` | `tools/verify/alang-verify` | proves the contracts of a program with the solver Z3, which it needs ([contracts](language.md#proving-contracts)) |
 | `alang-fuse-relay` | `tools/fuse/alang-fuse-relay.c` | macOS only, when macFUSE or FUSE-T is there: mounts the file systems of `lib/fuse.al` ([file systems](libraries.md#file-systems-in-user-space-fuse)) |
 

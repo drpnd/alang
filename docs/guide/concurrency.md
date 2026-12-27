@@ -1286,8 +1286,8 @@ only its own steps:
 
 | Part | Reads | Writes | What it does |
 |---|---|---|---|
-| `source(PLACE)` | | 1 | gives the values of a file, a connection or the standard input |
-| `sink(PLACE)` | 1 | | prints the values, or writes them to a file or a connection |
+| `source(PLACE)` | | 1 | gives the values of a file, a connection, the standard input or a name of the store (`"store:NAME"`) |
+| `sink(PLACE)` | 1 | | prints the values, or writes them to a file, a connection or a name of the store ([below](#calls-that-are-remembered-memo)) |
 | `map(F)` | 1 | 1 | `F(v)` for every value |
 | `filter(F)` | 1 | 1 | the values for which `F(v)` is true |
 | `reduce(F, FIRST)` | 1 | 1 | one value at the end: `r = F(v, r)` for every value, from `FIRST` |
@@ -1682,6 +1682,62 @@ not a number: x
 empty
 59
 ```
+
+### Calls that are remembered: memo
+
+A node that is a function of one value may say `memo` in its brackets: a
+call that was done before, by this run or by an earlier one, is not done
+again. The store of the machine ([libraries](libraries.md#the-store-in-a-graph-sources-sinks-and-memo))
+keeps for the program, the function and the value what the function
+gave:
+
+<!-- check: run env="ALANG_STORE=tmp/guide-store" -->
+```alang
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+// a slow way to the square of v
+fn square(v: i64) (r: i64) {
+    mut r = 0
+    for k in 0..v * 1000000 {
+        if k % 1000000 == 0 { mut r = r + v }
+    }
+}
+
+graph main {
+    count(6) |> square[2, ordered, memo] |> sink("stdout")
+}
+```
+
+```output
+0
+1
+4
+9
+16
+25
+```
+
+The first run computes six squares; the second one computes none and
+prints the same (`PROGRAM --graph-stats` says `memo 6 hits, 0 misses`).
+A change of the program computes them again.
+
+- `memo` is for a function of one value, `map(F)` and `filter(F)`. The
+  compiler takes it only where the same value must give the same result:
+  the code reads no clock, no chance, no file and no socket, changes no
+  global and reads none that the program changes, and `F` is no closure
+  over values of the graph. A coroutine, a part that keeps something
+  (`reduce`, `scan`, a window), a node with `state` or `fail:`, `spawn`
+  and a group of hosts do not take it. Each refusal names its rule.
+- It pays for a function that takes milliseconds: a call that is
+  remembered costs a hash of the value and a small file read (about 20
+  microseconds on an M5 Max), a new one a small file written (about 0.1
+  ms, and 4 KiB of the disk).
+- A sink may give the results of a graph a name of the store,
+  `sink("store:runs/sums")`: one object of all the values, which the name
+  gets when the graph has ended well, and `source("store:runs/sums")`
+  reads it in another graph or another program.
 
 ### A route as a node
 

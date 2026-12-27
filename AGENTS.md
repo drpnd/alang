@@ -45,7 +45,9 @@ alang is a data flow programming language with a self-hosting compiler.
 
 Other directories: `lib/` (libraries in alang: buffers, lists and maps,
 JSON, a store of objects named by their BLAKE3 hash (`lib/store.al`,
-`lib/blake3.al`; its tool `dfvm-store` is `dfvm/store/store.al`),
+`lib/blake3.al`; its tool `dfvm-store` is `dfvm/store/store.al`; in a
+graph `lib/graph_store.al`, which the compiler takes in for a node that
+says `memo` and for `source("store:NAME")` and `sink("store:NAME")`),
 one-time passwords (`lib/totp.al`: HOTP, TOTP and otpauth:// URIs, with
 `lib/base32.al` and `lib/sha1.al`), sockets, datagrams, HTTP, WebSocket, mail (SMTP, IMAP clients and
 servers, mailboxes on the disk), directories (LDAP), TLS, QUIC, encrypted

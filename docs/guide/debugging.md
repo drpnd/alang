@@ -293,7 +293,9 @@ graph main: 169 ms on 6 threads, 76 looks
 
 The options go together, and before the arguments of the graph. An edge
 that drops values (`full:`) has `dropped N` behind its line, a node that
-may fail (`fail:`) `failed N`.
+may fail (`fail:`) `failed N`, and a node that says `memo` how many of
+its calls the memo table of the store had and how many ran: `memo 48
+hits, 0 misses` ([memo](concurrency.md#calls-that-are-remembered-memo)).
 
 `--graph-tap` (with `--graph-live`) puts in each line the last 4 values
 that went into each edge of numbers or `bool`; the editor runs a program

@@ -726,11 +726,43 @@ on the way can hold bytes back and cannot change them. The connections
 are encrypted as all between daemons; a byte changed on the line ends
 the connection, and the fetch with it.
 
+**The store in a graph.** A graph reads and writes the store by itself
+(`SYNTAX.md`, "The store in a graph"): `source("store:NAME")`,
+`sink("store:NAME")`, and nodes that say `memo`. Each of them uses the
+store of the daemon that runs its node:
+
+- **`memo`.** The memo table is in the store of the daemon of the node's
+  host: a call that was done there before is not done again, also in
+  another run and for another client. A second run of the same graph on
+  the same hosts runs none of its nodes that say `memo`. The records are
+  those that `dfvm-store --store DIR memo` lists. A node on a group of
+  hosts cannot say `memo` yet (the compiler refuses it): the hub would
+  look the call up before it gives the value to a host, and would have to
+  know which host still holds the objects of the result.
+- **`source`.** The name is read in the store of the daemon where the
+  source runs.
+- **`sink`.** The sink makes its object, a blob or a tree, in the store of
+  the daemon where it runs, and the name moves there, once, when the whole
+  graph has ended well. For that the part does not end with its nodes: it
+  says that it waits with names (the frame `N` of `lib/graph.al`). When
+  every other part has ended with status 0, the hub tells the parts that
+  wait (the frame `W`); each swaps its names and ends, and then the graph
+  is over, with status 0. Until the hub's word no name has changed: a
+  graph that fails, is stopped (`DELETE /v1/runs/N`, the client that goes
+  away, the time) or loses its hub stops these parts as it stops every
+  part. A swap that fails ends the part with status 1, and the graph with
+  it. With sinks on several daemons each name moves by itself: the names
+  of one daemon may have moved when another daemon is lost in that last
+  moment.
+- A graph with a standby cannot have such a sink yet: the standby would
+  not know of the names, so the hub stops the graph with a message when a
+  part says `N`.
+
 Not there yet: a table on the hub of which daemon has which object
 (a daemon asks the others in turn and remembers who had the last
-object), work given to the host that has its data, replicas, objects for
-pages, a limit for the disk, and the collector inside the daemon
-(`dfvm-store gc` is run by hand).
+object), work given to the host that has its data, replicas, memo on a
+group of hosts, objects for pages, a limit for the disk, and the
+collector inside the daemon (`dfvm-store gc` is run by hand).
 
 ### The overlay network
 

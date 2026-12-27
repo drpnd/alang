@@ -55,6 +55,7 @@ runs them as WebAssembly, and `run_ios_tests.sh` in the iOS simulator.
 | `graph/` | the Mandelbrot set from two daemons and a page (`build.sh`) |
 | `playground/` | an editor in a page that compiles alang and runs it, in the page or on a daemon (`build.sh`) |
 | [`mlx/`](mlx/README.md) | `lib/mlx.al` on Apple's GPU: the product of matrices, a kernel of Metal, attention |
+| [`store/`](store/README.md) | the store in a graph: a picture whose rows are rendered once (`memo`), and whose results get a name of the store (`sink("store:NAME")`) |
 | [`fuse/`](fuse/README.md) | file systems in user space: `hellofs.al` and `memfs.al` |
 | [`trie/`](trie/README.md) | Poptrie and Palmtrie, the tables of routers and packet filters, with lookups of many keys at once |
 | [`zkp/`](zkp/README.md) | zero-knowledge proofs on the Ed25519 group: Schnorr, a range proof, 3-coloring, Bulletproofs |

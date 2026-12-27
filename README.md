@@ -276,6 +276,25 @@ dfvm-store put --link ~/models/gemma-4-E4B-it --name models/gemma4-e4b-it
 gemma4_fast store:models/gemma4-e4b-it --chat
 ```
 
+A graph uses the store by itself. A node that says `memo` does not do a
+call again that it did before, in this run or an earlier one, and a sink
+gives the results of a run a name that moves in one step when the graph
+has ended well
+([the store in a graph](docs/guide/libraries.md#the-store-in-a-graph-sources-sinks-and-memo);
+`examples/store`):
+
+```alang
+graph main {
+    tiles = chan<Tile>(8)
+    sums = chan<f64>(8)
+    failed = chan<string>(4)
+    rows(48) |> render[0, ordered, memo] |> (tiles, failed)   // rendered once
+    tiles |> brightness |> (sums, failed)
+    sums |> sink("store:runs/brightness")                     // one swap at the end
+    failed |> sink("stdout")
+}
+```
+
 ### Mount a File System
 
 `lib/fuse.al` makes a program a file system in user space (FUSE): what
@@ -379,7 +398,7 @@ every push, on macOS and Linux.
 ./selfhost/tests/run_kernel_tests.sh   # kernel functions and register functions (also run_vec_tests.sh: vector kernels)
 ./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)
 ./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
-bash lib/tests/run.sh                  # the libraries (among them BLAKE3 and the store, with dfvm-store)
+bash lib/tests/run.sh                  # the libraries (among them BLAKE3, the store with dfvm-store, and the store in a graph)
 bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
 bash examples/mailagent/tests/run.sh   # the mail agent of examples/mailagent, with the IMAP server of examples/mail and a server that plays the model
 bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python

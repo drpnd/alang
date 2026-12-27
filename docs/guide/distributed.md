@@ -398,12 +398,35 @@ after that it is an object of the reading machine too.
   folder each (`dfvmd --store DIR`, else `~/.alang/store`); two daemons
   of one user on one machine share a store, and then nothing is fetched.
 - **How long an object stays.** A reference does not keep its object:
-  the collector (`dfvm-store gc`, run by hand) takes what no name and no
-  pin holds and is older than an hour. Give what must stay a name
-  (`name_swap`) or a pin.
+  the collector (`dfvm-store gc`, run by hand) takes what no name, no
+  pin and no memo record that is in use holds and is older than an hour.
+  Give what must stay a name (`name_swap`, or a sink of the store) or a
+  pin.
 - A page cannot read objects yet, and a group does not give a value to
   the host that already has its data (`DAEMON.md`, "The store", has what
   is not there yet).
+
+**Results that stay, and work that is not done twice.** A graph over
+daemons uses the store as a graph on one machine does
+([libraries](libraries.md#the-store-in-a-graph-sources-sinks-and-memo)),
+each node with the store of the daemon that runs it:
+
+```
+rows(480) |> @left/render[4, ordered, memo] |> @right/brightness |> @right/sink("store:runs/brightness")
+```
+
+- `render` says `memo`: the memo table of the daemon of `left` keeps what
+  each call gave, so a second run of the graph, by any client, renders
+  nothing there, and a run with more rows renders the new ones.
+- The sink makes one blob of the values in the store of the daemon of
+  `right`, and the name `runs/brightness` moves there when the whole
+  graph has ended well: the part of `right` waits for the hub's word,
+  which comes when every other part has ended with status 0. A graph that
+  fails, is stopped or loses its hub changes no name.
+- `memo` does not go on a group of hosts yet (`@workers[]/render[0,
+  memo]` is an error): the hub would have to know which host still holds
+  the objects of a result. A graph with a standby cannot have a sink of
+  the store yet.
 
 ## Speed
 

@@ -424,9 +424,12 @@ They are marked `(* planned *)`, and the compiler rejects them.
     port =
             [ identifier ":" ] identifier   (* the port of the node, the edge *)
 
-    nodeoption =                        (* how its copies take values, and
+    nodeoption =                        (* how its copies take values, what
+                                           the library keeps for it, and
                                            what a failure in it does *)
             "ordered" | "by" expression
+            | "state"                   (* "The state of a node" *)
+            | "memo"                    (* "The store in a graph" *)
             | "fail" ":" ( "stop" | "skip" | "restart" "(" expression "," expression ")" | identifier )
 
     (* FUNCTION / COROUTINE *)
@@ -470,8 +473,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
             | "ensures" expression      (* old(X) stands here only *)
             | "secret" identifier { "," identifier }   (* parameters *)
             | "decreases" expression    (* a whole number *)
-            (* requires, ensures, invariant, decreases and secret are
-               words only here *)
+            | "repeatable"              (* "The store in a graph" *)
+            (* requires, ensures, invariant, decreases, secret and
+               repeatable are words only here *)
 
     fndef =
             [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ]
@@ -487,7 +491,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             (* self first: a value of the type, or self: *Self, its address *)
 
     externdef =
-            "extern" "fn" identifier funcargs [ retval ]
+            "extern" "fn" identifier funcargs [ retval ] [ "repeatable" ]
 
     crdef =
             "coro" identifier [ generic_params ] funcargs [ retval ]
@@ -676,9 +680,10 @@ in one place only (`region` and `spawn` before a block or a node,
 `kernel` and `test` before `fn`, `const` before a name at the top of a file,
 `impl` before a type at the top of a file, `self` and `Self` in an impl
 block ("Methods"),
-`requires`, `ensures`, `decreases` and `secret`
+`requires`, `ensures`, `decreases`, `secret` and `repeatable`
 after the results of a function, `invariant` and `decreases` after the
-condition of a `while`,
+condition of a `while`, `ordered`, `by`, `state`, `memo` and `fail` in the
+brackets of a node,
 `node`, `type`, `as`, `export`), and the names of `make`, `free`, `view`,
 `frame` ("Kernel functions"),
 `assert`, `old` ("Contracts") and `public` ("Secrets and time").
@@ -1476,7 +1481,8 @@ for time (`ticks`, `window_ms`, `timeout`, `debounce`), no node starts
 again after a failure only so many times in a time (`fail: restart(K,
 MS)`), and no node uses time or chance (`__clock_ns`, `__time_ns`,
 `__os_time`, `__random`, `chan_len`, `chan_try_recv`, also in a function
-that it calls): the order in which its nodes run cannot change what they
+that it calls, but not in one that says `repeatable`, "The store in a
+graph"): the order in which its nodes run cannot change what they
 send (Kahn). `parser --emit-graph` says for every graph whether
 it does, why not, and which node (`tools/graphview/FORMAT.md`, "checks"),
 and the viewer marks that node. A host that a standby starts again must
@@ -1531,6 +1537,8 @@ OPTION, ...]` (without a number, one copy):
   values of one key is kept.
 - The node reads one edge. A node on a group of hosts, `spawn` and a graph
   in a graph take neither.
+- The other options are `fail:` ("When a node fails"), `state` ("The
+  state of a node") and `memo` ("The store in a graph").
 
 #### When a node fails
 
@@ -1626,6 +1634,156 @@ gives the output of the recorded run, also when its files, its clock or
 its connections give other values now. Numbers, `bool`, strings, messages
 and structs of numbers go into a record; an edge of slices or addresses is
 refused. Both are for a graph that runs as one program.
+
+#### The store in a graph
+
+The store (`lib/store.al`) keeps objects that never change, named by the
+hash of their bytes, and names that move from one object to the next. A
+graph reads and writes it in three ways. A program whose graph uses one of
+them has the library without an import: the compiler takes
+`lib/graph_store.al` in, which imports `lib/store.al`.
+
+    struct Tile { row: i64, pixels: Ref<f32> }
+
+    fn render(row: i64) (r: Result<Tile, string>) {
+        let px: [f32] = make([f32], 4096)
+        // ... compute the row into px ...
+        let p: Ref<f32> = store_put(px)?        // hashed and written once
+        free(px)
+        mut r = Ok(Tile { row: row, pixels: p })
+    }
+
+    fn brightness(t: Tile) (r: Result<f64, string>) {
+        let px: [f32] = t.pixels.view()?        // mapped from the store
+        let s: f64 = 0.0
+        for v in px { mut s = s + f64(v) }
+        t.pixels.done()
+        mut r = Ok(s / f64(px.len))
+    }
+
+    graph main {
+        tiles = chan<Tile>(8)
+        sums = chan<f64>(8)
+        failed = chan<string>(4)
+        rows(48) |> render[0, ordered, memo] |> (tiles, failed)
+        tiles |> brightness |> (sums, failed)
+        sums |> sink("store:runs/brightness")   // one swap of the name at the end
+        failed |> sink("stdout")
+    }
+
+The first run renders 48 rows; a second run of the same program renders
+none (`examples/store/brightness.al`).
+
+**`sink("store:NAME")`** makes one object of all the values that reach it
+and gives it the name `NAME` when the graph has ended:
+
+- On an edge of numbers, `bool` or structs of numbers the object is a blob
+  of the values, each as a `[T]` holds it (an `f32` is 4 bytes, an `i64`
+  8, a struct its bytes), so `Ref<T>` of the library views it. On an edge
+  of references, `Ref<T>` or `StoreObj`, it is a tree whose entries are
+  those objects, named `0`, `1`, ... in the order in which they came.
+- The blob has the type of its values, spelled by their layout: `[f64]`,
+  `[struct{row:i64,sum:f64}]`; the entries of a tree of `Ref<T>` have the
+  type `[T]`.
+- The name moves once, when the graph has ended with status 0: a graph
+  that fails (`graph_fail`, a failed check, a node that waits for ever)
+  or is stopped changes no name, and whoever reads the name sees the
+  object of the run before or the one of this run, never a half. A name
+  that another writer moved meanwhile is read again and moved: the sink is
+  the one that writes it.
+- A sink of the store has one copy and one host, no group, and does not
+  stand in a graph that `spawn` starts. Its edge carries no strings and no
+  messages. A blob of structs that hold references does not keep their
+  objects from the collector: send the references themselves to a sink.
+
+**`source("store:NAME")`** gives what the name holds when the node
+starts: the values of a blob on an edge of numbers, `bool` or structs, the
+entries of a tree on an edge of `Ref<T>` (blobs), `Ref<Tree>` (trees) or
+`StoreObj` (any). A name that is not set, a tree where the edge takes
+values (or the other way round), a blob whose bytes are no whole values,
+and a blob or an entry whose type is not that of the edge stop the graph
+with a message; an object without a type is taken as it is. The place of
+a source or a sink of the store is written as a string in the graph: that
+is how the compiler knows that the program needs the store.
+
+**`NAME[memo]`**: a call of the node, its code and the value that it
+read, that was done before is not done again: the memo table of the store
+has what the node sent for that value, and gives it back. The key of a
+call is the id of the program (the SHA-256 of the texts that the compiler
+read for it), the name of the function, the type of the value and its
+bytes, and, when the code computes with floats or calls an `extern fn`,
+the processor of the machine (`aarch64 Apple M5 Max`; on a Mac the chip
+also names its GPU), since two processors may differ in the last bits of
+a float. So a change of the program runs every call again, another value
+runs that call, and a result is used again only where the same bits would
+have come out. The compiler takes `memo` only where the same value must
+give the same result, and names the rule that a node breaks:
+
+- The node is a function of one value, `map(F)` or `filter(F)`: it reads
+  one edge and writes one (two for a function that gives a `Result`). A
+  coroutine may keep what it has from one value to the next, and so do
+  `reduce`, `scan`, the parts with two edges and the windows; a node with
+  `state` does. `spawn` and a group of hosts do not take `memo` yet, and
+  `fail:` does not go with it (a node that says `memo` stops the graph
+  when it fails).
+- Its code, with the functions that it calls, uses no clock and no chance
+  (as a graph that repeats), opens, reads and changes no file, socket or
+  process, changes no global and reads none that the program changes
+  anywhere. Printing is allowed, but a call that is not done prints
+  nothing.
+- It calls an `extern fn` only when that one says `repeatable` (below).
+- `F` is the name of a function, or a closure that uses no `let` and no
+  parameter of the graph: the value of the edge is all that the key
+  holds.
+- The values that it reads and writes are bytes that mean the same in
+  every run: numbers, `bool`, strings, messages and structs of numbers
+  (references to the store are such structs).
+
+What reads and writes objects of the store is allowed in such a node,
+because an object never changes: `store_put`, `view`, `range` and the
+trees of `lib/store.al` say `repeatable`. The names of the store change,
+so `name_get` in a node that says `memo` is an error.
+
+    fn stamp() (r: i64) repeatable { ... }
+    extern fn amx_op2(op: i64, a: i64, b: i64) (r: i64) repeatable
+
+`repeatable` stands after the results of a function, with its contracts,
+or after an `extern fn`: the function gives the same result for the same
+arguments and does nothing else that counts, on the word of whoever wrote
+it. The compiler does not look into such a function, for `memo` and for
+"Graphs that repeat". It is for a library whose function reads files that
+never change, or calls the host for a pure computation (the bridge of
+`lib/mlx.al`); a program seldom needs it.
+
+- A call that gave `Err` is not kept (a function that gives a `Result` to
+  two edges): it runs again the next time.
+- A record is a small file of the store (`memo/`): what the node sent for
+  the value, in the record itself up to 1024 bytes and else as a blob,
+  the objects that the value names, the code, who did the call, when and
+  how long it took. `memo` pays for a function that takes milliseconds: a
+  call that is remembered costs about 20 microseconds, a new one about
+  0.1 ms and 4 KiB of the disk (M5 Max).
+- A record whose result is not in the store any more, or names an object
+  that is not (a `Ref` in the value that the node sent), is no record: the
+  call runs. The collector keeps what the records of the calls that were
+  used in the last days name (`dfvm-store gc --keep-days N`, 7), and takes
+  the records that nobody used in those days.
+- When two copies of the node get the same value at once, the second one
+  waits for the first, and takes its result.
+- `PROGRAM --graph-stats` and the live view say for each such node how
+  many calls the table had and how many ran: `memo 48 hits, 0 misses`.
+  `dfvm-store memo` lists the records (the call, the program and the
+  function, when, how long it took, the result, by whom), `dfvm-store
+  memo --drop TEXT` takes those of a function away.
+- The table is in the store of the machine that runs the node
+  (`~/.alang/store`, `ALANG_STORE`). In a graph over daemons that is the
+  store of the daemon of the node's host, and the name of a sink is in the
+  store of the daemon where the sink runs; the name moves when the hub
+  says that every other part of the graph has ended well
+  (`dfvm/daemon/DAEMON.md`, "The store in a graph").
+- A page has no store, and a program with the store is not assembled for
+  the web (`lib/store.al` asks the kernel for files): a graph that has a
+  page among its hosts cannot use these three yet.
 
 #### A graph for every value (spawn)
 
@@ -1738,8 +1896,8 @@ writes only its own steps:
 
 | part | reads | writes | what it does |
 |---|---|---|---|
-| `source(PLACE)` | | 1 | gives the values of a file, of a connection or of the standard input |
-| `sink(PLACE)` | 1 | | prints the values, or writes them to a file or a connection |
+| `source(PLACE)` | | 1 | gives the values of a file, of a connection, of the standard input or of a name of the store |
+| `sink(PLACE)` | 1 | | prints the values, or writes them to a file, a connection or a name of the store |
 | `map(F)` | 1 | 1 | `F(v)` for every value `v` |
 | `filter(F)` | 1 | 1 | the values for which `F(v)` is true (not 0) |
 | `reduce(F, FIRST)` | 1 | 1 | one value when its edge has ended: `r = F(v, r)` for every value, from `r = FIRST` |
@@ -1790,7 +1948,8 @@ writes only its own steps:
   `"listen:PORT"`, the descriptor of every connection to that port, for a
   `spawn` node that serves it and closes it (an edge of `i64`). For a sink
   it is `"stdout"`, `"file:PATH"`, which replaces the file, `"tcp:PORT"`,
-  or `"udp:PORT"`, a datagram for every value. The compiler checks a place that is written as a string;
+  or `"udp:PORT"`, a datagram for every value. For both it is also
+  `"store:NAME"`, a name of the store ("The store in a graph"). The compiler checks a place that is written as a string;
   any other expression, such as `graph_arg(0)`, is checked when the graph
   starts.
 - `scan` takes `F` and `FIRST` as `reduce` does; `delay` takes a value of
@@ -3389,8 +3548,12 @@ standard error and stops with status 101.
   are still read and their types checked). A contract should not change
   anything, since it is not computed then; the compiler does not check
   that.
-- `requires`, `ensures`, `invariant` and `decreases` are words only in
-  their place,
+- `repeatable`, after the results of a function with its contracts, is
+  no check: it says that the function gives the same result for the same
+  arguments, for a node of a graph that says `memo` ("The store in a
+  graph").
+- `requires`, `ensures`, `invariant`, `decreases` and `repeatable` are
+  words only in their place,
   and `old` only in an `ensures`. `assert(E)` is a contract when the
   program has no function and no variable `assert`; it is a statement and
   gives no value.
@@ -3670,7 +3833,12 @@ A call of an `extern fn` is checked like any other: the number of the
 arguments, whole numbers that go into float parameters, slices. The
 parameters and the result may be whole numbers, floats, `bool`, `string`
 and slices of numbers; of a struct give the fields, or its address (`*T`).
-`export` and `extern` are names everywhere else.
+`export` and `extern` are names everywhere else. `repeatable` behind the
+declaration says that the function gives the same result for the same
+arguments, so that a node of a graph that says `memo` may call it ("The
+store in a graph"):
+
+    extern fn blur(pixels: [f32], width: i64) (r: i64) repeatable
 
 On the web (`dfvm-as --exec --target=web`, see "The web" in
 `dfvm/ASSEMBLY.md`) JavaScript gets and gives its own values: a string

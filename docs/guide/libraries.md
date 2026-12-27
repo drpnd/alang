@@ -2323,7 +2323,8 @@ read-only: a tensor of several GiB costs no memory until it is touched.
 | `name_swap(name, old, o)` | `Result<bool, string>` | the name holds `o` when it still held what `old` (of `name_get`) says: `true`; `false` when another writer moved it meanwhile. `store_nothing()` for `o` takes the name away |
 | `name_log(name)`, `name_list()` | | the versions of a name, the oldest first; the names |
 | `store_pin(o)`, `store_unpin(o)`, `store_pins()` | | an object, and what it reaches when it is a tree, stays when the collector runs |
-| `store_gc(days, grace, dry)` | a `StoreGc` | takes away what no name holds, or held in the last `days` days, and no pin holds, directly or through trees, when it is older than `grace` seconds; `dry` only counts |
+| `store_gc(days, grace, dry)` | a `StoreGc` | takes away what no name holds, or held in the last `days` days, no pin holds and no memo record of a call that was used in those days names, directly or through trees, when it is older than `grace` seconds, and the memo records that nobody used in those days; `dry` only counts |
+| `memo_key(code, at, type, p, n)`, `memo_get(key)`, `memo_put(key, result, refs, code, by, took)`, `memo_list()`, `memo_drop(key)` | a `Memo` | the memo table ([below](#the-store-in-a-graph-sources-sinks-and-memo)): the id of a call, its record when what it gave is still here, a new record, all records, one taken away |
 | `store_linker(path)`, `lk.link(off, len)`, `lk.close()`; `store_link(path)` | a `StoreObj` | a linked object: a range of a file outside the store (the whole file), hashed but not copied; the path is the whole path from `/` |
 | `store_find(text)`, `store_check(o)` | | the object of an id in hex, a name, or a name and the way to an entry below its tree (`models/demo/config.json`); whether the bytes on this machine have the id |
 
@@ -2429,7 +2430,8 @@ from the version that the run before left.
   The versions of a name are files `names/NAME/1`, `2`, ...: its history,
   which `name_log` gives and `dfvm-store name --log NAME` prints.
 - **The collector.** Nothing is deleted while it is in use by a name, an
-  old version of a name of the last `days` days, or a pin. What was just
+  old version of a name of the last `days` days, a pin, or the memo
+  record of a call that was used in those days. What was just
   put and has no name yet is protected by the grace time (an hour in
   `dfvm-store gc`). A daemon does not run the collector by itself yet.
 - **Linked objects.** A model of 16 GB must not fill the disk twice:
@@ -2449,9 +2451,120 @@ from the version that the run before left.
   A program that no daemon runs has the objects of its machine only.
   `dfvmd` also takes and gives objects and names over HTTP
   (`dfvm/daemon/DAEMON.md`, "The store").
-- A table of results that need not be computed again,
-  `source("store:NAME")` in a graph and a limit for the disk are not
-  built.
+- A limit for the disk is not built: the store grows until the
+  collector runs.
+
+### The store in a graph: sources, sinks and memo
+
+A graph reads and writes the store by itself, and a program whose graph
+does needs no import: the compiler takes `lib/graph_store.al` in, and
+with it `lib/store.al` (`SYNTAX.md`, "The store in a graph", has every
+rule).
+
+| In a graph | |
+|---|---|
+| `sink("store:NAME")` | one object of all the values that reach it, a blob of numbers or structs (as a `[T]` holds them) or a tree of references; the name gets it once, when the graph has ended with status 0 |
+| `source("store:NAME")` | the values of the blob, or the entries of the tree, that the name holds |
+| `NAME[memo]` | a call that was done before is not done again: the memo table of the store has what it gave |
+
+<!-- check: run env="ALANG_STORE=tmp/guide-store" -->
+```alang
+struct Tile { row: i64, pixels: Ref<f32> }
+
+coro rows(out: chan<i64>, n: i64) {
+    for y in 0..n { chan_send(out, y) }
+}
+
+// a row of a picture: its floats go into the store, the Tile on the edge
+fn render(row: i64) (r: Result<Tile, string>) {
+    let px: [f32] = make([f32], 1024)
+    for x in 0..px.len {
+        mut px[x] = f32((x * (row + 1)) % 256) / 256.0
+    }
+    let p: Ref<f32> = store_put(px)?
+    free(px)
+    mut r = Ok(Tile { row: row, pixels: p })
+}
+
+fn brightness(t: Tile) (r: Result<f64, string>) {
+    let px: [f32] = t.pixels.view()?
+    let s: f64 = 0.0
+    for v in px { mut s = s + f64(v) }
+    t.pixels.done()
+    mut r = Ok(s / f64(px.len))
+}
+
+graph measure(n: i64) {
+    tiles = chan<Tile>(8)
+    sums = chan<f64>(8)
+    failed = chan<string>(4)
+    rows(n) |> render[2, ordered, memo] |> (tiles, failed)
+    tiles |> brightness |> (sums, failed)
+    sums |> sink("store:guide/brightness")
+    failed |> sink("stdout")
+}
+
+fn show(v: f64) { println(v) }
+
+graph read(k: i64) {
+    source("store:guide/brightness") |> show
+}
+
+fn main() (r: i64) {
+    mut r = measure(4)
+    if r == 0 { mut r = read(0) }
+}
+```
+
+```output
+0.498046875
+0.49609375
+0.498046875
+0.4921875
+```
+
+The first run calls `render` four times; a second run of the same
+program calls it never, and prints the same. `examples/store` has the
+program as one that renders a Mandelbrot picture: `brightness
+--graph-stats` says `memo 0 hits, 48 misses` the first time and `memo 48
+hits, 0 misses` the second, and `brightness 64` renders the 16 new rows.
+
+- **The sink.** The name moves in one step at the end, so whoever reads
+  it has the results of a whole run: the one before, or this one. A graph
+  that fails or is stopped changes no name. The blob of an edge of `f64`
+  is what `Ref<f64>` views (`name_get("guide/brightness")?.obj.blob()`),
+  with the type `[f64]`; an edge of structs gives `[struct{...}]`, spelled
+  by its fields. References (`Ref<T>`, `StoreObj`) make a tree, its
+  entries named `0`, `1`, ...
+- **The key of a call** is the id of the program (the hash of its
+  texts), the name of the function, the type and the bytes of the value,
+  and the processor when the code computes with floats: a changed
+  program, another value or another kind of machine runs the call.
+- **What may say `memo`.** A function of one value, `map(F)` or
+  `filter(F)` whose code gives the same result for the same value: no
+  clock, no chance, no file, socket or process, no global that changes,
+  no `extern fn` that is not `repeatable`, and `F` no closure over values
+  of the graph. A coroutine does not: it may keep what it has from one
+  value to the next. The compiler names the rule that a node breaks. The
+  functions of the store that put and read objects are allowed
+  (`store_put`, `view`, `range`, the trees): an object never changes.
+- **What is kept.** For each call a record, a small file in `memo/` of
+  the store, with what the node sent (in the record itself up to 1024
+  bytes, else as a blob) and the objects that the value names (the
+  `Ref<f32>` of a `Tile`): the collector keeps them while the record is
+  used, and a record whose objects are gone is no record, so the call
+  runs. A call that is remembered costs about 20 microseconds on an M5
+  Max, a new one about 0.1 ms and 4 KiB of the disk: `memo` is for
+  functions that take longer. A call that gave `Err`
+  is not kept. `dfvm-store memo` lists the records, `dfvm-store memo
+  --drop render` takes those of a function away, and `dfvm-store gc
+  --keep-days N` those that nobody used for `N` days.
+- **Over daemons** the memo table is in the store of the daemon that
+  runs the node, and the name of a sink in the store of the daemon where
+  the sink runs ([distributed](distributed.md#large-data-references-to-objects)).
+  `memo` on a group of hosts, on `spawn` and on a coroutine is not built.
+- **Not on a page.** A page has no store, and a program whose graph
+  uses it is not assembled for the web.
 
 `dfvm-store` is the store from the shell (`docs/guide/install.sh` puts it
 into `~/.alang/bin`):
@@ -2464,6 +2577,8 @@ dfvm-store get runs/today/report.txt out.txt   # an entry by its way; a tree as 
 dfvm-store name runs/best runs/today           # another name for the same object
 dfvm-store name --log runs/today               # its versions
 dfvm-store pin ID                              # keep an object without a name
+dfvm-store memo                                # the calls that are remembered (below)
+dfvm-store memo --drop render                  # forget those of one function
 dfvm-store gc --dry-run                        # what the collector would take
 dfvm-store check                               # read every named object and compare
 dfvm-store hash big.bin                        # the id of a file, and the speed

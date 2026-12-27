@@ -231,6 +231,15 @@ each is an error with its line:
   failure in a node without `fail:` still stops the whole graph.
 - `ticks` never ends by itself: a chain that reads it ends when its other
   end does, for example through `zip` with a stream that ends.
+- A node that says `memo` runs a call once for a program and a value:
+  what it prints, and anything else it does besides the values it sends,
+  happens the first time only. A changed line anywhere in the program,
+  also in a library it imports, is another program, and every call runs
+  again. `dfvm-store memo --drop NAME` forgets the calls of a function.
+- The name of `sink("store:NAME")` moves when the graph has ended well,
+  not while it runs: a program that reads the name earlier, or a graph
+  that never ends (a `ticks`, a server), sees the object of the run
+  before.
 - A struct on an edge is a copy and costs nothing to give back. A slice
   on an edge is an address: a node that makes one for every value with
   `make([T], n)` takes heap memory each time, which stays. Put the

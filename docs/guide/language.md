@@ -2116,6 +2116,12 @@ reduce.al:2: requires does not hold
   closures and `for` loops have none.
 - `parser --no-contract-check` leaves the checks out, so a contract must
   not change anything.
+- `repeatable` in the same place is no check but a word of the one who
+  wrote the function: it gives the same result for the same arguments,
+  whatever it reads. A node of a graph that says `memo` may call such a
+  function, and the compiler does not look into it
+  ([memo](concurrency.md#calls-that-are-remembered-memo)); the functions
+  of `lib/store.al` that read objects say it.
 - The words are names elsewhere: a program with a function or a variable
   `assert`, `old`, `requires` keeps it.
 
