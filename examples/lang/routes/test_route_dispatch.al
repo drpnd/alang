@@ -22,14 +22,14 @@ route PacketClassifier {
 fn main() (r: i32) {
     // Call the route dispatch function
     let v1 = PacketClassifier(4)
-    __print_str_ln(__str_cat("dispatch(4) = ", __str_fmt_int(v1)))
+    println(str_cat("dispatch(4) = ", str_of_int(v1)))
 
     let v2 = PacketClassifier(6)
-    __print_str_ln(__str_cat("dispatch(6) = ", __str_fmt_int(v2)))
+    println(str_cat("dispatch(6) = ", str_of_int(v2)))
 
     let v3 = PacketClassifier(99)
-    __print_str_ln(__str_cat("dispatch(99) = ", __str_fmt_int(v3)))
+    println(str_cat("dispatch(99) = ", str_of_int(v3)))
 
-    __print_str_ln("route dispatch test passed")
+    println("route dispatch test passed")
     mut r = 0
 }

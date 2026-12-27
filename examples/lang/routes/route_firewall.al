@@ -51,12 +51,12 @@ fn main() (r: i32) {
         let label = "DROP"
         if action == 1 { mut label = "ALLOW" }
         if action == 2 { mut label = "LOG+DROP" }
-        __print_str_ln(str_cat("Port ", str_cat(str_of_int(port), str_cat(": ", label))))
+        println(str_cat("Port ", str_cat(str_of_int(port), str_cat(": ", label))))
         mut i = i + 1
     }
     
     // Test threat levels
-    __print_str_ln("---")
+    println("---")
     let scores = __malloc(32)
     mut scores[0] = 50
     mut scores[1] = 150
@@ -71,10 +71,10 @@ fn main() (r: i32) {
         if level == 1 { mut label = "MEDIUM" }
         if level == 2 { mut label = "HIGH" }
         if level == 3 { mut label = "CRITICAL" }
-        __print_str_ln(str_cat("Score ", str_cat(str_of_int(score), str_cat(": ", label))))
+        println(str_cat("Score ", str_cat(str_of_int(score), str_cat(": ", label))))
         mut i = i + 1
     }
     
-    __print_str_ln("firewall test passed")
+    println("firewall test passed")
     mut r = 0
 }

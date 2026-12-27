@@ -1,7 +1,7 @@
 // Test string operations: strlen, str_eq
 fn main() (r: i64) {
     let s1 = "hello"
-    let len = __str_len(s1)
+    let len = str_len(s1)
     let s2 = "hello"
     let eq = __str_eq(s1, s2)
     let s3 = "world"

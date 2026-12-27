@@ -603,22 +603,22 @@ fn demo() (r: i64) {
     let proof: [u8] = make([u8], bp_size(64))
     let k32: [u8] = make([u8], bp_size(32))
     let t: [u8] = make([u8], 32)
-    __print_str_ln("Bulletproofs: a range proof in 2 log2(n) + 9 numbers")
-    __print_str_ln("")
-    __print_str_ln("1. Proofs that the number v of V = v B + gamma H has n bits.")
+    println("Bulletproofs: a range proof in 2 log2(n) + 9 numbers")
+    println("")
+    println("1. Proofs that the number v of V = v B + gamma H has n bits.")
     mut r = try_line(200, 8, com, proof[0..bp_size(8)])
     mut r = try_line(40000, 16, com, proof[0..bp_size(16)])
     mut r = try_line(9000000000000000000, 64, com, proof)
     mut r = try_line(3000000000, 32, com, k32)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("2. A prover that cheats: a digit 2 where a bit should be makes")
-    __print_str_ln("   a_L o a_R nonzero, and t0 is no longer z^2 v + delta(y, z).")
+    println("2. A prover that cheats: a digit 2 where a bit should be makes")
+    println("   a_L o a_R nonzero, and t0 is no longer z^2 v + delta(y, z).")
     mut r = try_line(256, 8, other, proof[0..bp_size(8)])
     mut r = try_line(4294967301, 32, other, proof[0..bp_size(32)])
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("3. Changed proofs (the one of 32 bits above).")
+    println("3. Changed proofs (the one of 32 bits above).")
     mut r = verdict("   unchanged: ", bp_verify(com, k32, 32))
     mut k32[193] = k32[193] ^ 1
     mut r = verdict("   a bit of t changed: ", bp_verify(com, k32, 32))
@@ -671,7 +671,7 @@ fn main(args: [string]) (r: i32) {
             let n: i64 = number(arg(args, 3))
             if v >= 0 && log2_bits(n) >= 0 && (cheat == 0 || n <= 32) {
                 if cheat == 0 && n < 64 && (v >> n) != 0 {
-                    __print_str_ln("the value does not fit in the bits")
+                    println("the value does not fit in the bits")
                     mut r = 1
                 } else {
                     let proof: [u8] = make([u8], bp_size(n))
@@ -701,15 +701,15 @@ fn main(args: [string]) (r: i32) {
                 mut ok = 0
             }
             if ok == 1 {
-                __print_str_ln("valid")
+                println("valid")
                 mut r = 0
             } else {
-                __print_str_ln("invalid")
+                println("invalid")
                 mut r = 1
             }
         }
     }
     if r == 2 {
-        __print_str_ln("usage: bulletproofs demo | prove VALUE BITS | forge VALUE BITS | verify BITS V PROOF")
+        println("usage: bulletproofs demo | prove VALUE BITS | forge VALUE BITS | verify BITS V PROOF")
     }
 }

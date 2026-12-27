@@ -4,12 +4,12 @@
 struct Packet { ethertype: i64, len: i64 }
 
 fn ipv4_handler(pkt: Packet) (r: i64) {
-    println(__str_cat("ipv4, length ", __str_fmt_int(pkt.len)))
+    println(str_cat("ipv4, length ", str_of_int(pkt.len)))
     mut r = 1
 }
 
 fn ipv6_handler(pkt: Packet) (r: i64) {
-    println(__str_cat("ipv6, length ", __str_fmt_int(pkt.len)))
+    println(str_cat("ipv6, length ", str_of_int(pkt.len)))
     mut r = 2
 }
 

@@ -104,9 +104,9 @@ coro verifier(hear: chan<i64>, talk: chan<i64>, public: i64, verdict: i64) {
     mut ok = ok & sc_read(s, view([u8], chan_recv(hear), 32))
     mut ok = ok & schnorr_check(xp, rp, c, s)
     if ok == 1 {
-        __print_str_ln("   verifier: s B = R + c X, accepted")
+        println("   verifier: s B = R + c X, accepted")
     } else {
-        __print_str_ln("   verifier: rejected")
+        println("   verifier: rejected")
     }
     __mem_store(verdict, ok)
 }
@@ -258,28 +258,28 @@ fn demo() (r: i64) {
     mut r = sc_random(x)
     mut r = pt_mul_base(xp, x)
     mut r = pt_bytes(public, xp)
-    __print_str_ln("Schnorr's proof of knowledge of x, for X = x B on edwards25519")
+    println("Schnorr's proof of knowledge of x, for X = x B on edwards25519")
     mut r = hex_line("the prover's public point X = ", public)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("1. The protocol: the prover and the verifier are coroutines")
-    __print_str_ln("   that send each other their messages over channels.")
+    println("1. The protocol: the prover and the verifier are coroutines")
+    println("   that send each other their messages over channels.")
     mut r = talk_once(x, public)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("2. Complete: the verifier accepts an honest prover.")
+    println("2. Complete: the verifier accepts an honest prover.")
     mut r = rounds("   honest prover: ", 0, x, xp, 256, 50)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("3. Sound: a prover that does not know x fails ...")
+    println("3. Sound: a prover that does not know x fails ...")
     mut r = rounds("   random answers: ", 1, x, xp, 256, 50)
     mut r = rounds("   guessed challenges: ", 2, x, xp, 256, 50)
-    __print_str_ln("   ... unless the challenge is easy to guess: with challenges of 1 bit")
-    __print_str_ln("   a cheat passes half of the rounds (so challenges are long).")
+    println("   ... unless the challenge is easy to guess: with challenges of 1 bit")
+    println("   a cheat passes half of the rounds (so challenges are long).")
     mut r = rounds("   guessed challenges of 1 bit: ", 2, x, xp, 1, 200)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("4. A proof of knowledge: answers to two challenges for one R give x.")
+    println("4. A proof of knowledge: answers to two challenges for one R give x.")
     let k: [i64] = sc_new()
     let c1: [i64] = sc_new()
     let c2: [i64] = sc_new()
@@ -303,14 +303,14 @@ fn demo() (r: i64) {
     mut r = sc_bytes(msg, x)
     mut r = hex_line("   the secret x        = ", msg)
     if sc_eq(found, x) == 1 {
-        __print_str_ln("   x found: so the same k must never be used twice")
+        println("   x found: so the same k must never be used twice")
     } else {
-        __print_str_ln("   x not found")
+        println("   x not found")
     }
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("5. Zero knowledge: the simulator makes transcripts without x")
-    __print_str_ln("   (c and s first, then R = s B - c X); they pass as well:")
+    println("5. Zero knowledge: the simulator makes transcripts without x")
+    println("   (c and s first, then R = s B - c X); they pass as well:")
     let ok: i64 = 0
     let rp: [i64] = pt_new()
     let t: [i64] = pt_new()
@@ -327,9 +327,9 @@ fn demo() (r: i64) {
     mut r = buf_num(b, ok)
     mut r = buf_str(b, " of 50 accepted")
     mut r = say(b)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("6. Fiat-Shamir: c = H(X, R, message) makes one message, (R, s).")
+    println("6. Fiat-Shamir: c = H(X, R, message) makes one message, (R, s).")
     let proof: [u8] = make([u8], 64)
     let hello: [u8] = view([u8], "hello", 5)
     mut r = schnorr_prove(proof, public, x, hello)
@@ -391,15 +391,15 @@ fn main(args: [string]) (r: i32) {
                 mut ok = schnorr_verify(public, proof, arg(args, 4))
             }
             if ok == 1 {
-                __print_str_ln("valid")
+                println("valid")
                 mut r = 0
             } else {
-                __print_str_ln("invalid")
+                println("invalid")
                 mut r = 1
             }
         }
     }
     if r == 2 {
-        __print_str_ln("usage: schnorr demo | keygen | prove SECRET MESSAGE | verify PUBLIC PROOF MESSAGE")
+        println("usage: schnorr demo | keygen | prove SECRET MESSAGE | verify PUBLIC PROOF MESSAGE")
     }
 }

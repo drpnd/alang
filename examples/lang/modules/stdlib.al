@@ -174,7 +174,7 @@ fn arr_print(arr: i64, n: i64) (r: i64) {
     let i = 0
     while i < n {
         let v = arr[i]
-        __print_str_ln(__str_fmt_int(v))
+        __print_str_ln(str_of_int(v))
         mut i = i + 1
     }
     mut r = 0
@@ -189,12 +189,12 @@ fn println_str(s: string) (r: i64) {
 
 // print_int(n): print integer without newline
 fn print_int(n: i64) (r: i64) {
-    mut r = __print_str(__str_fmt_int(n))
+    mut r = __print_str(str_of_int(n))
 }
 
 // println_int(n): print integer with newline
 fn println_int(n: i64) (r: i64) {
-    mut r = __print_str_ln(__str_fmt_int(n))
+    mut r = __print_str_ln(str_of_int(n))
 }
 
 // println_concat(s1, s2): concatenate and print with newline

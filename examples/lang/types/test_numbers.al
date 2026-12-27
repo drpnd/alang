@@ -51,7 +51,7 @@ fn unsigned() (r: i64)
     println(i64(big))
     println(f64(big)) println(f64(top)) println(f64(two))
     println(u64(real(1e19))) println(u64(real(-5.0))) println(u64(real(1e30)))
-    println(__str_fmt_u64(top))
+    println(str_of_u64(top))
     print(big) print(" ") print(two) println("")
     mut r = 0
 }
@@ -82,8 +82,8 @@ fn floats() (r: i64)
     let s: f32 = 0.1
     let t: f32 = 16777216
     println(s) println(f64(s)) println(s * 3) println(t) println(f32(1) / 3)
-    println(__str_cat("pi is about ", __str_fmt_f64(3.14159)))
-    println(__str_fmt_f32(s))
+    println(str_cat("pi is about ", str_of_f64(3.14159)))
+    println(str_of_f32(s))
     print(1.5) print(" ") print(s) println("")
     println(__f64_bits(1.0)) println(__f64_from_bits(4611686018427387904))
     mut r = 0
@@ -120,7 +120,7 @@ fn whole() (r: i64)
 // Two strings are the same when their bytes are; 0 is no string.
 fn strings() (r: i64)
 {
-    let a: string = __str_cat("data", "flow")
+    let a: string = str_cat("data", "flow")
     let b: string = "dataflow"
     let none: string = 0
     println(a == b) println(a != b) println(a == "dataflo") println(a == "dataflow!")
@@ -133,14 +133,14 @@ fn strings() (r: i64)
 
 coro source(a: chan<f64>, b: chan<bool>, c: chan<u64>)
 {
-    __chan_send_b(a, 1)
-    __chan_send_b(a, same(7))
-    __chan_send_b(a, 2.5)
-    __chan_send_b(b, same(3) < 4)
-    __chan_send_b(c, 18446744073709551615)
-    __chan_close(a)
-    __chan_close(b)
-    __chan_close(c)
+    chan_send(a, 1)
+    chan_send(a, same(7))
+    chan_send(a, 2.5)
+    chan_send(b, same(3) < 4)
+    chan_send(c, 18446744073709551615)
+    chan_close(a)
+    chan_close(b)
+    chan_close(c)
 }
 
 coro sink(a: chan<f64>, b: chan<bool>, c: chan<u64>)
@@ -153,13 +153,13 @@ coro sink(a: chan<f64>, b: chan<bool>, c: chan<u64>)
 // Values keep their type on their way through a channel.
 fn channels() (r: i64)
 {
-    let q: i64 = __sched_create()
-    let a: chan<f64> = __chan_create(2)
-    let b: chan<bool> = __chan_create(2)
-    let c: chan<u64> = __chan_create(2)
-    __sched_spawn(q, __coro_create(source, a, b, c))
-    __sched_spawn(q, __coro_create(sink, a, b, c))
-    __sched_run(q)
+    let q: i64 = sched_new()
+    let a: chan<f64> = chan_new(2)
+    let b: chan<bool> = chan_new(2)
+    let c: chan<u64> = chan_new(2)
+    sched_spawn(q, coro_new(source, a, b, c))
+    sched_spawn(q, coro_new(sink, a, b, c))
+    sched_run(q)
     mut r = 0
 }
 

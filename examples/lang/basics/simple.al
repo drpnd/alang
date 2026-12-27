@@ -21,7 +21,7 @@ fn main() (r: i32)
     let e: i32 = 0b1011
     let f: i32 = 1234
     let g: string = "abcd\"\012\x0a"
-    __print_str(g)
+    print(g)
     __fprint(a * b + c)         // the whole part: 4
     println(add(d, e))          // 4671
     let later = coro_new(add_later, f, 1)

@@ -21,9 +21,9 @@ coro sum(from: chan<i64>) {
     let total: i64 = 0
     for v in from {
         mut total = total + v
-        __print_str("square ")
-        __print_str(str_of_int(v))
-        __print_str(", sum ")
+        print("square ")
+        print(str_of_int(v))
+        print(", sum ")
         println(total)
     }
 }

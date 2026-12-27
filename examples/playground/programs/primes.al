@@ -28,7 +28,7 @@ fn main(args: [string]) (r: i32) {
             }
         }
     }
-    __print_str("primes: ")
+    print("primes: ")
     println(count)
     mut r = 0
 }

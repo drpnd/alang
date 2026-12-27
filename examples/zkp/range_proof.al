@@ -256,9 +256,9 @@ fn demo() (r: i64) {
     let bytes: [u8] = make([u8], 32)
     let com: [u8] = make([u8], 32)
     let proof: [u8] = make([u8], 192 * 8)
-    __print_str_ln("Range proofs: Pedersen commitments and an OR proof for each bit")
-    __print_str_ln("")
-    __print_str_ln("1. A commitment C = v B + r H hides v: two commitments to 5")
+    println("Range proofs: Pedersen commitments and an OR proof for each bit")
+    println("")
+    println("1. A commitment C = v B + r H hides v: two commitments to 5")
     mut r = sc_random(ra)
     mut r = commit(a, 5, ra)
     mut r = pt_bytes(bytes, a)
@@ -267,19 +267,19 @@ fn demo() (r: i64) {
     mut r = commit(b, 5, rb)
     mut r = pt_bytes(bytes, b)
     mut r = line("   C' = ", bytes)
-    __print_str_ln("   and they add up: C(5, r) + C(7, r') = C(12, r + r')")
+    println("   and they add up: C(5, r) + C(7, r') = C(12, r + r')")
     mut r = commit(b, 7, rb)
     mut r = pt_add(s, a, b)
     mut r = sc_add(ra, ra, rb)
     mut r = commit(a, 12, ra)
     if pt_eq(s, a) == 1 {
-        __print_str_ln("   the same point")
+        println("   the same point")
     } else {
-        __print_str_ln("   not the same point")
+        println("   not the same point")
     }
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("2. A proof that the number in C is from 0 to 255 (8 bits, 1536 bytes)")
+    println("2. A proof that the number in C is from 0 to 255 (8 bits, 1536 bytes)")
     mut r = range_prove(proof, com, ra, 200, 8)
     mut r = line("   C = ", com)
     mut r = verdict("   v = 200: ", range_verify(com, proof, 8))
@@ -287,17 +287,17 @@ fn demo() (r: i64) {
     mut r = verdict("   v = 0: ", range_verify(com, proof, 8))
     mut r = range_prove(proof, com, ra, 255, 8)
     mut r = verdict("   v = 255: ", range_verify(com, proof, 8))
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("3. A prover that cheats: v = 256 = 2 * 2^7, a digit 2 where a bit")
-    __print_str_ln("   should be; it can only simulate both halves of that OR proof.")
+    println("3. A prover that cheats: v = 256 = 2 * 2^7, a digit 2 where a bit")
+    println("   should be; it can only simulate both halves of that OR proof.")
     mut r = range_prove(proof, com, ra, 256, 8)
     mut r = verdict("   v = 256: ", range_verify(com, proof, 8))
     mut r = range_prove(proof, com, ra, 383, 8)
     mut r = verdict("   v = 383: ", range_verify(com, proof, 8))
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("4. A proof is for its commitment and its bits alone.")
+    println("4. A proof is for its commitment and its bits alone.")
     mut r = range_prove(proof, com, ra, 77, 8)
     mut r = verdict("   v = 77: ", range_verify(com, proof, 8))
     mut proof[192 * 3 + 100] = proof[192 * 3 + 100] ^ 4
@@ -331,7 +331,7 @@ fn main(args: [string]) (r: i32) {
             let n: i64 = number(arg(args, 3))
             if v >= 0 && n >= 1 && n <= 62 {
                 if cheat == 0 && v >= (1 << n) {
-                    __print_str_ln("the value does not fit in the bits")
+                    println("the value does not fit in the bits")
                     mut r = 1
                 } else {
                     let proof: [u8] = make([u8], 192 * n)
@@ -361,15 +361,15 @@ fn main(args: [string]) (r: i32) {
                 mut ok = 0
             }
             if ok == 1 {
-                __print_str_ln("valid")
+                println("valid")
                 mut r = 0
             } else {
-                __print_str_ln("invalid")
+                println("invalid")
                 mut r = 1
             }
         }
     }
     if r == 2 {
-        __print_str_ln("usage: range_proof demo | prove VALUE BITS | forge VALUE BITS | verify BITS C PROOF")
+        println("usage: range_proof demo | prove VALUE BITS | forge VALUE BITS | verify BITS C PROOF")
     }
 }

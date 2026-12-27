@@ -11,12 +11,12 @@ fn main() {
         let div5 = i % 5
         if div3 == 0 {
             if div5 == 0 {
-                __print_str(str_cat("FizzBuzz", nl))
+                print(str_cat("FizzBuzz", nl))
             } else {
-                __print_str(str_cat("Fizz", nl))
+                print(str_cat("Fizz", nl))
             }
         } else if div5 == 0 {
-            __print_str(str_cat("Buzz", nl))
+            print(str_cat("Buzz", nl))
         } else {
             println(i)
         }

@@ -27,9 +27,9 @@ coro sum(from: i64) (r: stream<i32>) {
     while __chan_wait_recv(from) == 1 {
         let v: i64 = chan_try_recv(from)
         mut total = total + v
-        __print_str("square ")
-        __print_str(str_of_int(v))
-        __print_str(", sum ")
+        print("square ")
+        print(str_of_int(v))
+        print(", sum ")
         println(total)
     }
     yield 0

@@ -25,11 +25,11 @@ fn main() (r: i32) {
     __byte_store(buf, 0, 42)
     
     let mac = parse_mac(buf)
-    __print_str_ln(__str_cat("mac = ", __str_fmt_int(mac)))
+    println(str_cat("mac = ", str_of_int(mac)))
     
     let port = fdb_lookup(0, mac)
-    __print_str_ln(__str_cat("port = ", __str_fmt_int(port)))
+    println(str_cat("port = ", str_of_int(port)))
     
-    __print_str_ln("pipeline test passed")
+    println("pipeline test passed")
     mut r = 0
 }

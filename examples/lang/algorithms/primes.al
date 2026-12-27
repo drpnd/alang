@@ -25,10 +25,10 @@ fn main() (r: i32) {
         if is_prime(i) == 1 {
             mut primes[count] = i
             mut count = count + 1
-            __print_str_ln(str_of_int(i))
+            println(str_of_int(i))
         }
         mut i = i + 1
     }
-    __print_str_ln(str_cat("Found ", str_cat(str_of_int(count), " primes")))
+    println(str_cat("Found ", str_cat(str_of_int(count), " primes")))
     mut r = 0
 }

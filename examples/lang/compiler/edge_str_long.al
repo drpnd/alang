@@ -8,9 +8,9 @@ fn main() (r: i64)
     let s3: string = 0
     mut s3 = "goodbye world"
     let len1: i64 = 0
-    mut len1 = __str_len(s1)
+    mut len1 = str_len(s1)
     let len2: i64 = 0
-    mut len2 = __str_len(s3)
+    mut len2 = str_len(s3)
     let eq1: i64 = 0
     mut eq1 = __str_eq(s1, s2)
     let eq2: i64 = 0

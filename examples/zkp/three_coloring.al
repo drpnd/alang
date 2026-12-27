@@ -310,13 +310,13 @@ fn demo() (r: i64) {
     mut r = parse_colors(view([u8], "0101210221", 10), col, n)
     // the same colors with vertex 5 recolored: edge 0-5 has two ends of color 0
     mut r = parse_colors(view([u8], "0101200221", 10), bad, n)
-    __print_str_ln("A proof that the Petersen graph has a 3-coloring, without showing one")
+    println("A proof that the Petersen graph has a 3-coloring, without showing one")
     mut r = buf_str(b, "the graph: ")
     mut r = buf_add(b, s)
     mut r = say(b)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("1. A round: commitments to the shuffled colors, an edge, two openings.")
+    println("1. A round: commitments to the shuffled colors, an edge, two openings.")
     let ok: i64 = 0
     for i in 0..300 {
         mut ok = ok + round(e, m, col, n, -1, seen)
@@ -336,10 +336,10 @@ fn demo() (r: i64) {
     mut r = buf_num(b, caught)
     mut r = buf_str(b, ")")
     mut r = say(b)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("2. What the verifier sees of edge 0-1 in 600 rounds: the two colors")
-    __print_str_ln("   are a random pair of different colors, whatever the coloring is.")
+    println("2. What the verifier sees of edge 0-1 in 600 rounds: the two colors")
+    println("   are a random pair of different colors, whatever the coloring is.")
     let tally: [i64] = make([i64], 9)
     for i in 0..600 {
         mut r = round(e, m, col, n, 0, seen)
@@ -356,9 +356,9 @@ fn demo() (r: i64) {
         }
     }
     mut r = say(b)
-    __print_str_ln("")
+    println("")
 
-    __print_str_ln("3. Fiat-Shamir: 700 rounds at once, the edges from a hash.")
+    println("3. Fiat-Shamir: 700 rounds at once, the edges from a hash.")
     let t: i64 = 700
     let proof: [u8] = make([u8], t * (32 * n + 66))
     mut r = coloring_prove(proof, e, m, n, col, t)
@@ -441,7 +441,7 @@ fn main(args: [string]) (r: i32) {
             let col: [u8] = make([u8], n + 1)
             if m > 0 && t >= 1 && parse_colors(arg(args, 3), col[0..n], n) == 1 {
                 if cheat == 0 && proper(edges, m, col) == 0 {
-                    __print_str_ln("the colors are not a 3-coloring of the graph")
+                    println("the colors are not a 3-coloring of the graph")
                     mut r = 1
                 } else {
                     let proof: [u8] = make([u8], t * (32 * n + 66))
@@ -467,15 +467,15 @@ fn main(args: [string]) (r: i32) {
                 }
             }
             if ok == 1 {
-                __print_str_ln("valid")
+                println("valid")
                 mut r = 0
             } else {
-                __print_str_ln("invalid")
+                println("invalid")
                 mut r = 1
             }
         }
     }
     if r == 2 {
-        __print_str_ln("usage: three_coloring demo | prove EDGES COLORS ROUNDS | forge EDGES COLORS ROUNDS | verify EDGES ROUNDS < PROOF")
+        println("usage: three_coloring demo | prove EDGES COLORS ROUNDS | forge EDGES COLORS ROUNDS | verify EDGES ROUNDS < PROOF")
     }
 }
