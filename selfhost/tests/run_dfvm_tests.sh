@@ -2207,7 +2207,7 @@ count(3) |> @left/sq |> a |> sink(\"stdout\") }" \
 dfvm_compile_error_test "dfvm_err_graph_option" \
     "$PORT_SRC
 graph main { count(3) |> sq[4, sorted] |> sink(\"stdout\") }" \
-    "error: line 3: an option of a node is ordered, by F, state or fail: stop, skip, restart(K, MS) or an edge, not: sorted"
+    "error: line 3: an option of a node is ordered, by F, state, memo or fail: stop, skip, restart(K, MS) or an edge, not: sorted"
 dfvm_compile_error_test "dfvm_err_graph_order_both" \
     "$PORT_SRC
 graph main { count(3) |> sq[4, by sq, ordered] |> sink(\"stdout\") }" \
@@ -2374,27 +2374,27 @@ graph main { gen |> route |> eat }' \
 dfvm_compile_error_test "dfvm_err_part_source_place" \
     "$PARTS_TOP"'
 graph main { source("x") |> eat }' \
-    'error: line 8: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT or stdin: x'
+    'error: line 8: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT, store:NAME or stdin: x'
 
 dfvm_compile_error_test "dfvm_err_part_sink_place" \
     "$PARTS_TOP"'
 graph main { gen |> sink("stdin") }' \
-    'error: line 8: a sink is stdout, file:PATH, tcp:PORT or udp:PORT: stdin'
+    'error: line 8: a sink is stdout, file:PATH, tcp:PORT, udp:PORT or store:NAME: stdin'
 
 dfvm_compile_error_test "dfvm_err_part_port" \
     "$PARTS_TOP"'
 graph main { gen |> sink("tcp:http") }' \
-    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), and file: a path: tcp:http'
+    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), file: a path, and store: a name: tcp:http'
 
 dfvm_compile_error_test "dfvm_err_part_port_high" \
     "$PARTS_TOP"'
 graph main { source("tcp-listen:65536") |> eat }' \
-    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), and file: a path: tcp-listen:65536'
+    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), file: a path, and store: a name: tcp-listen:65536'
 
 dfvm_compile_error_test "dfvm_err_part_path" \
     "$PARTS_TOP"'
 graph main { source("file:") |> eat }' \
-    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), and file: a path: file:'
+    'error: line 8: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), file: a path, and store: a name: file:'
 
 dfvm_compile_error_test "dfvm_err_part_place_number" \
     "$PARTS_TOP"'

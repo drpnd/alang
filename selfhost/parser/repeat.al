@@ -7,10 +7,13 @@
 // While the types are found (ck_program), the checker notes for every
 // function and closure what matters here (rp_note): the globals that it
 // reads and those that it changes (mut NAME = ...), the functions that it
-// calls or names, and the builtins whose value depends on time or chance
-// (__clock_ns, __time_ns, __os_time, __random, chan_len, chan_try_recv).
-// What a node does is what the code of its coroutine, function, closure
-// or route does, with the functions that it calls.  Then:
+// calls or names, the builtins whose value depends on time or chance
+// (__clock_ns, __time_ns, __os_time, __random, chan_len, chan_try_recv),
+// those that read or change a file, a socket or a process, and whether it
+// computes with floats.  What a node does is what the code of its
+// coroutine, function, closure or route does, with the functions that it
+// calls; a function that says repeatable is not looked into, on the word
+// of its library.  Then:
 //
 // - Globals that nodes share.  The nodes of a graph run on several threads
 //   at once, so in a graph that runs (one that no graph has as a node or
@@ -28,6 +31,8 @@
 //   of Kahn: the order in which the nodes run does not change what they
 //   send).  rp_repeat says why one does not, for --emit-graph, and the
 //   viewer marks the node.
+// - A node that says memo (=== Memo ===): the same value gives the same
+//   result.
 
 let g_rp_fact: i64 = 0      // facts, 32 bytes each: the function or
 let g_rp_nfact: i64 = 0     //   closure, what (RP_READ ...), the global, the
@@ -38,6 +43,16 @@ let g_rp_seen: i64 = 0
 let g_rp_rd: i64 = 0        // rp_walk: the globals read and changed, a bit
 let g_rp_wr: i64 = 0        //   each, and the first builtin of time or
 let g_rp_chance: i64 = 0    //   chance (0: none)
+let g_rp_io: i64 = 0        //   and the first one of files, sockets and
+let g_rp_ext: i64 = 0       //   processes; the first extern fn that is not
+let g_rp_float: i64 = 0     //   repeatable; 1 when the code computes with
+let g_rp_in: i64 = 0        //   floats or calls an extern fn; the name of
+                            //   the function that has the builtin of
+                            //   g_rp_chance or g_rp_io (0: the code of the
+                            //   node itself, or none)
+let g_rp_top: i64 = 0       // rp_walk: how deep it is in calls
+let g_rp_fown: i64 = 0      // the function or closure that was last noted
+                            //   to compute with floats
 let g_rp_words: i64 = 0     // the words of a set of globals
 let g_rp_nodes: i64 = 0     // the nodes of a graph that runs, 56 bytes
 let g_rp_nn: i64 = 0        //   each: the name, the line, 1 with copies,
@@ -55,6 +70,9 @@ const RP_READ = 0           // reads the global
 const RP_WRITE = 1          // changes it
 const RP_CALL = 2           // calls the function, or names it as a value
 const RP_CHANCE = 3         // calls a builtin of time or chance: its name
+const RP_IO = 4             // calls a builtin of files, sockets or
+                            //   processes: its name
+const RP_FLOAT = 5          // computes with floats
 
 // The function or closure that ck_program looks at does what: v is the
 // global, the function or the name.
@@ -86,13 +104,73 @@ fn rp_note(what: i64, v: i64) (r: i64)
 }
 
 // A call of the builtin name: a note when its value depends on time or
-// chance.
+// chance, when it reads or changes a file, a socket or a process, and when
+// it computes with floats.
 fn rp_builtin(name: string) (r: i64)
 {
     mut r = 0
     if my_str_eq(name, "__clock_ns") + my_str_eq(name, "__time_ns") + my_str_eq(name, "__os_time") > 0 { mut r = 1 }
     if my_str_eq(name, "__random") + my_str_eq(name, "__chan_len") > 0 { mut r = 1 }
     if r == 1 { mut r = rp_note(RP_CHANCE, name + 0) }
+    if rp_io_name(name) == 1 { mut r = rp_note(RP_IO, name + 0) }
+    if uri_starts_with(name, "__vec_") == 1 || bi_type(name + 0) != 0 { mut r = rp_float() }
+    mut r = 0
+}
+
+// 1 for a builtin that reads or changes a file, a socket or a process, or
+// waits for one, and for those that say what this run of the program is
+// (its number, its memory, bytes of chance).  Writing to a descriptor that
+// is there, closing one and the end of the program are not among them:
+// what a node prints is not what it gives.
+fn rp_io_name(name: string) (r: i64)
+{
+    mut r = 0
+    if uri_starts_with(name, "__socket_") == 1 { mut r = 1 }
+    if my_str_eq(name, "__socket_close") == 1 || my_str_eq(name, "__socket_inet") == 1 { mut r = 0 }
+    if uri_starts_with(name, "__os_") == 1 { mut r = 1 }
+    if my_str_eq(name, "__os_write") + my_str_eq(name, "__os_close") + my_str_eq(name, "__os_exit") > 0 { mut r = 0 }
+    if my_str_eq(name, "__os_alloc") + my_str_eq(name, "__os_release") + my_str_eq(name, "__os_mprotect") > 0 { mut r = 0 }
+    // the time is a matter of chance, which rp_builtin has said
+    if my_str_eq(name, "__os_time") == 1 { mut r = 0 }
+    if my_str_eq(name, "__poll") + my_str_eq(name, "__io_wait") + my_str_eq(name, "__io_wait_until") > 0 { mut r = 1 }
+    if my_str_eq(name, "__syscall") + my_str_eq(name, "__mem_peak") + my_str_eq(name, "__fcntl_set_nonblock") > 0 { mut r = 1 }
+}
+
+// The function or closure that ck_program looks at computes with floats:
+// one note for each.
+fn rp_float() (r: i64)
+{
+    mut r = 0
+    if g_rp_owner != 0 && g_rp_owner != g_rp_fown {
+        mut g_rp_fown = g_rp_owner
+        mut r = rp_note(RP_FLOAT, 0)
+    }
+}
+
+// 1 when the function f says repeatable (a contract of it).
+fn rp_repeatable(f: i64) (r: i64)
+{
+    let c: i64 = 0
+    mut r = 0
+    if f > 0 && f < g_ast_cap {
+        mut c = __mem_load(g_fn_contract + f * 8)
+        while c > 0 {
+            if ast_kind(c) == ND_CONTRACT && ast_val(c) == CONTRACT_REPEATABLE { mut r = 1 }
+            mut c = ast_b(c)
+        }
+    }
+}
+
+// 1 when f is an extern fn.
+fn rp_extern(f: i64) (r: i64)
+{
+    let l: i64 = 0
+    mut r = 0
+    mut l = g_ext_list
+    while l > 0 {
+        if ast_a(l) == f { mut r = 1 }
+        mut l = ast_b(l)
+    }
 }
 
 // 1 when the global g is one of a library (declared in a file in lib/).
@@ -102,16 +180,25 @@ fn rp_lib_global(g: i64) (r: i64)
 }
 
 // What the function or closure f does, with the functions it calls, into
-// g_rp_rd, g_rp_wr and g_rp_chance; the functions seen have the stamp.
+// g_rp_rd, g_rp_wr, g_rp_chance, g_rp_io, g_rp_ext and g_rp_float; the
+// functions seen have the stamp.  An extern fn has no code: one that is
+// not repeatable is noted, and each may compute with floats.  A function
+// that says repeatable is taken at its word.
 fn rp_walk(f: i64) (r: i64)
 {
     let p: i64 = 0
     let what: i64 = 0
     let v: i64 = 0
     mut r = 0
-    if f > 0 && g_rp_head != 0 {
+    if f > 0 && rp_extern(f) == 1 {
+        mut g_rp_float = 1
+        if rp_repeatable(f) == 0 && g_rp_ext == 0 { mut g_rp_ext = ast_val(f) }
+    } else if f > 0 && rp_repeatable(f) == 1 {
+        mut r = 0
+    } else if f > 0 && g_rp_head != 0 {
         if eg_mget(g_rp_seen, f) != g_rp_stamp {
             mut r = eg_mput(g_rp_seen, f, g_rp_stamp)
+            mut g_rp_top = g_rp_top + 1
             mut p = eg_mget(g_rp_head, f)
             while p > 0 {
                 mut p = g_rp_fact + (p - 1) * 32
@@ -130,13 +217,32 @@ fn rp_walk(f: i64) (r: i64)
                 } else if what == RP_CALL {
                     mut r = rp_walk(v)
                 } else if what == RP_CHANCE {
-                    if g_rp_chance == 0 { mut g_rp_chance = v }
+                    if g_rp_chance == 0 {
+                        mut g_rp_chance = v
+                        mut g_rp_in = rp_walk_name(f)
+                    }
+                } else if what == RP_IO {
+                    if g_rp_io == 0 {
+                        mut g_rp_io = v
+                        if g_rp_chance == 0 { mut g_rp_in = rp_walk_name(f) }
+                    }
+                } else if what == RP_FLOAT {
+                    mut g_rp_float = 1
                 }
                 mut p = __mem_load(p + 24)
             }
+            mut g_rp_top = g_rp_top - 1
         }
     }
     mut r = 0
+}
+
+// The name of the function f for a message about what rp_walk found in
+// it, 0 for the code that the walk began with and for a closure.
+fn rp_walk_name(f: i64) (r: i64)
+{
+    mut r = 0
+    if g_rp_top > 1 && ast_kind(f) != ND_CLOSURE { mut r = ast_val(f) }
 }
 
 // A new set of globals, empty.

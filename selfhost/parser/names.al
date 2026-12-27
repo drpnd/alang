@@ -205,6 +205,9 @@ const CONTRACT_OLD = 6      // the let of the hidden variable of an old(X)
 const CONTRACT_SECRET = 7   // secret NAME
 const CONTRACT_DECREASES = 8 // decreases E
 const CONTRACT_DEC_CHECK = 9 // the check of a decreases of a while
+const CONTRACT_REPEATABLE = 10 // repeatable: the function gives the same
+                            //   result for the same arguments, on the word of
+                            //   its library (=== Memo ===); no expression
 
 // The parts of the library that a graph names (gp_part_kind), and two
 // more kinds of nodes that the compiler makes.
@@ -252,6 +255,22 @@ const FAIL_STOP = 1         // fail: stop, the whole graph stops (the default)
 const FAIL_SKIP = 2         // fail: skip, the value is dropped
 const FAIL_RESTART = 3      // fail: restart(K, MS), the copy starts again
 const FAIL_EDGE = 4         // fail: EDGE, the text of the failure goes there
+
+// The bits of GN_FLAGS, what a node of a graph is besides its name.
+const NODE_GROUP = 1        // @HOST[]/NODE: its host is a group
+const NODE_SPAWN = 2        // spawn NAME
+const NODE_MEMO = 4         // NAME[memo]: a call that was done before is not
+                            //   done again (=== Memo ===)
+
+// What the place of a source or a sink names (gp_uri_kind).
+const URI_TCP_LISTEN = 1    // tcp-listen:PORT
+const URI_TCP = 2           // tcp:PORT
+const URI_FILE = 3          // file:PATH
+const URI_STDIN = 4
+const URI_STDOUT = 5
+const URI_UDP = 6           // udp:PORT
+const URI_LISTEN = 7        // listen:PORT
+const URI_STORE = 8         // store:NAME, a name of the store (lib/store.al)
 
 // The instructions of DFVM by their numbers in the bytecode
 // (dfvm/ASSEMBLY.md, "Instructions"; dfvm_mnemonic has their names in

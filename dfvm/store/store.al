@@ -22,10 +22,23 @@
 //                    the name holds nothing any more
 //   pin WHAT, unpin WHAT, pins
 //                    keep an object and what it reaches from the collector
+//   memo [TEXT]      the records of the memo table, a line each: the
+//                    call, its code (the program and the node), when it
+//                    was done (nanoseconds since 1970), how long it took
+//                    (nanoseconds), the blob of its result and its bytes,
+//                    how many objects the result names, and who did it.
+//                    With TEXT only the records whose code has that text
+//                    in it, such as the name of a node
+//   memo --drop CALL, memo --drop TEXT, memo --drop --all
+//                    take records away: the one of a call (64 hex digits),
+//                    those whose code has the text in it, or all.  The
+//                    calls run again; the collector takes their results
 //   gc [--keep-days N] [--grace SECONDS] [--dry-run]
 //                    take away what no name (or one of its versions of
-//                    the last N days, 7) and no pin reaches, when it is
-//                    older than SECONDS (3600)
+//                    the last N days, 7), no pin and no memo record of a
+//                    call that was used in those days reaches, when it is
+//                    older than SECONDS (3600); and the memo records that
+//                    nobody used in those days
 //   check [WHAT]     read the object, and what it reaches, and compare
 //                    with its id; without WHAT every object of the names
 //                    and the pins
@@ -490,6 +503,60 @@ fn hash_cmd(path: string) (r: Result<i64, string>) {
     mut r = Ok(0)
 }
 
+// The records of the memo table, or with drop their end: all of them,
+// the one of a call, or those whose code has the text in it.
+fn memo_cmd(args: [string]) (r: Result<i64, string>) {
+    let drop: bool = false
+    let all: bool = false
+    let text: string = 0
+    for a in args {
+        if str_eq(a, "--drop") {
+            mut drop = true
+        } else if str_eq(a, "--all") {
+            mut all = true
+        } else if text == 0 {
+            mut text = a
+        } else {
+            return Err("memo takes one TEXT, --drop CALL, --drop TEXT or --drop --all")
+        }
+    }
+    if (all && (!drop || text != 0)) || (drop && !all && text == 0) {
+        return Err("memo takes one TEXT, --drop CALL, --drop TEXT or --drop --all")
+    }
+    let id: [u8] = make([u8], 32)
+    let one: bool = drop && text != 0 && store_unhex(id, str_bytes(text))
+    if one {
+        if !memo_drop(store_obj(id, STORE_BLOB, 0)) {
+            return Err("the memo table has no record of this call")
+        }
+        println("1 records taken away")
+        return Ok(0)
+    }
+    let records: [Memo] = memo_list()?
+    let v: *Vec<Memo> = Vec::from(records)
+    v.sort(|a: Memo, b: Memo| a.time < b.time || (a.time == b.time && str_cmp(a.code, b.code) < 0))
+    let n: i64 = 0
+    for m in v.items() {
+        if text == 0 || str_find(m.code, text, 0) >= 0 {
+            if drop {
+                if memo_drop(m.key) {
+                    mut n = n + 1
+                }
+            } else {
+                let key: string = store_hex(m.key)
+                let res: string = store_hex(m.result)
+                println(format("{key} {m.code} {m.time} {m.took} {res} {m.result.len} {m.refs.len} {m.by}"))
+                str_free(key)
+                str_free(res)
+            }
+        }
+    }
+    if drop {
+        println(format("{n} records taken away"))
+    }
+    mut r = Ok(0)
+}
+
 fn number(s: string) (n: i64) {
     mut n = store_num(str_bytes(s))
     if n < 0 {
@@ -519,7 +586,7 @@ fn run(args: [string]) (r: Result<i64, string>) {
             mut i = i + 1
         } else if str_eq(a, "--link") {
             mut g_link = true
-        } else if str_eq(a, "--log") || str_eq(a, "--remove") {
+        } else if str_eq(a, "--log") || str_eq(a, "--remove") || str_eq(a, "--drop") || str_eq(a, "--all") {
             mut words[nw] = a
             mut nw = nw + 1
         } else if str_eq(a, "--keep-days") && has {
@@ -539,7 +606,7 @@ fn run(args: [string]) (r: Result<i64, string>) {
         mut i = i + 1
     }
     if nw == 0 {
-        return Err("usage: dfvm-store [--store DIR] put|get|ls|name|pin|unpin|pins|gc|check|hash ... (see dfvm/store/store.al)")
+        return Err("usage: dfvm-store [--store DIR] put|get|ls|name|pin|unpin|pins|memo|gc|check|hash ... (see dfvm/store/store.al)")
     }
     let cmd: string = words[0]
     let rest: [string] = words[1..nw]
@@ -573,7 +640,9 @@ fn run(args: [string]) (r: Result<i64, string>) {
         if dry {
             mut verb = "would be taken away"
         }
-        println(format("{g.kept} objects stay, {g.removed} {verb} ({g.bytes} bytes), {g.versions} old versions of names"))
+        println(format("{g.kept} objects stay, {g.removed} {verb} ({g.bytes} bytes), {g.versions} old versions of names, {g.records} memo records"))
+    } else if str_eq(cmd, "memo") {
+        memo_cmd(rest)?
     } else if str_eq(cmd, "check") && rest.len <= 1 {
         check_cmd(rest)?
     } else if str_eq(cmd, "hash") && rest.len == 1 {

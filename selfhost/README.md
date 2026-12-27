@@ -61,6 +61,7 @@ The files in the order the compiler works:
 | `graph_export.al` | the graph of the program as JSON (`--emit-graph`) |
 | `deadlock.al` | the check for graphs that wait for ever |
 | `repeat.al` | the globals that the nodes of a graph share, and whether a graph gives the same output in every run |
+| `memo.al` | the store in a graph: nodes that say `memo` (the rules that make the same value give the same result, the id of the program, a SHA-256 of its texts) and the sources and sinks of names of the store, for `lib/graph_store.al` |
 | `secrets.al` | the check that time does not depend on a secret |
 | `prove.al` | the proof obligations of contracts for an SMT solver (`--emit-vc`) |
 | `parser.al` | the command line and `main` |

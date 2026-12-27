@@ -342,7 +342,10 @@ fn gp_part_closure(i: i64) (r: i64)
         mut c = gp_write_first(gp_first_edge(nd, 1), tout, c, __mem_load(nd + GN_LINE))
         mut a0 = 0
     }
-    if kind >= PART_ZIP {
+    if mm_place(nd) == 1 {
+        // a name of the store (=== Memo ===)
+        mut r = mm_place_closure(i)
+    } else if kind >= PART_ZIP {
         mut r = gp_new_closure(i)
     } else if p == 1 {
         mut p = 0
@@ -1164,7 +1167,7 @@ fn gp_write() (r: i64)
             if copies == 0 { mut copies = emit_int(1) }
             mut f = emit_call("graph_node", emit_stmtlist(emit_str(__mem_load(nd)), gp_args(emit_str(host), copies, emit_int(i))))
             mut r = gp_stmt(emit_let(gp_node_var(i), TY_I64, f))
-            if __mem_load(nd + GN_FLAGS) == 1 {
+            if (__mem_load(nd + GN_FLAGS) & NODE_GROUP) != 0 {
                 mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
             }
             if __mem_load(g_gp_nopt + i * 64) != 0 { mut r = gp_write_order(i) }
@@ -1172,6 +1175,7 @@ fn gp_write() (r: i64)
             if __mem_load(g_gp_nopt + i * 64 + 48) == 1 { mut r = gp_write_state(i) }
             mut r = gp_port_calls("graph_in", i, __mem_load(nd + GN_READS))
             mut r = gp_port_calls("graph_out", i, __mem_load(nd + GN_WRITES))
+            if (__mem_load(nd + GN_FLAGS) & NODE_MEMO) != 0 { mut r = mm_write(i) }
             mut f = gp_function(__mem_load(nd))
             if __mem_load(nd + GN_PART) == 0 {
                 mut w = 0
@@ -1232,7 +1236,7 @@ fn gp_write() (r: i64)
 // --- runs of functions as one node ---
 //
 // A run of nodes that are functions of one value, map(F) or filter(F),
-// each with one copy on the host of the graph, no options, words on its
+// each with one copy on the host of the graph, no options (memo is one), words on its
 // edges (no struct, slice or message), where each edge between two of
 // them has the one as its only writer and the other as its only reader,
 // is one node of the library (PART_CHAIN): it applies the steps in turn to
@@ -1491,6 +1495,7 @@ fn gp_write_policy(i: i64) (r: i64)
 // when the graph has ended:
 //   fn NAME(PARAMETERS) (graph.r: i64) {
 //       graph_begin(NAME, 0, 0)
+//       graph_store_begin()      in a program whose graphs use the store
 //       mut graph.r = NAME.graph(PARAMETERS)
 //       mut graph.r = graph_run()
 //   }
@@ -1535,6 +1540,9 @@ fn gp_write_call() (r: i64)
     if ok == 1 {
         mut body = emit_stmtlist(gp_set("graph.r", emit_call("graph_run", 0)), 0)
         mut body = emit_stmtlist(gp_set("graph.r", emit_call(gp_fn_name(g_gp_name), args)), body)
+        // the folder of the store, before the threads of the graph start
+        // (=== Memo ===)
+        if g_gp_store == 1 { mut body = emit_stmtlist(emit_call("graph_store_begin", 0), body) }
         mut body = emit_stmtlist(emit_call("graph_begin", gp_args(emit_str(g_gp_name), emit_int(0), emit_int(0))), body)
         mut g_is_coro = 0
         mut f = emit_func(g_gp_name, params, gp_args(emit_param("graph.r", TY_I64), 0, 0), body)
@@ -1636,6 +1644,7 @@ fn gp_lower() (r: i64)
             mut r = gp_open(g_gp_main - 1)
             mut body = emit_stmtlist(gp_set("graph.r", emit_call("graph_run", 0)), 0)
             mut body = emit_stmtlist(gp_set("graph.r", emit_call(gp_fn_name(g_gp_name), 0)), body)
+            if g_gp_store == 1 { mut body = emit_stmtlist(emit_call("graph_store_begin", 0), body) }
             mut f = gp_args(emit_str(g_gp_name), emit_ident("graph.argc"), emit_ident("graph.argv"))
             mut body = emit_stmtlist(emit_call("graph_begin", f), body)
             mut params = gp_args(emit_param("graph.argc", TY_I64), emit_param("graph.argv", TY_I64), 0)

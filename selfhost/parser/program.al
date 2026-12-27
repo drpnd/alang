@@ -296,13 +296,15 @@ fn parse_package() (r: i64)
 // and that the host gives it: JavaScript on the web, another object file
 // on the other systems.  It has no body.  The declaration says how many
 // arguments a call has and their types, and it goes into the DFVM
-// assembly (".extern") when the program calls the function.
+// assembly (".extern") when the program calls the function.  The word
+// repeatable behind it is the one contract that it may have.
 fn parse_extern_decl() (r: i64)
 {
     let name: i64 = 0
     let params: i64 = 0
     let rets: i64 = 0
     let nd: i64 = 0
+    let rep: i64 = 0
     mut r = advance()
     if is_kw(KW_FN) == 1 {
         mut r = advance()
@@ -317,9 +319,15 @@ fn parse_extern_decl() (r: i64)
         if is_op('(') == 1 {
             mut rets = parse_params()
         }
+        // repeatable: the same arguments give the same result (=== Memo ===)
+        if contract_word() == CONTRACT_REPEATABLE {
+            mut rep = emit_contract(CONTRACT_REPEATABLE, 0, 0, cur_line())
+            mut r = advance()
+        }
         if name > 0 {
             mut nd = emit_node(ND_FUNC, name + 0, params, rets, 0)
             if nd < g_ast_cap { __mem_store(g_fn_where + nd * 8, where_now()) }
+            if nd < g_ast_cap { __mem_store(g_fn_contract + nd * 8, rep) }
             mut g_ext_list = emit_stmtlist(nd, g_ext_list)
         }
     } else {
@@ -1741,6 +1749,8 @@ fn init_parser1() (r: i64)
     mut g_route_state = malloc(8192)
     mut g_route_tok = malloc(65536)
     mut g_files = malloc(8192)
+    mut g_file_src = malloc(8192)
+    mut g_file_len = malloc(8192)
     mut g_fn_where = malloc(1048576)
     mut g_fn_contract = malloc(1048576)
     mut g_glob_where = malloc(4096)
@@ -1765,6 +1775,9 @@ fn file_add(path: string) (r: i64)
         mut r = g_cur_file
     } else {
         __mem_store(g_files + g_file_n * 8, path)
+        // its text is the one that is read now
+        __mem_store(g_file_src + g_file_n * 8, g_src)
+        __mem_store(g_file_len + g_file_n * 8, g_size)
         mut g_cur_file = g_file_n
         mut g_file_n = g_file_n + 1
     }
@@ -1921,6 +1934,7 @@ fn do_parse(arg1_ptr: string) (r: i64)
 {
     let fp: i64 = 0
     let lib: string = "lib/graph.al"
+    let store: string = "lib/graph_store.al"
     mut fp = -1
     if arg1_ptr == 0 {
         mut r = compile_error("no input file", 0)
@@ -1954,6 +1968,11 @@ fn do_parse(arg1_ptr: string) (r: i64)
         if g_gp_graphs > 0 && gp_function("graph_run") == 0 {
             mut r = import_file(lib + 0)
         }
+        // and one whose nodes say memo, or read and write names of the
+        // store, has lib/graph_store.al (=== Memo ===)
+        if g_gp_store == 1 && gp_function("graph_memo") == 0 {
+            mut r = import_file(store + 0)
+        }
         // Option, Result and their functions (=== The prelude ===)
         mut r = prelude_read()
         // what format and buf_format call (=== Formatting ===)
@@ -1961,6 +1980,8 @@ fn do_parse(arg1_ptr: string) (r: i64)
         // parser --test: the main of the tests (=== Test functions ===)
         if g_test_on == 1 { mut r = test_read_runner() }
         mut r = ty_resolve()
+        // the texts of the program are all read (mm_program_id)
+        mut g_mm_files = g_file_n
         if g_gp_graphs > 0 { mut r = gp_lower() }
         mut g_reading = 0
         mut r = 0

@@ -3298,11 +3298,11 @@ done
 compile_fails "error_graph_source_uri" \
     'import "lib/graph.al"
 graph g { source("x") |> sink("stdout") }' \
-    "line 2: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT or stdin: x"
+    "line 2: a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT, store:NAME or stdin: x"
 compile_fails "error_graph_sink_uri" \
     'import "lib/graph.al"
 graph g { source("file:x") |> sink("out") }' \
-    "line 2: a sink is stdout, file:PATH, tcp:PORT or udp:PORT: out"
+    "line 2: a sink is stdout, file:PATH, tcp:PORT, udp:PORT or store:NAME: out"
 compile_fails "error_graph_without_sink" \
     'import "lib/graph.al"
 graph g { source("file:x") }' \
@@ -7647,6 +7647,119 @@ compile_and_run_fails "frame_index_out_of_range" 'kernel fn k(n: i64) (r: i64) {
     mut r = s[n]
 }
 fn main() (r: i64) { println(k(3)) mut r = k(4) }' 101 "frame_index_out_of_range.al:3: index 4 out of range for length 4"
+
+
+# The store in a graph (lib/graph_store.al, which the compiler takes in):
+# NAME[memo], source("store:NAME") and sink("store:NAME").  The store of
+# these programs is a folder of the suite.
+export ALANG_STORE="$TMPDIR/store"
+MEMO_PRE='coro rows(out: chan<i64>, n: i64) { for y in 0..n { chan_send(out, y) } }
+fn show(x: i64) { println(x) }
+let g_count: i64 = 0'
+compile_and_run "memo_function" "$MEMO_PRE"'
+fn triple(x: i64) (r: i64) { mut r = x * 3 }
+graph main { rows(4) |> triple[memo] |> show }' '0 3 6 9'
+compile_and_run "memo_function_again" "$MEMO_PRE"'
+fn triple(x: i64) (r: i64) { mut r = x * 3 }
+graph main { rows(4) |> triple[memo] |> show }' '0 3 6 9'
+compile_and_run "memo_copies_ordered_and_parts" "$MEMO_PRE"'
+fn triple(x: i64) (r: i64) { mut r = x * 3 }
+graph main { rows(6) |> triple[3, ordered, memo] |> filter[memo](|v: i64| v % 2 == 0) |> map[memo](|v: i64| v + 1) |> show }' '1 7 13'
+compile_and_run "store_sink_then_source" "$MEMO_PRE"'
+graph put(n: i64) { rows(n) |> map(|v: i64| v * v) |> sink("store:tests/squares") }
+graph get(k: i64) { source("store:tests/squares") |> show }
+fn main() (r: i64) {
+    mut r = put(5)
+    if r == 0 { mut r = get(0) }
+}' '0 1 4 9 16'
+compile_and_run "repeatable_function" "$MEMO_PRE"'
+fn stamp() (r: i64) repeatable { mut r = __clock_ns() * 0 }
+fn f(x: i64) (r: i64) requires x >= 0 repeatable { mut r = x + stamp() }
+graph main { rows(3) |> f[memo] |> show }' '0 1 2'
+compile_only "repeatable_extern" 'extern fn host_op(x: i64) (r: i64) repeatable
+extern fn host_log(x: i64)
+fn main() (r: i64) { mut r = 0 }'
+memo_error() {
+    compile_fails "memo_$1" "$MEMO_PRE
+$2" "$3"
+}
+memo_error coroutine 'coro twice(from: chan<i64>, to: chan<i64>) { for v in from { chan_send(to, v * 2) } }
+graph main { rows(3) |> twice[2, memo] |> show }' \
+    'line 5: memo is for a function of one value, map(F) or filter(F); a coroutine may keep what it has from one value to the next, so the compiler cannot say that the same value gives the same result: twice'
+memo_error clock 'fn f(x: i64) (r: i64) { mut r = x + __clock_ns() }
+graph main { rows(3) |> f[memo] |> show }' \
+    'line 5: f says memo, and it uses a value that depends on time or chance, so the same value of the edge may give another result: __clock_ns'
+memo_error clock_in_a_call 'fn now() (r: i64) { mut r = __time_ns() }
+fn f(x: i64) (r: i64) { mut r = x + now() }
+graph main { rows(3) |> f[memo] |> show }' \
+    'line 6: f says memo, and it uses a value that depends on time or chance, so the same value of the edge may give another result (in now): __time_ns'
+memo_error file 'fn f(x: i64) (r: i64) { mut r = x + __os_open("/etc/hosts", 0) }
+graph main { rows(3) |> f[memo] |> show }' \
+    'line 5: f says memo, and it reads or changes a file, a socket or a process, so the same value of the edge may give another result (the objects of the store never change: what reads and writes them is allowed): __os_open'
+memo_error store_name 'fn f(x: i64) (r: i64) {
+    mut r = x
+    if let Ok(n) = name_get("a") { mut r = n.version }
+}
+graph main { rows(3) |> f[memo] |> show }' \
+    'line 8: f says memo, and it reads or changes a file, a socket or a process'
+memo_error global_changed 'fn f(x: i64) (r: i64) { mut g_count = g_count + 1
+ mut r = x }
+graph main { rows(3) |> f[memo] |> show }' \
+    'line 6: f says memo, and it changes a global: a node that says memo keeps nothing from one value to the next: g_count'
+memo_error global_read 'fn bump() { mut g_count = g_count + 1 }
+fn f(x: i64) (r: i64) { mut r = x + g_count }
+graph main { rows(3) |> f[memo] |> show }' \
+    'line 6: f says memo, and it reads a global that the program changes, so the same value of the edge may give another result: g_count'
+memo_error extern 'extern fn host_op(x: i64) (r: i64)
+fn f(x: i64) (r: i64) { mut r = host_op(x) }
+graph main { rows(3) |> f[memo] |> show }' \
+    'line 6: f says memo, and it calls an extern fn that its library does not mark as repeatable (extern fn NAME(...) (...) repeatable): host_op'
+memo_error state 'struct S { n: i64 }
+coro acc(from: chan<i64>, to: chan<i64>, s: *S) { for v in from { chan_send(to, v) } }
+graph main { rows(3) |> acc[1, state, memo] |> show }' \
+    'line 6: a node with state keeps what it has from one value to the next, so the same value may give another result: state and memo do not go together: acc'
+memo_error fail 'fn f(x: i64) (r: i64) { mut r = x }
+graph main { rows(3) |> f[1, memo, fail: skip] |> show }' \
+    'line 5: a node that says memo stops the graph when it fails: fail: and memo do not go together: f'
+memo_error group 'fn f(x: i64) (r: i64) { mut r = x }
+graph main { rows(3) |> @w[]/f[0, memo] |> show }' \
+    'line 5: memo on a group of hosts is not built yet: the hub would have to know which host still holds the objects of a result; a node on one host can say memo: f'
+memo_error spawn 'coro one(to: chan<i64>, v: i64) { chan_send(to, v) }
+graph main { rows(3) |> spawn one[4, memo] |> show }' \
+    'line 5: memo is for a function of one value, map(F) or filter(F); spawn starts a copy for every value, whose results the library does not gather yet: one'
+memo_error reduce 'graph main { rows(3) |> reduce[memo](|v, a| v + a, 0) |> show }' \
+    'line 4: memo is for a function of one value, map(F) or filter(F); reduce keeps what it has from one value to the next'
+memo_error ticks 'graph main { ticks[memo](10) |> show }' \
+    'line 4: memo is for a function of one value, map(F) or filter(F); ticks sends when the time comes'
+memo_error no_edge_written 'graph main { rows(3) |> show[memo] }' \
+    'line 4: a node that says memo writes an edge: what it sends for a value is what is remembered: show'
+memo_error value_of_the_graph 'graph main { let k: i64 = graph_num(0, 2)
+ rows(3) |> map[memo](|v| v * k) |> show }' \
+    'line 5: the closure of a node that says memo uses a value of the graph, which may differ from run to run: the value of the edge is all that the key of a call holds: k'
+memo_error function_value 'graph main { let h = |v: i64| v + 1
+ rows(3) |> map[memo](h) |> show }' \
+    'line 5: F of a node that says memo is the name of a function or a closure: the compiler reads its code: map(F)'
+memo_error twice 'fn f(x: i64) (r: i64) { mut r = x }
+graph main { rows(3) |> f[memo, memo] |> show }' \
+    'line 5: a node says memo once: f'
+memo_error slice_on_the_edge 'fn f(x: i64) (r: [i64]) { mut r = make([i64], 2) }
+fn g(x: [i64]) { println(x.len) }
+graph main { rows(3) |> f[memo] |> g }' \
+    'line 6: a node that says memo is remembered by the bytes of the values it reads and writes, so its edges carry numbers, bool, string, msg and structs of numbers: f'
+memo_error sink_copies 'graph main { rows(3) |> sink[2]("store:a") }' \
+    'line 4: sink("store:NAME") makes one object of all the values and gives it the name when the graph ends: it has one copy'
+memo_error sink_group 'graph main { rows(3) |> @w[]/sink("store:a") }' \
+    'line 4: sink("store:NAME") makes one object of all the values and gives it the name when the graph ends: it runs on one host, not on a group'
+memo_error source_copies 'graph main { source[3]("store:a") |> show }' \
+    'line 4: source("store:NAME") gives what the name holds once: it has one copy, on one host'
+memo_error sink_no_name 'graph main { rows(3) |> sink("store:") }' \
+    'line 4: tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), file: a path, and store: a name: store:'
+memo_error sink_of_strings 'fn f(x: i64) (r: string) { mut r = "a" }
+graph main { rows(3) |> f |> sink("store:a") }' \
+    'line 5: a source or a sink of the store has the values of a blob, numbers, bool and structs of numbers, or the entries of a tree, references (Ref<T>, StoreObj), and its edge carries: string'
+compile_fails "repeatable_of_a_while" 'fn f(x: i64) (r: i64) { while x > 0 repeatable { mut x = x - 1 } mut r = x }
+fn main() (r: i64) { mut r = f(1) }' 'line 1: requires, ensures and secret stand after the results of a function, before its {'
+unset ALANG_STORE
 
 set -e
 

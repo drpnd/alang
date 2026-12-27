@@ -87,6 +87,8 @@ fn ty_at(nd: i64) (r: i64)
 fn ck_set(nd: i64, t: i64) (r: i64)
 {
     __mem_store(g_ast_ty + nd * 8, t + 1)
+    // the function computes with floats (=== Graphs that repeat ===)
+    if t == TY_F32 || t == TY_F64 || t == TY_FLOAT || t == TY_BF16 || t == TY_F32X8 { mut r = rp_float() }
     mut r = nd
 }
 

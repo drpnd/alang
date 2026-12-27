@@ -2329,6 +2329,12 @@ fn parse_stmt_kind() (r: i64)
 //                   time of the program may not depend on it (=== Secrets
 //                   and time ===); a is the name, one contract for each
 //                   name of secret A, B
+//   10 repeatable   after the results of a function, and of an extern fn:
+//                   the function gives the same result for the same
+//                   arguments and does nothing else that counts, on the
+//                   word of its library; a node that says memo may call
+//                   it, and the compiler does not look into it (=== Memo
+//                   ===).  It has no expression
 // The contracts of a function are in g_fn_contract, those of a while in
 // its field c.  requires, ensures, invariant and old are names everywhere
 // else.  The type pass checks that each E is a bool; the code checks them
@@ -2347,6 +2353,7 @@ fn contract_word() (r: i64)
         if my_str_eq(cur_val(), "invariant") == 1 { mut r = CONTRACT_INVARIANT }
         if my_str_eq(cur_val(), "secret") == 1 { mut r = CONTRACT_SECRET }
         if my_str_eq(cur_val(), "decreases") == 1 { mut r = CONTRACT_DECREASES }
+        if my_str_eq(cur_val(), "repeatable") == 1 { mut r = CONTRACT_REPEATABLE }
     }
 }
 
@@ -2374,6 +2381,7 @@ fn parse_contracts(place: i64) (r: i64)
         mut what = contract_word()
         mut go = 0
         if place == 1 && (what == CONTRACT_REQUIRES || what == CONTRACT_ENSURES || what == CONTRACT_SECRET || what == CONTRACT_DECREASES) { mut go = 1 }
+        if place == 1 && what == CONTRACT_REPEATABLE { mut go = 1 }
         if place == 3 && (what == CONTRACT_INVARIANT || what == CONTRACT_DECREASES) { mut go = 1 }
         if go == 0 && what > 0 {
             if place == 1 {
@@ -2383,7 +2391,17 @@ fn parse_contracts(place: i64) (r: i64)
             }
             mut r = advance()
         }
-        if go == 1 && what == CONTRACT_SECRET {
+        if go == 1 && what == CONTRACT_REPEATABLE {
+            // the word alone
+            mut c = emit_contract(CONTRACT_REPEATABLE, 0, 0, cur_line())
+            mut r = advance()
+            if first == 0 {
+                mut first = c
+            } else {
+                put_b(last, c)
+            }
+            mut last = c
+        } else if go == 1 && what == CONTRACT_SECRET {
             // secret A, B: the names of parameters
             mut line = cur_line()
             mut r = advance()

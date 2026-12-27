@@ -49,8 +49,9 @@ const GN_COPIES = 24        // how many copies (0: one)
 const GN_ARGS = 32          // the arguments
 const GN_READS = 40         // the ports read
 const GN_WRITES = 48        // the ports written
-const GN_FLAGS = 56         // 1 when the host is a group, + 2 for spawn
-                            //   NAME
+const GN_FLAGS = 56         // NODE_GROUP when the host is a group, +
+                            //   NODE_SPAWN for spawn NAME, + NODE_MEMO for
+                            //   NAME[memo]
 const GN_NAMES = 64         // the names in the arguments (clo_free_names)
 const GN_GRAPH = 72         // the graph that the node is, plus 1 (0: none)
 const GN_PART = 80          // the part of the library that it is
@@ -97,6 +98,11 @@ let g_gp_pck_cap: i64 = 0   //   of the part, the types of the edges it
 let g_gp_rcoro: i64 = 0     // for every route two words: 1 when its
                             //   coroutine as a node is written, with one
                             //   edge and with one for each arm
+let g_gp_store: i64 = 0     // 1 when a graph of the program has a node
+                            //   with memo, or a source or a sink of a
+                            //   name of the store: do_parse takes
+                            //   lib/graph_store.al in (=== Memo ===)
+let g_gp_omemo: i64 = 0     // gp_parse_opts: 1 when the options had memo
 
 // A program may have several graphs.  The variables above and the places
 // below are those of one of them, the open one; the others wait in records
@@ -825,7 +831,12 @@ fn gp_parse_node() (r: i64)
             mut tc = g_tok_idx
             mut e = advance()
             if gp_opt_word() == 0 { __mem_store(nd + GN_COPIES, parse_expr()) }
+            mut g_gp_omemo = 0
             mut e = gp_parse_opts(g_gp_nopt + g_gp_nodes * 64, line, name)
+            if g_gp_omemo == 1 {
+                __mem_store(nd + GN_FLAGS, __mem_load(nd + GN_FLAGS) | NODE_MEMO)
+                mut g_gp_store = 1
+            }
             if is_op(']') == 1 {
                 mut e = advance()
             } else {
@@ -838,6 +849,9 @@ fn gp_parse_node() (r: i64)
             __mem_store(nd + GN_ARGS, gp_parse_args(name))
             __mem_store(nd + GN_NAMES, clo_free_names(ta, g_tok_idx, 0, 0))
             mut ta = (ta << 20) + g_tok_idx - 1
+            // source("store:NAME") and sink("store:NAME") need the library
+            // of the store
+            if gp_store_place(nd) == 1 { mut g_gp_store = 1 }
         }
         // state: the library gives the last parameter, graph_state()
         if __mem_load(g_gp_nopt + g_gp_nodes * 64 + 48) == 1 {
@@ -865,15 +879,32 @@ fn gp_parse_node() (r: i64)
     }
 }
 
+// 1 when the node nd is source("store:NAME") or sink("store:NAME"), with
+// the place written as a string.
+fn gp_store_place(nd: i64) (r: i64)
+{
+    let a: i64 = 0
+    mut r = 0
+    if my_str_eq(__mem_load(nd), "source") == 1 || my_str_eq(__mem_load(nd), "sink") == 1 {
+        mut a = __mem_load(nd + GN_ARGS)
+        if a > 0 { mut a = ast_a(a) }
+        if a > 0 {
+            if ast_kind(a) == ND_STR {
+                if uri_starts_with(ast_val(a), "store:") == 1 { mut r = 1 }
+            }
+        }
+    }
+}
+
 // 1 when the current token begins an option of a node in its brackets:
-// ordered, by F, fail: HOW.
+// ordered, by F, state, memo, fail: HOW.
 fn gp_opt_word() (r: i64)
 {
     let k: i64 = 0
     mut r = 0
     if cur_type() == TK_IDENT {
         mut k = __mem_load(g_tok_type + (g_tok_idx + 1) * 8)
-        if my_str_eq(cur_val(), "ordered") == 1 || my_str_eq(cur_val(), "state") == 1 {
+        if my_str_eq(cur_val(), "ordered") == 1 || my_str_eq(cur_val(), "state") == 1 || my_str_eq(cur_val(), "memo") == 1 {
             if tok_is_op(g_tok_idx + 1, ',') == 1 || tok_is_op(g_tok_idx + 1, ']') == 1 { mut r = 1 }
         }
         if my_str_eq(cur_val(), "by") == 1 {
@@ -885,7 +916,8 @@ fn gp_opt_word() (r: i64)
 
 // The options of a node behind its number of copies, each behind a comma,
 // into the 64 bytes at o (g_gp_nopt): ordered, by F, state, fail: stop,
-// fail: skip, fail: restart(K, MS), fail: EDGE.
+// fail: skip, fail: restart(K, MS), fail: EDGE.  memo sets g_gp_omemo: it
+// is a bit of GN_FLAGS of the node.
 fn gp_parse_opts(o: i64, line: i64, name: i64) (r: i64)
 {
     let more: i64 = 1
@@ -903,8 +935,12 @@ fn gp_parse_opts(o: i64, line: i64, name: i64) (r: i64)
         mut first = 0
         if more == 1 {
             if gp_opt_word() == 0 {
-                mut w = unexpected("an option of a node is ordered, by F, state or fail: stop, skip, restart(K, MS) or an edge")
+                mut w = unexpected("an option of a node is ordered, by F, state, memo or fail: stop, skip, restart(K, MS) or an edge")
                 mut more = 0
+            } else if my_str_eq(cur_val(), "memo") == 1 {
+                mut w = advance()
+                if g_gp_omemo != 0 { mut w = error_at(line, "a node says memo once", name) }
+                mut g_gp_omemo = 1
             } else if my_str_eq(cur_val(), "state") == 1 {
                 mut w = advance()
                 if __mem_load(o + 48) != 0 { mut w = error_at(line, "a node says state once", name) }

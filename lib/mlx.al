@@ -116,61 +116,66 @@ const MLX_ARGMIN = 5
 const MLX_PROD = 6
 const MLX_LOGSUMEXP = 7
 
-// The functions of tools/mlx/alang_mlx.cpp.
+// The functions of tools/mlx/alang_mlx.cpp.  Those that make, compute,
+// read and free arrays say repeatable: the same arguments give the same
+// array, so a node of a graph that says memo may call them (SYNTAX.md,
+// "The store in a graph"); its key has the name of the chip, which names
+// the GPU.  Those that say or change how the machine computes (the GPU or
+// the CPU, TF32, the limits) and those that read or write files do not.
 extern fn amx_gpu() (r: i64)
 extern fn amx_use_gpu(on: i64) (r: i64)
 extern fn amx_fast_f32(on: i64) (r: i64)
 extern fn amx_info(key: string) (r: string)
 extern fn amx_memory(which: i64) (r: i64)
-extern fn amx_error() (r: string)
-extern fn amx_clear()
-extern fn amx_free(h: i64)
-extern fn amx_mark() (r: i64)
-extern fn amx_release(mark: i64) (r: i64)
-extern fn amx_keep(h: i64)
+extern fn amx_error() (r: string) repeatable
+extern fn amx_clear() repeatable
+extern fn amx_free(h: i64) repeatable
+extern fn amx_mark() (r: i64) repeatable
+extern fn amx_release(mark: i64) (r: i64) repeatable
+extern fn amx_keep(h: i64) repeatable
 extern fn amx_count() (r: i64)
-extern fn amx_from_f32(data: [f32], shape: [i64]) (r: i64)
-extern fn amx_from_i32(data: [i32], shape: [i64]) (r: i64)
-extern fn amx_scalar(x: f64, t: i64) (r: i64)
-extern fn amx_fill(shape: [i64], what: i64, x: f64, t: i64) (r: i64)
-extern fn amx_arange(start: f64, stop: f64, step: f64, t: i64) (r: i64)
-extern fn amx_eye(n: i64, t: i64) (r: i64)
-extern fn amx_random(shape: [i64], what: i64, a: f64, b: f64, seed: i64) (r: i64)
+extern fn amx_from_f32(data: [f32], shape: [i64]) (r: i64) repeatable
+extern fn amx_from_i32(data: [i32], shape: [i64]) (r: i64) repeatable
+extern fn amx_scalar(x: f64, t: i64) (r: i64) repeatable
+extern fn amx_fill(shape: [i64], what: i64, x: f64, t: i64) (r: i64) repeatable
+extern fn amx_arange(start: f64, stop: f64, step: f64, t: i64) (r: i64) repeatable
+extern fn amx_eye(n: i64, t: i64) (r: i64) repeatable
+extern fn amx_random(shape: [i64], what: i64, a: f64, b: f64, seed: i64) (r: i64) repeatable
 extern fn amx_load(path: string) (r: i64)
 extern fn amx_save(h: i64, path: string) (r: i64)
-extern fn amx_eval(h: i64) (r: i64)
-extern fn amx_to_f32(h: i64, out: [f32]) (r: i64)
-extern fn amx_to_i32(h: i64, out: [i32]) (r: i64)
-extern fn amx_item(h: i64) (r: f64)
-extern fn amx_shape(h: i64, out: [i64]) (r: i64)
-extern fn amx_size(h: i64) (r: i64)
-extern fn amx_dtype(h: i64) (r: i64)
-extern fn amx_op2(op: i64, a: i64, b: i64) (r: i64)
-extern fn amx_op1(op: i64, a: i64) (r: i64)
-extern fn amx_reduce(op: i64, a: i64, axis: i64, keep: i64) (r: i64)
-extern fn amx_softmax(a: i64, axis: i64) (r: i64)
-extern fn amx_where(c: i64, a: i64, b: i64) (r: i64)
-extern fn amx_astype(a: i64, t: i64) (r: i64)
-extern fn amx_reshape(a: i64, shape: [i64]) (r: i64)
-extern fn amx_transpose(a: i64, axes: [i64]) (r: i64)
-extern fn amx_expand(a: i64, axis: i64) (r: i64)
-extern fn amx_slice(a: i64, start: [i64], stop: [i64]) (r: i64)
-extern fn amx_take(a: i64, idx: i64, axis: i64) (r: i64)
-extern fn amx_concat(hs: [i64], axis: i64) (r: i64)
-extern fn amx_norm(kind: i64, x: i64, w: i64, b: i64, eps: f64) (r: i64)
+extern fn amx_eval(h: i64) (r: i64) repeatable
+extern fn amx_to_f32(h: i64, out: [f32]) (r: i64) repeatable
+extern fn amx_to_i32(h: i64, out: [i32]) (r: i64) repeatable
+extern fn amx_item(h: i64) (r: f64) repeatable
+extern fn amx_shape(h: i64, out: [i64]) (r: i64) repeatable
+extern fn amx_size(h: i64) (r: i64) repeatable
+extern fn amx_dtype(h: i64) (r: i64) repeatable
+extern fn amx_op2(op: i64, a: i64, b: i64) (r: i64) repeatable
+extern fn amx_op1(op: i64, a: i64) (r: i64) repeatable
+extern fn amx_reduce(op: i64, a: i64, axis: i64, keep: i64) (r: i64) repeatable
+extern fn amx_softmax(a: i64, axis: i64) (r: i64) repeatable
+extern fn amx_where(c: i64, a: i64, b: i64) (r: i64) repeatable
+extern fn amx_astype(a: i64, t: i64) (r: i64) repeatable
+extern fn amx_reshape(a: i64, shape: [i64]) (r: i64) repeatable
+extern fn amx_transpose(a: i64, axes: [i64]) (r: i64) repeatable
+extern fn amx_expand(a: i64, axis: i64) (r: i64) repeatable
+extern fn amx_slice(a: i64, start: [i64], stop: [i64]) (r: i64) repeatable
+extern fn amx_take(a: i64, idx: i64, axis: i64) (r: i64) repeatable
+extern fn amx_concat(hs: [i64], axis: i64) (r: i64) repeatable
+extern fn amx_norm(kind: i64, x: i64, w: i64, b: i64, eps: f64) (r: i64) repeatable
 extern fn amx_version() (r: string)
 extern fn amx_limit(which: i64, bytes: i64) (r: i64)
-extern fn amx_eval_all(hs: [i64]) (r: i64)
-extern fn amx_from_bytes(data: [u8], shape: [i64], t: i64) (r: i64)
-extern fn amx_slice_update(a: i64, u: i64, start: [i64], stop: [i64]) (r: i64)
-extern fn amx_rope(x: i64, dims: i64, traditional: i64, base: f64, scale: f64, offset: i64, freqs: i64) (r: i64)
-extern fn amx_sdpa(q: i64, k: i64, v: i64, scale: f64, mask: i64, causal: i64) (r: i64)
-extern fn amx_quantize(w: i64, group: i64, bits: i64, out: [i64]) (r: i64)
-extern fn amx_qmatmul(x: i64, w: i64, s: i64, b: i64, transpose: i64, group: i64, bits: i64) (r: i64)
-extern fn amx_dequantize(w: i64, s: i64, b: i64, group: i64, bits: i64) (r: i64)
-extern fn amx_kernel(name: string, inputs: string, outputs: string, source: string, header: string) (r: i64)
+extern fn amx_eval_all(hs: [i64]) (r: i64) repeatable
+extern fn amx_from_bytes(data: [u8], shape: [i64], t: i64) (r: i64) repeatable
+extern fn amx_slice_update(a: i64, u: i64, start: [i64], stop: [i64]) (r: i64) repeatable
+extern fn amx_rope(x: i64, dims: i64, traditional: i64, base: f64, scale: f64, offset: i64, freqs: i64) (r: i64) repeatable
+extern fn amx_sdpa(q: i64, k: i64, v: i64, scale: f64, mask: i64, causal: i64) (r: i64) repeatable
+extern fn amx_quantize(w: i64, group: i64, bits: i64, out: [i64]) (r: i64) repeatable
+extern fn amx_qmatmul(x: i64, w: i64, s: i64, b: i64, transpose: i64, group: i64, bits: i64) (r: i64) repeatable
+extern fn amx_dequantize(w: i64, s: i64, b: i64, group: i64, bits: i64) (r: i64) repeatable
+extern fn amx_kernel(name: string, inputs: string, outputs: string, source: string, header: string) (r: i64) repeatable
 extern fn amx_kernel_run(k: i64, ins: [i64], shapes: [i64], types: [i64], grid: [i64], group: [i64],
-                         templ: string, outs: [i64]) (r: i64)
+                         templ: string, outs: [i64]) (r: i64) repeatable
 
 // An array of MLX: the number of it in the C++ side, 0 for none.
 struct MlxArray {

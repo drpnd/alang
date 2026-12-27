@@ -235,6 +235,8 @@ let g_func_list: i64 = 0
 // source() to sink() keep their names and lines, the routes their lines.
 let g_files: i64 = 0
 let g_file_n: i64 = 0
+let g_file_src: i64 = 0     // by file: its text and how many bytes it has
+let g_file_len: i64 = 0     //   (the id of the program, === Memo ===)
 let g_cur_file: i64 = 0
 let g_fn_where: i64 = 0
 // Contracts (see "Contracts" in === Functions ===): by syntax node of a

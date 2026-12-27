@@ -2664,6 +2664,7 @@ fn eg_b_graphs() (r: i64)
             if __mem_load(nd + GN_HOST) != 0 { mut r = eg_field_str("host", __mem_load(nd + GN_HOST)) }
             if (__mem_load(nd + GN_FLAGS) & 1) == 1 { mut r = eg_field_num("group", 1) }
             if (__mem_load(nd + GN_FLAGS) & 2) == 2 { mut r = eg_field_num("spawn", 1) }
+            if (__mem_load(nd + GN_FLAGS) & NODE_MEMO) != 0 { mut r = eg_field_num("memo", 1) }
             if __mem_load(nd + GN_COPIES) != 0 {
                 mut r = eg_field("copies")
                 mut r = eg_text(__mem_load(nd + GN_COPIES))

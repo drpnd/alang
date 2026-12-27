@@ -71,6 +71,7 @@
 //   parser/graph_export.al   The graph of the program (--emit-graph)
 //   parser/deadlock.al       Graphs that wait for ever
 //   parser/repeat.al         Graphs that repeat
+//   parser/memo.al           Memo
 //   parser/secrets.al        Secrets and time
 //   parser/prove.al          Proof obligations (--emit-vc)
 // and in this file: The command line.
@@ -101,6 +102,7 @@ import "parser/interp.al"
 import "parser/graph_export.al"
 import "parser/deadlock.al"
 import "parser/repeat.al"
+import "parser/memo.al"
 import "parser/secrets.al"
 import "parser/prove.al"
 

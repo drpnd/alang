@@ -61,6 +61,8 @@
 //                             is checked against its id
 //   names/NAME/VERSION        the versions of a name (below)
 //   pins/ID.blob, ID.tree     the pins
+//   memo/ab/cdef...           the memo table: a record for each call that
+//                             was done (below)
 //   tmp/                      files that are being written
 //
 // Every program of the user reads and writes this folder, so they share
@@ -92,11 +94,26 @@
 // never finished; it is passed over.  In NAME, "/" is written "%2F" and
 // every byte but letters, digits, ".", "_" and "-" as "%XX".
 //
+// The memo table.  A call is a piece of code and the value it got; its id
+// is the hash of the two (memo_key).  memo/ holds a record for each call
+// that was done, a text of lines like a version of a name: "alang-memo 1",
+// "result HEX" and "len N" (the blob of what the call gave), "data HEX"
+// (the bytes of that blob themselves when they are at most 1024: then the
+// blob is not in objects/), "ref HEX KIND N" for each object that the
+// result names, "code TEXT" (the program and the node), "by WHO", "time
+// NANOSECONDS" (when), "took NANOSECONDS" (how long), "used NANOSECONDS"
+// (when a call last took it, to the day) and "end".  memo_get gives the
+// record of a call whose result, and the objects that it names, are in
+// this store; one whose objects are gone is no record.  A graph keeps and reads them for its nodes that say memo
+// (lib/graph_store.al).
+//
 // The collector, store_gc, keeps what a name holds or held in the last
-// keep_days days and what is pinned, with everything those trees reach,
-// and takes away the other objects that are older than the grace time,
-// which protects what was just put and has no name yet.  Linked objects
-// take no room and stay while their file is as it was.
+// keep_days days, what is pinned and what the memo records of calls that
+// were used in those days name, with everything those trees reach, and
+// takes away the other objects that are older than the grace time, which
+// protects what was just put and has no name yet, and the memo records
+// that nobody used in those days.  Linked objects take no room and stay
+// while their file is as it was.
 //
 // A linked object is a range of a file outside the store: store_link
 // hashes the range and writes down the path, the range and the size and
@@ -115,6 +132,13 @@
 //
 // Several threads may use the store at once; a program that does so
 // calls store_open("") once before it starts them.
+//
+// The functions that put, read and view objects and trees say repeatable
+// after their results: an object never changes, so they give the same
+// result for the same arguments whatever file they read, and a node of a
+// graph that says memo may call them (SYNTAX.md, "The store in a graph").
+// The names, the pins, has() and the collector do not: what they give
+// changes.
 
 import "lib/blake3.al"
 import "lib/os.al"
@@ -132,6 +156,8 @@ const STORE_PIECE_HEAD = 40  // the bytes of a piece before its nodes
 const STORE_PIECE_GROUPS = 64   // the most groups of a piece that is asked
                                 // for: 4 MiB
 const STORE_ENTRY = 80      // the bytes of an entry before its name
+const MEMO_INLINE = 1024    // the most bytes of a result that a memo record
+                            // holds itself
 
 // A reference to a blob of values of the type T.
 struct Ref<T> {
@@ -196,7 +222,23 @@ struct StoreGc {
     kept: i64,          // objects that stay
     removed: i64,       // objects taken away (with dry: that would be)
     bytes: i64,         // their bytes
-    versions: i64       // old versions of names taken away
+    versions: i64,      // old versions of names taken away
+    records: i64        // memo records taken away
+}
+
+// A record of the memo table: a call that was done.
+struct Memo {
+    key: StoreObj,      // the call (its id; memo_key)
+    result: StoreObj,   // the blob of what the call gave
+    data: [u8],         // its bytes when the record holds them itself (a
+                        // new slice); no elements: the blob is in the store
+    refs: [StoreObj],   // the objects that the result names (a new slice,
+                        // or one of no elements)
+    code: string,       // the code: the program and the node (a new string)
+    by: string,         // who computed it (a new string)
+    time: i64,          // when, nanoseconds since 1970
+    took: i64,          // how long it took, nanoseconds
+    used: i64           // when a call last took it
 }
 
 // Where the bytes of an object are on this machine.
@@ -237,6 +279,7 @@ let g_store_dir: string = 0     // the folder
 let g_store_lockw: i64 = 0      // a word: 1 while a thread changes g_store_tab
 let g_store_tab: i64 = 0        // the *StoreTab
 let g_store_seq: i64 = 0        // the address of a counter for names in tmp/
+let g_store_cpu: string = 0     // store_processor, once it is asked for
 
 // === The folder ===
 
@@ -260,7 +303,7 @@ fn store_open(dir: string) (r: Result<string, string>) {
         mut n = n - 1
     }
     let keep: string = str_part(d, 0, n)
-    for sub in ["", "/objects", "/outboard", "/names", "/pins", "/tmp"] {
+    for sub in ["", "/objects", "/outboard", "/names", "/pins", "/memo", "/tmp"] {
         let p: string = str_cat(keep, sub)
         let e: i64 = os_mkdirs(p)
         // the folder is there when it can be opened
@@ -754,7 +797,7 @@ fn store_map(o: StoreObj, at: StoreAt) (r: Result<i64, string>) {
 // One view of the object o less.  A file without a view stays mapped
 // until more than STORE_IDLE_MAPS files wait so: then the one that has
 // waited longest is unmapped.
-fn store_unmap(o: StoreObj) {
+fn store_unmap(o: StoreObj) repeatable {
     if o.len == 0 || g_store_tab == 0 {
         return
     }
@@ -796,7 +839,7 @@ fn store_unmap(o: StoreObj) {
 
 // The n bytes at p are a blob of the store: hashed, and written when they
 // were not there.
-fn store_put_bytes(p: i64, n: i64) (r: Result<StoreObj, string>) {
+fn store_put_bytes(p: i64, n: i64) (r: Result<StoreObj, string>) repeatable {
     let dir: string = store_dir()?
     let key: [u32] = make([u32], 8)
     let flags: i64 = blake3_mode_plain(key)
@@ -822,9 +865,21 @@ fn store_put_bytes(p: i64, n: i64) (r: Result<StoreObj, string>) {
     mut r = Ok(o)
 }
 
+// The object that the n bytes at p would be as a blob: its id and its
+// length.  Nothing is written.
+fn store_blob_id(p: i64, n: i64) (o: StoreObj) {
+    let key: [u32] = make([u32], 8)
+    let flags: i64 = blake3_mode_plain(key)
+    let id: [u8] = make([u8], 32)
+    blake3_tree(id, view([u8], 0, 0), p, n, key, flags)
+    mut o = store_obj(id, STORE_BLOB, n)
+    free(key)
+    free(id)
+}
+
 // The elements of xs are a blob of the store: its reference.  When the
 // object is there already, nothing is written.
-fn store_put<T>(xs: [T]) (r: Result<Ref<T>, string>) {
+fn store_put<T>(xs: [T]) (r: Result<Ref<T>, string>) repeatable {
     let o: StoreObj = store_put_bytes(i64(xs.ptr), xs.len * __size_of(T))?
     mut r = Ok(Ref { h0: o.h0, h1: o.h1, h2: o.h2, h3: o.h3, len: o.len })
 }
@@ -834,7 +889,7 @@ fn store_put<T>(xs: [T]) (r: Result<Ref<T>, string>) {
 // daemon that runs the program is asked for the groups that hold those
 // bytes (store_far), and the file of the object that is being fetched is
 // mapped.
-fn store_view_bytes(o: StoreObj, from: i64, to: i64) (r: Result<i64, string>) {
+fn store_view_bytes(o: StoreObj, from: i64, to: i64) (r: Result<i64, string>) repeatable {
     if from < 0 || to < from || to > o.len {
         let hex: string = store_hex(o)
         return Err(format("the bytes {from} to {to} are not in the object {hex} of {o.len} bytes"))
@@ -881,13 +936,13 @@ impl<T> Ref<T> {
 
     // The whole blob as a slice, mapped read-only: a write through it
     // stops the program.  It is good until done().
-    fn view(self) (r: Result<[T], string>) {
+    fn view(self) (r: Result<[T], string>) repeatable {
         let p: i64 = store_view_bytes(self.obj(), 0, self.len)?
         mut r = Ok(view([T], p, self.len / __size_of(T)))
     }
 
     // The elements a..b of the blob only.
-    fn range(self, a: i64, b: i64) (r: Result<[T], string>) {
+    fn range(self, a: i64, b: i64) (r: Result<[T], string>) repeatable {
         let size: i64 = __size_of(T)
         let p: i64 = store_view_bytes(self.obj(), a * size, b * size)?
         mut r = Ok(view([T], p, b - a))
@@ -900,7 +955,7 @@ impl<T> Ref<T> {
 
     // Gives back one view or range of the blob: what they gave is not to
     // be used after the last one is given back.
-    fn done(self) {
+    fn done(self) repeatable {
         store_unmap(self.obj())
     }
 
@@ -947,7 +1002,7 @@ fn tree_obj(t: Ref<Tree>) (o: StoreObj) {
 
 // A writer: bytes that come in pieces and become one blob, hashed while
 // they are written.
-fn store_writer() (r: Result<*StoreWriter, string>) {
+fn store_writer() (r: Result<*StoreWriter, string>) repeatable {
     let dir: string = store_dir()?
     let tmp: string = store_tmp(dir)
     let fd: i64 = os_create_mode(tmp, 292)
@@ -966,7 +1021,7 @@ fn store_writer() (r: Result<*StoreWriter, string>) {
 
 impl StoreWriter {
     // The bytes, after those that came before.
-    fn write(self: *Self, bytes: [u8]) (r: Result<i64, string>) {
+    fn write(self: *Self, bytes: [u8]) (r: Result<i64, string>) repeatable {
         let n: i64 = os_write_all(self.fd, bytes)
         if n < 0 {
             return Err(format("the store cannot write {self.tmp} (error {n})"))
@@ -977,7 +1032,7 @@ impl StoreWriter {
     }
 
     // The end: the blob of all the bytes.  The writer is given back.
-    fn finish(self: *Self) (r: Result<Ref<u8>, string>) {
+    fn finish(self: *Self) (r: Result<Ref<u8>, string>) repeatable {
         let dir: string = store_dir()?
         os_close(self.fd)
         let id: [u8] = make([u8], 32)
@@ -1011,7 +1066,7 @@ impl StoreWriter {
     }
 
     // Gives the writer back without a blob.
-    fn cancel(self: *Self) {
+    fn cancel(self: *Self) repeatable {
         os_close(self.fd)
         os_remove(self.tmp)
         blake3_stream_free(self.hash)
@@ -1197,7 +1252,7 @@ impl Tree {
 
     // The tree is an object of the store: its reference.  The tree in
     // memory is given back.
-    fn finish(self: *Self) (r: Result<Ref<Tree>, string>) {
+    fn finish(self: *Self) (r: Result<Ref<Tree>, string>) repeatable {
         let total: i64 = self.total
         let cur: *Tree = self
         // more entries than one object holds: the list in parts, and the
@@ -1253,7 +1308,7 @@ impl Tree {
     }
 
     // Entry number i of the list, from 0.
-    fn at(self: *Self, i: i64) (r: Result<TreeEntry, string>) {
+    fn at(self: *Self, i: i64) (r: Result<TreeEntry, string>) repeatable {
         if i < 0 || i >= self.total {
             return Err(format("a tree of {self.total} entries has no entry {i}"))
         }
@@ -1273,7 +1328,7 @@ impl Tree {
     }
 
     // The first entry with the name, or an Err when there is none.
-    fn get(self: *Self, name: string) (r: Result<TreeEntry, string>) {
+    fn get(self: *Self, name: string) (r: Result<TreeEntry, string>) repeatable {
         if !self.wide {
             for i in 0..self.n {
                 if str_eq(self.entries[i].name, name) {
@@ -1307,7 +1362,7 @@ impl Tree {
 }
 
 // The tree object o, read from the store.
-fn store_tree_read(o: StoreObj) (r: Result<*Tree, string>) {
+fn store_tree_read(o: StoreObj) (r: Result<*Tree, string>) repeatable {
     if !store_has(o) {
         // from the machine that has it, when a daemon runs this program
         store_far(o, 0, 0)?
@@ -1368,7 +1423,7 @@ fn store_tree_read(o: StoreObj) (r: Result<*Tree, string>) {
 
 // The tree of a reference, read into memory: count(), at(i), get(name).
 // Give it back with free().
-fn tree_read(t: Ref<Tree>) (r: Result<*Tree, string>) {
+fn tree_read(t: Ref<Tree>) (r: Result<*Tree, string>) repeatable {
     mut r = store_tree_read(tree_obj(t))
 }
 
@@ -1767,6 +1822,406 @@ fn store_pins() (r: Result<[StoreObj], string>) {
     mut r = Ok(pins[..n])
 }
 
+// === The memo table ===
+
+// The id of a call: the hash of the code (the program and the node), of
+// where it ran when that counts (the processor, for code that computes
+// with floats; "" otherwise), of the type of the value and of the n bytes
+// of the value at p.  A key derivation of BLAKE3 of its own, so no object
+// has the id of a call.
+fn memo_key(code: string, at: string, type_text: string, p: i64, n: i64) (k: StoreObj) {
+    let b = make(Buf)
+    buf_init(b, 256 + n)
+    buf_str(b, code)
+    buf_byte(b, 0)
+    buf_str(b, at)
+    buf_byte(b, 0)
+    buf_str(b, type_text)
+    buf_byte(b, 0)
+    if n > 0 {
+        buf_add(b, view([u8], p, n))
+    }
+    let id: [u8] = make([u8], 32)
+    blake3_derive_key(id, "alang store 2026-12 call", buf_view(b))
+    mut k = store_obj(id, STORE_BLOB, 0)
+    free(id)
+    buf_free(b)
+    free(b)
+}
+
+// The text of a record.
+fn store_memo_text(m: Memo) (b: *Buf) {
+    mut b = make(Buf)
+    buf_init(b, 512)
+    let hex: string = store_hex(m.result)
+    buf_format(b, "alang-memo 1\nresult {hex}\nlen {m.result.len}\n")
+    str_free(hex)
+    if m.data.len > 0 {
+        buf_str(b, "data ")
+        for c in m.data {
+            buf_byte(b, store_hex_digit(c >> 4))
+            buf_byte(b, store_hex_digit(c & 15))
+        }
+        buf_byte(b, 10)
+    }
+    for o in m.refs {
+        let oh: string = store_hex(o)
+        let kind: string = "blob"
+        if o.kind == STORE_TREE {
+            mut kind = "tree"
+        }
+        buf_format(b, "ref {oh} {kind} {o.len}\n")
+        str_free(oh)
+    }
+    buf_format(b, "code {m.code}\nby {m.by}\ntime {m.time}\ntook {m.took}\nused {m.used}\nend\n")
+}
+
+// The record of the call key as its file has it; an Err when there is
+// none, or one that is not whole.
+fn memo_read(key: StoreObj) (r: Result<Memo, string>) {
+    let dir: string = store_dir()?
+    let p: string = store_path(dir, "memo", key, "")
+    let text: [u8] = os_read_file(p)
+    str_free(p)
+    if text.len == 0 {
+        return Err("no record of this call")
+    }
+    let id: [u8] = make([u8], 32)
+    let m: Memo
+    let fine: bool = store_ended(text) && store_unhex(id, store_field(text, "result"))
+    if fine {
+        mut m.key = key
+        mut m.result = store_obj(id, STORE_BLOB, store_num(store_field(text, "len")))
+        mut m.time = store_num(store_field(text, "time"))
+        mut m.took = store_num(store_field(text, "took"))
+        mut m.used = store_num(store_field(text, "used"))
+        mut fine = m.result.len >= 0
+    }
+    if fine {
+        // the bytes of the result, when the record holds them
+        let hex: [u8] = store_field(text, "data")
+        if hex.len > 0 {
+            mut fine = hex.len == m.result.len * 2
+            if fine {
+                mut m.data = make([u8], m.result.len)
+                for i in 0..m.data.len {
+                    let hi: i64 = store_unhex_digit(hex[i * 2])
+                    let lo: i64 = store_unhex_digit(hex[i * 2 + 1])
+                    if hi < 0 || lo < 0 {
+                        mut fine = false
+                    } else {
+                        mut m.data[i] = u8(hi * 16 + lo)
+                    }
+                }
+                if !fine {
+                    free(m.data)
+                    mut m.data = hex[0..0]
+                }
+            }
+        }
+    }
+    if fine {
+        // the lines "ref HEX KIND N"
+        let n: i64 = 0
+        let at: i64 = 0
+        while at < text.len {
+            if at + 4 <= text.len && text[at] == 'r' && text[at + 1] == 'e' && text[at + 2] == 'f' && text[at + 3] == ' ' {
+                mut n = n + 1
+            }
+            while at < text.len && text[at] != 10 {
+                mut at = at + 1
+            }
+            mut at = at + 1
+        }
+        mut m.refs = make([StoreObj], n)
+        mut n = 0
+        mut at = 0
+        while at < text.len {
+            let end: i64 = at
+            while end < text.len && text[end] != 10 {
+                mut end = end + 1
+            }
+            if end - at >= 4 + 64 + 6 && text[at] == 'r' && text[at + 1] == 'e' && text[at + 2] == 'f' && text[at + 3] == ' ' {
+                let kind: i64 = STORE_BLOB
+                if text[at + 69] == 't' {
+                    mut kind = STORE_TREE
+                }
+                if store_unhex(id, text[at + 4..at + 68]) && text[at + 68] == ' ' && text[at + 73] == ' ' {
+                    mut m.refs[n] = store_obj(id, kind, store_num(text[at + 74..end]))
+                    mut n = n + 1
+                } else {
+                    mut fine = false
+                }
+            }
+            mut at = end + 1
+        }
+        if n != m.refs.len {
+            mut fine = false
+        }
+        if !fine && m.refs.len > 0 {
+            free(m.refs)
+        }
+        if !fine && m.data.len > 0 {
+            free(m.data)
+        }
+    }
+    if fine {
+        mut m.code = str_from(store_field(text, "code"))
+        mut m.by = str_from(store_field(text, "by"))
+    }
+    free(id)
+    free(text)
+    if !fine {
+        return Err("the record of this call is not whole")
+    }
+    mut r = Ok(m)
+}
+
+// Gives back what a record holds.
+fn memo_free(m: Memo) {
+    if m.refs.len > 0 {
+        free(m.refs)
+    }
+    if m.data.len > 0 {
+        free(m.data)
+    }
+    if m.code != 0 {
+        str_free(m.code)
+    }
+    if m.by != 0 {
+        str_free(m.by)
+    }
+}
+
+// The record m as the file of its call.
+fn store_memo_write(m: Memo) (r: Result<bool, string>) {
+    let dir: string = store_dir()?
+    let p: string = store_path(dir, "memo", m.key, "")
+    let b = store_memo_text(m)
+    let w = store_write_file(dir, p, buf_ptr(b), buf_len(b), 420)
+    buf_free(b)
+    free(b)
+    str_free(p)
+    w?
+    mut r = Ok(true)
+}
+
+// The record of the call key, when the call was done and what it gave is
+// still here: its result, and every object that the result names.  An Err
+// otherwise: the call is to be done.  A record that is taken notes the
+// day, so that the collector keeps what is used.
+fn memo_get(key: StoreObj) (r: Result<Memo, string>) {
+    let m: Memo = memo_read(key)?
+    let here: bool = m.data.len > 0 || store_has(m.result)
+    for o in m.refs {
+        if !store_has(o) {
+            mut here = false
+        }
+    }
+    if !here {
+        memo_free(m)
+        return Err("what this call gave is not in the store any more")
+    }
+    let now: i64 = __time_ns()
+    if now - m.used > 86400 * 1000000000 {
+        mut m.used = now
+        // a record that cannot be written again is still a record
+        if let Err(e) = store_memo_write(m) {
+            str_free(e)
+        }
+    }
+    mut r = Ok(m)
+}
+
+// The call key was done: it gave the blob result, which names the objects
+// refs, the code is code, by did it and it took took nanoseconds.  data
+// are the bytes of the result when the record is to hold them itself (at
+// most MEMO_INLINE; store_blob_id gives their id), a slice of no elements
+// when the blob is in the store.
+fn memo_put(key: StoreObj, result: StoreObj, data: [u8], refs: [StoreObj], code: string, by: string, took: i64) (r: Result<bool, string>) {
+    let m: Memo
+    mut m.key = key
+    mut m.result = result
+    mut m.data = data
+    mut m.refs = refs
+    mut m.code = code
+    mut m.by = by
+    mut m.time = __time_ns()
+    mut m.took = took
+    mut m.used = m.time
+    mut r = store_memo_write(m)
+}
+
+// The record of the call key is taken away: true when there was one.
+fn memo_drop(key: StoreObj) (r: bool) {
+    mut r = false
+    if let Ok(dir) = store_dir() {
+        let p: string = store_path(dir, "memo", key, "")
+        mut r = os_remove(p) >= 0
+        str_free(p)
+    }
+}
+
+// The records of the table, in a new slice (memo_free gives each back,
+// and free the slice when it has elements), in the order of the folder.
+fn memo_list() (r: Result<[Memo], string>) {
+    let dir: string = store_dir()?
+    let md: string = str_cat(dir, "/memo")
+    let all: [Memo] = make([Memo], 64)
+    let n: i64 = 0
+    let id: [u8] = make([u8], 32)
+    let top = os_dir_open(md)
+    if top != 0 {
+        while os_dir_next(top) {
+            if top.name.len == 2 {
+                let a: string = str_from(top.name)
+                let sd: string = format("{md}/{a}")
+                let d = os_dir_open(sd)
+                if d != 0 {
+                    while os_dir_next(d) {
+                        let fname: string = str_from(d.name)
+                        let hex: string = format("{a}{fname}")
+                        if store_unhex(id, str_bytes(hex)) {
+                            if let Ok(m) = memo_read(store_obj(id, STORE_BLOB, 0)) {
+                                if n == all.len {
+                                    let more: [Memo] = make([Memo], n * 2)
+                                    for i in 0..n {
+                                        mut more[i] = all[i]
+                                    }
+                                    free(all)
+                                    mut all = more
+                                }
+                                mut all[n] = m
+                                mut n = n + 1
+                            }
+                        }
+                        str_free(hex)
+                        str_free(fname)
+                    }
+                    os_dir_close(d)
+                }
+                str_free(sd)
+                str_free(a)
+            }
+        }
+        os_dir_close(top)
+    }
+    free(id)
+    str_free(md)
+    // a slice of its own size, which free gives back
+    let out: [Memo] = make([Memo], n)
+    for i in 0..n {
+        mut out[i] = all[i]
+    }
+    free(all)
+    mut r = Ok(out)
+}
+
+// The processor of this machine as a text, "aarch64 Apple M5 Max": a part
+// of the key of a call whose code computes with floats, since the vector
+// instructions of two processors may differ in the last bits of a float.
+// On a Mac the name of the chip also names its GPU.  The same string at
+// every call.
+fn store_processor() (s: string) {
+    if g_store_cpu != 0 {
+        return g_store_cpu
+    }
+    let os: i64 = __target_os()
+    let arch: string = "aarch64"
+    if __target_cpu() == 1 {
+        mut arch = "x86-64"
+    } else if __target_cpu() == 2 {
+        mut arch = "wasm"
+    }
+    let name: string = 0
+    if os == 0 || os == 2 {
+        // sysctlbyname: 274 on macOS, 570 on FreeBSD
+        let key: string = "machdep.cpu.brand_string"
+        let nr: i64 = 274
+        if os == 2 {
+            mut key = "hw.model"
+            mut nr = 570
+        }
+        let buf: [u8] = make([u8], 256)
+        let len: i64 = __alloca(8)
+        __mem_store(len, 255)
+        if __syscall(nr, key, str_len(key), buf.ptr, len, 0, 0) >= 0 {
+            let n: i64 = __mem_load(len)
+            while n > 0 && buf[n - 1] == 0 {
+                mut n = n - 1
+            }
+            if n > 0 && n < 256 {
+                mut name = str_from(buf[..n])
+            }
+        }
+        free(buf)
+    } else if os == 1 {
+        // the first "model name" of /proc/cpuinfo, or the implementer and
+        // the part of an Arm processor (the file says no size: its first
+        // 16 KiB are read as they come)
+        let room: [u8] = make([u8], 16384)
+        let got: i64 = 0
+        let fd: i64 = os_open("/proc/cpuinfo")
+        if fd >= 0 {
+            let k: i64 = 1
+            while k > 0 && got < room.len {
+                mut k = os_read(fd, room[got..])
+                if k > 0 {
+                    mut got = got + k
+                }
+            }
+            os_close(fd)
+        }
+        let text: [u8] = room[..got]
+        for want in ["model name", "CPU implementer", "CPU part"] {
+            let w: [u8] = str_bytes(want)
+            let at: i64 = 0
+            let found: bool = false
+            while at < text.len && !found {
+                let end: i64 = at
+                while end < text.len && text[end] != 10 {
+                    mut end = end + 1
+                }
+                let same: bool = end - at > w.len
+                if same {
+                    for i in 0..w.len {
+                        if text[at + i] != w[i] {
+                            mut same = false
+                        }
+                    }
+                }
+                if same {
+                    let from: i64 = at + w.len
+                    while from < end && (text[from] == ' ' || text[from] == 9 || text[from] == ':') {
+                        mut from = from + 1
+                    }
+                    if from < end && (name == 0 || w[0] == 'C') {
+                        let part: string = str_from(text[from..end])
+                        if name == 0 {
+                            mut name = part
+                        } else {
+                            let both: string = format("{name} {part}")
+                            str_free(name)
+                            str_free(part)
+                            mut name = both
+                        }
+                    }
+                    mut found = true
+                }
+                mut at = end + 1
+            }
+        }
+        free(room)
+    }
+    if name == 0 {
+        mut g_store_cpu = str_cat(arch, "")
+    } else {
+        mut g_store_cpu = format("{arch} {name}")
+        str_free(name)
+    }
+    mut s = g_store_cpu
+}
+
 // === The collector ===
 
 // The key of an object among the marks: its id and its kind (a new
@@ -1799,10 +2254,12 @@ fn store_mark(marks: *Set<string>, o: StoreObj) {
 }
 
 // The collector: every object that no name holds, or held in the last
-// keep_days days, and no pin holds, directly or through trees, is taken
-// away when it is older than grace_s seconds.  Old versions of names go
-// too, and what was left in tmp/.  With dry nothing is taken away: the
-// result says what would be.
+// keep_days days, no pin holds and no memo record of a call that was used
+// in those days names, directly or through trees, is taken away when it
+// is older than grace_s seconds.  Old versions of names go too, the memo
+// records that nobody used in those days or whose objects are gone, and
+// what was left in tmp/.  With dry nothing is taken away: the result says
+// what would be.
 fn store_gc(keep_days: i64, grace_s: i64, dry: bool) (r: Result<StoreGc, string>) {
     let dir: string = store_dir()?
     let now: i64 = __time_ns()
@@ -1839,6 +2296,34 @@ fn store_gc(keep_days: i64, grace_s: i64, dry: bool) (r: Result<StoreGc, string>
     let pins: [StoreObj] = store_pins()?
     for p in pins {
         store_mark(marks, p)
+    }
+    // the memo records of calls that were used in those days, whose
+    // objects are here; the others go
+    let records: [Memo] = memo_list()?
+    for m in records {
+        let stays: bool = m.used >= keep_from && (m.data.len > 0 || store_has(m.result))
+        for o in m.refs {
+            if !store_has(o) {
+                mut stays = false
+            }
+        }
+        if stays {
+            if m.data.len == 0 {
+                store_mark(marks, m.result)
+            }
+            for o in m.refs {
+                store_mark(marks, o)
+            }
+        } else {
+            mut g.records = g.records + 1
+            if !dry {
+                memo_drop(m.key)
+            }
+        }
+        memo_free(m)
+    }
+    if records.len > 0 {
+        free(records)
     }
     // the objects
     let od: string = str_cat(dir, "/objects")

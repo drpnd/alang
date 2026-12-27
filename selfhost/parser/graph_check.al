@@ -220,7 +220,7 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
     mut params = ast_a(f)
     mut nin = gp_port_count(__mem_load(nd + GN_READS))
     mut nout = gp_port_count(__mem_load(nd + GN_WRITES))
-    if __mem_load(nd + GN_FLAGS) == 1 && nin != 1 {
+    if (__mem_load(nd + GN_FLAGS) & NODE_GROUP) != 0 && (__mem_load(nd + GN_FLAGS) & NODE_SPAWN) == 0 && nin != 1 {
         mut r = error_at(__mem_load(nd + GN_LINE), "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
     }
     mut r = 0
@@ -371,7 +371,7 @@ fn gp_check_use(nd: i64, g: i64) (r: i64)
     mut params = __mem_load(rec + 144)
     mut nin = gp_port_count(__mem_load(nd + GN_READS))
     mut nout = gp_port_count(__mem_load(nd + GN_WRITES))
-    if __mem_load(nd + GN_FLAGS) == 1 {
+    if (__mem_load(nd + GN_FLAGS) & (NODE_GROUP + NODE_SPAWN)) == NODE_GROUP {
         mut r = error_at(__mem_load(nd + GN_LINE), "a graph does not run on a group of hosts as a whole (@HOST[]/); its nodes can", __mem_load(nd))
     }
     if gp_count(params) != nin + nout + gp_count(__mem_load(nd + GN_ARGS)) {
@@ -1016,6 +1016,8 @@ fn gp_io_types(g: i64) (r: i64)
                 }
                 mut r = gp_flat_why(t)
             }
+            // a name of the store: the values of a blob, or references
+            if mm_place(nd) == 1 && bad == 0 { mut r = mm_place_type(nd, t) }
             if kind == PART_SOURCE && __mem_load(nd + GN_ARGS) != 0 {
                 mut a = ast_a(__mem_load(nd + GN_ARGS))
                 if ast_kind(a) == ND_STR {
@@ -1052,6 +1054,8 @@ fn gp_after_types() (r: i64)
     if g_compile_errors == 0 && g_gp_main > 0 { mut r = gp_far(g_gp_main - 1, 0) }
     // globals that nodes share (=== Graphs that repeat ===)
     if g_compile_errors == 0 { mut r = rp_program() }
+    // the code of the nodes that say memo (=== Memo ===)
+    if g_compile_errors == 0 { mut r = mm_after_types() }
     // a graph that may wait for ever (=== Graphs that wait for ever ===)
     if g_compile_errors == 0 { mut r = gw_program() }
     mut r = 0

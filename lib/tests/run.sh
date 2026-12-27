@@ -22,7 +22,9 @@
 # test vectors and a second implementation with its trees and proofs of
 # ranges (blake3_check.py, blake3_ref.py), lib/store.al and the tool
 # dfvm-store against a second reader and writer of the store's folder
-# (store_check.py), lib/vec.al, lib/map.al and
+# (store_check.py), the store in a graph, lib/graph_store.al: sources and
+# sinks of names, nodes that say memo, and the programs of examples/store
+# (graph_store_check.py), lib/vec.al, lib/map.al and
 # lib/set.al against Python's list and dict (collections_check.py; also in
 # the interpreter of the compiler), lib/argon2.al against RFC 9106, a
 # second implementation in Python (argon2_ref.py) and openssl
@@ -146,7 +148,7 @@ failed() {
     echo "FAIL: the library test $t"
 }
 
-for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record group http; do
+for t in collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_record graph_store group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -352,6 +354,10 @@ sys.exit(0 if out.endswith(chr(10) + "0" + chr(10)) else 1)' "$WORK/threads_test
         (cd "$ROOT" && python3 "$ROOT/lib/tests/graph_state_check.py" "$WORK/graph_state_test") || failed
     elif [ "$t" = graph_record ]; then
         python3 "$ROOT/lib/tests/graph_record_check.py" "$WORK/graph_record_test" "$WORK" || failed
+    elif [ "$t" = graph_store ]; then
+        # with the tool dfvm-store, which the test store built, and the
+        # programs of examples/store, which the check builds
+        python3 "$ROOT/lib/tests/graph_store_check.py" "$WORK/graph_store_test" "$WORK" "$WORK/dfvm-store" "$COMPILER" "$DFVM_AS" $TARGET_FLAGS || failed
     elif [ "$t" = group ]; then
         python3 "$ROOT/lib/tests/group_check.py" "$WORK/group_test" || failed
     else

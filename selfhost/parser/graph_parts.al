@@ -119,9 +119,10 @@ fn gp_part_rule(kind: i64) (r: string)
     if kind == PART_DEBOUNCE { mut r = "debounce reads one edge and writes one" }
 }
 
-// What a URI that is written as a string names: 1 tcp-listen:PORT,
+// What a URI that is written as a string names (URI_...): 1 tcp-listen:PORT,
 // 2 tcp:PORT, 3 file:PATH, 4 stdin, 5 stdout, 6 udp:PORT, 7 listen:PORT,
-// 0 nothing.  -1 when the port is none, or the path is empty.
+// 8 store:NAME, 0 nothing.  -1 when the port is none, or the path or the
+// name is empty.
 fn gp_uri_kind(uri: string) (r: i64)
 {
     let at: i64 = 0
@@ -140,6 +141,10 @@ fn gp_uri_kind(uri: string) (r: i64)
     if uri_starts_with(uri, "file:") == 1 {
         mut r = 3
         if __byte_load(uri, 5) == 0 { mut r = -1 }
+    }
+    if uri_starts_with(uri, "store:") == 1 {
+        mut r = URI_STORE
+        if __byte_load(uri, 6) == 0 { mut r = -1 }
     }
     if my_str_eq(uri, "stdin") == 1 { mut r = 4 }
     if my_str_eq(uri, "stdout") == 1 { mut r = 5 }
@@ -345,7 +350,7 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
         mut r = err_num(nout)
         mut r = err_newline()
     }
-    if __mem_load(nd + GN_FLAGS) == 1 {
+    if (__mem_load(nd + GN_FLAGS) & NODE_GROUP) != 0 && (__mem_load(nd + GN_FLAGS) & NODE_SPAWN) == 0 {
         if nin != 1 {
             mut r = error_at(line, "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
             mut ok = 0
@@ -370,14 +375,16 @@ fn gp_check_part(nd: i64, kind: i64) (r: i64)
             if ast_kind(a) == ND_STR {
                 mut k = gp_uri_kind(ast_val(a))
                 if k < 0 {
-                    mut r = error_at(line, "tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), and file: a path", ast_val(a))
+                    mut r = error_at(line, "tcp-listen:, tcp:, udp: and listen: need a port (a number up to 65535), file: a path, and store: a name", ast_val(a))
                 } else {
                     if kind == PART_SOURCE && (k < 1 || k == 5) {
-                        mut r = error_at(line, "a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT or stdin", ast_val(a))
+                        mut r = error_at(line, "a source is file:PATH, tcp-listen:PORT, tcp:PORT, udp:PORT, listen:PORT, store:NAME or stdin", ast_val(a))
                     }
-                    if kind == PART_SINK && k != 2 && k != 3 && k != 5 && k != 6 {
-                        mut r = error_at(line, "a sink is stdout, file:PATH, tcp:PORT or udp:PORT", ast_val(a))
+                    if kind == PART_SINK && k != 2 && k != 3 && k != 5 && k != 6 && k != URI_STORE {
+                        mut r = error_at(line, "a sink is stdout, file:PATH, tcp:PORT, udp:PORT or store:NAME", ast_val(a))
                     }
+                    // one object of all the values (=== Memo ===)
+                    if k == URI_STORE { mut r = mm_check_place(nd) }
                 }
             }
             if ast_kind(a) == ND_INT || ast_kind(a) == ND_FLOAT {
@@ -442,7 +449,8 @@ fn gp_check_count(nd: i64, a: i64, what: string) (r: i64)
 // The options of node i in its brackets (gp_parse_opts): ordered and by F
 // are for the copies of a node that reads one edge, and by F gives a whole
 // number for a value; state is for a coroutine whose last parameter is the
-// address of a struct of values.
+// address of a struct of values; memo is for a function of one value
+// (=== Memo ===).
 fn gp_check_opts(i: i64) (r: i64)
 {
     let nd: i64 = 0
@@ -452,6 +460,7 @@ fn gp_check_opts(i: i64) (r: i64)
     mut nd = g_gp_node + i * 96
     mut o = g_gp_nopt + i * 64
     mut line = __mem_load(nd + GN_LINE)
+    if (__mem_load(nd + GN_FLAGS) & NODE_MEMO) != 0 { mut r = mm_check_node(i) }
     if __mem_load(o + 48) == 1 { mut r = gp_check_state(i) }
     if __mem_load(o) != 0 {
         if (__mem_load(nd + GN_FLAGS) & 2) == 2 {
