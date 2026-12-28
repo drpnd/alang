@@ -68,6 +68,8 @@ import "dfvm/daemon/direct.al"
 import "dfvm/daemon/net.al"
 import "dfvm/daemon/relay.al"
 import "dfvm/daemon/store.al"
+import "dfvm/daemon/replicas.al"
+import "dfvm/daemon/memo.al"
 
 let g_hosts: [Host]         // the listening addresses (64 places)
 let g_nhosts: i64 = 0       // how many there are

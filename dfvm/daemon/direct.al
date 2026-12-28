@@ -409,6 +409,12 @@ fn direct_hub_frame(g: *Graph, w: *Writer, f: i64, n: i64) (r: i64) {
         // a piece of an object that this daemon asked the hub for
         // (store.al)
         mut r = obj_relay_in(g, f, n)
+    } else if kind == 'h' {
+        // who has objects that values name (replicas.al)
+        mut r = hint_in(g, f, n)
+    } else if kind == 'p' {
+        // the hub asks this daemon to take a copy of an object
+        mut r = copy_asked(g, f, n)
     } else if role != 0 && (kind == 'B' || kind == 'C' || kind == 'D' || kind == 'E' || kind == 'K') {
         // the hub's part of an edge that goes directly
         mut r = 0

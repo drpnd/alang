@@ -88,7 +88,16 @@ struct OStore {
     rest: Buf,          // frames from the hub that are not whole yet
     relays: i64,        // the fetches that wait for frames j of the hub:
                         // 16 places of 8 bytes, 0: free
-    nreq: i64           // the number of the last request through the hub
+    nreq: i64,          // the number of the last request through the hub
+    holds: *OHold,      // on the hub: which daemon has which object
+                        // (replicas.al), a table of nholds places of
+    nholds: i64,        //   which used are taken
+    used: i64,
+    hints: i64,         // on the daemon of a part: who has which object,
+                        // as the hub said: HINTS places of 48 bytes, the
+                        // id, the kind and 1 + the number in hosts
+    hub: i64            // on the daemon of a part: 1 when hosts[0] is
+                        // the hub
 }
 
 // What the hub tells the other daemons at the end of a graph: the link
@@ -115,7 +124,19 @@ struct OFetch {
     req: i64,           // the number of the request through the hub
     rgot: Buf,          // what the hub sent for it: 8 bytes of length and
                         // the payload of each frame j
-    rwake: i64          // a channel that wakes the fetch for them
+    rwake: i64,         // a channel that wakes the fetch for them
+    first: i64,         // 1 + the number in hosts of the daemon to ask
+                        // first, 0: the one that the table of the hub or
+                        // its word names, else the one that had the last
+                        // object
+    copy: i64,          // 1: for a copy that the graph wants
+                        // (obj_copier, replicas.al), not for a part
+    why: i64,           // when it has ended: 1 the object is here; 0 no
+                        // daemon of the graph has it; 2 a daemon that may
+                        // have it could not be reached; 3 this daemon
+                        // could not keep what came
+    from: i64           // 1 + the number in hosts of the daemon that
+                        // gave it, 0: none did
 }
 
 let g_obj_dir: i64 = 0      // the folder of the store, a text
@@ -622,6 +643,12 @@ fn obj_drop(st: *OStore) (r: i64) {
     }
     mut r = __release(st.hosts, 32 * 8)
     mut r = __release(st.relays, 16 * 8)
+    if st.nholds > 0 {
+        mut r = __release(st.holds, st.nholds * __size_of(OHold))
+    }
+    if st.hints != 0 {
+        mut r = __release(st.hints, HINTS * 48)
+    }
     mut r = buf_free(&st.rest)
     mut r = __release(st.key, 32)
     mut r = __release(i64(st), __size_of(OStore))
@@ -745,6 +772,7 @@ fn obj_take(g: *Graph, c: *Http, q: i64) (r: i64) {
                 mut e = buf_num(b, port)
                 mut e = buf_byte(b, 0)
                 mut e = obj_host(st, buf_ptr(b))
+                mut st.hub = 1
             }
             mut e = buf_free(b)
             free(b)
@@ -1316,6 +1344,25 @@ coro obj_fetcher(f: *OFetch) {
     let done: i64 = 0
     let turn: i64 = 0
     let refused: i64 = 0
+    let unreached: i64 = 0  // daemons that gave no answer
+    // the daemon to ask first: the one that the caller names, or the
+    // table of the hub, or what the hub said (replicas.al); else the one
+    // that had the last object
+    let lead: i64 = f.first - 1
+    if lead < 0 {
+        if g.only_part == 1 {
+            mut lead = hint_of(st, f.o)
+        } else {
+            let asker: i64 = 0
+            if f.relay != 0 {
+                mut asker = hold_store(g, f.relay)
+            }
+            mut lead = hold_first(g, f.o, asker)
+        }
+    }
+    if lead < 0 || lead >= st.nhosts {
+        mut lead = st.holder
+    }
     // for a daemon that asked through the hub: from the store of the hub
     // when the object is here, a piece at a time, as fast as it takes them
     if f.relay != 0 && store_has(f.o) {
@@ -1352,16 +1399,17 @@ coro obj_fetcher(f: *OFetch) {
         }
     }
     while done == 0 && turn < st.nhosts && g.state < 2 {
-        // the daemon that had the last object first
+        // the daemon that is to be asked first, then the others in turn
         let h: i64 = turn
-        if st.holder >= 0 {
+        if lead >= 0 {
             if turn == 0 {
-                mut h = st.holder
-            } else if turn <= st.holder {
+                mut h = lead
+            } else if turn <= lead {
                 mut h = turn - 1
             }
         }
         mut turn = turn + 1
+        let said_no: i64 = 0
         let ok: i64 = 0
         let fd: i64 = -1
         let s: i64 = 0
@@ -1463,13 +1511,19 @@ coro obj_fetcher(f: *OFetch) {
                     }
                 } else {
                     // it does not have the object, or the link broke
+                    if k > 0 && more == 1 {
+                        mut said_no = 1
+                    }
                     mut more = 0
                 }
             }
         }
         if done == 1 {
             mut st.holder = h
+            mut f.from = h + 1
             mut f.err = 0
+        } else if ask_it == 1 && said_no == 0 {
+            mut unreached = unreached + 1
         }
         if fd >= 0 { mut e = net_close(fd) }
         if s != 0 { mut e = secure_free(s) }
@@ -1505,6 +1559,19 @@ coro obj_fetcher(f: *OFetch) {
     }
     if done == 0 && (f.err == 0 || refused == 0) {
         mut f.err = cat("no daemon of the graph has the object ", hex, " (or none can be reached)")
+    }
+    // how it ended, for a copy (replicas.al)
+    mut f.why = 0
+    if done == 1 {
+        mut f.why = 1
+        if f.relay == 0 && f.copy == 0 {
+            // a blob that is whole here now: the hub hears it
+            mut e = copy_whole(g, f.o)
+        }
+    } else if refused == 1 {
+        mut f.why = 3
+    } else if unreached > 0 {
+        mut f.why = 2
     }
     str_free(hex)
     if have.len > 0 {

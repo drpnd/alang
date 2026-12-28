@@ -8,6 +8,9 @@
 # and references between daemons: a blob of 272 MiB, parts of it read),
 # memo_check.py for the store in a graph (nodes that say memo, and the
 # names of sinks, which move only when the graph has ended well),
+# replica_check.py for the objects of a graph when hosts are lost (who
+# has an object, copies of what a group makes, work near the data, memo
+# on a group, and all of it with a standby),
 # move_check.py for hosts that are lost while a graph runs,
 # standby_check.py for graphs that outlive the daemon that started them,
 # overlay_check.py for daemons on an overlay network with its control
@@ -41,7 +44,7 @@ export ALANG_STORE="$WORK/store"
 
 bash dfvm/daemon/build.sh "$WORK/bin" > "$WORK/log" 2>&1 \
     || { cat "$WORK/log"; echo "FAIL: dfvmd does not build"; exit 1; }
-for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/direct dfvm/daemon/tests/store dfvm/daemon/tests/memo dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/spawns dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
+for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/direct dfvm/daemon/tests/store dfvm/daemon/tests/memo dfvm/daemon/tests/replicas dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/spawns dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
     compile_asm "$t.al" "$WORK/$(basename "$t").dfasm" "$WORK/log" \
         || { cat "$WORK/log"; echo "FAIL: $t.al does not compile"; exit 1; }
 done
@@ -68,6 +71,8 @@ python3 dfvm/daemon/tests/store_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/store.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/memo_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/memo.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
+python3 dfvm/daemon/tests/replica_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
+    "$WORK/replicas.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/move_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/group_test.dfasm" "$WORK/prog.dfasm" "$PORT" "$WORK/spawns.dfasm" || fails=1
 python3 dfvm/daemon/tests/standby_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \

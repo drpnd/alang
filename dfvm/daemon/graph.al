@@ -43,6 +43,12 @@
 // With a standby the graph goes on when the hub itself is lost, and then
 // also hosts outside groups may be lost for a while: standby.al and
 // again.al.
+//
+// Values may name objects of the store (store.al).  The hub knows which
+// daemon has which object, keeps the result of a host of a group until
+// its objects are on more than that host (replicas.al), and looks up the
+// values of a node on a group that says memo before it gives them to a
+// host (memo.al).
 
 import "lib/target.al"
 import "lib/msg.al"
@@ -321,7 +327,19 @@ struct Graph {
     nwait: i64,         // how many parts wait with names of the store
                         // that they swap when the graph has ended well
                         // (the frame N; hub_names)
-    named: i64          // 1 when they have been told to (the frame W)
+    named: i64,         // 1 when they have been told to (the frame W)
+    replicas: i64,      // replicas.al: on how many daemons the objects of
+                        // a result of a group must be before it counts
+                        // ("replicas" of the request; 2 without)
+    pend: Buf,          // the results that wait for that, on the hub: 24
+                        // bytes each, the edge, the part and the number
+                        // of the value (pend_look)
+    pend_due: i64,      // 1 when pend_look has to look at them
+    memo_due: i64,      // memo.al: 1 when memo_look has to look at the
+                        // values of nodes that say memo
+    after_busy: i64,    // 1 while hub_after does the two
+    memos: *HMemo,      // the nodes on groups that say memo
+    nmemos: i64         // how many
 }
 
 // A part.  The fields from again on are for a graph with a standby.
@@ -402,8 +420,14 @@ struct Part {
                         // was lost
     lost_since: i64,    // how often it was lost since then and no more
                         // was known
-    spare3: i64,
-    spare4: i64
+    cpu: i64,           // the processor of its machine, a text as
+                        // store_processor gives it, or 0 when it is not
+                        // known: a part of the key of a call (memo.al)
+    npend: i64,         // a host of a group: how many of its results wait
+                        // until their objects are on more daemons
+                        // (replicas.al)
+    unprot: i64         // 1 when the client was told that its results
+                        // have fewer copies than asked
 }
 
 // An edge.
@@ -428,8 +452,15 @@ struct Edge {
                         // their work waits until there is room in the
                         // queue
     again: i64,         // 1 when hub_edge has to look at it again
-    direct: i64         // 1 + the number of its link when it goes
+    direct: i64,        // 1 + the number of its link when it goes
                         // directly between two daemons (direct.al)
+    refs: i64,          // where a value names objects of the store, from
+                        // the description: 16 bytes each, the byte in the
+                        // value and what stands there ('b' a Ref<T> of a
+                        // blob, 't' a Ref<Tree>, 'o' a StoreObj)
+    nrefs: i64,         // how many
+    memo: i64           // 1 + the number of the node on a group that
+                        // reads it and says memo (g.memos), or 0
 }
 
 // A cell: what a part does on an edge.  The fields from send_all on are
@@ -451,10 +482,7 @@ struct Cell {
                         // have not taken
     readers: i64,       // how many of its nodes read the edge
     work: i64,          // a part of a group: the values that it works
-                        // on, a list of messages (lib/msg.al) with the
-                        // words next, number, how often the host that
-                        // had it was lost << 40 | length, and the
-                        // value as in the queue
+                        // on, a list of messages (lib/msg.al): WK_...
     work_last: i64,     // the last one
     work_no: i64,       // the number of the next one
     send_all: i64,      // again.al: how many values the part may send
@@ -473,6 +501,25 @@ struct Cell {
     told_may: i64       // how many values it was told that it may
                         // send, since it started the last time
 }
+
+// A value that a part of a group works on: a message (lib/msg.al) in
+// the list of its cell, with these words.
+const WK_NEXT = 16      // the next one of the list, or 0
+const WK_PEND = 24      // 0, or its results, which wait until their
+                        // objects are on more daemons (replicas.al): a
+                        // message with the count of the frame V and its
+                        // payload
+const WK_TIME = 32      // when the value was given out (__clock_ns)
+const WK_NO = 40        // the number of the value
+const WK_HEAD = 48      // the word in front of it in the queue: its
+                        // length, the part it came from << 32, how often
+                        // a host that had it was lost << 40, Q_LOOKED
+const WK_VALUE = 56     // the value as in the queue
+
+const Q_LOST = 65535    // the most that a value counts lost hosts
+const Q_LOOKED = 72057594037927936  // 1 << 56 in the word in front of a
+                        // value: the hub has looked it up for a node that
+                        // says memo, and it was not done before
 
 // What a node on a group does.
 struct Dep {
@@ -704,6 +751,8 @@ fn part_over(p: *Part) (r: i64) {
         }
         mut p.bits = p.bits | 8
         mut g.nended = g.nended + 1
+        // its daemon takes no copy for the hub any more (replicas.al)
+        mut r = hold_lost(g, p, 0)
         if g.nended == g.nparts {
             mut r = hub_over(g, 0, 0)
         } else {
@@ -758,12 +807,15 @@ fn part_lost(p: *Part, why: string, forever: i64) (r: i64) {
                 } else {
                     mut r = hub_over(g, why, p)
                 }
-            } else if (bits & 4) != 0 {
+            } else if (bits & 4) != 0 && p.npend == 0 {
                 // its work was done
                 mut r = part_stop(p, 1, 0, 0)
                 mut r = part_over(p)
             } else {
-                mut p.bits = bits | 32 | (forever * 64)
+                // (also a host whose nodes have finished while results
+                // of it wait for their copies: it is gone with their
+                // objects, replicas.al)
+                mut p.bits = (bits & (-5)) | 32 | (forever * 64)
                 while e < g.nedges {
                     let cell: *Cell = hub_cell(g, e, p.no)
                     if cell.writes > 0 {
@@ -785,6 +837,7 @@ fn part_lost(p: *Part, why: string, forever: i64) (r: i64) {
                     mut cell.work_no = 0
                     mut e = e + 1
                 }
+                mut r = hold_lost(g, p, 1)
                 mut r = part_miss(p, why, moved)
                 if often >= 5 {
                     mut r = hub_over(g, "one value was on 5 hosts that were lost: the work on it may be the reason", p)
@@ -850,6 +903,7 @@ fn part_gone(p: *Part, why: string) (r: i64) {
     let g: *Graph = p.gr
     if p.again == 1 {
         mut p.bits = p.bits | 32
+        mut r = hold_lost(g, p, 1)
         if p.running == 1 {
             // its nodes ran: did they get further than the last time?
             mut p.lost_since = p.lost_since + 1
@@ -1055,6 +1109,11 @@ fn hub_pass(g: *Graph, e: i64, i: i64, n: i64) (r: i64) {
     } else {
         mut b = part_out(p)
     }
+    // the daemon of the part hears first who has the objects that the
+    // values name (replicas.al)
+    if x.nrefs > 0 {
+        mut r = hold_hints(g, e, p, n)
+    }
     let from: i64 = buf_len(b)
     if again == 0 {
         mut r = hub_head(b, 'D', e, 0, 0)
@@ -1090,16 +1149,18 @@ fn hub_keep(x: *Edge, cell: *Cell) (r: i64) {
     if x.msgs == 1 {
         mut len = ((h & 4294967295) + 7) / 8 * 8
     }
-    let m: msg = msg_new(24 + len)
-    __mem_store(m + 16, 0)
-    __mem_store(m + 24, cell.work_no)
-    __mem_store(m + 32, h)
-    mut r = msg_move(m + 40, a + 8, len)
+    let m: msg = msg_new(WK_VALUE - 16 + len)
+    __mem_store(m + WK_NEXT, 0)
+    __mem_store(m + WK_PEND, 0)
+    __mem_store(m + WK_TIME, __clock_ns())
+    __mem_store(m + WK_NO, cell.work_no)
+    __mem_store(m + WK_HEAD, h)
+    mut r = msg_move(m + WK_VALUE, a + 8, len)
     mut cell.work_no = cell.work_no + 1
     if cell.work == 0 {
         mut cell.work = i64(m)
     } else {
-        __mem_store(cell.work_last + 16, m)
+        __mem_store(cell.work_last + WK_NEXT, m)
     }
     mut cell.work_last = i64(m)
 }
@@ -1107,28 +1168,51 @@ fn hub_keep(x: *Edge, cell: *Cell) (r: i64) {
 // The values on which the part i works go back to the front of the queue
 // of the edge e, and lost (1 or 0) is added to the number of hosts that
 // were lost with them: how many values | the largest such number << 32.
+// A part that only reads no more (lost 0) keeps the values whose results
+// wait for their copies (replicas.al): they are done.
 fn hub_back(g: *Graph, e: i64, i: i64, lost: i64) (r: i64) {
     let x: *Edge = edge_of(g, e)
     let cell: *Cell = hub_cell(g, e, i)
+    let p: *Part = hub_part(g, i)
     let m: i64 = cell.work
     let b: i64 = __alloca(32)
     let k: i64 = 0
     let most: i64 = 0
+    let kept: i64 = 0       // the first and the last value that stays
+    let kept_last: i64 = 0
     mut r = 0
     if m != 0 {
         mut r = buf_init(b, 4096)
         while m != 0 {
-            let h: i64 = __mem_load(m + 32)
-            let n: i64 = (h >> 40) + lost
-            let next: i64 = __mem_load(m + 16)
-            if n > most {
-                mut most = n
+            let h: i64 = __mem_load(m + WK_HEAD)
+            let n: i64 = ((h >> 40) & Q_LOST) + lost
+            let next: i64 = __mem_load(m + WK_NEXT)
+            let pend: i64 = __mem_load(m + WK_PEND)
+            if pend != 0 && lost == 0 {
+                __mem_store(m + WK_NEXT, 0)
+                if kept == 0 {
+                    mut kept = m
+                } else {
+                    __mem_store(kept_last + WK_NEXT, m)
+                }
+                mut kept_last = m
+            } else {
+                if pend != 0 {
+                    mut r = msg_free(pend)
+                    mut p.npend = p.npend - 1
+                }
+                if n > most {
+                    mut most = n
+                }
+                if n > Q_LOST {
+                    mut n = Q_LOST
+                }
+                __mem_store(m + WK_HEAD, (h & 4294967295) | (255 << 32) | (n << 40) | (h & Q_LOOKED))
+                mut r = buf_bytes(b, m + WK_HEAD, msg_len(m) - (WK_HEAD - 16))
+                mut x.nbytes = x.nbytes - (msg_len(m) - (WK_VALUE - 16))
+                mut r = msg_free(m)
+                mut k = k + 1
             }
-            __mem_store(m + 32, (h & 4294967295) | (255 << 32) | (n << 40))
-            mut r = buf_bytes(b, m + 32, msg_len(m) - 16)
-            mut x.nbytes = x.nbytes - (msg_len(m) - 24)
-            mut r = msg_free(m)
-            mut k = k + 1
             mut m = next
         }
         let q: [u8] = buf_view(&x.queue)
@@ -1138,82 +1222,152 @@ fn hub_back(g: *Graph, e: i64, i: i64, lost: i64) (r: i64) {
         mut x.gone = 0
         mut x.count = x.count + k
         mut x.nvalues = x.nvalues - k
-        mut cell.work = 0
-        mut cell.work_last = 0
+        mut cell.work = kept
+        mut cell.work_last = kept_last
         mut r = k | (most << 32)
     }
 }
 
+// The value of the item m of the work of the part p on the edge e goes
+// back to the front of the queue alone: the host that did it is gone with
+// the objects of its results, before another daemon had a copy of them
+// (replicas.al).
+fn hub_unwork(g: *Graph, p: *Part, e: i64, m: i64) (r: i64) {
+    let x: *Edge = edge_of(g, e)
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let b: i64 = __alloca(32)
+    let before: i64 = 0
+    let at: i64 = cell.work
+    let h: i64 = __mem_load(m + WK_HEAD)
+    let n: i64 = ((h >> 40) & Q_LOST) + 1
+    let pend: i64 = __mem_load(m + WK_PEND)
+    while at != 0 && at != m {
+        mut before = at
+        mut at = __mem_load(at + WK_NEXT)
+    }
+    mut r = 0
+    if at == m {
+        if before == 0 {
+            mut cell.work = __mem_load(m + WK_NEXT)
+        } else {
+            __mem_store(before + WK_NEXT, __mem_load(m + WK_NEXT))
+        }
+        if cell.work_last == m {
+            mut cell.work_last = before
+        }
+        if pend != 0 {
+            mut r = msg_free(pend)
+            mut p.npend = p.npend - 1
+        }
+        __mem_store(m + WK_HEAD, (h & 4294967295) | (255 << 32) | (n << 40) | (h & Q_LOOKED))
+        mut r = buf_init(b, 4096)
+        mut r = buf_bytes(b, m + WK_HEAD, msg_len(m) - (WK_HEAD - 16))
+        let q: [u8] = buf_view(&x.queue)
+        mut r = buf_add(b, q[x.gone..])
+        mut r = buf_free(&x.queue)
+        mut r = buf_copy(i64(&x.queue), i64(b), 24)
+        mut x.gone = 0
+        mut x.count = x.count + 1
+        mut x.nvalues = x.nvalues - 1
+        mut x.nbytes = x.nbytes - (msg_len(m) - (WK_VALUE - 16))
+        mut r = msg_free(m)
+        // the part has it no more
+        if cell.reads == 1 {
+            mut cell.can_take = cell.can_take + 1
+        }
+        if n >= 5 {
+            mut r = hub_over(g, "one value was on 5 hosts that were lost: the work on it may be the reason", p)
+        } else if x.unread == 1 {
+            mut r = hub_over(g, "this host was lost with the objects of a result before another host had a copy of them, and no host of its group reads the edge any more", p)
+        }
+        if p.npend == 0 {
+            mut r = hub_edges_of(g, p)
+        }
+        mut r = hub_edge(g, e)
+    }
+}
+
 // The part p of a group has done the value of the edge e that s names,
-// and s has the count results too.  1, or 0 when this is not right.
+// and s has the count results too.  1, or 0 when this is not right.  When
+// the results name objects of the store and the graph wants them on more
+// than one daemon, they wait at the value until they are (replicas.al):
+// the value is done when pend_look says so.
 fn hub_commit(g: *Graph, p: *Part, e: i64, s: [u8], count: i64) (r: i64) {
-    let i: i64 = p.no
-    let cell: *Cell = hub_cell(g, e, i)
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let m: i64 = 0
+    mut r = 0
+    if s.len >= 8 {
+        // the value is among the first ones that it has
+        mut m = work_find(cell, __mem_load(s.ptr))
+    }
+    if m != 0 {
+        if __mem_load(m + WK_PEND) == 0 && results_fit(g, p, s, count) == 1 {
+            mut r = 1
+            if g.replicas > 1 && results_refs(g, s, count, 0, -1) == 1 {
+                let pend: msg = msg_new(8 + s.len)
+                __mem_store(pend + 16, count)
+                let v: i64 = msg_move(pend + 24, s.ptr, s.len)
+                __mem_store(m + WK_PEND, pend)
+                mut p.npend = p.npend + 1
+                if g.follows == 0 {
+                    mut v = results_refs(g, s, count, 1, hold_store(g, p))
+                    mut v = pend_add(g, e, p, __mem_load(s.ptr))
+                }
+            } else {
+                if g.follows == 0 {
+                    let v: i64 = results_refs(g, s, count, 1, hold_store(g, p))
+                }
+                mut r = hub_commit_now(g, p, e, m, s, count)
+            }
+        }
+    }
+}
+
+// The value of the item m of the work of the part p on the edge e is
+// done, with the count results in s (the payload of its frame V; they
+// fit): the results go to their edges, and the value is kept no more.
+fn hub_commit_now(g: *Graph, p: *Part, e: i64, m: i64, s: [u8], count: i64) (r: i64) {
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let before: i64 = 0
+    let it: i64 = cell.work
     let at: i64 = 8
     let k: i64 = 0
     let last: i64 = -1
     let v: i64 = 0
-    mut r = 0
-    if s.len >= 8 {
-        // the value is among the first ones that it has
-        let before: i64 = 0
-        let m: i64 = cell.work
-        let go: i64 = 1
-        while go == 1 {
-            mut go = 0
-            if m != 0 {
-                if __mem_load(m + 24) != __mem_load(s.ptr) {
-                    mut before = m
-                    mut m = __mem_load(m + 16)
-                    mut go = 1
-                }
-            }
-        }
-        if m != 0 {
-            if before == 0 {
-                mut cell.work = __mem_load(m + 16)
-            } else {
-                __mem_store(before + 16, __mem_load(m + 16))
-            }
-            if cell.work_last == m {
-                mut cell.work_last = before
-            }
-            mut v = msg_free(m)
-            mut cell.can_take = cell.can_take + 1
-            mut r = 1
-        }
+    while it != 0 && it != m {
+        mut before = it
+        mut it = __mem_load(it + WK_NEXT)
     }
-    while k < count && r == 1 {
-        let n: i64 = 8
-        let to: i64 = -1
-        if at + 16 <= s.len {
-            mut to = __mem_load(s.ptr + at)
-            mut at = at + 8
+    if before == 0 {
+        mut cell.work = __mem_load(m + WK_NEXT)
+    } else {
+        __mem_store(before + WK_NEXT, __mem_load(m + WK_NEXT))
+    }
+    if cell.work_last == m {
+        mut cell.work_last = before
+    }
+    // a node that says memo: the call is kept (memo.al)
+    if edge_of(g, e).memo != 0 && g.follows == 0 {
+        mut v = memo_keep(g, p, e, m, s, count)
+    }
+    mut v = msg_free(m)
+    if cell.reads == 1 {
+        mut cell.can_take = cell.can_take + 1
+    }
+    mut r = 1
+    while k < count && at + 16 <= s.len {
+        let to: i64 = __mem_load(s.ptr + at)
+        let x: *Edge = edge_of(g, to)
+        let n: i64 = result_len(x, s.ptr + at + 8, s.ptr + s.len)
+        if to != last && last >= 0 {
+            mut v = hub_edge(g, last)
         }
-        mut r = 0
-        if to >= 0 && to < g.nedges {
-            let x: *Edge = edge_of(g, to)
-            if hub_cell(g, to, i).writes == 1 {
-                if x.msgs == 1 {
-                    mut n = 8 + ((__mem_load(s.ptr + at) & 4294967295) + 7) / 8 * 8
-                }
-                if at + n <= s.len {
-                    mut r = 1
-                    if to != last && last >= 0 {
-                        mut v = hub_edge(g, last)
-                    }
-                    mut last = to
-                    if x.unread == 0 {
-                        mut r = hub_values(g, to, 255, s[at..at + n], 1)
-                    }
-                    mut at = at + n
-                }
-            }
+        mut last = to
+        if x.unread == 0 {
+            mut v = hub_values(g, to, 255, s[at + 8..at + 8 + n], 1)
         }
+        mut at = at + 8 + n
         mut k = k + 1
-    }
-    if at != s.len {
-        mut r = 0
     }
     if last >= 0 {
         mut v = hub_edge(g, last)
@@ -1378,6 +1532,15 @@ fn hub_edge_now(g: *Graph, e: i64) (r: i64) {
             }
             mut i = i + 1
         }
+        if x.memo != 0 && x.count > 0 {
+            // a node that says memo reads it: a value goes to a host
+            // when the hub has looked it up and it was not done before
+            // (memo.al)
+            if (__mem_load(buf_ptr(&x.queue) + x.gone) & Q_LOOKED) == 0 {
+                mut g.memo_due = 1
+                mut ready = 0
+            }
+        }
         if ready == 0 || x.count == 0 {
             mut go = 0
         } else {
@@ -1389,16 +1552,35 @@ fn hub_edge_now(g: *Graph, e: i64) (r: i64) {
             if n > hub_cell(g, e, next).can_take {
                 mut n = hub_cell(g, e, next).can_take
             }
+            if x.memo != 0 {
+                mut n = 1
+            }
+            if x.nrefs > 0 && ready > 1 && g.standby == 0 {
+                // work near the data: the value goes to a part whose
+                // daemon has the objects that it names (replicas.al).
+                // Not with a standby, which would not know why.
+                let near: i64 = hold_near(g, e)
+                if near >= 0 {
+                    mut next = near
+                }
+                mut n = 1
+            }
             mut r = hub_pass(g, e, next, n)
         }
     }
     mut i = 0
     while i < parts {
         mut cell = hub_cell(g, e, i)
-        if cell.writes == 1 { mut writing = writing + 1 }
+        let writes: i64 = 0
+        if cell.writes == 1 { mut writes = 1 }
         if cell.writes == 3 {
-            mut writing = writing + hub_needs(g, hub_part(g, i).group, e)
+            mut writes = hub_needs(g, hub_part(g, i).group, e)
         }
+        if cell.writes > 0 && hub_part(g, i).npend > 0 {
+            // results of it wait for their copies (replicas.al)
+            mut writes = 1
+        }
+        mut writing = writing + writes
         if cell.reads == 1 {
             mut reading = reading + 1
             if cell.can_take < cell.untaken { mut holding = holding + 1 }
@@ -1736,6 +1918,11 @@ fn hub_about_edge(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (
                         mut r = 0
                     } else {
                         mut r = hub_values(g, e, i, s, count)
+                        if r == 1 && x.nrefs > 0 {
+                            // its daemon is said to have the objects
+                            // that the values name (replicas.al)
+                            let b: i64 = hold_note(g, e, hold_store(g, p), s, count, 0)
+                        }
                     }
                 }
             }
@@ -1827,8 +2014,10 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
     if p.kind == 4 {
         mut r = stand_frame(p, kind, __mem_load(f + 8))
     } else if g.only_part == 1 {
-        // for the other daemon, or over a link to a third (direct.al)
-        if g.state < 2 {
+        // for the other daemon, or over a link to a third (direct.al).
+        // J and r are frames of this daemon itself (store.al,
+        // replicas.al): a part does not send them
+        if g.state < 2 && kind != 'J' && kind != 'r' {
             if g.ndlinks == 0 || direct_from_part(g, f, n) == 0 {
                 mut r = writer_add(g.writer, f, n)
             }
@@ -1840,6 +2029,10 @@ fn hub_frame(p: *Part, f: i64, n: i64) (r: i64) {
         // a daemon that cannot reach the others asks the hub for an
         // object (store.al)
         mut r = obj_relay_start(g, p, f, n)
+    } else if kind == 'r' && p.kind == 2 {
+        // a daemon has an object whole, or how a copy ended that the hub
+        // asked it for (replicas.al)
+        mut r = copy_said(g, p, f, n)
     } else {
         mut top = event_begin(g, 'F', p, 0, view([u8], f, n))
         if p.again != 3 || g.state == 2 {
@@ -2312,6 +2505,31 @@ fn far_request(p: *Part, step: i64) (r: i64) {
     }
 }
 
+// The value of the header name (small letters, with its colon) in the
+// head of the answer in b, which ends at end: a text of its own, or 0.
+fn far_header(b: *Buf, end: i64, name: string) (r: i64) {
+    let s: [u8] = buf_view(b)
+    let n: i64 = buf_cstr_len(name)
+    let i: i64 = 0
+    mut r = 0
+    while i + 1 + n < end && i + 1 + n < s.len && r == 0 {
+        if s[i] == '\n' {
+            if http_same(s.ptr + i + 1, n, name) == 1 {
+                let k: i64 = i + 1 + n
+                while k < end && s[k] == ' ' {
+                    mut k = k + 1
+                }
+                let from: i64 = k
+                while k < end && s[k] != '\r' && s[k] != '\n' {
+                    mut k = k + 1
+                }
+                mut r = hub_copy(s[from..k])
+            }
+        }
+        mut i = i + 1
+    }
+}
+
 // The string s as a word of a query.
 fn far_word(b: *Buf, s: i64) (r: i64) {
     let i: i64 = 0
@@ -2512,6 +2730,12 @@ coro part_far(p: *Part) {
                             // it has the link of the run for objects
                             // now (store.al)
                             mut e = obj_there(g, p)
+                            // its processor, for the calls that the
+                            // hub keeps (memo.al)
+                            if p.cpu != 0 {
+                                mut e = cat_free(p.cpu)
+                            }
+                            mut p.cpu = far_header(b, g_ans_at, "x-processor:")
                             mut e = 1
                         }
                     }
@@ -2826,11 +3050,15 @@ fn hub_free(g: *Graph) (r: i64) {
         if p.again == 1 {
             mut r = again_free(g, p)
         }
+        if p.cpu != 0 {
+            mut r = cat_free(p.cpu)
+        }
         mut k = 0
         while k < g.nedges {
             let m: i64 = hub_cell(g, k, i).work
             while m != 0 {
-                let next: i64 = __mem_load(m + 16)
+                let next: i64 = __mem_load(m + WK_NEXT)
+                mut r = msg_free(__mem_load(m + WK_PEND))
                 mut r = msg_free(m)
                 mut m = next
             }
@@ -2847,8 +3075,13 @@ fn hub_free(g: *Graph) (r: i64) {
     while i < g.nedges {
         mut r = buf_free(&edge_of(g, i).queue)
         mut r = cat_free(edge_of(g, i).name)
+        if edge_of(g, i).nrefs > 0 {
+            mut r = __release(edge_of(g, i).refs, edge_of(g, i).nrefs * 16)
+        }
         mut i = i + 1
     }
+    mut r = memo_free_all(g)
+    mut r = buf_free(&g.pend)
     if g.nedges > 0 {
         mut r = __release(g.edges, g.nedges * __size_of(Edge))
         mut r = __release(g.cells, g.nedges * 32 * __size_of(Cell))
@@ -3385,6 +3618,13 @@ fn hub_edges(g: *Graph, d: [u8], tape: [i64]) (r: i64) {
         if x.size < 1 || x.size > 1048576 {
             mut r = 0
         }
+        // where its values name objects of the store (replicas.al)
+        mut k = json_member(d, tape, o, "refs")
+        if k >= 0 {
+            let refs: i64 = hub_string(d, tape, k)
+            mut k = edge_refs(x, cs(refs))
+            mut k = cat_free(refs)
+        }
         mut i = i + 1
     }
     mut i = 0
@@ -3407,6 +3647,11 @@ fn hub_edges(g: *Graph, d: [u8], tape: [i64]) (r: i64) {
                 mut r = 0
                 mut group = 0
             }
+        }
+        if group != 0 && json_member(d, tape, o, "memo") >= 0 {
+            // a node on a group that says memo: the hub keeps its calls
+            // (memo.al)
+            mut k = memo_node(g, d, tape, o, group, reads)
         }
         while way < 2 {
             let list: i64 = json_member(d, tape, o, "writes")
@@ -3463,6 +3708,7 @@ fn hub_edges(g: *Graph, d: [u8], tape: [i64]) (r: i64) {
         }
         mut i = i + 1
     }
+    mut k = memo_edges(g, d, tape)
 }
 
 // POST /v1/programs/ID/graph, first step: start the program so that it
@@ -3649,6 +3895,17 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
             mut e = again_setup(g, d, desc)
             mut e = hub_key(i64(&g.key))
             mut g.client = http_open(-1, 65536)
+        }
+        // on how many daemons the objects of a result of a group are
+        // before it counts (replicas.al)
+        mut g.replicas = 2
+        let copies: i64 = json_member(s, tape, 0, "replicas")
+        if ok == 1 && copies >= 0 {
+            mut g.replicas = json_int(s, tape, copies)
+            if json_kind(tape, copies) != JSON_NUMBER || g.replicas < 1 || g.replicas > 8 {
+                mut ok = 0
+                mut e = refuse(c, 400, "replicas: on how many hosts the objects of a result of a group are before it counts, 1 to 8 (2 without it)")
+            }
         }
         // the link of the run for objects, with the other daemons
         // (store.al)
@@ -3880,6 +4137,9 @@ fn hub_last(g: *Graph, peer: *Peer) (r: i64) {
         mut i = i + 1
     }
     mut r = buf_byte(b, ']')
+    // the values of nodes on groups that say memo: how many were done
+    // before, and how many hosts did (memo.al)
+    mut r = memo_last(g, b)
     // the objects that this daemon fetched from the others for its parts
     // (store.al)
     if g.ostore != 0 {
@@ -3973,7 +4233,11 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
         mut e = http_last(c)
         mut r.writer = writer_new(r, 0, http_fd(c), 0, 0)
         mut r.writer.secure = conn_secure(c)
-        mut e = buf_str(&r.writer.buf, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-part\r\n\r\n")
+        // (the processor is a part of the key of a call that computes
+        // with floats, memo.al)
+        mut e = buf_str(&r.writer.buf, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-part\r\nX-Processor: ")
+        mut e = buf_str(&r.writer.buf, store_processor())
+        mut e = buf_str(&r.writer.buf, "\r\n\r\n")
         let part: *Part = hub_part_new(r, hosts, 1)
         if part_start(part) == 0 {
             // as an end of the part
