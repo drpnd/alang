@@ -48,9 +48,10 @@ workers = {'workers': [a.place, b.place], 'reader': c.place}
 class Tap:
     """A listener on the way to the daemon d.  While hold is set, what a
     connection for objects sends (it begins with dfvm-o1) goes nowhere:
-    whoever asks there gets no answer."""
+    whoever asks there gets no answer.  While late is set, every other
+    connection that begins is passed on that many seconds later."""
     def __init__(self, d, hold=False):
-        self.d, self.hold, self.conns, self.all = d, hold, [], []
+        self.d, self.hold, self.late, self.conns, self.all = d, hold, 0, [], []
         self.s = socket.create_server(('127.0.0.1', 0))
         self.place = dict(d.place, url='http://127.0.0.1:%d' % self.s.getsockname()[1])
         threading.Thread(target=self.serve, daemon=True).start()
@@ -74,6 +75,8 @@ class Tap:
                 if way == 0:
                     if conn['bytes'] == 0 and data[:8] == b'dfvm-o1\n':
                         conn['objects'] = True
+                    elif conn['bytes'] == 0 and self.late:
+                        time.sleep(self.late)
                     conn['bytes'] += len(data)
                 if conn.get('objects') and self.hold:
                     continue
@@ -473,13 +476,36 @@ def t_takeover():
     check('takeover quiet', quiet(), (parts(), [d.runs() for d in everyone]))
 
 
+# the same, and the daemons of the group hear of the daemon that took the
+# graph over only after a while: the reader, which starts again there at
+# once, asks for the objects of before, and the new hub waits until the
+# daemons that have them have taken their parts, and with them the link
+def t_takeover_late():
+    ta, tb = Tap(a), Tap(b)
+    k = Kept([24, 0, 100, 0, 0, 0, 9], {'workers': [ta.place, tb.place]}, [c.place])
+    check('takeover late: a standby', k.until(lambda l: l.get('standby')), k.lines[-3:])
+    seen = lambda: len(re.findall(r'sum \d+', ''.join(l.get('out', '') for l in k.lines)))
+    k.until(lambda l: seen() >= 8)
+    ta.late = tb.late = 1.5
+    kill_daemon(hub, r'here', r'users')
+    k.all()
+    ta.late = tb.late = 0
+    check('takeover late status', k.end.get('status') == 0 and k.moves > 0, k.lines[-3:])
+    check('takeover late sums', sums(k) == first(24, 9), sums(k))
+    ta.close()
+    tb.close()
+    hub.start()
+    ids['hub'] = hub.load(graph)
+    check('takeover late quiet', quiet(), (parts(), [d.runs() for d in everyone]))
+
+
 # ONLY=NAME,NAME runs these alone (copies, three, killed, one_copy, again,
-# first, here, trees, near, memo, follow, takeover)
+# first, here, trees, near, memo, follow, takeover, takeover_late)
 only = [x for x in os.environ.get('ONLY', '').split(',') if x]
 try:
     for d in everyone:
         ids[d.name] = d.load(graph)
-    for t in (t_copies, t_three, t_killed, t_one_copy, t_again, t_first, t_here, t_trees, t_near, t_memo, t_follow, t_takeover):
+    for t in (t_copies, t_three, t_killed, t_one_copy, t_again, t_first, t_here, t_trees, t_near, t_memo, t_follow, t_takeover, t_takeover_late):
         if not only or t.__name__[2:] in only:
             t()
 finally:

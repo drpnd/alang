@@ -871,6 +871,10 @@ graph: the hub gives values by turns, as the standby must. After a
 takeover the new hub makes a new link for objects, and its table of who
 has what begins anew; the copies that were in the store of the old hub
 are gone with it, and the hosts that made the objects still have them.
+A daemon has the new link when it has taken its part again. A host that
+starts again on the new hub may read an object of before at once, so
+the hub waits for a daemon whose part is on its way (`--read` seconds at
+most) before it asks that daemon for an object.
 
 **Versions.** The daemons of a graph are of one version. The hub of
 this version sends the daemons of its parts three frames that older

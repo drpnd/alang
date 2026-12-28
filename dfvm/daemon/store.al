@@ -980,6 +980,26 @@ fn obj_there(g: *Graph, p: *Part) (r: i64) {
     }
 }
 
+// On the hub: 1 when the daemon of the host h of st has the link of the
+// run, 0 when a part of the graph is on its way to that daemon (its
+// request has no answer yet), -1 when none is.
+fn obj_host_there(g: *Graph, st: *OStore, h: i64) (r: i64) {
+    mut r = -1
+    if (st.there & (1 << h)) != 0 {
+        mut r = 1
+    } else {
+        let url: i64 = __mem_load(st.hosts + h * 8)
+        for i in 0..g.nparts {
+            let p: *Part = hub_part(g, i)
+            if r < 0 && p.kind == 2 && p.url != 0 && (p.bits & (8 | 32)) == 0 {
+                if same(cs(p.url), url) == 1 {
+                    mut r = 0
+                }
+            }
+        }
+    }
+}
+
 // &store=ID.SECRET.PORT.URL_URL... of the request of the part p of the
 // hub's graph g, into b: the link, the port of the hub, and the other
 // daemons.
@@ -1905,6 +1925,18 @@ coro obj_fetcher(f: *OFetch) {
             }
         }
         mut turn = turn + 1
+        // On the hub: a daemon has the link of the run only when it has
+        // taken its part.  A part that is on its way there (the graph
+        // was taken over a moment ago, and a host that starts again
+        // reads an object of before at once) is waited for: asked
+        // earlier, that daemon would know no such link, and the object
+        // that only it has would be said to be nowhere
+        if g.only_part == 0 && direct_sleeper() >= 0 {
+            let there_by: i64 = __clock_ns() + g_read * 1000000000
+            while obj_host_there(g, st, h) == 0 && g.state < 2 && __clock_ns() < there_by {
+                mut e = io_wait_read_until(direct_sleeper(), __clock_ns() + 20000000)
+            }
+        }
         // with the certificate of this node in an overlay network; a
         // daemon that does not take that is asked once more without
         let certs: i64 = st.ov
