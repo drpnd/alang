@@ -49,7 +49,7 @@ dfvmd join CODE [--dir DIR]
 | `--seconds` | 600 | how long one may run; 0 is as long as it wants |
 | `--silence` | 20 | after how many seconds without a sign of life another host of a graph is lost (3 to 3600) |
 | `--wait` | 60 | for how many seconds a graph waits for a host of a group when it has none left; with a standby also for a host outside a group and for the client |
-| `--record` | 256 | how many MiB a graph with a standby may keep of what its hosts outside groups got, see "A graph that outlives its daemon" |
+| `--record` | 4096 | how many MiB a graph with a standby may keep of what its hosts outside groups got, in the store, see "A graph that outlives its daemon" |
 | `--read` | 10 | in how many seconds a request must come (1 to 3600), see "Limits" |
 | `--connections` | 128 | how many connections may be open at once (2 to 4096) |
 | `--per-address` | 16 | how many of them one address may have that have not shown the token, once half of them are open (1 to 4096) |
@@ -504,11 +504,26 @@ out until it has caught up. So:
   theirs in another order.
 - What a node does besides, such as writing a file or asking another
   server, it does again.
-- The values that it got are kept in memory, on the hub and on the standby,
-  for as long as the graph runs. With more than `--record` MiB for one
-  host, `{"host":"left","unprotected":WHY}` says that the graph ends when
-  this host is lost. Nodes with much data belong on a group, which needs
-  nothing of this.
+- The values that it got are kept for as long as the graph runs, on the
+  hub and on the standby: the **record** of the host. It is in the store
+  of each of the two daemons, not in their memory: whenever the values
+  that a host got over an edge take 4 MiB, they become a blob of the
+  store, a part of the record, and only the last values are in memory. A
+  record of 284 MiB took 14 MB of the memory of the hub (M5 Max). With
+  more than `--record` MiB (4096) for the hosts of one graph,
+  `{"host":"left","unprotected":WHY}` says that the graph ends when the
+  host with the longest record is lost. Nodes with much data still
+  belong on a group, which needs nothing of this: the values go to the
+  disk twice, and a host that starts again reads them all again.
+- The parts of a record are the daemon's own: each has the mark of the
+  graph on that daemon in front, so no other object has their bytes. The
+  daemon pins them, notes them in `DIR/records`, and takes them out of
+  the store when the graph is over; a daemon that starts takes away what
+  an earlier one left. A standby that begins to follow a graph that has
+  such parts gets their ids with the state, fetches them from the store
+  of the hub over the link of the run for objects ("The store"), and
+  writes them under its own mark. Only then does it follow: the hub says
+  `{"standby":URL}` when the standby has the record.
 - The output of hosts outside of groups comes in whole lines.
 
 The same holds when such a host is lost and the hub is not: its process is
@@ -857,7 +872,9 @@ this version sends the daemons of its parts three frames that older
 daemons do not know (who has objects, take a copy, and the answer to
 that; `replicas.al` has their form), the answer to the request of a part
 has the header `X-Processor`, and the state that a standby gets has the
-version 2: a standby of another version refuses it and does not follow.
+version 2, with the results that wait for their copies, the link of the
+run for objects and the parts of the records in the store: a standby of
+another version refuses it and does not follow.
 
 Not there yet: objects for pages, a limit for the disk, the collector
 inside the daemon (`dfvm-store gc` is run by hand), `memo` for `spawn`
@@ -1053,8 +1070,9 @@ and the policy (`dfvm/control/control.al` is the control plane).
 `link.al` says and hears the signs of life. With a standby, `standby.al`
 makes every frame from a part, every loss and the end an event with a
 number, which the standby gets and does the same steps with; `again.al`
-has the record of the hosts outside of groups and compares what they do
-when they start again.
+has the record of the hosts outside of groups, whose parts go to the
+store (`again_seal`, `rec_copier`), and compares what they do when they
+start again.
 
 Its records are structs, with a comment on each field: a run and a
 translation (`Run`, `Load`) in `dfvmd.al`; a graph with its parts, edges

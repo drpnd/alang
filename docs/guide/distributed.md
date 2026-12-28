@@ -286,7 +286,9 @@ the other one lets it go. What the program has to keep to:
   ([graphs that repeat](concurrency.md#graphs-that-give-the-same-output-every-run)).
 - What a node does besides sending and printing happens again.
 - Nodes with much data belong on a group: what hosts outside groups get is
-  kept in memory for the whole run (`--record`, 256 MiB).
+  kept for the whole run, in the stores of the hub and of the standby, in
+  parts of 4 MiB (`--record`, 4096 MiB), and a host that starts again
+  reads all of it again.
 - A page outside a group may lose its connection, but when it is closed or
   loaded again, the graph ends.
 

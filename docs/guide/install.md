@@ -304,7 +304,7 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--seconds` | 600 | the longest run; 0 is no limit; a request may ask for less (`?seconds=N`) |
 | `--silence` | 20 | seconds without a sign of life after which another host of a graph is lost (3 to 3600) |
 | `--wait` | 60 | seconds a graph waits for a host of a group when it has none left (1 to 86400); with a standby also for other hosts and the client |
-| `--record` | 256 | MiB that a graph with a standby may keep of what a host outside groups got |
+| `--record` | 4096 | MiB that a graph with a standby may keep of what its hosts outside groups got, in the store |
 | `--read` | 10 | seconds in which a request must come: its head from when the daemon waits for it, and its body without a pause that long (1 to 3600); an idle connection closes after it too |
 | `--connections` | 128 | connections open at once (2 to 4096); the system's limit of open files must allow them and the runs |
 | `--per-address` | 16 | connections of one address that have not shown the token yet, once half of `--connections` are open (1 to 4096); an IPv6 address counts as its `/64` |
@@ -506,8 +506,9 @@ done > /tmp/d$d/hosts; done
 Options that matter: `--silence` is how long a daemon that hangs counts as
 alive (one whose process or machine is gone is noticed at once, or when
 its connection fails), `--wait` is how long a graph waits for the client to
-come back, `--record` how much memory a graph may take, on the hub and on
-the standby, and a graph that a daemon follows counts for its `--runs`.
+come back, `--record` how much of the disk the record of a graph may
+take in the store, on the hub and on the standby, and a graph that a
+daemon follows counts for its `--runs`.
 
 ## dfvmd: pages and TLS
 
