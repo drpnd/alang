@@ -462,7 +462,8 @@ fn state_load() (r: i64) {
                 mut g_deny_seq = number(w[2])
                 mut g_map_seq = number(w[3])
             }
-            if k == 15 && cert_is(w[0], "node") {
+            // (the word node and the 13 of the line above)
+            if k == 14 && cert_is(w[0], "node") {
                 let n: *Node = node_new(w[1])
                 mut n.state = state_of(w[2])
                 mut n.roles = cert_roles_of(word_or_empty(w[3]))
@@ -1018,6 +1019,9 @@ fn from_node(n: *Node, p: *OvPeer, ip: *NetIp, m: [u8], out: *Buf) (r: i64) {
             let c: *Buf = cert_buf(8192)
             if issue(n, p.node.ed, p.node.ml, c) {
                 mut r = cert_msg(out, buf_view(c))
+                // a control plane that starts again knows the
+                // certificate that the node has now
+                mut r = state_save()
             } else {
                 mut r = text_msg(out, OM_ERROR, lit(g_cert_why))
             }
