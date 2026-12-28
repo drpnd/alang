@@ -14,7 +14,9 @@
 # move_check.py for hosts that are lost while a graph runs,
 # standby_check.py for graphs that outlive the daemon that started them,
 # overlay_check.py for daemons on an overlay network with its control
-# plane, dfvm/control; daemons.py is what they share) and, with deno, of web/dfvm.js, which runs
+# plane, dfvm/control, and the store in that network: who may read
+# objects, signed records of the memo table, the names of the network;
+# daemons.py is what they share) and, with deno, of web/dfvm.js, which runs
 # the same programs in this process as WebAssembly and on the daemon as
 # machine code (hosts_test.js), and of web/graph.js (graph_test.js, and
 # standby_test.js for graphs with a standby).
@@ -44,7 +46,7 @@ export ALANG_STORE="$WORK/store"
 
 bash dfvm/daemon/build.sh "$WORK/bin" > "$WORK/log" 2>&1 \
     || { cat "$WORK/log"; echo "FAIL: dfvmd does not build"; exit 1; }
-for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/direct dfvm/daemon/tests/store dfvm/daemon/tests/memo dfvm/daemon/tests/replicas dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/spawns dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
+for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/direct dfvm/daemon/tests/store dfvm/daemon/tests/memo dfvm/daemon/tests/replicas dfvm/daemon/tests/names dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/spawns dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
     compile_asm "$t.al" "$WORK/$(basename "$t").dfasm" "$WORK/log" \
         || { cat "$WORK/log"; echo "FAIL: $t.al does not compile"; exit 1; }
 done
@@ -78,7 +80,7 @@ python3 dfvm/daemon/tests/move_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
 python3 dfvm/daemon/tests/standby_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/keep.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/spawns.dfasm" || fails=1
 python3 dfvm/daemon/tests/overlay_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
-    "$WORK/graph.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/bin/dfvm-control" || fails=1
+    "$WORK/graph.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/bin/dfvm-control" "$WORK/replicas.dfasm" "$WORK/names.dfasm" || fails=1
 
 if command -v deno > /dev/null; then
     mkdir "$WORK/web"

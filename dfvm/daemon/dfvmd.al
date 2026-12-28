@@ -1036,6 +1036,7 @@ const DO_COME_BACK = 7      // the client of a graph comes back
 const DO_LINK = 8           // the link of an edge between two daemons
 const DO_ATTACH = 9         // a node keeps a connection to this relay
 const DO_FETCH = 10         // a part asks for an object of another daemon
+const DO_NAME = 11          // a name of the overlay network is asked for
 
 // Answer the request of c: DO_NOTHING when the answer is ready, else what
 // serve is to do (DO_...), with the id of the program in the 64 bytes at
@@ -1097,6 +1098,9 @@ fn request(c: *Http, id: i64) (r: i64) {
     } else if same(p, "/v1/store/fetch") == 1 && post == 1 {
         // a part of a graph, with the key of its graph
         mut r = DO_FETCH
+    } else if net_name_at(p) == 1 && (get == 1 || http_method_is(c, "PUT") == 1) {
+        // a name of the overlay network, which its control plane keeps
+        mut r = DO_NAME
     } else if what == AT_LINES && get == 1 {
         mut r = DO_COME_BACK
     } else if what == AT_GRAPH_KEY && del == 1 && p.len == 43 {
@@ -1509,6 +1513,17 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                         mut e = __chan_recv_b(f.wake)
                     }
                     mut e = obj_fetch_answer(c, f)
+                }
+            }
+            if todo == DO_NAME {
+                // a name of the overlay network (store.al): the answer
+                // when the control plane has given its own
+                let na: *NameAsk = net_name_start(c)
+                if na != 0 {
+                    while na.done == 0 {
+                        mut e = __chan_recv_b(na.wake)
+                    }
+                    mut e = net_name_answer(c, na)
                 }
             }
             if todo == DO_LINK {

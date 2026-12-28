@@ -29,17 +29,21 @@
 //   deny NAME                            on the deny list at once
 //   policy [FILE]                        the policy, or a new one
 //   audit [N]                            the last N lines (20) of the log
+//   names [NAME]                         the names of the network and what
+//                                        they hold, or the versions of one
 //
 // They reach the control plane over an encrypted connection (dfvm-n1)
 // with the token in CDIR/token, which only the user of the control plane
 // can read; with --as DIR, from any machine, as the node of the dfvmd
 // folder DIR, whose certificate must have the role admin.  Nodes come with dfvm-n2 (lib/overlay.al): their hello, then
-// messages (OM_WATCH, OM_RENEW, OM_REPORT, OM_EVENT); a node that joins
-// sends OM_JOIN in place of its hello.
+// messages (OM_WATCH, OM_RENEW, OM_REPORT, OM_EVENT, OM_NAME); a node that
+// joins sends OM_JOIN in place of its hello.
 //
 // CDIR has control.key, control.pub (its keys, for root sign), issuer.crt
 // and root.crt, network, token, port, state (the nodes and the numbers of
-// the documents), policy and policy.N (every version), audit.log.
+// the documents), policy and policy.N (every version), audit.log, and
+// store/names, the names of the network ("net:NAME" in lib/store.al) as
+// the store of a machine keeps its names.
 
 import "lib/buf.al"
 import "lib/net.al"
@@ -48,6 +52,7 @@ import "lib/spawn.al"
 import "lib/sha256.al"
 import "lib/overlay.al"
 import "lib/os.al"
+import "lib/store.al"
 
 const NODE_INVITED = 1
 const NODE_PENDING = 2
@@ -549,8 +554,8 @@ fn may_act(a: *Node, b: *Node) (r: bool) {
     let cb: *Cert = node_cert(b)
     let text: [u8] = buf_view(g_policy)
     mut r = false
-    let acts: [string] = ["run", "standby", "status"]
-    for i in 0..3 {
+    let acts: [string] = ["run", "standby", "status", "fetch", "store", "name", "memo"]
+    for i in 0..7 {
         let a2: [u8] = lit(acts[i])
         let k: i64 = ov_rules(text, a2, ca, cb)
         if k == 0 { mut k = ov_rules(lit(OV_DEFAULT_POLICY), a2, ca, cb) }
@@ -877,6 +882,8 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
                         let ok: bool = k >= 3 && cert_is(w[1], "from")
                         if ok {
                             mut ok = cert_is(w[0], "run") || cert_is(w[0], "standby") || cert_is(w[0], "status") || cert_is(w[0], "link")
+                            // the actions of the store of objects
+                            if cert_is(w[0], "fetch") || cert_is(w[0], "store") || cert_is(w[0], "name") || cert_is(w[0], "memo") { mut ok = true }
                         }
                         let ons: i64 = 0
                         for j in 2..k {
@@ -919,6 +926,8 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
                 mut r = push_all(true)
             }
         }
+    } else if cert_is(cmd, "names") {
+        mut r = names_text(w1, b)
     } else if cert_is(cmd, "audit") {
         let t: [u8] = read_all(path_in(g_dir, "audit.log"))
         let want: i64 = number(w1)
@@ -1076,6 +1085,8 @@ fn from_node(n: *Node, p: *OvPeer, ip: *NetIp, m: [u8], out: *Buf) (r: i64) {
         mut r = buf_add(line, t)
         mut r = audit("", buf_view(line), "")
         cert_buf_free(line)
+    } else if kind == OM_NAME {
+        mut r = name_msg(n, m, out)
     } else if kind == OM_ADMIN {
         if (p.node.roles & ROLE_ADMIN) == 0 {
             mut r = text_msg(out, OM_ERROR, lit("the node has no role admin"))
@@ -1084,6 +1095,240 @@ fn from_node(n: *Node, p: *OvPeer, ip: *NetIp, m: [u8], out: *Buf) (r: i64) {
             mut r = admin(m, n.name, b)
             mut r = text_msg(out, OM_ANSWER, buf_view(b))
             cert_buf_free(b)
+        }
+    }
+}
+
+// === Names of the network ===
+//
+// A name of the network ("net:NAME" for the programs, lib/store.al) is
+// kept here, in the folder CDIR/store, as lib/store.al keeps the names of
+// a store: a file for each version, with the node that set it.  The
+// control plane reads and swaps them for the nodes (OM_NAME), one message
+// after the other: of two swaps of one name that both saw the same
+// version, the first one moves the name and the second one does not.
+// Every node may read a name; a swap needs the action name of the policy
+// (the hubs, when the policy has no line for it).  Each swap is a line of
+// the audit log, also one that did not move the name.
+
+// true when the policy lets the node n move names of the network.
+fn may_name(n: *Node) (r: bool) {
+    let c: *Cert = node_cert(n)
+    let k: i64 = ov_rules(buf_view(g_policy), lit("name"), c, g_me.node)
+    if k == 0 { mut k = ov_rules(lit(OV_DEFAULT_POLICY), lit("name"), c, g_me.node) }
+    mut r = k == 2
+    free(c)
+}
+
+// The answer to the request num of a node: the status, and a text.
+fn named_msg(out: *Buf, num: [u8], status: string, text: [u8]) (r: i64) {
+    let st: i64 = ov_msg_begin(out, OM_NAMED)
+    mut r = ov_msg_field(out, 1, num)
+    mut r = ov_msg_field(out, 2, lit(status))
+    mut r = ov_msg_field(out, 3, text)
+    mut r = ov_msg_end(out, st)
+}
+
+// What the name holds, as the answer to the request num: "none" for a
+// name that was never set.
+fn named_now(out: *Buf, num: [u8], status: string, now: StoreName) (r: i64) {
+    if now.version == 0 {
+        mut r = named_msg(out, num, "none", lit(""))
+    } else {
+        let t: *Buf = store_name_text(now)
+        mut r = named_msg(out, num, status, buf_view(t))
+        mut r = buf_free(t)
+        free(t)
+    }
+}
+
+// A line of the audit log about the name: "NODE: TEXT net:NAME MORE".
+fn name_audit(n: *Node, text: string, name: string, more: *Buf) (r: i64) {
+    let line: *Buf = cert_buf(512)
+    mut r = buf_add(line, n.name)
+    mut r = buf_str(line, ": ")
+    mut r = buf_str(line, text)
+    mut r = buf_str(line, " net:")
+    mut r = buf_str(line, name)
+    if more != 0 {
+        mut r = buf_add(line, buf_view(more))
+    }
+    mut r = audit("", buf_view(line), "")
+    cert_buf_free(line)
+}
+
+// " to version V (KIND ID)", or " to version V (nothing)", to the end of b.
+fn name_put_version(b: *Buf, text: string, v: i64, o: StoreObj) (r: i64) {
+    mut r = buf_str(b, text)
+    mut r = buf_num(b, v)
+    if o.kind == STORE_NONE {
+        mut r = buf_str(b, " (nothing)")
+    } else {
+        let hex: string = store_hex(o)
+        if o.kind == STORE_TREE {
+            mut r = buf_str(b, " (tree ")
+        } else {
+            mut r = buf_str(b, " (blob ")
+        }
+        mut r = buf_str(b, hex)
+        mut r = buf_byte(b, ')')
+        str_free(hex)
+    }
+}
+
+// The swap of the node n for the name, which holds now: old says what it
+// must still hold ("vN": the version N; an id in hex; "none": nothing),
+// lines what it gets (the lines "id", "kind", "len" and "type" of a
+// version, or "none").
+fn name_swap_msg(n: *Node, name: string, now: StoreName, num: [u8], old: [u8], lines: [u8], out: *Buf) (r: i64) {
+    let holds: bool = now.version > 0 && now.obj.kind != STORE_NONE
+    let id: [u8] = make([u8], 32)
+    let new: StoreObj = store_nothing()
+    let bad: bool = false
+    let fits: bool = false
+    let more: *Buf = cert_buf(256)
+    mut r = 0
+    if !cert_is(lines, "none") {
+        let kind: [u8] = store_field(lines, "kind")
+        if store_unhex(id, store_field(lines, "id")) && kind.len > 0 {
+            mut new = store_obj(id, STORE_BLOB, store_num(store_field(lines, "len")))
+            if kind[0] == 't' { mut new.kind = STORE_TREE }
+            if new.len < 0 { mut bad = true }
+            if store_unhex(id, store_field(lines, "type")) {
+                mut new.t0 = store_word(id[0..8])
+                mut new.t1 = store_word(id[8..16])
+                mut new.t2 = store_word(id[16..24])
+                mut new.t3 = store_word(id[24..32])
+            }
+        } else {
+            mut bad = true
+        }
+    }
+    if old.len > 1 && old[0] == 'v' {
+        mut fits = store_num(old[1..]) == now.version
+    } else if cert_is(old, "none") {
+        mut fits = !holds
+    } else if holds && store_unhex(id, old) {
+        mut fits = store_same(store_obj(id, now.obj.kind, 0), now.obj)
+    }
+    // the same swap of the same node once more (its answer was lost on
+    // the way): the name has moved
+    let again: bool = false
+    if !fits && now.version > 0 && now.by != 0 {
+        if cert_same(lit(now.by), n.name) && now.obj.kind == new.kind {
+            mut again = new.kind == STORE_NONE || store_same(now.obj, new)
+        }
+    }
+    if bad {
+        mut r = named_msg(out, num, "error", lit("a swap says what the name gets: the lines id, kind and len, or none"))
+    } else if !may_name(n) {
+        mut r = name_audit(n, "may not move", name, 0)
+        mut r = named_msg(out, num, "refused", lit("the policy of the network does not let this node move names of the network (name)"))
+    } else if again {
+        mut r = named_now(out, num, "ok", now)
+    } else if !fits {
+        mut r = name_put_version(more, ": it is at version ", now.version, now.obj)
+        if now.by != 0 && now.version > 0 {
+            mut r = buf_str(more, " of ")
+            mut r = buf_str(more, now.by)
+        }
+        mut r = name_audit(n, "did not move", name, more)
+        mut r = named_now(out, num, "moved", now)
+    } else {
+        let who: string = str_from(n.name)
+        match name_swap_by(name, now, new, who) {
+            Ok(done) => {
+                if done {
+                    mut r = name_put_version(more, " to version ", now.version + 1, new)
+                    mut r = name_audit(n, "moved", name, more)
+                    match name_get(name) {
+                        Ok(set) => { mut r = named_now(out, num, "ok", set) },
+                        Err(e) => { mut r = named_msg(out, num, "error", lit(e)) },
+                    }
+                } else {
+                    mut r = named_now(out, num, "moved", now)
+                }
+            },
+            Err(e) => { mut r = named_msg(out, num, "error", lit(e)) },
+        }
+        str_free(who)
+    }
+    cert_buf_free(more)
+    free(id)
+}
+
+// OM_NAME of the node n: a name of the network is read or swapped.
+fn name_msg(n: *Node, m: [u8], out: *Buf) (r: i64) {
+    let num: [u8] = ov_msg_at(m, 1)
+    let nm: [u8] = ov_msg_at(m, 2)
+    let what: [u8] = ov_msg_at(m, 3)
+    let fine: bool = nm.len > 0 && nm.len <= 512 && n.state == NODE_ACTIVE
+    mut r = 0
+    for i in 0..nm.len {
+        if nm[i] == 0 || nm[i] == '\n' { mut fine = false }
+    }
+    if !fine {
+        mut r = named_msg(out, num, "error", lit("no name of the network"))
+    } else {
+        let name: string = str_from(nm)
+        match name_get(name) {
+            Err(e) => { mut r = named_msg(out, num, "error", lit(e)) },
+            Ok(now) => {
+                if cert_is(what, "get") {
+                    mut r = named_now(out, num, "ok", now)
+                } else if cert_is(what, "swap") {
+                    mut r = name_swap_msg(n, name, now, num, ov_msg_at(m, 4), ov_msg_at(m, 5), out)
+                } else {
+                    mut r = named_msg(out, num, "error", lit("a name is read (get) or swapped (swap)"))
+                }
+            },
+        }
+        str_free(name)
+    }
+}
+
+// The command names of an admin: every name and what it holds, or with a
+// name its versions, into b.
+fn names_text(name: [u8], b: *Buf) (r: i64) {
+    mut r = 0
+    if name.len > 0 {
+        let nm: string = str_from(name)
+        match name_log(nm) {
+            Err(e) => { mut r = answer_line(b, e) },
+            Ok(log) => {
+                for k in 0..log.len {
+                    let v: StoreName = log[k]
+                    mut r = name_put_version(b, "version ", v.version, v.obj)
+                    if v.by != 0 {
+                        mut r = buf_str(b, " by ")
+                        mut r = buf_str(b, v.by)
+                    }
+                    mut r = buf_str(b, " at ")
+                    mut r = buf_num(b, v.time / 1000000000)
+                    mut r = buf_byte(b, '\n')
+                }
+                if log.len == 0 { mut r = answer_line(b, "error: no such name of the network") }
+            },
+        }
+        str_free(nm)
+    } else {
+        match name_list() {
+            Err(e) => { mut r = answer_line(b, e) },
+            Ok(names) => {
+                for k in 0..names.len {
+                    let nm: string = names[k]
+                    mut r = buf_str(b, "net:")
+                    mut r = buf_str(b, nm)
+                    if let Ok(v) = name_get(nm) {
+                        mut r = name_put_version(b, " version ", v.version, v.obj)
+                        if v.by != 0 {
+                            mut r = buf_str(b, " by ")
+                            mut r = buf_str(b, v.by)
+                        }
+                    }
+                    mut r = buf_byte(b, '\n')
+                }
+            },
         }
     }
 }
@@ -1362,6 +1607,8 @@ fn load_token(make_new: bool) {
 fn serve_main() {
     load_control()
     load_token(true)
+    // the names of the network
+    if let Err(why) = store_open(path_in(g_dir, "store")) { die("no folder for the names of the network: ", why) }
     mut g_nodes = view([i64], __malloc(MAX_NODES * 8), MAX_NODES)
     let e: i64 = state_load()
     mut g_policy = cert_buf(1024)
@@ -1539,6 +1786,7 @@ fn usage() {
     mut e = say("       dfvm-control serve --dir CDIR [--host ADDRESS]... [--port N] [--public HOST:PORT] [--life SECONDS]\n")
     mut e = say("       dfvm-control invite NAME ROLES GROUPS [MINUTES] | pending | approve NAME | nodes | status\n")
     mut e = say("                    | set NAME ROLES GROUPS | remove NAME | deny NAME | policy [FILE] | audit [N]\n")
+    mut e = say("                    | names [NAME]\n")
     mut e = say("                    [--dir CDIR]: on the machine of the control plane; [--as DIR]: as the node\n")
     mut e = say("                    of DIR (a dfvmd folder) with the role admin, from anywhere\n")
     __os_exit(2)

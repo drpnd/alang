@@ -23,6 +23,11 @@
 //   PUT /v1/names/NAME?old=ID&id=ID&kind=K&len=N
 //                                  swaps the name, or answers 412 when it
 //                                  held another object than old
+//   GET, PUT /v1/names/net:NAME    a name of the overlay network, which
+//                                  its control plane keeps ("Names of the
+//                                  network" below)
+//   GET, PUT /v1/memo/CALL         a record of the memo table (memo.al,
+//                                  "Records between daemons")
 //
 // kind=tree (or t) in the query says that ID is the id of a tree.
 //
@@ -46,6 +51,14 @@
 // connection of lib/secure.al with the secret in the place of the token,
 // and asks GET /v1/objects/ID.  A connection that came so may ask for
 // objects only: an id alone opens nothing.
+//
+// In an overlay network (net.al) the secret of the link is not enough.
+// A daemon whose part came from a node of the network takes such a
+// connection only with "dfvm-o2\n" in the place of "dfvm-o1\n": after
+// the handshake both sides show their certificates (the hellos of
+// lib/overlay.al), and the policy of the network says whether the hub of
+// the graph may read objects here (the action fetch): the daemons of a
+// graph read with the right of its hub, whose code they run.
 //
 // A daemon that cannot reach the one that has the object (only the hub
 // must reach every daemon of a graph) asks through the hub: a frame J on
@@ -96,8 +109,14 @@ struct OStore {
     hints: i64,         // on the daemon of a part: who has which object,
                         // as the hub said: HINTS places of 48 bytes, the
                         // id, the kind and 1 + the number in hosts
-    hub: i64            // on the daemon of a part: 1 when hosts[0] is
+    hub: i64,           // on the daemon of a part: 1 when hosts[0] is
                         // the hub
+    ov: i64,            // 1: the graph is of nodes of an overlay network:
+                        // who comes for its objects shows a certificate
+                        // ("dfvm-o2"), and the policy is asked
+    hubn: *Cert         // on the daemon of a part, with ov: the hub of
+                        // the graph as the policy sees it (its name, its
+                        // roles and its groups, copies); 0 on the hub
 }
 
 // What the hub tells the other daemons at the end of a graph: the link
@@ -106,7 +125,8 @@ struct OEnd {
     id: Key40,
     key: i64,
     hosts: i64,
-    nhosts: i64
+    nhosts: i64,
+    ov: i64             // 1: with the certificate of this node ("dfvm-o2")
 }
 
 // A part asks for an object.
@@ -527,6 +547,12 @@ fn obj_request(c: *Http, link: i64) (r: i64) {
     let head: i64 = http_method_is(c, "HEAD")
     let put: i64 = http_method_is(c, "PUT")
     let id: [u8] = make([u8], 32)
+    // what a connection of the link of a graph may read: in an overlay
+    // network the policy says it for the hub of the graph
+    let may_fetch: i64 = 1
+    if link == 1 {
+        mut may_fetch = obj_may(c, obj_conn(http_fd(c)))
+    }
     mut r = 0
     if link == 1 && same(p, "/v1/store/link") == 1 && http_method_is(c, "DELETE") == 1 {
         // the hub: the graph of this link is over
@@ -548,10 +574,28 @@ fn obj_request(c: *Http, link: i64) (r: i64) {
             mut r = 1
             if obj_id_at(p, 12, id) == 0 {
                 let e: i64 = refuse(c, 404, "an object is named by the 64 hex digits of its id")
+            } else if may_fetch == 0 {
+                let e: i64 = refuse(c, 403, "the policy of the network does not let the hub of this graph read objects here (fetch)")
             } else if get + head == 1 {
                 let e: i64 = obj_get(c, id, head)
             } else if put == 1 && link == 0 {
                 let e: i64 = obj_put(c, id)
+            } else {
+                let e: i64 = refuse(c, 405, "this address does not take this method")
+            }
+        }
+    }
+    // a record of the memo table (memo.al), for a client with the token
+    // or a node that the policy lets (memo)
+    if r == 0 && p.len > 9 && link == 0 {
+        if same(p[..9], "/v1/memo/") == 1 {
+            mut r = 1
+            if obj_id_at(p, 9, id) == 0 {
+                let e: i64 = refuse(c, 404, "a call is named by the 64 hex digits of its id")
+            } else if get == 1 {
+                let e: i64 = memo_serve(c, id)
+            } else if put == 1 {
+                let e: i64 = memo_accept(c, id)
             } else {
                 let e: i64 = refuse(c, 405, "this address does not take this method")
             }
@@ -576,6 +620,220 @@ fn obj_request(c: *Http, link: i64) (r: i64) {
         }
     }
     free(id)
+}
+
+// === Names of the network ===
+//
+//   GET /v1/names/net:NAME    what the name of the network holds: as for
+//                             a name of this store, with "by" (the node
+//                             that set it); 404 for a name that was never
+//                             set, and "kind":"none" for one that was
+//                             taken away.  While the control plane is
+//                             away: what the name held when this node
+//                             read it last, with "stale":true
+//   PUT /v1/names/net:NAME?version=N&id=ID&kind=K&len=N
+//                             the swap: the name holds the object from
+//                             now on when it is still at version N (or
+//                             old=ID, old=none, as for a name of this
+//                             store).  200 with the new version, 412
+//                             when the name has moved since, 403 when
+//                             the policy of the network does not let
+//                             this node move names (name), 503 while the
+//                             control plane is away: ask again
+//
+// A name of the overlay network of this node (net.al) is kept by the
+// control plane; this daemon asks it.  The request is that of a client
+// with the token of this daemon, or of a program that the daemon runs as
+// a part of a graph, with the key of its part (ALANG_STORE_KEY; name_get
+// and name_swap of lib/store.al send it): it asks as this node, and the
+// policy is asked for this node.  Another node asks the control plane
+// itself.
+
+// 1 when the address p is that of a name of the network.
+fn net_name_at(p: [u8]) (r: i64) {
+    mut r = 0
+    if p.len > 14 {
+        if same(p[..14], "/v1/names/net:") == 1 {
+            mut r = 1
+        }
+    }
+    if p.len > 16 {
+        if same(p[..16], "/v1/names/net%3A") == 1 || same(p[..16], "/v1/names/net%3a") == 1 {
+            mut r = 1
+        }
+    }
+}
+
+// The request c for a name of the network: what the control plane is
+// asked, or 0 when the answer is ready.
+fn net_name_start(c: *Http) (a: *NameAsk) {
+    let p: [u8] = http_path(c)
+    let q: [u8] = obj_query(c)
+    let v: i64 = http_header(c, "authorization")
+    let l: *Link = conn_link(c)
+    let may: i64 = allowed(c)
+    let e: i64 = 0
+    mut a = 0
+    if may == 0 && v >= 0 && g_http_vlen == 39 {
+        // a part of a graph that runs here
+        if http_same(buf_ptr(&c.got) + v, 7, "bearer ") == 1 {
+            if obj_graph_of(buf_ptr(&c.got) + v + 7, 32) != 0 {
+                mut may = 1
+            }
+        }
+    }
+    if l != 0 {
+        if l.ov != 0 {
+            // another node of the network
+            mut may = 2
+        }
+    }
+    let name: string = obj_name(p)
+    if may == 0 {
+        mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
+    } else if may == 2 {
+        mut e = refuse(c, 403, "a node asks the control plane of the network for a name itself")
+    } else if g_ov == 0 {
+        mut e = refuse(c, 400, "this daemon is no node of an overlay network (dfvmd join): it has no names of a network")
+    } else if name == 0 {
+        mut e = refuse(c, 404, "no such name")
+    } else if http_method_is(c, "GET") == 1 {
+        mut a = ovd_name_ask(str_bytes(name)[4..], 0, view([u8], "", 0), view([u8], "", 0))
+    } else {
+        // the swap: what the name must still hold, and what it gets
+        let ver: i64 = query_find(q, "version")
+        let old: i64 = query_find(q, "old")
+        let idw: i64 = query_find(q, "id")
+        let id: [u8] = make([u8], 32)
+        let was = make(Buf)
+        let lines = make(Buf)
+        mut e = buf_init(was, 80)
+        mut e = buf_init(lines, 256)
+        let fine: i64 = 1
+        if ver != 0 && store_num(cs(ver)) >= 0 {
+            mut e = buf_byte(was, 'v')
+            mut e = buf_add(was, cs(ver))
+        } else if old != 0 {
+            if same(cs(old), "none") == 1 || store_unhex(id, cs(old)) {
+                mut e = buf_add(was, cs(old))
+            } else {
+                mut fine = 0
+            }
+        } else {
+            mut fine = 0
+        }
+        if idw == 0 {
+            mut fine = 0
+        } else if same(cs(idw), "none") == 1 {
+            mut e = buf_str(lines, "none")
+        } else if store_unhex(id, cs(idw)) {
+            let new: StoreObj = store_obj(id, obj_kind(q), obj_number(q, "len", 0))
+            let tw: i64 = query_find(q, "type")
+            if tw != 0 {
+                if store_unhex(id, cs(tw)) {
+                    mut new.t0 = store_word(id[0..8])
+                    mut new.t1 = store_word(id[8..16])
+                    mut new.t2 = store_word(id[16..24])
+                    mut new.t3 = store_word(id[24..32])
+                }
+                mut e = cat_free(tw)
+            }
+            store_name_lines(lines, new)
+        } else {
+            mut fine = 0
+        }
+        if fine == 0 {
+            mut e = refuse(c, 400, "a swap of a name says version=N (or old=ID, old=none) and id=ID (or id=none)")
+        } else {
+            mut a = ovd_name_ask(str_bytes(name)[4..], 1, buf_view(was), buf_view(lines))
+        }
+        if ver != 0 { mut e = cat_free(ver) }
+        if old != 0 { mut e = cat_free(old) }
+        if idw != 0 { mut e = cat_free(idw) }
+        mut e = buf_free(was)
+        mut e = buf_free(lines)
+        free(was)
+        free(lines)
+        free(id)
+    }
+    if name != 0 {
+        str_free(name)
+    }
+}
+
+// The answer to the request c, now that the control plane has answered a
+// (or has not).
+fn net_name_answer(c: *Http, a: *NameAsk) (r: i64) {
+    let b = http_scratch(c)
+    let name: i64 = cat("net:", a.name, 0)
+    let why: string = 0
+    mut r = buf_clear(b)
+    if a.status == NA_ERROR || a.status == NA_REFUSED {
+        mut why = str_from(a.text)
+    }
+    if a.status == NA_ERROR {
+        mut r = refuse(c, 400, why)
+    } else if a.status == NA_REFUSED {
+        mut r = refuse(c, 403, why)
+    } else if a.swap == 0 {
+        // a read: what the control plane says, or what it said last
+        let text: [u8] = a.text
+        let last: [u8] = view([u8], 0, 0)
+        let stale: i64 = 0
+        if a.status == NA_AWAY {
+            mut last = ovd_name_last(a.name)
+            mut text = last
+            mut stale = 1
+        } else {
+            mut r = ovd_name_keep(a.name, a.text)
+        }
+        let v: StoreName = store_name_parse(text)
+        if v.version == 0 && stale == 1 {
+            mut r = refuse(c, 503, "the control plane of the network is away, and this node has not read the name before")
+        } else if v.version == 0 {
+            mut r = refuse(c, 404, "the network has no such name")
+        } else {
+            mut r = obj_name_json(b, name, v)
+            // "by" and "stale" before the last brace
+            mut b.len = b.len - 1
+            if v.by != 0 {
+                mut r = buf_str(b, ",\"by\":")
+                mut r = json_put_cstr(b, v.by)
+            }
+            if stale == 1 {
+                mut r = buf_str(b, ",\"stale\":true")
+            }
+            mut r = buf_byte(b, '}')
+            mut r = answer(c, 200, b)
+        }
+        if v.by != 0 {
+            str_free(v.by)
+        }
+        if last.len > 0 {
+            mut r = __release(last.ptr, last.len + 1)
+        }
+    } else if a.status == NA_OK {
+        let v: StoreName = store_name_parse(a.text)
+        mut r = ovd_name_keep(a.name, a.text)
+        mut r = buf_str(b, "{\"version\":")
+        mut r = buf_num(b, v.version)
+        mut r = buf_byte(b, '}')
+        mut r = answer(c, 200, b)
+        if v.by != 0 {
+            str_free(v.by)
+        }
+    } else if a.status == NA_AWAY {
+        mut r = refuse(c, 503, "the control plane of the network is away: the name has not moved, ask again")
+    } else {
+        // it has moved since, or was never set: what it holds now
+        mut r = ovd_name_keep(a.name, a.text)
+        mut r = refuse(c, 412, "the name of the network is not at the version (or does not hold the object) that the swap says")
+    }
+    if why != 0 {
+        str_free(why)
+    }
+    mut r = cat_free(name)
+    mut r = ovd_name_free(a)
 }
 
 // === The link of a graph for objects ===
@@ -651,7 +909,31 @@ fn obj_drop(st: *OStore) (r: i64) {
     }
     mut r = buf_free(&st.rest)
     mut r = __release(st.key, 32)
+    if st.hubn != 0 {
+        free(st.hubn.name)
+        free(st.hubn.groups)
+        free(st.hubn)
+    }
     mut r = __release(i64(st), __size_of(OStore))
+}
+
+// The graph of st is that of a hub of the overlay network, the node at
+// the other end of the connection c: the daemons of the graph show their
+// certificates for its objects, and the policy is asked for that hub.
+fn obj_of_node(st: *OStore, c: *Http) (r: i64) {
+    let peer: *OvPeer = ovd_peer(c)
+    mut r = 0
+    if peer != 0 && st.hubn == 0 {
+        let n: *Cert = make(Cert)
+        mut n.name = make([u8], peer.node.name.len + 1)[..peer.node.name.len]
+        mut r = buf_copy(n.name.ptr, peer.node.name.ptr, peer.node.name.len)
+        mut n.groups = make([u8], peer.node.groups.len + 1)[..peer.node.groups.len]
+        mut r = buf_copy(n.groups.ptr, peer.node.groups.ptr, peer.node.groups.len)
+        mut n.roles = peer.node.roles
+        mut st.hubn = n
+        mut st.ov = 1
+        mut r = 1
+    }
 }
 
 // One more daemon of the graph: its address, a text that is copied.
@@ -677,6 +959,9 @@ fn obj_plan(g: *Graph) (r: i64) {
         let p: *Part = hub_part(g, i)
         if p.kind == 2 && p.url != 0 {
             mut r = obj_host(st, p.url)
+            if p.ov_name != 0 && g_ov != 0 {
+                mut st.ov = 1
+            }
         }
     }
 }
@@ -755,6 +1040,9 @@ fn obj_take(g: *Graph, c: *Http, q: i64) (r: i64) {
             __byte_store(i64(&st.id), 32, 0)
             // the hub: where its connection came from, and its port
             mut e = obj_host_hub(st, c, port)
+            // a hub that is a node of the overlay network: the daemons
+            // of the graph show their certificates for its objects
+            mut e = obj_of_node(st, c)
             // the other daemons
             let from: i64 = d2 + 1
             let i: i64 = from
@@ -838,6 +1126,88 @@ fn obj_follow(g: *Graph, c: *Http, id: [u8], key: [u8], port: i64) (r: i64) {
     __byte_store(i64(&st.id), 32, 0)
     mut r = buf_copy(st.key, key.ptr, 32)
     mut r = obj_host_hub(st, c, port)
+    mut r = obj_of_node(st, c)
+    // a standby is named with its token.  When it is a node of an
+    // overlay network, the hub may be one whose graph wants certificates:
+    // it shows its own first, and asks without when the hub takes none
+    if g_ov != 0 {
+        mut st.ov = 1
+    }
+}
+
+// The first 40 bytes of a connection for the objects of a graph, at the
+// address head: "dfvm-o2\n" when both sides are to show their
+// certificates (certs 1), else "dfvm-o1\n", and the id of the link.
+fn obj_greet(head: i64, id: i64, certs: i64) (r: i64) {
+    if certs == 1 {
+        mut r = buf_copy(head, "dfvm-o2\n", 8)
+    } else {
+        mut r = buf_copy(head, "dfvm-o1\n", 8)
+    }
+    mut r = buf_copy(head + 8, id, 32)
+}
+
+// The hello of this node on the connection s over fd, which it opened:
+// 1, or 0 when it did not go out.
+fn obj_hello_send(s: i64, fd: i64) (r: i64) {
+    let hello: *Buf = cert_buf(16384)
+    let at: i64 = 0
+    let k: i64 = ov_hello(g_ov, s, 1, hello)
+    while at < hello.len && k > 0 {
+        mut k = secure_send(s, fd, hello.ptr + at, hello.len - at)
+        if k > 0 {
+            mut at = at + k
+        }
+    }
+    mut r = 0
+    if at == hello.len && at > 0 {
+        mut r = 1
+    }
+    cert_buf_free(hello)
+    mut k = secure_push(s, fd)
+}
+
+// The hello of the other daemon at the start of b: 1 when it holds (it is
+// taken out of b), 0 while it is not whole, -1 when it is none or does
+// not hold.
+fn obj_hello_take(s: i64, b: *Buf) (r: i64) {
+    let h: i64 = ov_hello_len(buf_view(b))
+    mut r = 0
+    if h < 0 {
+        mut r = -1
+    } else if h > 0 {
+        let peer: *OvPeer = make(OvPeer)
+        mut r = -1
+        if ov_hello_check(g_ov, s, 1, buf_view(b)[..h], now_s(), peer) {
+            mut r = 1
+        }
+        ov_peer_free(peer)
+        let e: i64 = buf_drop(b, h)
+    }
+}
+
+// 1 when the connection c, which came for the objects of the graph of st,
+// may read them.  With certificates the daemon at the other end is a node
+// of the network that has shown who it is, and the right is that of the
+// hub of the graph: the policy of the network lets that hub read objects
+// here (fetch).  The daemons of a graph read with the right of its hub,
+// since they run its code; on the hub itself the graph is its own.
+fn obj_may(c: *Http, st: *OStore) (r: i64) {
+    mut r = 1
+    if st.ov == 1 {
+        mut r = 0
+        if ovd_peer(c) != 0 {
+            if st.hubn == 0 {
+                mut r = 1
+            } else if ov_permits(g_ov, "fetch", st.hubn) {
+                mut r = 1
+            } else {
+                let e: i64 = say("dfvmd: the policy of the network does not let the hub ")
+                mut e = __os_write(2, st.hubn.name.ptr, st.hubn.name.len)
+                mut e = say(" of a graph read objects here (fetch)\n")
+            }
+        }
+    }
 }
 
 // A connection began with "dfvm-o1\n": the store whose link has the id
@@ -920,6 +1290,7 @@ fn obj_free(g: *Graph) (r: i64) {
                 mut r = buf_copy(x.key, st.key, 32)
                 mut x.hosts = __malloc(32 * 8)
                 mut x.nhosts = 0
+                mut x.ov = st.ov
                 for k in 0..st.nhosts {
                     if (st.there & (1 << k)) != 0 {
                         __mem_store(x.hosts + x.nhosts * 8, cat(__mem_load(st.hosts + k * 8), 0, 0))
@@ -933,21 +1304,61 @@ fn obj_free(g: *Graph) (r: i64) {
     }
 }
 
-// The graph of the link x is over: every other daemon of it is told, on
-// a connection of the link, so that the link opens nothing any more.  A
-// daemon that cannot be reached drops the link when the time of the
-// graph is over.
-coro obj_ender(x: *OEnd) {
+// One request on a connection of the link of a graph for objects, and
+// its answer (obj_asker).  It holds copies of what it needs: the graph
+// may be gone while it waits.
+struct OAsk {
+    id: Key40,          // the id of the link, and
+    key: i64,           //   its secret, 32 bytes of its own
+    url: i64,           // the daemon that is asked, a text of its own
+    certs: i64,         // 1: with the certificate of this node (a daemon
+                        // that does not take that is asked without)
+    text: i64,          // the request, a text of its own
+    status: i64,        // the status of the answer; 0: there was none
+    body: Buf,          // the body of the answer
+    wake: i64           // a channel: 1 when it is done
+}
+
+// A request for the daemon at url on the link with the id and the secret
+// key: text is the request ("GET /v1/memo/... HTTP/1.1\r\n...").  Start
+// obj_asker with it, wait for its wake, and give it back with ask_free.
+fn ask_new(id: i64, key: i64, url: i64, certs: i64, text: string) (r: *OAsk) {
+    mut r = __malloc(__size_of(OAsk))
+    let e: i64 = buf_copy(i64(&r.id), id, 33)
+    mut r.key = __malloc(32)
+    mut e = buf_copy(r.key, key, 32)
+    mut r.url = cat(url, 0, 0)
+    mut r.certs = certs
+    mut r.text = cat(text, 0, 0)
+    mut r.wake = __chan_create(1)
+    mut e = buf_init(&r.body, 4096)
+}
+
+fn ask_free(q: *OAsk) (r: i64) {
+    mut r = __release(q.key, 32)
+    mut r = cat_free(q.url)
+    mut r = cat_free(q.text)
+    mut r = __chan_free(q.wake)
+    mut r = buf_free(&q.body)
+    mut r = __release(i64(q), __size_of(OAsk))
+}
+
+// Makes the request q: a connection of the link, the handshake with its
+// secret, in an overlay network the certificates of both sides, the
+// request and its answer.  Every wait is here, in the coroutine.
+coro obj_asker(q: *OAsk) {
     let e: i64 = 0
     let b = make(Buf)
     mut e = buf_init(b, 4096)
-    for h in 0..x.nhosts {
+    let certs: i64 = q.certs
+    let tries: i64 = 0
+    while tries < 2 {
         let ok: i64 = 0
         let fd: i64 = -1
         let s: i64 = 0
         let due: i64 = __clock_ns() + g_read * 1000000000
         let p: *Part = __malloc(__size_of(Part))
-        if far_url(p, __mem_load(x.hosts + h * 8)) == 1 {
+        if far_url(p, q.url) == 1 {
             mut fd = net_connect(&p.ip, p.port)
         }
         mut e = __release(i64(p), __size_of(Part))
@@ -955,13 +1366,14 @@ coro obj_ender(x: *OEnd) {
             mut e = io_wait_write_until(fd, due)
             if e > 0 && net_connected(fd) >= 0 { mut ok = 1 }
         }
+        // (a daemon that cannot be reached is not asked a second time)
+        let reached: i64 = ok
         if ok == 1 {
             let head: i64 = __malloc(48)
-            mut e = buf_copy(head, "dfvm-o1\n", 8)
-            mut e = buf_copy(head + 8, i64(&x.id), 32)
+            mut e = obj_greet(head, i64(&q.id), certs)
             let sent: i64 = net_send(fd, head, 40)
             mut e = __release(head, 48)
-            mut s = i64(secure_new(1, view([u8], x.key, 32)))
+            mut s = i64(secure_new(1, view([u8], q.key, 32)))
             if sent != 40 || s == 0 { mut ok = 0 }
         }
         if ok == 1 {
@@ -977,9 +1389,26 @@ coro obj_ender(x: *OEnd) {
                 if secure_refused(s) == 1 { mut ok = 0 }
             }
         }
+        let greeted: i64 = 1 - certs
+        if ok == 1 && certs == 1 {
+            // the hellos: this node's, then the other one's
+            mut ok = obj_hello_send(s, fd)
+            let got: i64 = obj_hello_take(s, b)
+            while ok == 1 && got == 0 {
+                mut e = io_wait_read_until(fd, due)
+                if e <= 0 {
+                    mut ok = 0
+                } else {
+                    mut e = secure_recv(s, fd, b)
+                    if e == 0 || e < -1 { mut ok = 0 }
+                    mut got = obj_hello_take(s, b)
+                }
+            }
+            if got < 0 { mut ok = 0 }
+            mut greeted = ok
+        }
         if ok == 1 {
-            let q: string = "DELETE /v1/store/link HTTP/1.1\r\nHost: dfvmd\r\nContent-Length: 0\r\n\r\n"
-            mut e = secure_send(s, fd, q + 0, __str_len(q))
+            mut e = secure_send(s, fd, q.text, buf_cstr_len(q.text))
             mut e = secure_push(s, fd)
             let k: i64 = far_answer(b)
             while k == 0 && ok == 1 {
@@ -992,13 +1421,37 @@ coro obj_ender(x: *OEnd) {
                     mut k = far_answer(b)
                 }
             }
+            if ok == 1 && k > 0 {
+                mut q.status = k
+                mut e = buf_bytes(&q.body, buf_ptr(b) + g_ans_at, g_ans_len)
+            }
         }
         if fd >= 0 { mut e = net_close(fd) }
         if s != 0 { mut e = secure_free(s) }
-        mut e = cat_free(__mem_load(x.hosts + h * 8))
+        mut tries = tries + 1
+        if greeted == 1 || reached == 0 {
+            mut tries = 2
+        }
+        mut certs = 0
     }
     mut e = buf_free(b)
     free(b)
+    mut e = __chan_send(q.wake, 1)
+}
+
+// The graph of the link x is over: every other daemon of it is told, on
+// a connection of the link, so that the link opens nothing any more.  A
+// daemon that cannot be reached drops the link when the time of the
+// graph is over.
+coro obj_ender(x: *OEnd) {
+    let e: i64 = 0
+    for h in 0..x.nhosts {
+        let q: *OAsk = ask_new(i64(&x.id), x.key, __mem_load(x.hosts + h * 8), x.ov, "DELETE /v1/store/link HTTP/1.1\r\nHost: dfvmd\r\nContent-Length: 0\r\n\r\n")
+        mut e = spawn(g_q, __coro_create(obj_asker, q))
+        mut e = __chan_recv_b(q.wake)
+        mut e = ask_free(q)
+        mut e = cat_free(__mem_load(x.hosts + h * 8))
+    }
     mut e = __release(x.hosts, 32 * 8)
     mut e = __release(x.key, 32)
     mut e = __release(i64(x), __size_of(OEnd))
@@ -1385,6 +1838,9 @@ coro obj_fetcher(f: *OFetch) {
     let turn: i64 = 0
     let refused: i64 = 0
     let unreached: i64 = 0  // daemons that gave no answer
+    let barred: i64 = 0     // daemons whose policy is against it
+    let plain_for: i64 = -1 // the daemon that is asked again without the
+                            // certificates
     // the daemon to ask first: the one that the caller names, or the
     // table of the hub, or what the hub said (replicas.al); else the one
     // that had the last object
@@ -1449,6 +1905,14 @@ coro obj_fetcher(f: *OFetch) {
             }
         }
         mut turn = turn + 1
+        // with the certificate of this node in an overlay network; a
+        // daemon that does not take that is asked once more without
+        let certs: i64 = st.ov
+        if plain_for == h {
+            mut certs = 0
+            mut plain_for = -1
+        }
+        let greeted: i64 = 1 - certs
         let said_no: i64 = 0
         let ok: i64 = 0
         let fd: i64 = -1
@@ -1470,11 +1934,12 @@ coro obj_fetcher(f: *OFetch) {
             mut e = io_wait_write_until(fd, due)
             if e > 0 && net_connected(fd) >= 0 { mut ok = 1 }
         }
+        // (a daemon that cannot be reached is not asked a second time)
+        let reached: i64 = ok
         if ok == 1 {
             // the id of the link, then the handshake with its secret
             let head: i64 = __malloc(48)
-            mut e = buf_copy(head, "dfvm-o1\n", 8)
-            mut e = buf_copy(head + 8, i64(&st.id), 32)
+            mut e = obj_greet(head, i64(&st.id), certs)
             let sent: i64 = net_send(fd, head, 40)
             mut e = __release(head, 48)
             mut s = i64(secure_new(1, view([u8], st.key, 32)))
@@ -1492,6 +1957,28 @@ coro obj_fetcher(f: *OFetch) {
                 }
                 if secure_refused(s) == 1 { mut ok = 0 }
             }
+        }
+        if ok == 1 && certs == 1 {
+            // the hellos: this node's, then the other one's
+            mut ok = obj_hello_send(s, fd)
+            let hello: i64 = obj_hello_take(s, b)
+            while ok == 1 && hello == 0 {
+                mut e = io_wait_read_until(fd, due)
+                if e <= 0 {
+                    mut ok = 0
+                } else {
+                    mut e = secure_recv(s, fd, b)
+                    if e == 0 || e < -1 { mut ok = 0 }
+                    mut hello = obj_hello_take(s, b)
+                }
+            }
+            if hello < 0 { mut ok = 0 }
+            if ok == 1 { mut greeted = 1 }
+        }
+        if greeted == 0 && ask_it == 1 && reached == 1 {
+            // no daemon that takes certificates there: once more without
+            mut plain_for = h
+            mut turn = turn - 1
         }
         // the pieces: the whole object, or the runs of groups that are
         // missing
@@ -1554,6 +2041,10 @@ coro obj_fetcher(f: *OFetch) {
                     if k > 0 && more == 1 {
                         mut said_no = 1
                     }
+                    if k == 403 && more == 1 {
+                        // or the policy of the network is against it
+                        mut barred = barred + 1
+                    }
                     mut more = 0
                 }
             }
@@ -1562,7 +2053,7 @@ coro obj_fetcher(f: *OFetch) {
             mut st.holder = h
             mut f.from = h + 1
             mut f.err = 0
-        } else if ask_it == 1 && said_no == 0 {
+        } else if ask_it == 1 && said_no == 0 && plain_for != h {
             mut unreached = unreached + 1
         }
         if fd >= 0 { mut e = net_close(fd) }
@@ -1598,7 +2089,11 @@ coro obj_fetcher(f: *OFetch) {
         mut e = buf_free(&f.rgot)
     }
     if done == 0 && (f.err == 0 || refused == 0) {
-        mut f.err = cat("no daemon of the graph has the object ", hex, " (or none can be reached)")
+        if barred > 0 {
+            mut f.err = cat("no daemon of the graph gives the object ", hex, ": the policy of the network does not let the hub of this graph read objects there (fetch)")
+        } else {
+            mut f.err = cat("no daemon of the graph has the object ", hex, " (or none can be reached)")
+        }
     }
     // how it ended, for a copy (replicas.al)
     mut f.why = 0

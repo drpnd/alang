@@ -341,19 +341,29 @@ fn conn_ready(c: *Http, may: i64) (r: i64) {
             }
         }
         // the link of a graph for objects: "dfvm-o1\n" and the id of the
-        // link, then the handshake with its secret (store.al)
-        if is == 0 && secure_same(buf_ptr(b), "dfvm-o1\n", 8) == 1 {
+        // link, then the handshake with its secret (store.al).  With
+        // "dfvm-o2\n" both sides show their certificates after it, the
+        // only way for the graph of a hub of an overlay network: the
+        // secret alone opens nothing there
+        let certs: i64 = secure_same(buf_ptr(b), "dfvm-o2\n", 8)
+        if is == 0 && (secure_same(buf_ptr(b), "dfvm-o1\n", 8) == 1 || certs == 1) {
             mut wait = 1
             if buf_len(b) >= 40 {
                 mut wait = 0
                 let st: *OStore = obj_waiting(buf_ptr(b))
                 if st == 0 || may == 0 {
                     mut r = -403
+                } else if st.ov != certs || (certs == 1 && g_ov == 0) {
+                    mut r = -403
                 } else {
                     mut s = i64(secure_new(0, view([u8], st.key, 32)))
                     if s != 0 {
                         mut c.mine = s
-                        mut c.mine2 = i64(link_new(1, http_fd(c), s))
+                        let l: *Link = link_new(1, http_fd(c), s)
+                        // (its hello comes after the handshake, as that
+                        // of a node that comes with dfvm-n2)
+                        mut l.ov = certs
+                        mut c.mine2 = i64(l)
                         mut e = buf_add(s + 296, buf_view(b)[40..])
                         mut e = buf_clear(b)
                         mut c.looked = 0

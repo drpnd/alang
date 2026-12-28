@@ -92,7 +92,10 @@
 // "len N", "type HEX" (or "-"), "time NANOSECONDS", "by USER", "end".  A
 // version without its last line is one that is being written, or was
 // never finished; it is passed over.  In NAME, "/" is written "%2F" and
-// every byte but letters, digits, ".", "_" and "-" as "%XX".
+// every byte but letters, digits, ".", "_" and "-" as "%XX".  A name that
+// begins with "net:" is not in this folder: it is one of the overlay
+// network of the daemon of this machine, kept by the control plane of
+// that network ("Names of a network" below).
 //
 // The memo table.  A call is a piece of code and the value it got; its id
 // is the hash of the two (memo_key).  memo/ holds a record for each call
@@ -105,7 +108,8 @@
 // (when a call last took it, to the day) and "end".  memo_get gives the
 // record of a call whose result, and the objects that it names, are in
 // this store; one whose objects are gone is no record.  A graph keeps and reads them for its nodes that say memo
-// (lib/graph_store.al).
+// (lib/graph_store.al).  memo_text and memo_take carry a record from one
+// store to another, as its text.
 //
 // The collector, store_gc, keeps what a name holds or held in the last
 // keep_days days, what is pinned and what the memo records of calls that
@@ -1532,6 +1536,14 @@ fn store_version_read(nd: string, v: i64) (r: StoreName) {
     if text.len == 0 {
         return
     }
+    mut r = store_name_fields(text, v)
+    free(text)
+}
+
+// What the text of a version says, as the version v: the version 0 when
+// the text is not whole.
+fn store_name_fields(text: [u8], v: i64) (r: StoreName) {
+    mut r.version = 0
     let kind: [u8] = store_field(text, "kind")
     let id: [u8] = make([u8], 32)
     if store_ended(text) && kind.len > 0 {
@@ -1560,12 +1572,63 @@ fn store_version_read(nd: string, v: i64) (r: StoreName) {
         }
     }
     free(id)
-    free(text)
+}
+
+// The lines of a version that say what it holds: "id", "kind", "len" and
+// "type", to the end of b.
+fn store_name_lines(b: *Buf, new: StoreObj) {
+    if new.kind == STORE_NONE {
+        buf_str(b, "id -\nkind none\nlen 0\ntype -\n")
+    } else {
+        let hex: string = store_hex(new)
+        let kind: string = "blob"
+        if new.kind == STORE_TREE {
+            mut kind = "tree"
+        }
+        buf_format(b, "id {hex}\nkind {kind}\nlen {new.len}\n")
+        str_free(hex)
+        if store_typed(new) {
+            let th: string = store_hex4(new.t0, new.t1, new.t2, new.t3)
+            buf_format(b, "type {th}\n")
+            str_free(th)
+        } else {
+            buf_str(b, "type -\n")
+        }
+    }
+}
+
+// What a name holds as a text: the lines of a version, with "version N"
+// as the second one.  The control plane of an overlay network says so
+// what a name of the network holds (store_name_parse reads it).
+fn store_name_text(v: StoreName) (b: *Buf) {
+    mut b = make(Buf)
+    buf_init(b, 512)
+    buf_format(b, "alang-name 1\nversion {v.version}\n")
+    store_name_lines(b, v.obj)
+    let who: string = v.by
+    if who == 0 {
+        mut who = "?"
+    }
+    buf_format(b, "time {v.time}\nby {who}\nend\n")
+}
+
+// What a text of store_name_text says: the version 0 when it is not
+// whole.
+fn store_name_parse(text: [u8]) (r: StoreName) {
+    let v: i64 = store_num(store_field(text, "version"))
+    mut r.version = 0
+    mut r.obj.kind = STORE_NONE
+    if v > 0 {
+        mut r = store_name_fields(text, v)
+    }
 }
 
 // What the name holds now.  A name that was never set has the version 0;
 // one that was taken away holds an object of the kind STORE_NONE.
 fn name_get(name: string) (r: Result<StoreName, string>) {
+    if store_net_name(name) {
+        return store_net_get(name)
+    }
     let dir: string = store_dir()?
     if str_len(name) == 0 {
         return Err("a name of the store is not empty")
@@ -1592,6 +1655,9 @@ fn name_get(name: string) (r: Result<StoreName, string>) {
 // The history of the name: every version that is whole, the oldest
 // first, in a new slice.
 fn name_log(name: string) (r: Result<[StoreName], string>) {
+    if store_net_name(name) {
+        return Err("the versions of a name of the network are with its control plane (dfvm-control names)")
+    }
     let dir: string = store_dir()?
     let nd: string = store_name_dir(dir, name)
     let vs: [i64] = store_versions(nd)
@@ -1613,6 +1679,18 @@ fn name_log(name: string) (r: Result<[StoreName], string>) {
 // the name since: read it again and decide.  To take a name away, swap in
 // an object of the kind STORE_NONE (store_nothing()).
 fn name_swap(name: string, old: StoreName, new: StoreObj) (r: Result<bool, string>) {
+    if store_net_name(name) {
+        return store_net_swap(name, old, new)
+    }
+    let who: string = os_env("USER")
+    if who == 0 {
+        mut who = "?"
+    }
+    mut r = name_swap_by(name, old, new, who)
+}
+
+// name_swap of a name of this store, with who as the one that set it.
+fn name_swap_by(name: string, old: StoreName, new: StoreObj, who: string) (r: Result<bool, string>) {
     let dir: string = store_dir()?
     let now: StoreName = name_get(name)?
     if now.version != old.version {
@@ -1630,29 +1708,8 @@ fn name_swap(name: string, old: StoreName, new: StoreObj) (r: Result<bool, strin
     let b = make(Buf)
     buf_init(b, 512)
     buf_str(b, "alang-name 1\n")
-    if new.kind == STORE_NONE {
-        buf_str(b, "id -\nkind none\nlen 0\ntype -\n")
-    } else {
-        let hex: string = store_hex(new)
-        let kind: string = "blob"
-        if new.kind == STORE_TREE {
-            mut kind = "tree"
-        }
-        buf_format(b, "id {hex}\nkind {kind}\nlen {new.len}\n")
-        str_free(hex)
-        if store_typed(new) {
-            let th: string = store_hex4(new.t0, new.t1, new.t2, new.t3)
-            buf_format(b, "type {th}\n")
-            str_free(th)
-        } else {
-            buf_str(b, "type -\n")
-        }
-    }
+    store_name_lines(b, new)
     let t: i64 = __time_ns()
-    let who: string = os_env("USER")
-    if who == 0 {
-        mut who = "?"
-    }
     buf_format(b, "time {t}\nby {who}\nend\n")
     let p: string = format("{nd}/{v}")
     str_free(nd)
@@ -1743,6 +1800,317 @@ fn name_list() (r: Result<[string], string>) {
         os_dir_close(d)
     }
     mut r = Ok(names[..n])
+}
+
+// === Names of a network ===
+//
+// A name that begins with "net:" is one of the overlay network of the
+// daemon of this machine (dfvm/daemon/DAEMON.md, "The overlay network"):
+// the control plane of the network keeps it, decides its swaps one after
+// the other and writes each into its audit log.  name_get and name_swap
+// ask the daemon for such a name (GET and PUT /v1/names/net:NAME), and the
+// daemon asks the control plane.  A program that the daemon runs for a
+// graph has the address and its key in the environment (store_far); any
+// other program says where its daemon is: ALANG_STORE_DAEMON (as
+// 127.0.0.1:3386) and ALANG_STORE_KEY (the token of the daemon).  While
+// the control plane is away, name_get gives what the daemon knew last,
+// and name_swap waits, an hour at most.
+
+// true when name is a name of the network.
+fn store_net_name(name: string) (r: bool) {
+    let b: [u8] = str_bytes(name)
+    mut r = b.len > 4 && b[0] == 'n' && b[1] == 'e' && b[2] == 't' && b[3] == ':'
+}
+
+// The address of the name of the network with the daemon (a new string):
+// every byte but letters, digits, ".", "_", "-" and "/" as %XX.
+fn store_net_path(name: string) (p: string) {
+    let b = make(Buf)
+    buf_init(b, 256)
+    buf_str(b, "/v1/names/net:")
+    let s: [u8] = str_bytes(name)
+    for i in 4..s.len {
+        let c: u8 = s[i]
+        let plain: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.'
+            || c == '_' || c == '-' || c == '/'
+        if plain {
+            buf_byte(b, c)
+        } else {
+            buf_byte(b, '%')
+            let hi: i64 = c >> 4
+            let lo: i64 = c & 15
+            buf_byte(b, hi + '0' + (hi / 10) * 7)
+            buf_byte(b, lo + '0' + (lo / 10) * 7)
+        }
+    }
+    mut p = str_from(buf_view(b))
+    buf_free(b)
+    free(b)
+}
+
+// A request to the daemon of this program: line is its first line without
+// the version ("GET /v1/names/net:x").  The whole answer, in a new slice,
+// once the daemon has closed the connection.
+fn store_ask(line: string) (r: Result<[u8], string>) {
+    let daemon: string = os_env("ALANG_STORE_DAEMON")
+    let key: string = os_env("ALANG_STORE_KEY")
+    if daemon == 0 || key == 0 {
+        return Err("this program knows no daemon to ask: ALANG_STORE_DAEMON (ADDRESS:PORT) and ALANG_STORE_KEY (its token) say where it is")
+    }
+    // ADDRESS:PORT, an IPv6 address in brackets
+    let d: [u8] = str_bytes(daemon)
+    let colon: i64 = d.len
+    while colon > 0 && d[colon - 1] != ':' {
+        mut colon = colon - 1
+    }
+    let port: i64 = store_num(d[colon..])
+    let host: [u8] = d[..0]
+    if colon > 1 {
+        mut host = d[..colon - 1]
+        if host.len > 2 && host[0] == '[' {
+            mut host = host[1..host.len - 1]
+        }
+    }
+    let ip = make(NetIp)
+    if port <= 0 || net_ip_parse(host, ip) < 0 {
+        free(ip)
+        return Err(format("ALANG_STORE_DAEMON is no address of a daemon: {daemon}"))
+    }
+    let fd: i64 = net_connect(ip, port)
+    free(ip)
+    let fine: bool = fd >= 0
+    if fine {
+        mut fine = net_wait(fd, 4, 10000) && net_connected(fd) == 0
+    }
+    if !fine {
+        if fd >= 0 {
+            net_close(fd)
+        }
+        return Err(format("the daemon at {daemon} does not answer"))
+    }
+    let q: string = format("{line} HTTP/1.1\r\nHost: dfvmd\r\nAuthorization: Bearer {key}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    let qb: [u8] = str_bytes(q)
+    let sent: i64 = 0
+    while fine && sent < qb.len {
+        let k: i64 = net_send(fd, i64(qb.ptr) + sent, qb.len - sent)
+        if k > 0 {
+            mut sent = sent + k
+        } else if net_again(k) == 1 {
+            mut fine = net_wait(fd, 4, 10000)
+        } else {
+            mut fine = false
+        }
+    }
+    str_free(q)
+    let b = make(Buf)
+    buf_init(b, 1024)
+    let go: bool = fine
+    while go {
+        if !net_wait(fd, 1, 60000) {
+            mut go = false
+            mut fine = false
+        } else if buf_need(b, 1024) == 0 {
+            mut go = false
+            mut fine = false
+        } else {
+            let k: i64 = net_recv(fd, buf_ptr(b) + buf_len(b), 1024)
+            if k > 0 {
+                mut b.len = b.len + k
+                if b.len > 1048576 {
+                    mut go = false
+                    mut fine = false
+                }
+            } else if net_again(k) == 0 {
+                mut go = false
+            }
+        }
+    }
+    net_close(fd)
+    if !fine || b.len < 12 {
+        buf_free(b)
+        free(b)
+        return Err(format("the daemon at {daemon} gave no answer"))
+    }
+    let ans: [u8] = make([u8], b.len)
+    for i in 0..b.len {
+        mut ans[i] = buf_view(b)[i]
+    }
+    buf_free(b)
+    free(b)
+    mut r = Ok(ans)
+}
+
+// The status of an answer of store_ask, and its body.
+fn store_ans_status(ans: [u8]) (s: i64) {
+    mut s = 0
+    if ans.len >= 12 {
+        mut s = store_num(ans[9..12])
+    }
+}
+
+fn store_ans_body(ans: [u8]) (body: [u8]) {
+    mut body = ans[..0]
+    let i: i64 = 0
+    while i + 4 <= ans.len && body.len == 0 {
+        if ans[i] == '\r' && ans[i + 1] == '\n' && ans[i + 2] == '\r' && ans[i + 3] == '\n' {
+            mut body = ans[i + 4..]
+            mut i = ans.len
+        }
+        mut i = i + 1
+    }
+}
+
+// The value of the member key of the JSON object body, when it is a text
+// without a "\\" or a number: its bytes, none when it is not there.
+fn store_json_text(body: [u8], key: string) (v: [u8]) {
+    let k: [u8] = str_bytes(key)
+    mut v = body[..0]
+    let i: i64 = 0
+    let found: bool = false
+    while i + k.len + 3 < body.len && !found {
+        if body[i] == '"' && body[i + k.len + 1] == '"' && body[i + k.len + 2] == ':' {
+            let same: bool = true
+            for j in 0..k.len {
+                if body[i + 1 + j] != k[j] {
+                    mut same = false
+                }
+            }
+            if same {
+                mut found = true
+                let from: i64 = i + k.len + 3
+                let end: i64 = from
+                if body[from] == '"' {
+                    mut from = from + 1
+                    mut end = from
+                    while end < body.len && body[end] != '"' {
+                        mut end = end + 1
+                    }
+                } else {
+                    while end < body.len && body[end] != ',' && body[end] != '}' {
+                        mut end = end + 1
+                    }
+                }
+                mut v = body[from..end]
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+// What the daemon said that a name holds: the JSON of GET /v1/names/NAME.
+fn store_net_parse(body: [u8]) (r: StoreName) {
+    mut r.version = store_num(store_json_text(body, "version"))
+    mut r.obj.kind = STORE_NONE
+    let kind: [u8] = store_json_text(body, "kind")
+    let id: [u8] = make([u8], 32)
+    if r.version < 0 {
+        mut r.version = 0
+    }
+    if kind.len > 0 && kind[0] != 'n' {
+        if store_unhex(id, store_json_text(body, "id")) {
+            mut r.obj = store_obj(id, STORE_BLOB, store_num(store_json_text(body, "len")))
+            if kind[0] == 't' {
+                mut r.obj.kind = STORE_TREE
+            }
+            if store_unhex(id, store_json_text(body, "type")) {
+                mut r.obj.t0 = store_word(id[0..8])
+                mut r.obj.t1 = store_word(id[8..16])
+                mut r.obj.t2 = store_word(id[16..24])
+                mut r.obj.t3 = store_word(id[24..32])
+            }
+        } else {
+            mut r.version = 0
+        }
+    }
+    mut r.time = store_num(store_json_text(body, "time"))
+    mut r.by = str_from(store_json_text(body, "by"))
+    free(id)
+}
+
+// name_get of a name of the network.
+fn store_net_get(name: string) (r: Result<StoreName, string>) {
+    let path: string = store_net_path(name)
+    let line: string = format("GET {path}")
+    str_free(path)
+    let ans: [u8] = store_ask(line)?
+    str_free(line)
+    let st: i64 = store_ans_status(ans)
+    let got: StoreName
+    mut got.obj.kind = STORE_NONE
+    if st == 200 {
+        mut got = store_net_parse(store_ans_body(ans))
+    } else if st != 404 {
+        let why: string = str_from(store_json_text(store_ans_body(ans), "error"))
+        free(ans)
+        return Err(format("the name {name}: {why}"))
+    }
+    free(ans)
+    mut r = Ok(got)
+}
+
+// name_swap of a name of the network: the control plane decides.  While
+// it is away the swap waits and is asked again every second, an hour at
+// most.
+fn store_net_swap(name: string, old: StoreName, new: StoreObj) (r: Result<bool, string>) {
+    let path: string = store_net_path(name)
+    let b = make(Buf)
+    buf_init(b, 512)
+    buf_format(b, "PUT {path}?version={old.version}")
+    str_free(path)
+    if new.kind == STORE_NONE {
+        buf_str(b, "&id=none")
+    } else {
+        let hex: string = store_hex(new)
+        let kind: string = "blob"
+        if new.kind == STORE_TREE {
+            mut kind = "tree"
+        }
+        buf_format(b, "&id={hex}&kind={kind}&len={new.len}")
+        str_free(hex)
+        if store_typed(new) {
+            let th: string = store_hex4(new.t0, new.t1, new.t2, new.t3)
+            buf_format(b, "&type={th}")
+            str_free(th)
+        }
+    }
+    let line: string = str_from(buf_view(b))
+    buf_free(b)
+    free(b)
+    let began: i64 = __time_ns()
+    let done: bool = false
+    let moved: bool = false
+    let why: string = 0
+    while !done {
+        match store_ask(line) {
+            Err(e) => {
+                mut why = e
+                mut done = true
+            },
+            Ok(ans) => {
+                let st: i64 = store_ans_status(ans)
+                if st == 200 {
+                    mut moved = true
+                    mut done = true
+                } else if st == 412 {
+                    mut done = true
+                } else if st == 503 && __time_ns() - began < 3600 * 1000000000 {
+                    // the control plane is away: the swap waits
+                    __poll(0, 0, 1000)
+                } else {
+                    let text: string = str_from(store_json_text(store_ans_body(ans), "error"))
+                    mut why = format("the name {name}: {text}")
+                    str_free(text)
+                    mut done = true
+                }
+                free(ans)
+            },
+        }
+    }
+    str_free(line)
+    if why != 0 {
+        return Err(why)
+    }
+    mut r = Ok(moved)
 }
 
 // === Pins ===
@@ -2055,6 +2423,57 @@ fn memo_put(key: StoreObj, result: StoreObj, data: [u8], refs: [StoreObj], code:
     mut m.took = took
     mut m.used = m.time
     mut r = store_memo_write(m)
+}
+
+// The text of the record of the call key, as its file has it (a new
+// slice): what another store can take with memo_take.  An Err when there
+// is no whole record.
+fn memo_text(key: StoreObj) (r: Result<[u8], string>) {
+    let dir: string = store_dir()?
+    let p: string = store_path(dir, "memo", key, "")
+    let text: [u8] = os_read_file(p)
+    str_free(p)
+    if text.len == 0 {
+        return Err("no record of this call")
+    }
+    if !store_ended(text) {
+        free(text)
+        return Err("no record of this call")
+    }
+    mut r = Ok(text)
+}
+
+// A record of the call key that another store had, as the text that
+// memo_text gave there: it is the record of the call in this store from
+// now on, when it is a record.  Whoever takes one trusts the store that
+// it came from: a record says what a call gave, and nothing here can
+// check that.
+fn memo_take(key: StoreObj, text: [u8]) (r: Result<bool, string>) {
+    let dir: string = store_dir()?
+    let head: [u8] = str_bytes("alang-memo 1\n")
+    let fine: bool = text.len > head.len && text.len <= 16777216 && store_ended(text)
+    if fine {
+        for i in 0..head.len {
+            if text[i] != head[i] {
+                mut fine = false
+            }
+        }
+    }
+    if !fine {
+        return Err("not a record of the memo table")
+    }
+    let p: string = store_path(dir, "memo", key, "")
+    store_write_file(dir, p, i64(text.ptr), text.len, 420)?
+    match memo_read(key) {
+        Ok(m) => { memo_free(m) },
+        Err(e) => {
+            os_remove(p)
+            str_free(p)
+            return Err(e)
+        },
+    }
+    str_free(p)
+    mut r = Ok(true)
 }
 
 // The record of the call key is taken away: true when there was one.

@@ -29,6 +29,13 @@ let g_ovd_events: *Buf = 0      // lines for the audit log, to send
 let g_ovd_up: i64 = 0           // 1 while the link to the control plane is up
 let g_ovd_renew_at: i64 = 0     // when a new certificate was asked for last
 let g_ovd_sleeper: i64 = -1     // a socket that nothing comes to, to wait on
+let g_ovd_s: *Secure = 0        // the link to the control plane, while it is up,
+let g_ovd_fd: i64 = -1          //   its socket,
+let g_ovd_out: *Buf = 0         //   and what waits to go there
+let g_ovd_asks: i64 = 0         // requests for names of the network that wait
+                                // for their answers: NAMES_MOST places of
+                                // 8 bytes, a *NameAsk or 0
+let g_ovd_nask: i64 = 0         // the number of the last one
 
 // === Files ===
 
@@ -413,12 +420,201 @@ fn ovd_take(m: [u8]) (r: i64) {
             mut r = say(g_ov_why)
             mut r = say("\n")
         }
+    } else if kind == OM_NAMED {
+        mut r = ovd_named(m)
     } else if kind == OM_ERROR {
         let t: [u8] = ov_msg_at(m, 1)
         mut r = say("dfvmd: the control plane says: ")
         mut r = ovd_say_bytes(t)
         mut r = say("\n")
     }
+}
+
+// === Names of the network ===
+//
+// A name of the network ("net:NAME" for the programs, lib/store.al) is
+// kept by the control plane, which decides its swaps one after the other
+// (dfvm/control/control.al).  This node asks it over its link (OM_NAME)
+// and gets the answer there (OM_NAMED), for a client with the token of
+// this daemon and for the parts of graphs that run here (store.al, "Names
+// of the network").  What a name held when it was read last is kept in
+// DIR/net/names: while the control plane is away a read gives that, and a
+// swap is not made (the program that asked waits and asks again).
+
+const NAMES_MOST = 64       // requests that wait at once
+const NAME_WAIT = 10        // seconds that one waits for its answer
+
+const NA_OK = 0             // the name holds what the text says; a swap: it moved
+const NA_MOVED = 1          // a swap: the name held something else
+const NA_NONE = 2           // the name was never set
+const NA_REFUSED = 3        // the policy of the network is against it
+const NA_ERROR = 4          // the control plane could not do it
+const NA_AWAY = 5           // no answer: the control plane is away
+
+// A request for a name of the network.
+struct NameAsk {
+    n: i64,             // its number
+    wake: i64,          // a channel: the answer is there
+    done: i64,
+    status: i64,        // NA_...
+    text: [u8],         // what the control plane said (a copy)
+    at: i64,            // when it was asked (__clock_ns)
+    swap: i64,          // 1: a swap
+    name: i64           // the name without "net:", a text (cat)
+}
+
+// The answer of the request a is there: whoever waits goes on.
+fn ovd_name_done(a: *NameAsk, status: i64, text: [u8]) (r: i64) {
+    mut a.status = status
+    if text.len > 0 {
+        mut a.text = ov_copy(text)
+    }
+    mut a.done = 1
+    for k in 0..NAMES_MOST {
+        if g_ovd_asks != 0 {
+            if __mem_load(g_ovd_asks + k * 8) == i64(a) {
+                __mem_store(g_ovd_asks + k * 8, 0)
+            }
+        }
+    }
+    mut r = __chan_send(a.wake, 1)
+}
+
+// Ask the control plane for the name (without "net:"): to read it, or
+// with swap 1 to swap it, old being what it must still hold and lines
+// what it gets (OM_NAME of lib/overlay.al).  The request; it is done at
+// once, with NA_AWAY, when the link to the control plane is not up.
+fn ovd_name_ask(name: [u8], swap: i64, old: [u8], lines: [u8]) (a: *NameAsk) {
+    let slot: i64 = -1
+    let e: i64 = 0
+    mut a = __malloc(__size_of(NameAsk))
+    mut a.wake = __chan_create(1)
+    mut a.at = __clock_ns()
+    mut a.swap = swap
+    mut a.status = NA_AWAY
+    mut a.text = view([u8], 0, 0)
+    let nm: i64 = __malloc(name.len + 1)
+    mut e = buf_copy(nm, name.ptr, name.len)
+    mut a.name = nm
+    if g_ovd_asks == 0 {
+        mut g_ovd_asks = __malloc(NAMES_MOST * 8)
+    }
+    for k in 0..NAMES_MOST {
+        if slot < 0 && __mem_load(g_ovd_asks + k * 8) == 0 {
+            mut slot = k
+        }
+    }
+    if g_ovd_up == 0 || g_ovd_s == 0 || slot < 0 {
+        mut a.done = 1
+    } else {
+        mut g_ovd_nask = g_ovd_nask + 1
+        mut a.n = g_ovd_nask
+        __mem_store(g_ovd_asks + slot * 8, a)
+        let t: *Buf = cert_buf(32)
+        mut e = buf_num(t, a.n)
+        let st: i64 = ov_msg_begin(g_ovd_out, OM_NAME)
+        mut e = ov_msg_field(g_ovd_out, 1, buf_view(t))
+        mut e = ov_msg_field(g_ovd_out, 2, name)
+        if swap == 1 {
+            mut e = ov_msg_text(g_ovd_out, 3, "swap")
+            mut e = ov_msg_field(g_ovd_out, 4, old)
+            mut e = ov_msg_field(g_ovd_out, 5, lines)
+        } else {
+            mut e = ov_msg_text(g_ovd_out, 3, "get")
+        }
+        mut e = ov_msg_end(g_ovd_out, st)
+        cert_buf_free(t)
+        // (a link that broke: its coroutine sees it, and says away)
+        mut e = ovd_send(g_ovd_s, g_ovd_fd, g_ovd_out)
+    }
+}
+
+// Give back what ovd_name_ask made.
+fn ovd_name_free(a: *NameAsk) (r: i64) {
+    mut r = __chan_free(a.wake)
+    if a.text.len > 0 {
+        mut r = __release(a.text.ptr, a.text.len + 1)
+    }
+    mut r = cat_free(a.name)
+    mut r = __release(i64(a), __size_of(NameAsk))
+}
+
+// OM_NAMED of the control plane: the answer to a request.
+fn ovd_named(m: [u8]) (r: i64) {
+    let n: i64 = number(ov_msg_at(m, 1))
+    let st: [u8] = ov_msg_at(m, 2)
+    let status: i64 = NA_ERROR
+    mut r = 0
+    if cert_is(st, "ok") {
+        mut status = NA_OK
+    } else if cert_is(st, "moved") {
+        mut status = NA_MOVED
+    } else if cert_is(st, "none") {
+        mut status = NA_NONE
+    } else if cert_is(st, "refused") {
+        mut status = NA_REFUSED
+    }
+    for k in 0..NAMES_MOST {
+        if g_ovd_asks != 0 {
+            let a: *NameAsk = __mem_load(g_ovd_asks + k * 8)
+            if a != 0 {
+                if a.n == n {
+                    mut r = ovd_name_done(a, status, ov_msg_at(m, 3))
+                }
+            }
+        }
+    }
+}
+
+// The requests that have waited NAME_WAIT seconds get no answer any more
+// (all of them with all 1, when the link is gone): the control plane is
+// away.
+fn ovd_names_away(all: i64) (r: i64) {
+    let now: i64 = __clock_ns()
+    mut r = 0
+    for k in 0..NAMES_MOST {
+        if g_ovd_asks != 0 {
+            let a: *NameAsk = __mem_load(g_ovd_asks + k * 8)
+            if a != 0 {
+                if all == 1 || now - a.at > NAME_WAIT * 1000000000 {
+                    mut r = ovd_name_done(a, NA_AWAY, view([u8], 0, 0))
+                }
+            }
+        }
+    }
+}
+
+// The file of DIR/net for what the name held last: "names/NAME", with
+// NAME as the folder of a name in a store (cat_free).
+fn ovd_name_file(name: i64) (r: i64) {
+    let p: string = store_name_dir("", name)
+    mut r = cat(p + 1, 0, 0)
+    str_free(p)
+}
+
+// What the name held when the control plane was asked last (a copy, no
+// bytes when this node never read it), and the same kept for the next
+// time: text as the control plane gave it, no bytes for a name that is
+// not set.
+fn ovd_name_last(name: i64) (r: [u8]) {
+    let f: i64 = ovd_name_file(name)
+    mut r = ovd_read(f)
+    let e: i64 = cat_free(f)
+}
+
+fn ovd_name_keep(name: i64, text: [u8]) (r: i64) {
+    let f: i64 = ovd_name_file(name)
+    let dir: i64 = ovd_path("names")
+    mut r = os_mkdirs(dir)
+    mut r = cat_free(dir)
+    if text.len == 0 {
+        let path: i64 = ovd_path(f)
+        mut r = __os_unlink(path)
+        mut r = cat_free(path)
+    } else {
+        mut r = ovd_write(f, text, 420)
+    }
+    mut r = cat_free(f)
 }
 
 // Send what out has over s, as far as the socket takes it; the rest waits
@@ -450,6 +646,7 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
     let e: i64 = 0
     let got: *Buf = cert_buf(16384)
     let out: *Buf = cert_buf(16384)
+    mut g_ovd_out = out
     while 1 == 1 {
         let ip: *NetIp = make(NetIp)
         let port: i64 = ov_addr_parse(g_ovd_control, ip)
@@ -496,6 +693,8 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
                         mut e = ovd_report(out)
                         mut step = 2
                         mut g_ovd_up = 1
+                        mut g_ovd_s = s
+                        mut g_ovd_fd = fd
                         mut pause = 1
                         mut e = say("dfvmd: connected to the control plane\n")
                     } else {
@@ -517,6 +716,8 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
             }
             if go && step == 2 {
                 let now: i64 = now_s()
+                // a request for a name that got no answer
+                mut e = ovd_names_away(0)
                 if __clock_ns() >= next {
                     mut e = ovd_report(out)
                     mut next = __clock_ns() + 30000000000
@@ -570,6 +771,9 @@ coro ovd_link(sleeper: i64) (r: stream<i32>) {
             mut e = say("dfvmd: the connection to the control plane is gone\n")
         }
         mut g_ovd_up = 0
+        mut g_ovd_s = 0
+        mut g_ovd_fd = -1
+        mut e = ovd_names_away(1)
         ov_peer_free(p)
         if s != 0 {
             mut e = secure_free(s)
@@ -612,13 +816,36 @@ fn ovd_peer(c: *Http) (r: *OvPeer) {
 // === Connections of other nodes ===
 
 // What the request of the node of the connection c needs: its action for
-// the policy ("run" and the rest), from the kind what of request.
-fn ovd_action(what: i64) (r: string) {
+// the policy ("run" and the rest), from the kind what of request.  The
+// addresses of the store have actions of their own: fetch to read an
+// object, store to put one, name for a name, memo for a record of the
+// memo table.
+fn ovd_action(c: *Http, what: i64) (r: string) {
+    let p: [u8] = http_path(c)
     mut r = "run"
     if what == AT_ABOUT || what == AT_RUNS {
         mut r = "status"
     } else if what == AT_STANDBY {
         mut r = "standby"
+    } else if what == AT_NONE {
+        if p.len > 12 {
+            if same(p[..12], "/v1/objects/") == 1 {
+                mut r = "fetch"
+                if http_method_is(c, "PUT") == 1 {
+                    mut r = "store"
+                }
+            }
+        }
+        if p.len > 10 {
+            if same(p[..10], "/v1/names/") == 1 {
+                mut r = "name"
+            }
+        }
+        if p.len > 9 {
+            if same(p[..9], "/v1/memo/") == 1 {
+                mut r = "memo"
+            }
+        }
     }
 }
 
@@ -632,7 +859,7 @@ fn ovd_refuses(c: *Http, what: i64) (r: i64) {
         let p: *OvPeer = l.peer
         if l.ov != 2 || p == 0 {
             mut r = 1
-        } else if ov_permits(g_ov, ovd_action(what), p.node) == false {
+        } else if ov_permits(g_ov, ovd_action(c, what), p.node) == false {
             mut r = 1
         }
         if r == 1 {

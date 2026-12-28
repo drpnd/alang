@@ -502,3 +502,117 @@ fn memo_last(g: *Graph, b: *Buf) (r: i64) {
         mut r = buf_byte(b, ']')
     }
 }
+
+// === Records between daemons ===
+//
+//   GET /v1/memo/CALL   the record of the call in the memo table of this
+//                       daemon, as the text of its file; on a node of an
+//                       overlay network the head by which the node
+//                       vouches for it stands in front (ov_memo_sign of
+//                       lib/overlay.al: the id of the call, a digest of
+//                       the text, its certificates and its signatures)
+//   PUT /v1/memo/CALL   a record for the memo table of this daemon, in
+//                       the same form
+//
+// CALL is the id of the call, 64 hex digits (memo_key of lib/store.al).
+// A record is a claim: this code gave that result for this value.  With
+// tokens, whoever has the token of a daemon may add one, as it may do
+// everything else.  A node of an overlay network takes a signed record
+// only when the signature holds and the policy of the network lets it
+// take records of the node that signed (the action memo: "memo from
+// group:lab"), and takes none without a signature from another node.
+
+// The digest of the text of a record, 32 bytes, into out.
+fn memo_digest(out: [u8], text: [u8]) (r: i64) {
+    blake3_derive_key(out, "dfvm memo record 2026-12", text)
+    mut r = 0
+}
+
+// GET /v1/memo/CALL
+fn memo_serve(c: *Http, id: [u8]) (r: i64) {
+    let key: StoreObj = store_obj(id, STORE_BLOB, 0)
+    mut r = 0
+    match memo_text(key) {
+        Err(e) => { mut r = refuse(c, 404, "the memo table of this daemon has no record of this call") },
+        Ok(text) => {
+            let b = make(Buf)
+            mut r = buf_init(b, text.len + 16384)
+            let fine: i64 = 1
+            if g_ov != 0 {
+                let digest: [u8] = make([u8], 32)
+                mut r = memo_digest(digest, text)
+                mut fine = ov_memo_sign(g_ov, id, digest, b)
+                free(digest)
+            }
+            if fine == 1 {
+                mut r = buf_add(b, text)
+                mut r = http_respond(c, 200, "application/octet-stream", buf_view(b), 0)
+            } else {
+                mut r = refuse(c, 500, "this node cannot sign the record (no random bytes)")
+            }
+            mut r = buf_free(b)
+            free(b)
+            free(text)
+        },
+    }
+}
+
+// A record as it came from another daemon (body: a signed head or none,
+// and the text): into the memo table of this daemon when this daemon
+// may take it.  node is 1 when a node of the overlay network sent it, 2
+// when this daemon asked another one for it, and 0 for a client with the
+// token.  0, or why not: a text, and g_memo_status the status for an
+// answer.
+let g_memo_status: i64 = 0
+fn memo_from(id: [u8], body: [u8], node: i64) (why: string) {
+    let h: i64 = ov_memo_len(body)
+    let text: [u8] = body
+    mut why = 0
+    mut g_memo_status = 400
+    if h == 0 {
+        mut why = "a signed record that is not whole"
+    } else if h > 0 && g_ov == 0 {
+        mut why = "this daemon is no node of an overlay network: it cannot say who vouches for the record"
+    } else if h > 0 {
+        let digest: [u8] = make([u8], 32)
+        let peer: *OvPeer = make(OvPeer)
+        mut text = body[h..]
+        let e: i64 = memo_digest(digest, text)
+        if !ov_memo_check(g_ov, body[..h], id, digest, now_s(), peer) {
+            mut why = "the record is not signed by a node of this network (a signature that does not hold)"
+            mut e = say("dfvmd: a record of the memo table is refused: ")
+            mut e = say(g_ov_why)
+            mut e = say("\n")
+        } else if !ov_permits(g_ov, "memo", peer.node) {
+            mut g_memo_status = 403
+            mut why = "the policy of the network does not let this node take records of the node that signed this one (memo)"
+        }
+        ov_peer_free(peer)
+        free(digest)
+    } else if node == 1 || g_ov != 0 && node == 2 {
+        mut why = "a record that comes to a node of an overlay network from another daemon is signed"
+    }
+    if why == 0 {
+        match memo_take(store_obj(id, STORE_BLOB, 0), text) {
+            Ok(done) => { mut g_memo_status = 201 },
+            Err(e) => { mut why = e },
+        }
+    }
+}
+
+// PUT /v1/memo/CALL
+fn memo_accept(c: *Http, id: [u8]) (r: i64) {
+    let node: i64 = 0
+    if ovd_peer(c) != 0 {
+        mut node = 1
+    }
+    let why: string = memo_from(id, http_body(c), node)
+    if why != 0 {
+        mut r = refuse(c, g_memo_status, why)
+    } else {
+        let b = http_scratch(c)
+        mut r = buf_clear(b)
+        mut r = buf_str(b, "{\"taken\":true}")
+        mut r = answer(c, 201, b)
+    }
+}
