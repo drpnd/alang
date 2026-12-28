@@ -416,6 +416,10 @@ after that it is an object of the reading machine too.
   gone).
 - **Work near the data.** When several hosts of a group can take a
   value that names objects, the one whose daemon has them gets it.
+- **In an overlay network** the daemons of a graph show their
+  certificates before they read each other's objects, and the policy of
+  the network says whose graphs may read them (`fetch`, the hubs' without
+  a line; [install](install.md#dfvmd-an-overlay-network-with-certificates)).
 - A page cannot read objects yet (`DAEMON.md`, "The store", has what is
   not there yet).
 
@@ -442,6 +446,10 @@ rows(480) |> @left/render[4, ordered, memo] |> @right/brightness |> @right/sink(
   has then. The last line of the answer counts them:
   `"memo":[{"node":"render","hits":480,"misses":0}]`.
 - A graph with a standby cannot have a sink of the store yet.
+- A name that begins with `net:`, `@right/sink("store:net:runs/brightness")`,
+  is one of the overlay network of the daemons: its control plane keeps
+  it, so every node reads the same, and the sink runs on a node that may
+  move names (the hub, without a line `name` in the policy).
 
 ## Speed
 

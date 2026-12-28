@@ -277,6 +277,10 @@ reads, checked against the id. What a group of hosts makes has a copy
 on a second daemon before its result counts, so a host that is lost
 loses no data
 ([references to objects](docs/guide/distributed.md#large-data-references-to-objects)).
+In an overlay network of daemons the policy says who may read objects,
+a node signs the records of its memo table, and a name that begins with
+`net:` is one of the whole network, kept by its control plane
+([the store in the network](docs/guide/install.md#dfvmd-an-overlay-network-with-certificates)).
 
 ```bash
 dfvm-store put results/ --name runs/today      # a folder as a tree

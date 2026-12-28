@@ -446,6 +446,34 @@ curl -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
   on every node. A node may narrow it with `~/.dfvmd/net/policy`.
 - `dfvm-control remove gpu1` ends its renewals and takes it out of the
   maps; `dfvm-control deny gpu1` shuts it out within seconds.
+- The store has four actions of its own in the policy: `fetch` (read an
+  object), `store` (put one), `name` (read or move a name) and `memo`
+  (read or add a record of the memo table); without a line, the hubs
+  may. The daemons of a graph show their certificates before they read
+  each other's objects, and read with the right of the graph's hub:
+  `fetch from role:hub group:lab` lets only the graphs of the hubs of
+  `lab` read. `memo from group:lab` says whose records of the memo table
+  a node takes: a node signs the records that it gives
+  (`GET /v1/memo/CALL`), and a record with a signature that does not
+  hold, or of a node that the policy does not name, is not taken.
+- A name that begins with `net:` is one of the whole network. The
+  control plane keeps it and decides its swaps one after the other; its
+  audit log has each of them, also one that lost. Every node reads the
+  names, and the nodes that the policy lets (`name`; the hubs without a
+  line) move them:
+
+  ```bash
+  export ALANG_STORE_DAEMON=127.0.0.1:3386 ALANG_STORE_KEY=$(cat ~/.dfvmd/token)
+  dfvm-store name net:models/demo models/demo   # on a hub: the name of the network holds what the local name holds
+  dfvm-store name net:models/demo               # on any node: blob 5fea5d14...3513 300000
+  dfvm-control names                            # on the control plane: every name; names NAME: its versions
+  ```
+
+  In a graph, `source("store:net:models/demo")` and
+  `sink("store:net:runs/today")` read and move such a name. The name
+  holds an id: the objects are in the stores of the nodes. While the
+  control plane is away the nodes read what they knew last, and a swap
+  waits until it is back.
 - Nodes renew their certificates by themselves. A node whose daemon was
   off for longer than its certificate lives joins again with a new invite.
 - A machine behind NAT or a firewall starts with `dfvmd --net --hidden`:
@@ -460,7 +488,13 @@ Checked for this guide: a control plane and three daemons on one Mac
 the network, the policy and a local one, renewed certificates, a node
 denied and one removed, a join with an approval, a hidden node through a
 relay, the relay stopped and started again, and connections that are
-refused.
+refused; and the store in the network: references between nodes, a hub
+without `fetch` that gets no object, a signed record of the memo table
+taken, one with a changed signature and one of a node that the policy
+does not name refused, two writers of one name of the network of which
+one wins, with both in the audit log, a graph whose source and sink are
+such names, and the control plane stopped and started again while a swap
+waits.
 
 ## dfvmd: a standby
 

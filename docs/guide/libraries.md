@@ -2469,10 +2469,12 @@ read-only: a tensor of several GiB costs no memory until it is touched.
 | `name_get(name)` | a `StoreName` | what the name holds: `obj`, `version` (0: never set), `time`, `by`; an `obj` of the kind `STORE_NONE` when it was taken away |
 | `name_swap(name, old, o)` | `Result<bool, string>` | the name holds `o` when it still held what `old` (of `name_get`) says: `true`; `false` when another writer moved it meanwhile. `store_nothing()` for `o` takes the name away |
 | `name_log(name)`, `name_list()` | | the versions of a name, the oldest first; the names |
+| `name_get("net:NAME")`, `name_swap("net:NAME", old, o)` | | a name of the overlay network of the daemon of this machine, which the control plane of the network keeps: the daemon is asked (below) |
 | `store_pin(o)`, `store_unpin(o)`, `store_pins()` | | an object, and what it reaches when it is a tree, stays when the collector runs |
 | `store_remove(o)` | a `bool` | takes one object out of the store at once: for an object whose bytes nobody else can have written (a name, a tree or a pin of somebody else may hold the same bytes: the collector is the way for all other objects) |
 | `store_gc(days, grace, dry)` | a `StoreGc` | takes away what no name holds, or held in the last `days` days, no pin holds and no memo record of a call that was used in those days names, directly or through trees, when it is older than `grace` seconds, and the memo records that nobody used in those days; `dry` only counts |
 | `memo_key(code, at, type, p, n)`, `memo_get(key)`, `memo_put(key, result, refs, code, by, took)`, `memo_list()`, `memo_drop(key)` | a `Memo` | the memo table ([below](#the-store-in-a-graph-sources-sinks-and-memo)): the id of a call, its record when what it gave is still here, a new record, all records, one taken away |
+| `memo_text(key)`, `memo_take(key, text)` | `Result<[u8], string>`, `Result<bool, string>` | the text of the record of a call, and that text as the record of the call in this store: how a record goes from one store to another (`GET` and `PUT /v1/memo/CALL` of `dfvmd`). Whoever takes a record trusts the store that it came from |
 | `store_linker(path)`, `lk.link(off, len)`, `lk.close()`; `store_link(path)` | a `StoreObj` | a linked object: a range of a file outside the store (the whole file), hashed but not copied; the path is the whole path from `/` |
 | `store_find(text)`, `store_check(o)` | | the object of an id in hex, a name, or a name and the way to an entry below its tree (`models/demo/config.json`); whether the bytes on this machine have the id |
 
@@ -2577,6 +2579,20 @@ from the version that the run before left.
   name once has a whole, fixed version, whatever is written meanwhile.
   The versions of a name are files `names/NAME/1`, `2`, ...: its history,
   which `name_log` gives and `dfvm-store name --log NAME` prints.
+- **Names of a network.** A name that begins with `net:`,
+  `net:models/demo`, is one of the overlay network of the daemon of this
+  machine ([install](install.md#dfvmd-an-overlay-network-with-certificates)):
+  the control plane of the network keeps it and decides its swaps one
+  after the other, so every node sees the same. `name_get` and
+  `name_swap` ask the daemon, and so do the sources and sinks of a graph
+  (`sink("store:net:runs/today")`) and `dfvm-store name net:NAME`. A
+  part of a graph has the address of its daemon and a key in its
+  environment; another program sets `ALANG_STORE_DAEMON` (as
+  `127.0.0.1:3386`) and `ALANG_STORE_KEY` (the token of the daemon).
+  The name holds an id; the objects are in the stores of the nodes.
+  While the control plane is away, `name_get` gives what the daemon
+  knew last, and `name_swap` waits, an hour at most. `name_log` of such
+  a name is an `Err`: `dfvm-control names NAME` has its versions.
 - **The collector.** Nothing is deleted while it is in use by a name, an
   old version of a name of the last `days` days, a pin, or the memo
   record of a call that was used in those days. What was just

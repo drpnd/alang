@@ -125,7 +125,7 @@ on.
 | `GET /v1/graphs/KEY/lines?from=N`, `DELETE /v1/graphs/KEY` | for a graph with a standby: goes on with its answer, and stops it; see "A graph that outlives its daemon" |
 | `GET /v1/runs` | `{"runs":[{"run":7,"program":ID,"ms":1200}]}` |
 | `DELETE /v1/runs/N` | stops the run N |
-| `HEAD`, `GET`, `PUT /v1/objects/ID`; `GET`, `PUT /v1/names/NAME` | the objects and the names of the store, see "The store" |
+| `HEAD`, `GET`, `PUT /v1/objects/ID`; `GET`, `PUT /v1/names/NAME`; `GET`, `PUT /v1/memo/CALL` | the objects, the names and the records of the memo table of the store, see "The store" |
 
 The ID is the SHA-256 of the text. A program is translated once; the
 daemon has it also after it was started again. Another version of the
@@ -670,6 +670,9 @@ the daemon and its programs put and map the same objects.
 | `PUT /v1/objects/ID` with a piece as the body | the piece is checked against `ID`, and its groups are in the store: 201 `{"whole":true}` when the object is whole here now, 202 `{"whole":false}` when groups are still missing, 400 when the bytes do not have that id |
 | `GET /v1/names/NAME` | `{"name":"runs/one","version":2,"kind":"blob","id":ID,"len":300000,"time":...}`, with `"type"` when the name has a type id; 404 when the store has no such name |
 | `PUT /v1/names/NAME?old=ID&id=ID&kind=K&len=N` | the name holds the object `id` (`kind` `blob` or `tree`, `len` its bytes or entries, `type=HEX` its type id) when it still held `old`: 200 `{"version":N}`; 412 when it held another object. `old=none` is "the name is not there", `id=none` takes it away |
+| `GET /v1/names/net:NAME`, `PUT /v1/names/net:NAME?version=N&id=ID&kind=K&len=N` | a name of the overlay network, which its control plane keeps ("The store in the network" below) |
+| `GET /v1/memo/CALL` | the record of the call `CALL` (64 hex digits, `memo_key` of `lib/store.al`) in the memo table of this daemon, as the text of its file; on a node of an overlay network with the signed head of that node in front. 404 when there is none |
+| `PUT /v1/memo/CALL` with a record as the body | the record is in the memo table of this daemon: 201 `{"taken":true}`; 400 for what is no record or has a signature that does not hold, 403 when the policy of the network does not name the node that signed it |
 
 `kind=tree` in the query says that `ID` is the id of a tree; a tree
 comes and goes whole. They need the token, like the other requests. A
@@ -794,7 +797,9 @@ object long after the part that made it has ended, so on a daemon that
 ran a part the link lives on: it ends when the hub tells that daemon
 that the graph is over (at its end), or, when the hub cannot, after the
 time that the graph may take (`seconds`; 7 days for a graph without a
-limit). The policy of an overlay network has no say on objects yet.
+limit). In an overlay network the daemons also show their certificates
+on that connection, and the policy is asked ("The store in the network"
+below).
 
 **Through the hub.** For values, only the hub must reach every daemon.
 A daemon that cannot reach the one that has an object asks through the
@@ -874,7 +879,10 @@ that; `replicas.al` has their form), the answer to the request of a part
 has the header `X-Processor`, and the state that a standby gets has the
 version 2, with the results that wait for their copies, the link of the
 run for objects and the parts of the records in the store: a standby of
-another version refuses it and does not follow.
+another version refuses it and does not follow. In an overlay network
+the connection for objects begins with `dfvm-o2` in the place of
+`dfvm-o1`; a daemon of an older version does not take it, and a node
+does not take `dfvm-o1` for the graph of a hub of the network.
 
 Not there yet: objects for pages, a limit for the disk, the collector
 inside the daemon (`dfvm-store gc` is run by hand), `memo` for `spawn`
@@ -911,7 +919,8 @@ A node behind NAT starts with `--hidden` and is reached through a relay
 ("Relays" below). `dfvm-control` is built with dfvmd (`build.sh`). Its folder (`CTL`,
 `~/.dfvm-control` without `--dir`) has its key (`control.key`, readable by
 its user only), `issuer.crt` and `root.crt`, `state` (the nodes),
-`policy` and every version of it (`policy.N`), and `audit.log`. The root's
+`policy` and every version of it (`policy.N`), `audit.log`, and
+`store/names`, the names of the network. The root's
 folder has `root.key`, which never needs to be on a machine that is
 online; `root sign` makes a new control plane certificate when the old one
 is lost or ends. `--public` is the address that invites give the nodes
@@ -926,7 +935,8 @@ is lost or ends. `--public` is the address that invites give the nodes
 | `remove NAME` | no more certificates: the node drops out when its certificate ends, and leaves the maps at once |
 | `deny NAME` | on the deny list until its certificate ends: connections to it end, and nobody takes new ones |
 | `policy [FILE]` | the policy, or a new one in force at once |
-| `audit [N]` | the last lines of the audit log: joins, changes, and every program and graph that a node started on another |
+| `audit [N]` | the last lines of the audit log: joins, changes, every program and graph that a node started on another, and every swap of a name of the network |
+| `names [NAME]` | the names of the network and what they hold; with a name, its versions |
 
 These commands reach the control plane over an encrypted connection with
 the token in `CTL/token`, on its machine; from any other machine, `--as
@@ -968,19 +978,24 @@ over the digest of this handshake (`lib/overlay.al`). Each checks the
 chain up to the root it trusts, the deny list, and the signature; the hub
 also that the node is the one it asked for and has the role `worker`. The
 daemon that is called then asks the policy for every request: `run` for
-programs and parts, `standby`, `status` for `GET /v1` and the runs.
+programs and parts, `standby`, `status` for `GET /v1` and the runs, and
+for the store `fetch` (read an object), `store` (put one), `name` (read
+or move a name) and `memo` (read or add a record of the memo table).
 
 ```
 run      from role:hub group:lab   on group:gpu
 standby  from role:hub
 status   from role:admin
+fetch    from role:hub group:lab
+memo     from group:lab
 ```
 
 A line lets a node that meets every condition after `from` do the action
 on a node that meets every one after `on` (any node without `on`); a
 condition is `any`, `role:NAME`, `group:NAME` or `name:NAME`. Without a
-line for an action the defaults hold: `run`, `standby` and `status` from
-`role:hub`, and `status` from `role:admin`. A daemon may also have
+line for an action the defaults hold: `run`, `standby`, `status`,
+`fetch`, `store`, `name` and `memo` from `role:hub`, and `status` from
+`role:admin`. A daemon may also have
 `DIR/net/policy` of the same form, which only narrows: when it has lines
 for an action, one of them must hold as well. A request that the policy
 does not let through gets 403, and the hub's graph ends with "the policy
@@ -991,6 +1006,114 @@ or that may act on it, those that share a group with it, and the relays.
 A connection lasts as long as the certificate of the other side, or as
 long as a newer certificate of the same key in the map, and ends at once
 when the deny list has the other side.
+
+#### The store in the network
+
+**Objects.** Knowing an id gives no right: otherwise whoever guesses a
+content could learn which node has it. The daemons of a graph whose hub
+is a node of the network reach each other's objects as before, by the
+link of the run, and in addition:
+
+- The connection begins with `dfvm-o2`. After the handshake with the
+  secret of the link both sides send the hello of `dfvm-n2`: their
+  certificates, signed over the digest of this handshake. The secret
+  alone opens nothing; a node on the deny list is shut out here too.
+- The right is that of the hub of the graph, whose code the daemons run.
+  A node gives the objects of its store to the daemons of a graph when
+  the policy lets that hub `fetch` there; on the hub itself the graph is
+  its own. Without the right the daemon that asks gets 403, and the node
+  that reads gets the `Err` `no daemon of the graph gives the object
+  ...: the policy of the network does not let the hub of this graph read
+  objects there (fetch)`.
+- A daemon that takes part in such a graph with its token and is no node
+  of the network cannot show a certificate: it can give objects (a node
+  that asks it with `dfvm-o2` is not taken, and asks once more with
+  `dfvm-o1`) and cannot read those of the nodes. A standby that is a
+  node shows its certificate to the hub when it fetches the parts of a
+  record.
+
+`GET` and `PUT /v1/objects/ID` of a node on the ordinary connection of
+the network (`dfvm-n2`) ask the policy for that node: `fetch` and
+`store`.
+
+**Records of the memo table.** A record says that this code gave that
+result for this value, and a false one would spread. So a node vouches
+for the records that it gives, and the policy says whose records a node
+takes:
+
+```
+memo  from group:lab
+```
+
+- `GET /v1/memo/CALL` on a node gives the record with a signed head in
+  front: `dfvm-m1`, a line end, four bytes of length, the id of the call,
+  a digest of the text of the record (BLAKE3), the certificate of the
+  node and its issuer's, and the signatures of the node's two keys
+  (Ed25519 and ML-DSA-65) over all of it (`ov_memo_sign` of
+  `lib/overlay.al`).
+- `PUT /v1/memo/CALL` with such a body: the node takes the record when
+  the chain of the certificates holds up to its root, the signer is not
+  on the deny list, the signatures hold for this call and this text, and
+  the policy lets the signer `memo` here. A signature that does not
+  hold is 400, a signer that the policy does not name is 403, and
+  neither is taken.
+- Whoever has the token of a daemon may do everything there, as before:
+  with the token a record is also taken without a signature. Another
+  node of the network sends none without.
+
+The hub of a graph keeps and reads the calls of its nodes that say
+`memo` in its own table ("The store in a graph"); it does not ask other
+daemons for a record yet, and hands none on by itself.
+
+**Names of the network.** A name that begins with `net:` is one of the
+network: `net:models/gemma4-e4b-it`. The control plane keeps it, as the
+store of a machine keeps its names (`CTL/store/names`: a file for each
+version, with the node that set it), and decides its swaps one after the
+other: of two swaps that both saw version 4, the first one makes version
+5 and the second one does not move the name. Each swap is a line of the
+audit log, also one that lost:
+
+```
+1798457741 laptop: moved net:models/demo to version 2 (tree b2b2...b2b2)
+1798457741 gpu1: did not move net:models/demo: it is at version 2 (tree b2b2...b2b2) of laptop
+1798457760 gpu1: may not move net:models/demo
+```
+
+A node asks the control plane over the connection that it keeps to it.
+Every node may read a name; a swap needs `name` in the policy. The
+daemon gives the names to a client with its token and to the programs
+that it runs as parts of graphs:
+
+| Request | |
+|---|---|
+| `GET /v1/names/net:NAME` | what the name holds, as for a name of the store of the daemon, with `"by"`, the node that set it; `"kind":"none"` for a name that was taken away, 404 for one that was never set |
+| `PUT /v1/names/net:NAME?version=N&id=ID&kind=K&len=N` | the swap: the name holds the object from now on when it is still at version `N` (or `old=ID`, `old=none`, by what it holds); `id=none` takes it away. 200 `{"version":N}`, 412 when the name has moved since, 403 when the policy does not let this node move names |
+
+In a program, `name_get("net:models/demo")` and `name_swap` of
+`lib/store.al` ask the daemon, and so do `source("store:net:NAME")` and
+`sink("store:net:NAME")` of a graph. A part of a graph has the address of
+its daemon and a key in its environment; any other program says where
+its daemon is:
+
+```sh
+export ALANG_STORE_DAEMON=127.0.0.1:3386 ALANG_STORE_KEY=$(cat ~/.dfvmd/token)
+dfvm-store name net:models/demo models/demo     # the network's name holds what the local one holds
+dfvm-store name net:models/demo                 # blob 5fea5d14...3513 300000
+```
+
+A name holds an id, not the object: the objects are in the stores of
+the nodes, and whoever reads them needs `fetch` as for any object. A
+part asks as the node of its daemon, so a sink for a name of the network
+runs on a node that may move names: the hub, with the defaults.
+
+While the control plane is away, a read gives what the name held when
+this node read it last (`DIR/net/names`), with `"stale":true`, and 503
+for a name that the node never read; a swap is not made (503), and
+`name_swap` waits and asks again every second, for an hour at most. A
+control plane that is started again has its nodes, their certificates
+and the names as they were. A control plane of an older version does not
+answer a request for a name: the node says after 10 seconds that it is
+away.
 
 #### Relays
 
@@ -1041,6 +1164,11 @@ yet:
 - The deny list comes from the control plane alone: the number of a
   node's list is in its hello, but nodes do not pass newer lists on to
   each other yet.
+- The hub of a graph does not ask other nodes for records of the memo
+  table and does not hand its own on: the two requests are there, and
+  nothing in the daemon sends them yet. The versions of a name of the
+  network are read on the control plane (`dfvm-control names NAME`), not
+  through a node.
 
 ### How it works
 
@@ -1065,8 +1193,9 @@ word to a daemon about it, the copies of what a group makes
 (`obj_copier`) and the results that wait for them; `memo.al` has the
 calls of nodes on groups that say `memo` (`HMemo`).
 `net.al` makes the daemon a node of an overlay network: `join`, the
-connection to the control plane (`ovd_link`), the hellos of other nodes
-and the policy (`dfvm/control/control.al` is the control plane).
+connection to the control plane (`ovd_link`), the hellos of other nodes,
+the policy, and the requests for names of the network (`NameAsk`;
+`dfvm/control/control.al` is the control plane).
 `link.al` says and hears the signs of life. With a standby, `standby.al`
 makes every frame from a part, every loss and the end an event with a
 number, which the standby gets and does the same steps with; `again.al`

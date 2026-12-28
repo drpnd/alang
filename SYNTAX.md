@@ -1706,6 +1706,12 @@ with a message; an object without a type is taken as it is. The place of
 a source or a sink of the store is written as a string in the graph: that
 is how the compiler knows that the program needs the store.
 
+A name that begins with `net:`, `source("store:net:models/demo")` and
+`sink("store:net:runs/today")`, is a name of the overlay network of the
+daemon that runs the node, which the control plane of that network keeps
+(`dfvm/daemon/DAEMON.md`, "The store in the network"). The objects are
+in the store of the daemon as with every name.
+
 **`NAME[memo]`**: a call of the node, its code and the value that it
 read, that was done before is not done again: the memo table of the store
 has what the node sent for that value, and gives it back. The key of a
