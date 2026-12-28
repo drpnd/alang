@@ -31,6 +31,11 @@
 // - the values it reads and writes are bytes that mean the same in every
 //   run: numbers, bool, string, msg and structs of numbers.
 //
+// On a group of hosts (@HOST[]/NAME[memo]) the daemon that runs the graph
+// keeps the calls, not the hosts: it looks a value up before it gives it
+// to a host, and a call that was done is done on no host
+// (dfvm/daemon/DAEMON.md, "The store in a graph").
+//
 // The node gets the call graph_memo(graph.nI, ID, CODE, FLOATS, ERR, REFS,
 // REFS1): ID is the id of the program, the SHA-256 of the texts that the
 // compiler read for it; CODE names the code of the node in the program (F
@@ -392,8 +397,6 @@ fn mm_check_node(i: i64) (r: i64)
     mut f = gp_function(__mem_load(nd))
     if (flags & NODE_SPAWN) != 0 {
         mut r = error_at(line, str_join(rule, "; spawn starts a copy for every value, whose results the library does not gather yet"), __mem_load(nd))
-    } else if (flags & NODE_GROUP) != 0 {
-        mut r = error_at(line, "memo on a group of hosts is not built yet: the hub would have to know which host still holds the objects of a result; a node on one host can say memo", __mem_load(nd))
     } else if __mem_load(nd + GN_GRAPH) != 0 {
         mut r = error_at(line, "memo is for a node: the nodes of the graph in the graph can say it", __mem_load(nd))
     } else if __mem_load(o + 48) == 1 {

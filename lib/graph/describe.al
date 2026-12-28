@@ -302,6 +302,19 @@ fn graph_edge(name: string, type: string, size: i64, box: i64, at: i64) (r: i64)
     mut *e = GraphEdge { name: graph_full(name), type: type, size: size, is_msg: graph_same(type, "msg"), box: box, tag: graph_tag(), at: at }
 }
 
+// The values of the edge e name objects of the store (lib/store.al) at
+// the bytes that refs spells: "0b,48o," is the byte and b for a Ref<T> of
+// a blob, t for a Ref<Tree>, o for a StoreObj.  The compiler writes this
+// call for an edge of such a type.  A daemon that passes the values from
+// host to host reads it in the description: it notes which host has the
+// objects, and keeps copies of those that a group of hosts makes
+// (dfvm/daemon/DAEMON.md, "The store").
+fn graph_edge_refs(e: i64, refs: string) (r: i64) {
+    let edge = graph_e(e)
+    mut edge.refs = refs
+    mut r = 0
+}
+
 // One more node: its number.  The host "" is the host of the graph that
 // the node stands in, and here in the graph of the program.  at is its
 // number among the nodes of its block.
@@ -582,6 +595,11 @@ fn graph_json(b: *Buf) (r: i64) {
         mut r = buf_str(b, e.type)
         mut r = buf_str(b, "\",\"size\":")
         mut r = buf_num(b, e.size)
+        if e.refs != 0 {
+            mut r = buf_str(b, ",\"refs\":\"")
+            mut r = buf_str(b, e.refs)
+            mut r = buf_byte(b, '"')
+        }
         mut r = buf_byte(b, '}')
         mut i = i + 1
     }
@@ -598,6 +616,14 @@ fn graph_json(b: *Buf) (r: i64) {
         mut r = buf_num(b, n.copies)
         if n.group == 1 { mut r = buf_str(b, ",\"group\":true") }
         if n.spawn != 0 { mut r = buf_str(b, ",\"spawn\":true") }
+        if n.mcode != 0 {
+            // NAME[memo]: on a group of hosts the daemon keeps the calls
+            mut r = buf_str(b, ",\"memo\":\"")
+            mut r = buf_str(b, n.mcode)
+            mut r = buf_byte(b, '"')
+            if n.mfloats == 1 { mut r = buf_str(b, ",\"floats\":true") }
+            if n.merr == 1 { mut r = buf_str(b, ",\"err\":true") }
+        }
         mut r = buf_str(b, ",\"reads\":[")
         mut r = graph_json_ports(b, n.reads)
         mut r = buf_str(b, "],\"writes\":[")

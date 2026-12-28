@@ -7721,9 +7721,56 @@ graph main { rows(3) |> acc[1, state, memo] |> show }' \
 memo_error fail 'fn f(x: i64) (r: i64) { mut r = x }
 graph main { rows(3) |> f[1, memo, fail: skip] |> show }' \
     'line 5: a node that says memo stops the graph when it fails: fail: and memo do not go together: f'
-memo_error group 'fn f(x: i64) (r: i64) { mut r = x }
-graph main { rows(3) |> @w[]/f[0, memo] |> show }' \
-    'line 5: memo on a group of hosts is not built yet: the hub would have to know which host still holds the objects of a result; a node on one host can say memo: f'
+# memo on a group of hosts: the daemon that runs the graph keeps the calls
+# (dfvm/daemon/tests/replica_check.py); a program that its user starts
+# runs every node itself, and remembers as on one host
+compile_and_run "memo_on_a_group" "$MEMO_PRE"'
+fn f(x: i64) (r: i64) { mut r = x + 10 }
+graph main { rows(3) |> @w[]/f[1, memo] |> show }' '10 11 12'
+compile_and_run "memo_on_a_group_again" "$MEMO_PRE"'
+fn f(x: i64) (r: i64) { mut r = x + 10 }
+graph main { rows(3) |> @w[]/f[1, memo] |> show }' '10 11 12'
+# An edge whose values name objects of the store says where they are in a
+# value, and a node that says memo its code: in the description of the
+# graph, which a daemon reads (program --graph).  graph_says NAME SOURCE
+# TEXT...: the description has every TEXT.
+graph_says() {
+    local name="graph_says_$1" src="$2" out t ok=1
+    shift 2
+    TOTAL=$((TOTAL + 1))
+    printf '%s\n' "$src" > "$TMPDIR/$name.al"
+    if exec_build "$TMPDIR/$name.al" "$TMPDIR/$name"; then
+        out=$("$TMPDIR/$name" --graph < /dev/null 2>&1) || true
+        for t in "$@"; do
+            case "$out" in
+                *"$t"*) ;;
+                *) ok=0; echo "FAIL: $name - the description has no $t: $out" ;;
+            esac
+        done
+        if [ "$ok" = 1 ]; then
+            echo "PASS: $name"
+            PASS=$((PASS + 1))
+        else
+            FAIL=$((FAIL + 1))
+        fi
+    else
+        echo "FAIL: $name - $(cat "$TMPDIR/$name.log")"
+        FAIL=$((FAIL + 1))
+    fi
+}
+graph_says refs_and_memo 'import "lib/store.al"
+struct Tile { row: i64, pixels: Ref<f32>, any: StoreObj, dir: Ref<Tree> }
+coro rows(out: chan<i64>, n: i64) { for y in 0..n { chan_send(out, y) } }
+fn make_tile(row: i64) (t: Tile) { mut t.row = row }
+fn one(t: Tile) (r: Ref<f32>) { mut r = t.pixels }
+fn half(x: f64) (r: f64) { mut r = x * 0.5 }
+fn show(p: Ref<f32>) { println(p.len) }
+fn say(x: f64) { println(x) }
+graph main {
+    rows(2) |> @w[]/make_tile[1, memo] |> one |> show
+    rows(2) |> map(|v: i64| f64(v)) |> half[memo] |> say
+}' '"of":"Tile","size":8,"refs":"8b,48o,128t,"' '"of":"Ref<f32>","size":8,"refs":"0b,"' \
+    '"group":true,"memo":"' '/make_tile"' '/half","floats":true'
 memo_error spawn 'coro one(to: chan<i64>, v: i64) { chan_send(to, v) }
 graph main { rows(3) |> spawn one[4, memo] |> show }' \
     'line 5: memo is for a function of one value, map(F) or filter(F); spawn starts a copy for every value, whose results the library does not gather yet: one'

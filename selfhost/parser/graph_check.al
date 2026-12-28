@@ -318,6 +318,7 @@ fn gp_edge_types() (r: i64)
     let e: i64 = 0
     let c: i64 = 0
     let t: i64 = 0
+    let refs: string = 0
     while i < g_gp_edges {
         mut e = g_gp_edge + i * 48
         if __mem_load(e + GE_TYPE) == 0 { __mem_store(e + GE_TYPE, TY_I64) }
@@ -345,6 +346,16 @@ fn gp_edge_types() (r: i64)
         // mean nothing in a record of another run (--graph-record)
         if gp_flat(__mem_load(e + GE_TYPE)) == 0 && __mem_load(e + GE_TYPE) != TY_STR {
             mut r = gp_stmt(emit_call("graph_no_record", gp_args(emit_ident(gp_edge_var(i)), 0, 0)))
+        }
+        // graph_edge_refs(EDGE, REFS): where a value of the edge names
+        // objects of the store ("0b,48o,", mm_refs).  The daemon that
+        // passes the values between hosts reads it in the description:
+        // it knows which host has the objects, and keeps copies of them
+        if __mem_load(e + GE_SIZE) != 0 {
+            mut refs = mm_refs(__mem_load(e + GE_TYPE), 0, "")
+            if my_str_eq(refs, "") == 0 {
+                mut r = gp_stmt(emit_call("graph_edge_refs", gp_args(emit_ident(gp_edge_var(i)), emit_str(refs), 0)))
+            }
         }
         mut i = i + 1
     }

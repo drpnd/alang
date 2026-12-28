@@ -43,7 +43,11 @@
 // in this store any more is no record, and the call runs.  When two copies
 // get the same value at once, the second one waits for the first.
 // --graph-stats and the live view say how many calls were hits and how
-// many ran.
+// many ran.  A node on a group of hosts that a daemon runs
+// (@HOST[]/NAME[memo]) keeps nothing here: the daemon that runs the graph
+// looks each value up before it gives it to a host, and keeps what the
+// host sent for it, in its own store (dfvm/daemon/DAEMON.md, "The store
+// in a graph").
 //
 // Import it as import "lib/graph_store.al" where a program wants it by
 // hand.
@@ -550,8 +554,17 @@ fn graph_memo(i: i64, id: string, code: string, floats: i64, err: i64, refs: str
             mut m.by = graph_keep_str(__str_cat(__str_cat(m.by, " on "), m.at))
         }
     }
-    mut n.memo = i64(m)
-    mut g_gr_memo_f = graph_memo_call
+    // for the description of the graph
+    mut n.mcode = m.code
+    mut n.mfloats = floats
+    mut n.merr = err
+    // On a host of a group that a daemon runs, the calls are not kept
+    // here: the daemon that runs the graph looks a value up before it
+    // gives it to a host, and keeps what came back.
+    if n.group == 0 || g_gr_part == 0 {
+        mut n.memo = i64(m)
+        mut g_gr_memo_f = graph_memo_call
+    }
     mut r = 0
 }
 

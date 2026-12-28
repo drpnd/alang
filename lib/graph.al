@@ -212,9 +212,13 @@ struct GraphEdge {
                         // (full: drop_new, drop_oldest, latest)
     norec: i64,         // 1 when its values cannot go into a record
                         // (slices, addresses, structs that hold them)
-    rec: i64            // 1 when sources alone write it, and --graph-record
+    rec: i64,           // 1 when sources alone write it, and --graph-record
                         // or --graph-replay is on: graph_recorder or
                         // graph_replayer stands between them and it
+    refs: string        // where a value names objects of the store
+                        // (lib/store.al): "0b,48o," is the byte and b for
+                        // a Ref<T> of a blob, t for a Ref<Tree>, o for a
+                        // StoreObj; 0 for an edge without (graph_edge_refs)
 }
 
 struct GraphNode {
@@ -259,7 +263,12 @@ struct GraphNode {
     memo: i64,          // NAME[N, memo]: its record of lib/graph_store.al
                         // (GraphMemo), 0 for a node without
     hits: i64,          // memo: the calls that were not done again, and
-    misses: i64         //   those that were done
+    misses: i64,        //   those that were done
+    mcode: string,      // memo: the name of its code, the id of the program
+                        // and the function, for the description: on a
+                        // group of hosts the daemon keeps the calls
+    mfloats: i64,       //   1 when the code computes with floats
+    merr: i64           //   1 for a function that gives a Result
 }
 
 // The results of one value of a node whose copies keep the order: its
