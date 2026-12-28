@@ -79,7 +79,13 @@ A file may be imported several times (by you and by another library); it
 is read once. The functions of a library carry its name as a prefix
 (`buf_`, `json_`, `net_`), and its globals start with `g_` and the prefix
 (`g_net_step`): do not use these names in your program. The tests of the
-libraries are `bash lib/tests/run.sh`.
+libraries are `bash lib/tests/run.sh`, and `bash lib/tests/run.sh json
+tls` runs those of the libraries named. [`lib/README.md`](../../lib/README.md)
+is the map of every file of `lib/` by topic, also those that only other
+libraries import: `lib/target.al` (the systems and processors by name,
+`TARGET_LINUX`, for a library that differs between them; a program asks
+`sys_os()`), `lib/graph/` (the parts of `lib/graph.al`) and
+`lib/term_width.al`.
 
 `lib/json.al`, `lib/sha1.al`, `lib/sha256.al`, `lib/sha512.al`,
 `lib/blake2b.al`, `lib/base32.al` and `lib/totp.al` keep nothing between

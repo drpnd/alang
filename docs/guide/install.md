@@ -215,7 +215,7 @@ For more, the test scripts of the repository take the installed tools from
 ```bash
 cd ~/projects/alang
 bash selfhost/tests/run_tests.sh          # the language, a few minutes
-bash lib/tests/run.sh                     # the libraries
+bash lib/tests/run.sh                     # the libraries; run.sh json tls: those named
 bash dfvm/daemon/tests/run.sh             # dfvmd, about 20 s
 python3 docs/guide/check_samples.py       # every sample of this guide
 ```

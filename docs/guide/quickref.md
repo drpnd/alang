@@ -241,6 +241,7 @@ safetensors), `mlx` (arrays and kernels of Metal on Apple's GPU, built
 by `tools/mlx/build.sh`), `kernels` (vector kernels); `web` (page),
 `ios` (screen).
 No fixed number of digits for floats: [libraries](libraries.md).
+`lib/README.md` is the map of every file of `lib/`.
 
 ## Where to look
 

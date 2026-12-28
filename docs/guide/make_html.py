@@ -11,7 +11,8 @@ of each page beside it, a search through all of them, and a button that
 copies a sample.  install.sh writes them into PREFIX/doc.
 
 The pages are the chapters of docs/guide (README.md is index.html), the
-README of the project template, of examples/llm, examples/net,
+map of the libraries (lib/README.md), the README of the project
+template, of examples/llm, examples/net,
 examples/mail, examples/agent and examples/mailagent, and the manual: SYNTAX.md,
 dfvm/ASSEMBLY.md, dfvm/daemon/DAEMON.md and tools/ (the graph viewer and
 alang-verify); examples/README.md, the map of the examples, is a page of
@@ -56,6 +57,7 @@ PAGES = [
     ("Guide", "docs/guide/concurrency.md", "concurrency.html", "Concurrency"),
     ("Guide", "docs/guide/builtins.md", "builtins.html", "Builtins"),
     ("Guide", "docs/guide/libraries.md", "libraries.html", "Libraries"),
+    ("Guide", "lib/README.md", "lib-map.html", "The map of lib/"),
     ("Guide", "docs/guide/kernels.md", "kernels.html", "Kernels"),
     ("Guide", "docs/guide/hosts.md", "hosts.html", "Web, iOS and C"),
     ("Guide", "docs/guide/distributed.md", "distributed.html", "Distributed graphs"),

@@ -781,11 +781,14 @@ memory, the options and the tests; `examples/llm/gemma4/` has
 | avoid what compiles and does the wrong thing | [pitfalls](pitfalls.md) |
 | prove contracts, keep keys out of the time a program takes | [contracts](language.md#contracts), [secrets and time](language.md#secrets-and-time) |
 | files, strings, clocks and random bytes without `__` builtins | [builtins for programs](builtins.md#for-programs), [libraries](libraries.md#files-strings-clocks-and-the-system) |
+| find the library for a task | [the map of `lib/`](../../lib/README.md), [libraries](libraries.md) |
+| read a line on the terminal with the keys of a shell, for a chat or a prompt | [the terminal](libraries.md#the-terminal-a-line-with-keys) |
 | use coroutines, channels, threads and graphs | [concurrency](concurrency.md) |
 | wait for several channels; join, window and time the values of a graph; keep a graph going past a failure | [select](concurrency.md#waiting-for-several-channels-select), [joins, windows and time](concurrency.md#joins-windows-and-time), [when a node fails](concurrency.md#when-a-node-fails) |
 | read JSON, serve and fetch HTTP, TLS, hashes and passwords (Argon2id) | [libraries](libraries.md) |
 | sign people in with passkeys (WebAuthn) or one-time passwords (TOTP) | [passkeys](libraries.md#passkeys), [on a page and in an app](hosts.md#passkeys-on-a-page), [one-time passwords](libraries.md#one-time-passwords), [examples/passkey](../../examples/passkey/README.md) |
 | send mail, UDP and QUIC, a page or an app that talks to a server | [mail](libraries.md#mail), [networks](libraries.md#networks), [QUIC](libraries.md#quic), [pages and apps](libraries.md#pages-and-apps), [examples/net](../../examples/net/README.md) |
+| put an iOS app on TestFlight and the App Store | [TestFlight and the App Store](hosts.md#testflight-and-the-app-store) |
 | read a mailbox (IMAP), take a mail apart (MIME), check its sender (SPF, DKIM, DMARC), sign the mail that goes out | [IMAP](libraries.md#reading-a-mailbox-imap), [MIME](libraries.md#a-mail-and-its-parts-mime), [the checks of a mail's sender](libraries.md#the-checks-of-a-mails-sender) |
 | run a mail server: SMTP and IMAP over Maildirs, the users in LDAP | [serving mailboxes](libraries.md#serving-mailboxes-imap), [mailboxes on the disk](libraries.md#mailboxes-on-the-disk-mbox-maildir-mh), [LDAP](libraries.md#directories-ldap), [examples/mail](../../examples/mail/README.md) |
 | ask a language model, give it tools, put it in front of people | [agents and bots](libraries.md#agents-and-bots), [examples/agent](../../examples/agent/README.md) |

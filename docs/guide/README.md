@@ -35,7 +35,7 @@ Then, as the work needs it:
 | [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
 | [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, a line editor for the terminal, lists, maps and sets, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP and IMAP clients and servers, mailboxes on the disk, MIME, SPF, DKIM, DMARC), directories (LDAP), QUIC, agents and bots, an agent that reads mail, processes, file systems in user space (FUSE), hashes, passwords (Argon2id), one-time passwords (TOTP, HOTP), passkeys (WebAuthn), CBOR, encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, the store of objects named by their hash, pages, iOS, language models on the CPU and on Apple's GPU (`lib/llm`), arrays and kernels on Apple's GPU (MLX, Metal) |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
-| [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, passkeys on a page and in an app, C on macOS |
+| [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, passkeys on a page and in an app, TestFlight and the App Store, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript, large data as references to objects |
 | [Debugging and testing](debugging.md) | messages, slice checks, the reports of crashes and lldb, the DFVM text, the graph viewer, `--graph-stats`, `--graph-record` and `--graph-replay`, timing, `test fn` and `parser --test` |
 | [Examples](../../examples/README.md) | the map of `examples/`: small programs of the language by topic (`examples/lang/`), language models, and the apps |
@@ -50,7 +50,8 @@ The references behind the guide, in this repository: `SYNTAX.md` (the
 grammar), `dfvm/ASSEMBLY.md` (DFVM, the assembler, the targets),
 `dfvm/daemon/DAEMON.md` (the daemon and the page),
 `tools/graphview/README.md` (the graph viewer), `tools/README.md` (the
-graph viewer and `alang-verify`).
+graph viewer and `alang-verify`), [`lib/README.md`](../../lib/README.md)
+(the map of the libraries).
 
 ## The guide as HTML pages
 
@@ -122,5 +123,5 @@ commands, configuration files and JavaScript in the guide are not checked
 by it; each chapter says which of them were tried by hand.
 
 The guide was first written against commit `e1b60b1` (2026-12-17) and
-brought up to `27a1ce7f` (2026-12-27); its samples pass there on macOS
+brought up to `dc9988b1` (2026-12-28); its samples pass there on macOS
 (arm64).
