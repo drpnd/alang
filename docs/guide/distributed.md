@@ -391,10 +391,11 @@ after that it is an object of the reading machine too.
 - **The call waits.** A node that reads an object of another machine
   waits for the daemon, and holds its thread meanwhile: the other nodes
   of that part wait with it unless the part has more threads.
-- **Who must reach whom.** The reading daemon dials the one that has
-  the object, at the address that the hub has for it, with a secret that
-  the hub made for this run; when it cannot reach it, the bytes come
-  through the hub, which only passes them on. The daemons need a store
+- **Who must reach whom.** The hub notes which daemon has which object
+  as the references pass it, and tells the reading daemon whom to ask.
+  The reading daemon dials that one, at the address that the hub has for
+  it, with a secret that the hub made for this run; when it cannot reach
+  it, the bytes come through the hub, which only passes them on. The daemons need a store
   folder each (`dfvmd --store DIR`, else `~/.alang/store`); two daemons
   of one user on one machine share a store, and then nothing is fetched.
 - **How long an object stays.** A reference does not keep its object:
@@ -402,9 +403,19 @@ after that it is an object of the reading machine too.
   pin and no memo record that is in use holds and is older than an hour.
   Give what must stay a name (`name_swap`, or a sink of the store) or a
   pin.
-- A page cannot read objects yet, and a group does not give a value to
-  the host that already has its data (`DAEMON.md`, "The store", has what
-  is not there yet).
+- **When a host of a group is lost.** The objects that a node on a
+  group makes (`@workers[]/render`) are in the store of the host that ran
+  it. Its result counts only when a second daemon has them: the hub takes
+  a copy first, and holds the result and the value back until then. A
+  host that is lost before did not do the value, and another host does it
+  again; after that the loss of one host loses no object. `"replicas": N`
+  in the request says on how many daemons (2 without it; 1 is no copy:
+  faster with large objects, and a reader gets an `Err` when the host is
+  gone).
+- **Work near the data.** When several hosts of a group can take a
+  value that names objects, the one whose daemon has them gets it.
+- A page cannot read objects yet (`DAEMON.md`, "The store", has what is
+  not there yet).
 
 **Results that stay, and work that is not done twice.** A graph over
 daemons uses the store as a graph on one machine does
@@ -423,10 +434,12 @@ rows(480) |> @left/render[4, ordered, memo] |> @right/brightness |> @right/sink(
   graph has ended well: the part of `right` waits for the hub's word,
   which comes when every other part has ended with status 0. A graph that
   fails, is stopped or loses its hub changes no name.
-- `memo` does not go on a group of hosts yet (`@workers[]/render[0,
-  memo]` is an error): the hub would have to know which host still holds
-  the objects of a result. A graph with a standby cannot have a sink of
-  the store yet.
+- On a group, `@workers[]/render[0, memo]`, the hub keeps the calls, in
+  its own store: it looks each value up before it gives it to a host, so
+  a second run renders nothing on any host, whichever hosts the group
+  has then. The last line of the answer counts them:
+  `"memo":[{"node":"render","hits":480,"misses":0}]`.
+- A graph with a standby cannot have a sink of the store yet.
 
 ## Speed
 

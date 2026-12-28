@@ -273,7 +273,9 @@ only by compare-and-swap. `dfvm-store` is the store from the shell; with
 ([the guide](docs/guide/libraries.md#the-store-objects-and-names)). In a
 graph over daemons a reference crosses hosts as 40 bytes, and the bytes
 move from daemon to daemon when a node reads them, only the part it
-reads, checked against the id
+reads, checked against the id. What a group of hosts makes has a copy
+on a second daemon before its result counts, so a host that is lost
+loses no data
 ([references to objects](docs/guide/distributed.md#large-data-references-to-objects)).
 
 ```bash
@@ -284,9 +286,10 @@ gemma4_fast store:models/gemma4-e4b-it --chat
 ```
 
 A graph uses the store by itself. A node that says `memo` does not do a
-call again that it did before, in this run or an earlier one, and a sink
-gives the results of a run a name that moves in one step when the graph
-has ended well
+call again that it did before, in this run or an earlier one (on a group
+of hosts the daemon that runs the graph keeps the calls, so no host does
+one twice), and a sink gives the results of a run a name that moves in
+one step when the graph has ended well
 ([the store in a graph](docs/guide/libraries.md#the-store-in-a-graph-sources-sinks-and-memo);
 `examples/store`):
 

@@ -1723,9 +1723,10 @@ give the same result, and names the rule that a node breaks:
   one edge and writes one (two for a function that gives a `Result`). A
   coroutine may keep what it has from one value to the next, and so do
   `reduce`, `scan`, the parts with two edges and the windows; a node with
-  `state` does. `spawn` and a group of hosts do not take `memo` yet, and
-  `fail:` does not go with it (a node that says `memo` stops the graph
-  when it fails).
+  `state` does. `spawn` does not take `memo` yet, and `fail:` does not go
+  with it (a node that says `memo` stops the graph when it fails). On a
+  group of hosts, `@workers[]/render[2, memo]`, the daemon that runs the
+  graph keeps the calls (below).
 - Its code, with the functions that it calls, uses no clock and no chance
   (as a graph that repeats), opens, reads and changes no file, socket or
   process, changes no global and reads none that the program changes
@@ -1781,6 +1782,14 @@ never change, or calls the host for a pure computation (the bridge of
   store of the daemon where the sink runs; the name moves when the hub
   says that every other part of the graph has ended well
   (`dfvm/daemon/DAEMON.md`, "The store in a graph").
+- A node on a group of hosts, `@workers[]/render[2, memo]`, runs on
+  whichever host is free, so no host keeps its calls: the daemon that
+  runs the graph does, in its own store. It looks each value up before
+  it gives it to a host, and a value that was done before goes to no
+  host: what the node sent for it then goes on. A second run of the same
+  graph runs such a node on no host, whichever hosts the group has then.
+  A program that its user starts runs every node itself and keeps the
+  calls as on one host.
 - A page has no store, and a program with the store is not assembled for
   the web (`lib/store.al` asks the kernel for files): a graph that has a
   page among its hosts cannot use these three yet.

@@ -121,7 +121,7 @@ on.
 | `GET /v1/programs/ID` | 200 when the daemon has the program, or 404 |
 | `DELETE /v1/programs/ID` | forgets it |
 | `POST /v1/programs/ID/run?arg=A&arg=B&seconds=N` with the standard input as the body | runs it, see below; 503 when `--runs` programs run |
-| `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N,"standby":[...]}` | runs its graph on several hosts, see "Graphs over several hosts" |
+| `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N,"standby":[...],"direct":true,"replicas":N}` | runs its graph on several hosts, see "Graphs over several hosts" |
 | `GET /v1/graphs/KEY/lines?from=N`, `DELETE /v1/graphs/KEY` | for a graph with a standby: goes on with its answer, and stops it; see "A graph that outlives its daemon" |
 | `GET /v1/runs` | `{"runs":[{"run":7,"program":ID,"ms":1200}]}` |
 | `DELETE /v1/runs/N` | stops the run N |
@@ -682,9 +682,11 @@ the bytes that are asked for:
 1. The part asks its daemon (`POST /v1/store/fetch` with the key of its
    graph, which only the parts of that graph on this daemon have, in
    their environment).
-2. The daemon asks the other daemons of the graph for the object, one
-   after the other, the one that had the last object first, over a
-   connection of their own (below). The one that has it sends pieces.
+2. The daemon asks for the object over a connection of its own
+   (below): first the daemon that the hub named for it ("Who has an
+   object"), else the one that had the last object, then the other
+   daemons of the graph one after the other. The one that has it sends
+   pieces.
 3. Each piece is checked against the id and written into the store of
    the reading daemon: into a file of the whole length of which only
    those groups are there (`objects/ab/cd....part`, with `.have`, a byte
@@ -698,6 +700,71 @@ hundredth of it read in 0.3 s; 44 of its 4352 groups came (2.9 MB, 1.01%
 of its bytes, with 3 KB of nodes), and the whole blob as a view took 1.2
 s. The last line of the answer of the hub says what the hub fetched for
 its own parts: `"objects":{"asked":1,"bytes":2886952}`.
+
+**Who has an object.** The description of a graph says for each edge
+where a value names objects (`"refs":"8b,"` of the edge: the byte of
+every `Ref<T>`, `Ref<Tree>` and `StoreObj` in the value; the compiler
+writes it). So the hub sees every reference that passes it, and keeps a
+table for the run: which daemon has which object.
+
+- A part that sends a reference is said to have the object. A daemon
+  that has fetched a blob whole, or taken a copy (below), has it for
+  sure, and tells the hub.
+- When a value goes to a part on another daemon, the hub first tells
+  that daemon who has the objects that the value names, once for each
+  object, and that daemon asks there first. The hub's own fetches go by
+  the table.
+- Asking the other daemons in turn stays the way when the table does not
+  know an object or is wrong. The table knows about a million objects;
+  past that it begins anew. An edge that goes directly between two
+  daemons (`"direct": true`) does not pass the hub: its references are
+  found by asking in turn.
+
+**Copies of what a group makes.** The objects that a node on a group
+makes are in the store of the host that ran it, and a host of a group
+may be lost. So the result of such a node counts only when the objects
+that it names are in the stores of two daemons:
+
+```sh
+curl -N -H "$T" http://127.0.0.1:3386/v1/programs/ID/graph -d '{
+    "hosts": {"workers": ["gpu1", "gpu2"]}, "replicas": 2 }'
+```
+
+- The hub takes the copy itself, from the daemon that has the object,
+  with a tree all that the tree reaches. When the hub has the object
+  (a part of its own made it), it asks another daemon of the graph to
+  take one.
+- Until the copies are there the hub keeps the result back, and the
+  value with it. When the host is lost before, the value goes to another
+  host like all work that was not done ("Groups of hosts"), and its
+  results come once. After that the loss of one daemon loses no object:
+  whoever reads it is sent to a daemon that has it.
+- `"replicas"` in the request says on how many daemons (1 to 8; 2
+  without it). With 1 a result counts at once, as it did before there
+  were copies, and a reader gets an `Err` for an object whose host is
+  gone.
+- A host has as many values at a time as before, and one whose result
+  waits for its copies counts among them: where objects are large, the
+  copies set the pace of the group.
+- The results of nodes outside groups count at once. Their hosts are not
+  to be lost: the graph ends with them, or, with a standby, they start
+  again and make their objects again.
+
+| | |
+|---|---|
+| No other daemon can take a copy now: the graph has no other daemon, or none of them has a part that runs | the result counts with the copies that it has, and `{"host":"workers[0]","unprotected":"..."}` says so, once for the host |
+| No daemon of the graph has the object (a host passed a reference on that came from elsewhere) | the result counts; whoever reads the object gets the `Err` |
+| The daemon that is said to have the object cannot be reached | that host is gone with its objects: the value goes back to the others, and counts as lost with one host more ("one value was on 5 hosts that were lost") |
+
+The copies stay in the stores when the graph has ended, like every
+object, until the collector takes them (`dfvm-store gc`).
+
+**Work near the data.** A node on a group takes values as its hosts
+become free. When several hosts can take the next value of an edge and
+the value names objects, the hub gives it to a host whose daemon has
+them, the one that has the most of them; when none has any, the hosts
+get values by turns as before. So a second step on the group that made
+the objects reads most of them without a fetch.
 
 **Who may read.** An id alone opens nothing. The daemons of a graph
 reach each other's objects by a link that the hub makes for the run: an
@@ -738,10 +805,25 @@ store of the daemon that runs its node:
   host: a call that was done there before is not done again, also in
   another run and for another client. A second run of the same graph on
   the same hosts runs none of its nodes that say `memo`. The records are
-  those that `dfvm-store --store DIR memo` lists. A node on a group of
-  hosts cannot say `memo` yet (the compiler refuses it): the hub would
-  look the call up before it gives the value to a host, and would have to
-  know which host still holds the objects of the result.
+  those that `dfvm-store --store DIR memo` lists.
+- **`memo` on a group.** A node on a group, `@workers[]/render[2,
+  memo]`, runs on whichever host is free, so the hub keeps its calls, in
+  its own store, and the hosts keep none. Before the hub gives a value
+  to a host it looks the call up: when it was done before, what the node
+  sent for the value then goes on to its edges, and no host gets the
+  value. When a host has done a value, the hub keeps the record with
+  the result (with references, once their copies are there: the hub has
+  the objects then, and a record stands while it has them). A second run
+  of the same graph runs such a node on no host, whichever hosts the
+  group has then; the last line of the answer says how many values were
+  done before and how many hosts did:
+  `"memo":[{"node":"render","hits":480,"misses":0}]`. The key of a call
+  whose code computes with floats has the processor in it: the hub looks
+  a value up with the processor of every host of the group, since each of
+  them may do it, and keeps a record with that of the host that did it.
+  With `"replicas": 1` the hub takes no copy, so a record that names
+  objects stands only when the hub has them otherwise. `spawn` on a group
+  does not take `memo` yet.
 - **`source`.** The name is read in the store of the daemon where the
   source runs.
 - **`sink`.** The sink makes its object, a blob or a tree, in the store of
@@ -761,11 +843,26 @@ store of the daemon that runs its node:
   not know of the names, so the hub stops the graph with a message when a
   part says `N`.
 
-Not there yet: a table on the hub of which daemon has which object
-(a daemon asks the others in turn and remembers who had the last
-object), work given to the host that has its data, replicas, memo on a
-group of hosts, objects for pages, a limit for the disk, and the
-collector inside the daemon (`dfvm-store gc` is run by hand).
+**With a standby** ("A graph that outlives its daemon") the copies and
+the lookups of `memo` go on: that a result counts now, and that a value
+was done before or not, are events that the standby follows, so both
+daemons give out the same values. Work near the data is off in such a
+graph: the hub gives values by turns, as the standby must. After a
+takeover the new hub makes a new link for objects, and its table of who
+has what begins anew; the copies that were in the store of the old hub
+are gone with it, and the hosts that made the objects still have them.
+
+**Versions.** The daemons of a graph are of one version. The hub of
+this version sends the daemons of its parts three frames that older
+daemons do not know (who has objects, take a copy, and the answer to
+that; `replicas.al` has their form), the answer to the request of a part
+has the header `X-Processor`, and the state that a standby gets has the
+version 2: a standby of another version refuses it and does not follow.
+
+Not there yet: objects for pages, a limit for the disk, the collector
+inside the daemon (`dfvm-store gc` is run by hand), `memo` for `spawn`
+on a group, a new copy when a daemon with one of two copies is lost
+later, and objects of a node that is reached through a relay.
 
 ### The overlay network
 
@@ -946,6 +1043,10 @@ a plain one after its first answer, a page by a WebSocket (`lib/ws.al`).
 `store.al` has the store: the requests for objects and names, the link
 of a graph for objects, and the fetch of an object for a part (`OStore`,
 `OFetch`; a coroutine of its own for every fetch, `obj_fetcher`).
+`replicas.al` has the hub's table of who has which object (`OHold`), the
+word to a daemon about it, the copies of what a group makes
+(`obj_copier`) and the results that wait for them; `memo.al` has the
+calls of nodes on groups that say `memo` (`HMemo`).
 `net.al` makes the daemon a node of an overlay network: `join`, the
 connection to the control plane (`ovd_link`), the hellos of other nodes
 and the policy (`dfvm/control/control.al` is the control plane).

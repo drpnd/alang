@@ -1728,8 +1728,10 @@ A change of the program computes them again.
   the code reads no clock, no chance, no file and no socket, changes no
   global and reads none that the program changes, and `F` is no closure
   over values of the graph. A coroutine, a part that keeps something
-  (`reduce`, `scan`, a window), a node with `state` or `fail:`, `spawn`
-  and a group of hosts do not take it. Each refusal names its rule.
+  (`reduce`, `scan`, a window), a node with `state` or `fail:` and
+  `spawn` do not take it. Each refusal names its rule. On a group of
+  hosts the daemon that runs the graph keeps the calls
+  ([distributed](distributed.md#large-data-references-to-objects)).
 - It pays for a function that takes milliseconds: a call that is
   remembered costs a hash of the value and a small file read (about 20
   microseconds on an M5 Max), a new one a small file written (about 0.1
