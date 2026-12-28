@@ -114,8 +114,10 @@ the library does not have their tokenizers yet.
 |---|---|
 | `--bf16` | compute with the weights of the file as floats: the numbers of the model, no 8-bit copies, slower |
 | `--workers W` | use W threads (default: one per processor, less two when there are 8 or more) |
-| `--max-pos P` | room for P positions in a conversation (default 4096 with `--chat` and `--serve`) |
+| `--max-pos P` | room for P positions in a conversation (default 4096 with `--chat` and `--serve`; Gemma 4 takes up to 131072) |
+| `--cache bf16` or `f32` | the type of the caches of keys and values (default bf16: half the memory; f32: the numbers of the engine before) |
 | `--batch B` | the prompt in blocks of up to B tokens (default 32) |
+| `--prompt @FILE` | the token numbers of the prompt from a file, for a prompt longer than a command line |
 
 `lib/llm/engine.al` and `lib/llm/main.al` describe every option;
 [`gemma4/cpu/README.md`](gemma4/cpu/README.md) has the

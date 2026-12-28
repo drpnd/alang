@@ -85,7 +85,8 @@ real model of the other families has not been run yet.
 | `attn.al` | norms, rotations, attention with keys and values per head (and a gate on each head's output) |
 | `mla.al` | latent attention and the index of sparse attention |
 | `linear.al` | linear attention (Gated DeltaNet, Qwen 3.5): the states of its heads, the convolution over the last positions |
-| `states.al` | where a block may start again when the model has layers of linear attention (for both engines) |
+| `states.al` | where a block may start again when the model has layers of linear attention, or layers with a window whose caches keep only their last positions (for both engines) |
+| `cache.al` | the caches of keys and values (for both engines): bf16 or f32 (`--cache`), every position of a layer that sees them all, the window and as much again of a layer with a window; the CPU's copies of the windows for `states.al` |
 | `ffn.al` | the MLP, experts of two kinds, Gemma 4's per-layer inputs |
 | `gemma4.al`, `glm5.al`, `decoder.al` | the families: the tables from `config.json` and the tensors |
 | `config.al` | `config.json` through `lib/json.al` |
@@ -176,8 +177,9 @@ which also has the shims that pass the DFVM's arguments to C).
 | `be_start(model, lrows, t0)` | read the model, say so on the standard error, set `g_vocab` and make the buffers; returns the path of the model's file, next to which `tokenizer.json` and `generation_config.json` are |
 | `be_forward(toks, pos, lf)` | run a block of tokens (at most `g_bmax`, `--batch`) at positions `pos ..`: the cache of keys and values keeps them; `g_bout[b]` is the greedy token after token `b` and `g_btop[b]` its logit times 10^6 for `b` from `lf`, `g_logits` the logits after the last token; returns the token after the last |
 
-The cache has room for `g_max_pos` positions (`--max-pos`). A block may
-start at any position up to the end of the last one: from there on the
+The cache has room for `g_max_pos` positions (`--max-pos`; a layer with
+a window, the window and as much again: `cache.al`). A block may start
+at any position up to the end of the last one: from there on the
 positions are written again (`/clear`, and the server when the next
 request shares only the start of the last). `g_bmax` is 32 unless
 `--batch` says otherwise (`g_bmax_set`); a backend may choose another in
@@ -231,7 +233,23 @@ takes the greedy token; the server samples from `g_logits`.
   before its position and runs the tokens from there again
   (`states.al`). The server's next request, which shares the start of
   the last, finds one near where they part; the chat goes on at the
-  end and never goes back but for `/clear`.
+  end and never goes back but for `/clear`. A layer with a window goes
+  back the same way when the positions its window needs have moved out
+  of its cache (below).
+- **The caches of keys and values** (`cache.al`) are bf16: two bytes a
+  number, as a model of bf16 keeps them in transformers; the products
+  with the query and the sum of the values are f32 (`attn.al`:
+  `__vec_matvec_bf16_f32` over the rows of a head, then `kmix_bf16`).
+  `--cache f32` keeps them as the block computed them, and then the
+  engine gives the bits it gave before the caches had a type. A layer
+  that sees every position has a row for each of the `--max-pos`
+  positions; a layer with a window (Gemma 4's local layers, which see
+  the last 512, Mistral's, Qwen's from `max_window_layers` on) has the
+  rows of the window and as many again (or a block, when a block is
+  longer). When a block would go past its last row, the 511 positions
+  before the block move down to its first rows: the rows stay in the
+  order of the positions, so a token reads its window as one piece. A
+  slot of `states.al` keeps a copy of the 511 positions before it.
 
 | Option | |
 |---|---|
@@ -240,6 +258,7 @@ takes the greedy token; the server samples from `g_logits`.
 | `--alang-kernels` | the matrix kernels written in alang (`lib/kernels.al`) in place of the assembler's: the same bits |
 | `--block-kib K` | a worker takes K KiB of weights at a time |
 | `--shared S` | Gemma 4 without `config.json`: the last S layers share keys and values |
+| `--cache bf16` or `f32` | the type of the caches of keys and values (default bf16; both engines) |
 
 **Memory.** The files are mapped, not read: the system brings in the
 pages that are used. The 8-bit copies take about a byte for every weight
@@ -248,8 +267,13 @@ by the sizes of their matrices 12B about 12.5 GiB, 31B about 32 GiB,
 26B-A4B up to 27 GiB as its experts come into use. GLM-5.3 is 755 GB of
 files; its layers without the experts are about 18 GiB as 8-bit copies,
 and every expert a token takes adds 41 MiB once. The cache of a conversation is `--max-pos`
-positions of every layer's keys and values (for latent attention 576
-floats a position and layer).
+positions of the keys and values of every layer that sees them all, in
+bf16, and 1,024 positions of a layer with a window of 512 (for latent
+attention 576 floats a position and layer). Gemma 4 E4B: 16 KiB a
+position (its 4 global layers that have keys and values of their own,
+2 heads of 512), 2 GiB for 128K positions, and 40 MiB for the 20 local
+layers whatever the length; with f32 caches for every position, as
+before, it was 112 KiB a position, 14 GiB for 128K.
 
 ## The engine on Apple's GPU
 
@@ -281,12 +305,18 @@ so.
 - **A block is one computation of the GPU.** Each step (a product, a
   norm, a rotation, the attention, the update of the cache) is an
   operation of MLX; the block is computed when its tokens are read. The
-  hidden states, norms, rotations, attention and the cache of keys and
-  values (`--max-pos` positions of every layer with its own) are f32. A
-  prompt runs in blocks of 512 tokens (with `--trace` of 32) unless
-  `--batch` says otherwise; when only the last token's logits are wanted
-  it runs alone after the others, so an answer does not depend on how
-  much of its prompt the server had in the cache.
+  hidden states, norms, rotations and attention are f32; the caches of
+  keys and values are bf16 with the rows of the CPU engine's
+  (`cache.al`; a slot keeps their arrays), and the attention takes the
+  queries as bf16 too, as transformers and MLX's own models attend in a
+  model of bf16, and gives f32 again (`--cache f32`: all f32, the
+  numbers of the engine before). A prompt runs in blocks of 512 tokens
+  (with `--trace` of 32) unless `--batch` says otherwise; when only the
+  last token's logits are wanted it runs alone after the others, so an
+  answer depends little on how much of its prompt the server had in the
+  cache (with `--cache f32` not at all on the tiny models of the tests;
+  with bf16 a key near the middle of two bf16 numbers may round the
+  other way when its position ran in another block).
 - **Numbers.** The GPU sums a product in another order than the CPU, so
   its logits differ in the last digits, more with bf16 vectors. From f32
   files with `--bf16` it gives transformers' logits to 1e-5 on the tiny
@@ -301,6 +331,7 @@ so.
 | `--bf16` | the weights of the file (bf16 products) |
 | `--mlx-bits B` | B bits a weight in place of 8 (2 to 6) |
 | `--mlx-group G` | a scale and a bias for every G weights: 32, 64 (default) or 128 |
+| `--cache bf16` or `f32` | the type of the caches (default bf16) |
 
 Gemma 4 E4B-it on an M5 Max (macOS 27, MLX 0.32.5), a prompt of 790
 tokens and 128 tokens after it:
@@ -333,6 +364,28 @@ machine, a load of 7 to 14):
 Its 8-bit weights are 4.4 GiB with the output layer (the embeddings
 themselves stay in the file), and the states of its 24 layers of linear
 attention 50 MiB.
+
+## Long contexts
+
+Gemma 4 reads 128K positions (`max_position_embeddings`); give the room
+with `--max-pos 131072`, and a long prompt of token numbers with
+`--prompt @FILE`. Gemma 4 E4B-it on an M5 Max (36 GB, other work on the
+machine), the same prompt of documentation as tokens, then 64 tokens:
+
+| | positions | GPU memory | the prompt | a token |
+|---|---|---|---|---|
+| GPU, f32 caches of every position (before) | 32,768 | 8.3 GiB | 27.7 s | 29.6 ms |
+| GPU, bf16 caches, windows of 512 + 512 | 32,768 | 5.3 GiB | 24.7 s | 24.6 ms |
+| GPU, bf16 caches, windows of 512 + 512 | 131,000 | 6.8 GiB | 165 s | 40.2 ms |
+| CPU, f32 caches of every position (before) | 8,192 | | 110 s | 46.6 ms |
+| CPU, bf16 caches, windows of 512 + 512 | 8,192 | | 126 s | 43.0 ms |
+
+(GPU memory: the weights, 4.7 GiB, and the caches, at the start.) At
+32K positions the 64 tokens are those of the engine before, on both;
+`--cache f32` gives its bytes. The prompt on the CPU is slow at these
+lengths (13 to 15 ms a token at 8K: every token attends to all the
+positions before it), and the times of a busy machine vary by 10 to 20%
+from run to run.
 
 ## Tokenizers
 
@@ -440,16 +493,19 @@ python3 lib/llm/tests/tokenizer_check.py /tmp/llm MODEL_FOLDER/tokenizer.json
 `run.sh` needs python3 with numpy, torch, transformers and tokenizers
 (it says so and passes without them): gemma4_fast on mock models against
 a numpy reference, the engine on a tiny model of every family against
-transformers (`--bf16`: every logit; 8-bit: the same bytes for every
-block size and number of workers, and logits near the reference), the
+transformers (`--bf16 --cache f32`: every logit; the cache of bf16
+against transformers with its keys and values rounded to bf16; 8-bit:
+the same bytes for every block size and number of workers, and logits
+near the reference; Gemma 4 with a prompt of 150 tokens, many times its
+window of 8, in blocks of 32, 7 and 1), the
 engine on the GPU where the program has it (every family it runs, from
 f32 files: every logit; in blocks of 3 and 5; 8-bit: logits near the
 reference; the models it does not run refused), the byte-level
 tokenizer against the `tokenizers` library, the turns of
 `--chat` and the server's answers for GLM, Qwen, Qwen 3.5 and Llama 3
-(for Qwen 3.5 also requests that part from the one before at other
-places, which the server must answer as alone: it goes back to where
-they part), and Gemma's tokenizer and turns. `selfhost/tests/run_all.sh
+(for Qwen 3.5 and Gemma 4 also requests that part from the one before
+at other places, which the server must answer as alone: it goes back to
+where they part), and Gemma's tokenizer and turns. `selfhost/tests/run_all.sh
 llm` runs it.
 
 `serve_check.py` checks a program's server with a real model and

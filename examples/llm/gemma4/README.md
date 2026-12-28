@@ -163,7 +163,7 @@ Options (the full list is at the top of `lib/llm/engine.al` and `lib/llm/main.al
 | Option | Meaning |
 |---|---|
 | `--tokens N` | print N tokens after the prompt (3) |
-| `--prompt T,T,...` | the prompt as token numbers |
+| `--prompt T,T,...` | the prompt as token numbers (`@FILE`: from a file) |
 | `--chat` | a conversation in Gemma 4's turn format |
 | `--serve` | an HTTP server with OpenAI's chat completions; `--host H` (IPv4 or IPv6, repeated or a list: `127.0.0.1,::1`), `--port P`, `--allow NETS` and `--deny NETS` (who may come in: `10.0.0.0/8`, `::1`, `all`; the first that holds the client decides), `--api-key KEY`, `--model-name NAME` |
 | `--system TEXT` | a system turn at the start of the chat (with `--serve`: of a request without one) |
@@ -173,7 +173,8 @@ Options (the full list is at the top of `lib/llm/engine.al` and `lib/llm/main.al
 | `--bf16` | compute with the bf16 weights of the file: no 8-bit copies, slower, less memory |
 | `--alang-kernels` | multiply the matrices with the kernel functions of `lib/kernels.al` |
 | `--batch B` | the prompt in blocks of up to B tokens (32; 1 is one at a time) |
-| `--max-pos P` | room for P positions (1024; 4096 with `--chat` and `--serve`) |
+| `--max-pos P` | room for P positions (1024; 4096 with `--chat` and `--serve`; up to 131072): E4B's cache takes 16 KiB a position, 2 GiB for 131072 |
+| `--cache bf16` or `f32` | the type of the cache of keys and values (bf16, the default: half the memory) |
 | `--trace` | one line per forward pass: position, token in, token out, largest logit |
 
 ## Speed

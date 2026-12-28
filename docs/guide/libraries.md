@@ -3501,8 +3501,8 @@ host has no function amx_gpu".
   attention (Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen, Qwen 3.5;
   the others are refused with a message). Its matrices are 8-bit too (`mlx_quantize`,
   a scale and a bias for every 64 weights), or `--mlx-bits 4`, or the
-  file's with `--bf16`; the vectors, norms, rotations, attention and the
-  cache are f32. Gemma 4 E4B on an M5 Max: a prompt of 790 tokens in 0.5
+  file's with `--bf16`; the vectors, norms, rotations and attention are
+  f32. Gemma 4 E4B on an M5 Max: a prompt of 790 tokens in 0.5
   s (the CPU: 4.9 s), then 20 ms a token (4-bit: 13 ms; the CPU: 21 to
   24 ms). Qwen 3.5 4B: 779 tokens in 0.8 s (the CPU: 5.5 s), then 17 ms
   a token (4-bit: 11 ms; the CPU: 22 ms).
@@ -3511,12 +3511,22 @@ host has no function amx_gpu".
   gives the ids of the `tokenizers` library. The chat and the server
   write the turns of the model: Gemma 4's, GLM's (with `<think>`),
   ChatML (Qwen 3.5's with `<think>`; `--think off` for none), Llama 3's.
+- The caches of keys and values are bf16 on both engines (`--cache
+  f32`: the numbers of before), and a layer with a window (Gemma 4's
+  local layers see the last 512 positions) keeps only the window and as
+  much again (`lib/llm/cache.al`). So Gemma 4 E4B's cache is 16 KiB a
+  position and 2 GiB for its 128K positions (it was 112 KiB and 14
+  GiB): `--max-pos 131072`, and `--prompt @FILE` for a prompt of token
+  numbers longer than a command line. On an M5 Max the GPU reads a
+  prompt of 131,000 tokens in 165 s with 6.8 GiB of its memory and then
+  writes a token in 40 ms.
 - A layer of linear attention (Qwen 3.5) keeps a state of a fixed size
   instead of the keys and values of every position, so the engine keeps
   the states at a few positions and the tokens it ran: the server's next
   request, which shares only the start of the last, goes back to the
   latest of them before where the two part and runs the tokens from
-  there again (`lib/llm/states.al`).
+  there again (`lib/llm/states.al`). A layer with a window goes back the
+  same way when the positions it needs have moved out of its cache.
 - `--serve` is OpenAI's `/v1/chat/completions` (streams, sampling, stop
   strings, an access list, an API key), a graph of coroutines on
   `lib/http.al`. A program in alang asks it with `lib/llmc.al`
@@ -3585,7 +3595,7 @@ bash tools/mlx/build.sh --find             # the folder of MLX that build.sh tak
 
 | | |
 |---|---|
-| making arrays | `mlx_array(data, shape)` (a `[f32]` and its shape, row by row), `mlx_array_i32`, `mlx_scalar(x)`, `mlx_zeros`, `mlx_ones`, `mlx_full(shape, x)`, `mlx_arange(start, stop, step)`, `mlx_eye(n)`, `mlx_random_normal(shape, seed)`, `mlx_random_uniform(shape, lo, hi, seed)`, `mlx_load(path)` (a file of NumPy, `.npy`), `mlx_concat(xs, axis)`, `mlx_where(c, a, b)` |
+| making arrays | `mlx_array(data, shape)` (a `[f32]` and its shape, row by row), `mlx_array_i32`, `mlx_scalar(x)`, `mlx_zeros`, `mlx_zeros_of(shape, t)` (of the type `t`, `MLX_BF16` and the others), `mlx_ones`, `mlx_full(shape, x)`, `mlx_arange(start, stop, step)`, `mlx_eye(n)`, `mlx_random_normal(shape, seed)`, `mlx_random_uniform(shape, lo, hi, seed)`, `mlx_load(path)` (a file of NumPy, `.npy`), `mlx_concat(xs, axis)`, `mlx_where(c, a, b)` |
 | element by element (with MLX's broadcasting) | `a.add(b)`, `sub`, `mul`, `div`, `maximum`, `minimum`, `pow`, `rem`; with a number `add_s(x)`, `sub_s`, `mul_s`, `div_s`; `eq`, `lt`, `gt`, `le`, `ge`, `ne` (arrays of `MLX_BOOL`); `neg`, `exp`, `log`, `sqrt`, `rsqrt`, `tanh`, `sigmoid`, `abs`, `sin`, `cos`, `square`, `floor`, `round`, `erf`, `relu`, `silu`, `gelu`, `recip`, `not`; `as_type(MLX_F16)` and the other types |
 | matrices and shapes | `a.matmul(b)` (the last two dimensions; the others are batches), `t()`, `transpose(axes)`, `reshape(shape)`, `expand(axis)`, `slice(start, stop)`, `take(idx, axis)` |
 | reductions | `sum()`, `mean()`, `max()`, `min()` of all; `reduce(MLX_SUM, axis, keep)` with `MLX_MEAN`, `MLX_MAX`, `MLX_MIN`, `MLX_ARGMAX`, `MLX_ARGMIN`, `MLX_PROD`, `MLX_LOGSUMEXP`; `sum_axis`, `argmax`; `softmax(axis)`; `rms_norm(w, eps)`, `layer_norm(w, b, eps)` |

@@ -759,6 +759,10 @@ curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/jso
   `store:models/gemma4-e4b-it`, which `dfvm-store put --link FOLDER
   --name models/gemma4-e4b-it` makes without a second copy
   ([the store](libraries.md#the-store-objects-and-names)).
+- A conversation has room for 4096 positions; `--max-pos 131072` gives
+  Gemma 4 all of its context. The cache of keys and values is bf16 and
+  E4B's takes 2 GiB at that length, beside the 4.9 GiB of its 8-bit
+  weights.
 - A Qwen 3.5 model thinks before it answers; `--think off` has it answer
   at once.
 - A program in alang asks the server, or any other model, with

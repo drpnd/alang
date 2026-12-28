@@ -19,11 +19,12 @@ bash examples/llm/gemma4/cpu/build.sh /tmp/gemma4_fast
 
 The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
-error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
-`--bf16`, `--alang-kernels`, `--batch B`, `--workers W`, `--block-kib K`,
-`--max-pos P`, `--shared S`, `--trace`, `--backend cpu|mlx`, `--mlx-bits
-B`, `--mlx-group G` (see the top of `lib/llm/engine.al`,
-`lib/llm/mlx_engine.al` and `lib/llm/main.al`).
+error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...` (token numbers;
+`--prompt @FILE` reads them from a file), `--bf16`, `--alang-kernels`,
+`--batch B`, `--workers W`, `--block-kib K`, `--max-pos P`, `--cache
+bf16|f32`, `--shared S`, `--trace`, `--backend cpu|mlx`, `--mlx-bits B`,
+`--mlx-group G` (see the top of `lib/llm/engine.al`,
+`lib/llm/mlx_engine.al`, `lib/llm/cache.al` and `lib/llm/main.al`).
 
 `gemma4_fast.al` is a program of the LLM library,
 [`lib/llm`](../../../../lib/llm/README.md), in a few lines: the library's
@@ -123,8 +124,11 @@ messages) every line of the standard input is a message.
 
 `--system TEXT` adds a system turn,
 `--reply N` stops an answer after N tokens (2048), and the conversation
-has 4096 positions unless `--max-pos` says otherwise (E4B's cache takes
-about 112 KiB a position). The answer is greedy (the token with the
+has 4096 positions unless `--max-pos` says otherwise, up to the 131072
+of Gemma 4. E4B's cache takes 16 KiB a position (its global layers, in
+bf16) and 40 MiB for its local layers, which keep only the last 1024
+positions of their window of 512: 2 GiB for 128K positions
+(`lib/llm/cache.al`; `--cache f32` doubles the 16 KiB). The answer is greedy (the token with the
 largest logit); the base models (`gemma-4-E4B`, without `-it`) follow
 the turn format poorly.
 
