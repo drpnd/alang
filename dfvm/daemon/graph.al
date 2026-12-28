@@ -339,7 +339,10 @@ struct Graph {
                         // values of nodes that say memo
     after_busy: i64,    // 1 while hub_after does the two
     memos: *HMemo,      // the nodes on groups that say memo
-    nmemos: i64         // how many
+    nmemos: i64,        // how many
+    rec_foreign: i64    // again.al, on a daemon that begins to follow: how
+                        // many parts of the records are still to come
+                        // from the store of the hub (rec_copier)
 }
 
 // A part.  The fields from again on are for a graph with a standby.
@@ -491,15 +494,22 @@ struct Cell {
                         // nobody read the edge any more (K)
     echo_sent: *Echo,   // what is known of the values that it sent
     echo_back: *Echo,   // of those that it gave back
-    got: Buf,           // the values that it got, as in the frame D
-    ngot: i64,          // how many
+    got: Buf,           // the last values that it got, as in the frame
+                        // D: those that are not in the store yet
+    ngot: i64,          // how many it got in all
     got_since: i64,     // how much of that it has got since it started
                         // the last time
     got_values: i64,    // how many values
     bits: i64,          // since it started the last time: 1 it knows
                         // K, 2 it knows E, 4 it has said K
-    told_may: i64       // how many values it was told that it may
+    told_may: i64,      // how many values it was told that it may
                         // send, since it started the last time
+    segs: Buf,          // the values that it got before those of got:
+                        // parts of its record in the store of this
+                        // daemon, REC_ENTRY bytes each (again.al, "The
+                        // record in the store")
+    seg_bytes: i64,     // the bytes of the values in them
+    seg_values: i64     // how many values
 }
 
 // A value that a part of a group works on: a message (lib/msg.al) in
@@ -1136,6 +1146,11 @@ fn hub_pass(g: *Graph, e: i64, i: i64, n: i64) (r: i64) {
         mut cell.ngot = cell.ngot + k
         mut r = again_more(g, p, buf_len(b) - from)
         mut r = again_feed(g, p, e)
+        // what is in memory of the record goes to the store, a part of
+        // REC_SEG bytes
+        if buf_len(&cell.got) >= REC_SEG {
+            mut r = again_seal(g, p, e)
+        }
     }
     mut r = k
 }
@@ -3105,6 +3120,8 @@ fn hub_free(g: *Graph) (r: i64) {
         mut r = cat_free(g.why_hosts)
     }
     if g.standby == 1 {
+        // the file of the parts of its records in the store (again.al)
+        mut r = rec_forget(g)
         mut r = stand_free(g)
         mut r = http_close(g.client)
     }

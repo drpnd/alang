@@ -487,6 +487,64 @@ try:
     a.start()
     quiet('without a record')
 
+    # a record of more than 256 MiB: all but its last values are in the
+    # stores of the hub and of the standby, not in their memory, and the
+    # standby takes the graph over with it.  near gets 2600 messages of
+    # 128 KiB; the hub is killed when 280 MiB of them are parts of its
+    # record in the store (the file of their ids has 32 bytes for each
+    # part of 4 MiB)
+    def parts_of(x):
+        folder = os.path.join(work, x.name, 'records')
+        return sum(os.path.getsize(os.path.join(folder, f)) for f in os.listdir(folder)) // 32 if os.path.isdir(folder) else 0
+    def stored():
+        return sum(os.path.getsize(os.path.join(folder, f)) for folder, _, files in os.walk(os.path.join(work, 'store', 'objects')) for f in files)
+    g = keeping(2600, size=8, more=16384, hosts={'near': c.place, 'far': 'here', 'workers': ['here']}, standby=[b.place], seconds=120)
+    g.follows()
+    threading.Thread(target=g.all, daemon=True).start()
+    check('a long record: 280 MiB of it in the store of the hub', wait_for(lambda: parts_of(a) >= 70, 60), parts_of(a))
+    check('a long record: the standby has it too', wait_for(lambda: parts_of(b) >= 70, 30), parts_of(b))
+    kept, held = memory(a.p.pid), stored()
+    check('a long record: it is on the disk', held >= 2 * 280 * 1048576, held)
+    check('a long record: and not in the memory of the hub', kept < 200 * 1024, kept)
+    a.stop(signal.SIGKILL)
+    check('a long record: the graph ends', wait_for(lambda: g.lines and 'ms' in g.lines[-1], 90), g.lines[-3:])
+    g.all()
+    ok = g.good and g.out == lines_of(g.n, g.most) and g.near == near(g.n)
+    check('a long record: the standby went on with it', ok and g.at is b, (g.end, g.out[-100:], g.near[-60:], g.lines[1:][-8:]))
+    a.start()
+    quiet('after a long record')
+    check('a long record: its parts are gone from the stores', wait_for(lambda: stored() < 1048576, 10), stored())
+
+    # a standby that comes later, with a store of its own: the parts of
+    # the record that the hub has by then come to it from the store of
+    # the hub, and it takes the graph over with them
+    d.stop()
+    d.options = options + ('--store', os.path.join(work, 'd-store'))
+    d.start()
+    def in_store_of_d():
+        return sum(os.path.getsize(os.path.join(folder, f)) for folder, _, files in os.walk(os.path.join(work, 'd-store', 'objects')) for f in files)
+    g = keeping(2600, size=8, ms=2, more=16384, hosts={'near': c.place, 'far': 'here', 'workers': ['here']}, standby=[b.place, d.place], seconds=120)
+    g.follows()
+    threading.Thread(target=g.all, daemon=True).start()
+    check('a late standby: 120 MiB of the record in the store of the hub', wait_for(lambda: parts_of(a) >= 30, 60), parts_of(a))
+    b.stop(signal.SIGKILL)
+    check('a late standby: the next of the list follows', wait_for(lambda: g.standby == url(d), 30), (g.standby, g.lines[-4:]))
+    had = parts_of(d)
+    check('a late standby: it has the parts of the record that were there', had >= 30 and in_store_of_d() >= had * 4194304, (had, in_store_of_d()))
+    check('a late standby: more of it comes', wait_for(lambda: parts_of(a) >= 70 and parts_of(d) >= 70, 60), (parts_of(a), parts_of(d)))
+    a.stop(signal.SIGKILL)
+    check('a late standby: the graph ends', wait_for(lambda: g.lines and 'ms' in g.lines[-1], 90), g.lines[-3:])
+    g.all()
+    ok = g.good and g.out == lines_of(g.n, g.most) and g.near == near(g.n)
+    check('a late standby: it went on with the record', ok and g.at is d, (g.end, g.out[-100:], g.near[-60:], g.lines[1:][-8:]))
+    a.start()
+    b.start()
+    quiet('after a late standby')
+    check('a late standby: the parts are gone from the stores', wait_for(lambda: stored() + in_store_of_d() < 1048576, 10), (stored(), in_store_of_d()))
+    d.stop()
+    d.options = options
+    d.start()
+
     # --- by chance ---
     seed = int(os.environ.get('SEED', time.time()))
     rnd = random.Random(seed)

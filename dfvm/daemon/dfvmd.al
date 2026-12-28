@@ -1462,6 +1462,14 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                         }
                         mut e = link_drop(t)
                     }
+                    if f.gr != 0 && f.mode != 1 {
+                        // what still fetches the record of the hub ends
+                        // first (rec_copier, again.al)
+                        mut f.gr.state = 2
+                        while f.gr.coros > 0 {
+                            mut e = __chan_recv_b(f.gr.wake)
+                        }
+                    }
                     mut e = stand_end(f)
                 }
             }
@@ -1785,7 +1793,7 @@ fn options_of(args: [string]) (r: i64) {
             mut e = say("  --wait      for how many seconds a graph waits for a host of a group when it\n")
             mut e = say("              has none left (60)\n")
             mut e = say("  --record    how many MiB a graph with a standby may keep of what hosts\n")
-            mut e = say("              outside groups got, to start them again (256)\n")
+            mut e = say("              outside groups got, to start them again, in the store (4096)\n")
             mut e = say("  --read      in how many seconds a request must come, and its body go on (10)\n")
             mut e = say("  --connections  how many connections may be open at once (128)\n")
             mut e = say("  --per-address  how many of them one address may have that have not shown\n")
@@ -2039,6 +2047,9 @@ fn main(args: [string]) (r: i64) {
     if obj_setup(g_store_opt) == 0 {
         __os_exit(1)
     }
+    // what an earlier daemon of this folder left of the records of its
+    // graphs goes from the store (again.al)
+    mut r = rec_sweep()
     while i < g_nhosts {
         let h: *Host = &g_hosts[i]
         if h.port < 0 {

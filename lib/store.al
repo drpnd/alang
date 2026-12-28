@@ -2894,6 +2894,26 @@ fn store_far(o: StoreObj, from: i64, to: i64) (r: Result<i64, string>) {
     free(b)
 }
 
+// The object o goes from this store at once: its file, and the hash tree
+// of a blob; true when it was here.  This is for an object that nobody
+// but its maker can name, whose bytes no other program would write (a
+// part of the record of a daemon, with the daemon's own mark in front).
+// For every other object the collector is the way: a name, a tree or a
+// pin of somebody else may hold the same bytes.
+fn store_remove(o: StoreObj) (r: bool) {
+    mut r = false
+    if let Ok(dir) = store_dir() {
+        let p: string = store_path(dir, "objects", o, store_suffix(o.kind))
+        mut r = os_remove(p) >= 0
+        str_free(p)
+        if o.kind == STORE_BLOB {
+            let bp: string = store_path(dir, "outboard", o, "")
+            os_remove(bp)
+            str_free(bp)
+        }
+    }
+}
+
 // === Finding an object by a text ===
 
 // The object of the id (32 bytes) that is in this store, of either kind;

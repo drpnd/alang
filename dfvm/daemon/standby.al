@@ -1128,8 +1128,16 @@ fn stand_frames(f: *Follow, c: *Http) (r: i64) {
     mut e = buf_clear(&c.got)
     mut r = 1
     while go == 1 && r == 1 && f.mode == 0 {
+        // once the state is here, the parts of the records in the store
+        // of the hub come first (rec_copier, again.al): the events wait
+        let held: i64 = 0
+        if f.gr != 0 {
+            if f.gr.rec_foreign > 0 {
+                mut held = 1
+            }
+        }
         mut go = 0
-        if at + 16 <= buf_len(b) {
+        if held == 0 && at + 16 <= buf_len(b) {
             let a: i64 = buf_ptr(b) + at
             let n: i64 = __mem_load(a) & 4294967295
             if at + 16 + n <= buf_len(b) {
@@ -1144,8 +1152,36 @@ fn stand_frames(f: *Follow, c: *Http) (r: i64) {
         mut e = buf_drop(b, at)
     }
     if some == 1 && f.gr != 0 && r == 1 {
-        mut e = hub_head(&c.out, 'A', 0, f.gr.event, 0)
+        if f.gr.rec_foreign == 0 {
+            mut e = hub_head(&c.out, 'A', 0, f.gr.event, 0)
+        }
     }
+}
+
+// On a daemon that begins to follow the graph g: the parts of the
+// records that the hub had in its store are here now (ok 1), so the
+// steps of the hub that waited are done, and the hub hears that this
+// daemon follows; or they could not be had (ok 0), and it follows no
+// more.
+fn stand_go_on(g: *Graph, ok: i64) (r: i64) {
+    let f: *Follow = g.follow
+    mut r = 0
+    if f != 0 {
+        if ok == 0 {
+            mut r = say_graph(g)
+            mut r = say("the record in the store of the daemon that runs it did not come: this daemon does not follow it\n")
+            mut r = stand_drop(f, 2)
+        } else if f.mode == 0 && f.conn != 0 {
+            let c: *Http = f.conn
+            if stand_frames(f, c) == 0 {
+                mut r = stand_drop(f, 2)
+            } else {
+                mut r = hub_head(&c.out, 'A', 0, g.event, 0)
+                mut r = conn_send(c)
+            }
+        }
+    }
+    mut r = 0
 }
 
 // One frame from the hub: do what it has done.
@@ -1182,6 +1218,10 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
                 mut f.run.started = g.started
                 mut r = say_graph(g)
                 mut r = say("follows another daemon\n")
+                if g.rec_foreign > 0 {
+                    // the parts of the records in the store of the hub
+                    mut r = hub_spawn(g, __coro_create(rec_copier, g))
+                }
                 mut r = 1
             }
         }
@@ -1288,7 +1328,14 @@ fn stand_take(g: *Graph) (r: i64) {
     // the link of the run for objects is this daemon's from now on, and
     // its table of who has which object begins anew (store.al,
     // replicas.al)
-    if g.ostore == 0 && g.state < 2 {
+    if g.ostore != 0 {
+        // (the link of the daemon that ran it, by which the parts of
+        // its records came: what still fetches with it ends by itself)
+        mut g.ostore.gr = 0
+        mut g.ostore.expires = now + 60000000000
+        mut g.ostore = 0
+    }
+    if g.state < 2 {
         mut r = obj_plan(g)
     }
     if g.last_line == 0 {
@@ -1485,6 +1532,9 @@ fn stand_put(g: *Graph, b: *Buf) (r: i64) {
     mut r = put_word(b, g.last_line)
     mut r = put_word(b, g.taken_over)
     mut r = put_word(b, g.replicas)
+    // the link of the run for objects: the standby fetches the parts of
+    // the records with it (again.al, "The record in the store")
+    mut r = obj_put_link(g, b)
     mut r = put_text(b, g.why)
     mut r = put_text(b, g.why_hosts)
     while __mem_load(args + n * 8) != 0 {
@@ -1585,6 +1635,14 @@ fn put_cell(b: *Buf, cell: *Cell) (r: i64) {
     mut r = put_echo(b, cell.echo_back)
     mut r = put_bytes(b, buf_view(&cell.got))
     mut r = put_words(b, i64(&cell.ngot), 5)
+    // the parts of its record in the store: the id, the bytes and the
+    // values of each
+    let k: i64 = 0
+    mut r = put_word(b, buf_len(&cell.segs) / REC_ENTRY)
+    while (k + 1) * REC_ENTRY <= buf_len(&cell.segs) {
+        mut r = put_words(b, buf_ptr(&cell.segs) + k * REC_ENTRY, 6)
+        mut k = k + 1
+    }
 }
 
 fn get_cell(cell: *Cell, p: *Part) (r: i64) {
@@ -1622,6 +1680,26 @@ fn get_cell(cell: *Cell, p: *Part) (r: i64) {
     mut cell.echo_back = get_echo()
     mut r = get_buf(&cell.got)
     mut r = get_words(i64(&cell.ngot), 5)
+    // the parts of its record: blobs of the hub until this daemon has
+    // written them again (rec_copier)
+    let n: i64 = get_word()
+    let w: i64 = __alloca(REC_ENTRY)
+    if n < 0 || n > 16777216 {
+        mut g_get_bad = 1
+        mut n = 0
+    }
+    while n > 0 && g_get_bad == 0 {
+        mut r = get_words(w, 6)
+        __mem_store(w + 48, 1)
+        if cell.segs.cap == 0 {
+            mut r = buf_init(&cell.segs, 1024)
+        }
+        mut r = buf_bytes(&cell.segs, w, REC_ENTRY)
+        mut cell.seg_bytes = cell.seg_bytes + __mem_load(w + 32)
+        mut cell.seg_values = cell.seg_values + __mem_load(w + 40)
+        mut p.gr.rec_foreign = p.gr.rec_foreign + 1
+        mut n = n - 1
+    }
 }
 
 // A graph from the state s, for the record f: it follows another daemon.
@@ -1661,6 +1739,12 @@ fn stand_get(f: *Follow, s: [u8]) (r: *Graph) {
     mut g.last_line = get_word()
     mut g.taken_over = get_word()
     mut g.replicas = get_word()
+    let link_id: [u8] = get_bytes()
+    let link_key: [u8] = get_bytes()
+    let link_port: i64 = get_word()
+    if link_id.len == 32 && link_key.len == 32 && f.conn != 0 {
+        mut e = obj_follow(g, f.conn, link_id, link_key, link_port)
+    }
     mut g.why = get_text()
     mut g.why_hosts = get_text()
     // the arguments, as hub_args makes them

@@ -754,30 +754,7 @@ fn obj_take(g: *Graph, c: *Http, q: i64) (r: i64) {
             let e: i64 = buf_copy(i64(&st.id), s.ptr, 32)
             __byte_store(i64(&st.id), 32, 0)
             // the hub: where its connection came from, and its port
-            let ip = make(NetIp)
-            let text: [u8] = make([u8], 64)
-            let b = make(Buf)
-            mut e = buf_init(b, 96)
-            if net_peer(http_fd(c), ip) >= 0 {
-                let k: i64 = net_ip_text(ip, text)
-                mut e = buf_str(b, "http://")
-                if net_ip_is4(ip) == 1 {
-                    mut e = buf_add(b, text[..k])
-                } else {
-                    mut e = buf_byte(b, '[')
-                    mut e = buf_add(b, text[..k])
-                    mut e = buf_byte(b, ']')
-                }
-                mut e = buf_byte(b, ':')
-                mut e = buf_num(b, port)
-                mut e = buf_byte(b, 0)
-                mut e = obj_host(st, buf_ptr(b))
-                mut st.hub = 1
-            }
-            mut e = buf_free(b)
-            free(b)
-            free(ip)
-            free(text)
+            mut e = obj_host_hub(st, c, port)
             // the other daemons
             let from: i64 = d2 + 1
             let i: i64 = from
@@ -798,6 +775,69 @@ fn obj_take(g: *Graph, c: *Http, q: i64) (r: i64) {
             }
         }
     }
+}
+
+// The hub of the graph of st is its first host: at the address that the
+// connection c came from, with the port.
+fn obj_host_hub(st: *OStore, c: *Http, port: i64) (r: i64) {
+    let ip = make(NetIp)
+    let text: [u8] = make([u8], 64)
+    let b = make(Buf)
+    mut r = buf_init(b, 96)
+    if net_peer(http_fd(c), ip) >= 0 {
+        let k: i64 = net_ip_text(ip, text)
+        mut r = buf_str(b, "http://")
+        if net_ip_is4(ip) == 1 {
+            mut r = buf_add(b, text[..k])
+        } else {
+            mut r = buf_byte(b, '[')
+            mut r = buf_add(b, text[..k])
+            mut r = buf_byte(b, ']')
+        }
+        mut r = buf_byte(b, ':')
+        mut r = buf_num(b, port)
+        mut r = buf_byte(b, 0)
+        mut r = obj_host(st, buf_ptr(b))
+        mut st.hub = 1
+    }
+    mut r = buf_free(b)
+    free(b)
+    free(ip)
+    free(text)
+}
+
+// The link of the run of g for objects, at the end of the state b for a
+// standby (standby.al): its id, its secret and the port of this daemon;
+// two empty texts and 0 when the graph has none.
+fn obj_put_link(g: *Graph, b: *Buf) (r: i64) {
+    let st: *OStore = g.ostore
+    if st != 0 && g.only_part == 0 {
+        let h: *Host = &g_hosts[0]
+        let port: i64 = h.port
+        if port < 0 {
+            mut port = g_port
+        }
+        mut r = put_bytes(b, view([u8], i64(&st.id), 32))
+        // (the state goes to the standby over its encrypted link: the
+        // secret of the link in it is no secret of time any more)
+        mut r = put_bytes(b, public(view([u8], st.key, 32)))
+        mut r = put_word(b, port)
+    } else {
+        mut r = put_word(b, 0)
+        mut r = put_word(b, 0)
+        mut r = put_word(b, 0)
+    }
+}
+
+// On a daemon that follows the graph g: the link of its run for
+// objects, with the hub at the other end of the connection c.  The
+// parts of the records in the store of the hub come over it (again.al).
+fn obj_follow(g: *Graph, c: *Http, id: [u8], key: [u8], port: i64) (r: i64) {
+    let st: *OStore = obj_new(g, 0)
+    mut r = buf_copy(i64(&st.id), id.ptr, 32)
+    __byte_store(i64(&st.id), 32, 0)
+    mut r = buf_copy(st.key, key.ptr, 32)
+    mut r = obj_host_hub(st, c, port)
 }
 
 // A connection began with "dfvm-o1\n": the store whose link has the id

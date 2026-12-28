@@ -27,6 +27,9 @@
 //
 // All of this belongs to the state of the graph: the standby does the same
 // with its copy of the record.
+//
+// The values that a part got are not kept in memory: all but the last of
+// them are blobs of the store of the daemon ("The record in the store").
 
 // === What is known ===
 //
@@ -213,7 +216,7 @@ fn echo_left(k: *Echo) (r: i64) {
 // from again on (not those of a page), those of a cell from send_all on,
 // and record_bytes and record_most of the graph.
 
-let g_record: i64 = 268435456   // --record: the longest record of a graph
+let g_record: i64 = 4294967296  // --record: the longest record of a graph
 
 fn again_why() (r: string) {
     mut r = "this host started again and did not do the same as before: in a graph with a standby, a node outside a group must do the same each time it gets the same values"
@@ -319,6 +322,7 @@ fn again_free(g: *Graph, p: *Part) (r: i64) {
         mut r = echo_free(cell.echo_sent)
         mut r = echo_free(cell.echo_back)
         mut r = buf_free(&cell.got)
+        mut r = rec_free(g, cell)
         mut cell.echo_sent = 0
         mut cell.echo_back = 0
         mut e = e + 1
@@ -394,6 +398,338 @@ fn again_trim(g: *Graph) (r: i64) {
 
 fn again_long() (r: string) {
     mut r = "the record of what this host got is too long (--record): the graph ends when this host is lost"
+}
+
+// === The record in the store ===
+//
+// The values that a part got stay until the graph ends: a part that
+// starts again gets them all again.  They are not kept in memory.  When
+// the values of a cell that are not in the store yet take REC_SEG bytes,
+// they become a blob of the store of this daemon, a part of the record,
+// and the cell keeps its id (again_seal).  A daemon that follows the
+// graph does the same with its copy of the record: both write the same
+// values, each under its own mark.
+//
+// A part of a record is REC_HEAD bytes and then the values as in the
+// frame D.  The first bytes are "alang record 1", the mark of the graph
+// on this daemon (g.me: no other daemon and no program writes a blob
+// with it), the edge and the part, and the number of the part of the
+// record.  So such a blob is this daemon's alone: it pins it, writes its
+// id into the file DIR/records/ME, and takes it out of the store when
+// the record is not needed any more (rec_free).  A daemon that starts
+// takes away what an earlier one left (rec_sweep).
+//
+// A standby that begins to follow gets the ids of the parts with the
+// state.  It fetches each blob from the hub, over the link of the run
+// for objects, and writes it again under its own mark (rec_copier).
+// Until it has them all it does none of the steps of the hub and says
+// nothing to it: the hub has no standby until then.
+
+const REC_SEG = 4194304     // the bytes of values in a part of a record
+const REC_HEAD = 64         // the bytes in front of them in its blob
+const REC_ENTRY = 56        // a part in the list of a cell: the id of its
+                            // blob (32 bytes), the bytes of its values,
+                            // how many values, and 1 while the blob is
+                            // still the one of the daemon that sent the
+                            // state
+
+let g_rec_en: i64 = 0       // the part that rec_at has mapped (its place
+                            // in the list of its cell), or 0
+
+// The file of the ids of the parts that this daemon wrote for the graph
+// g, a text of cat.
+fn rec_path(g: *Graph) (r: i64) {
+    mut r = cat(g_dir, "/records/", i64(&g.me))
+}
+
+// The blob o is a part of a record of this daemon from now on: it is
+// pinned, and its id is in the file of the graph.
+fn rec_own(g: *Graph, o: StoreObj) (r: i64) {
+    let id: [u8] = view([u8], __alloca(32), 32)
+    let path: i64 = rec_path(g)
+    store_id_bytes(id, o)
+    match store_pin(o) {
+        Ok(done) => { },
+        Err(why) => { str_free(why) },
+    }
+    let fd: i64 = os_open_write(path)
+    if fd < 0 {
+        mut fd = os_create(path)
+    }
+    if fd >= 0 {
+        mut r = os_seek_end(fd, 0)
+        mut r = os_write(fd, id)
+        mut r = os_close(fd)
+    }
+    mut r = cat_free(path)
+}
+
+// The blob o, a part of a record of this daemon, goes from the store.
+fn rec_drop(o: StoreObj) (r: i64) {
+    match store_unpin(o) {
+        Ok(done) => { },
+        Err(why) => { str_free(why) },
+    }
+    let gone: bool = store_remove(o)
+    mut r = 0
+}
+
+// The parts of the record of a cell go from the store, but those that
+// are still another daemon's.
+fn rec_free(g: *Graph, cell: *Cell) (r: i64) {
+    let b: *Buf = &cell.segs
+    let k: i64 = 0
+    mut r = 0
+    while (k + 1) * REC_ENTRY <= buf_len(b) {
+        let en: i64 = buf_ptr(b) + k * REC_ENTRY
+        if __mem_load(en + 48) == 0 {
+            mut r = rec_drop(store_obj(view([u8], en, 32), STORE_BLOB, REC_HEAD + __mem_load(en + 32)))
+        }
+        mut k = k + 1
+    }
+    mut r = buf_free(b)
+    mut cell.seg_bytes = 0
+    mut cell.seg_values = 0
+}
+
+// The graph g is over on this daemon, and its records are given back:
+// the file of the ids goes.
+fn rec_forget(g: *Graph) (r: i64) {
+    let path: i64 = rec_path(g)
+    mut r = os_remove(path)
+    mut r = cat_free(path)
+}
+
+// A daemon that starts: the parts of records that an earlier one left go
+// from the store, and the folder of the files of ids is there.
+fn rec_sweep() (r: i64) {
+    let dir: i64 = cat(g_dir, "/records", 0)
+    mut r = os_mkdir(dir)
+    let d = os_dir_open(dir)
+    if d != 0 {
+        while os_dir_next(d) {
+            if d.name.len == 32 {
+                let name: string = str_from(d.name)
+                let path: i64 = cat(dir, "/", name)
+                let ids: [u8] = os_read_file(path)
+                let at: i64 = 0
+                while at + 32 <= ids.len {
+                    mut r = rec_drop(store_obj(ids[at..at + 32], STORE_BLOB, 0))
+                    mut at = at + 32
+                }
+                if ids.len > 0 {
+                    free(ids)
+                }
+                mut r = os_remove(path)
+                mut r = cat_free(path)
+                str_free(name)
+            }
+        }
+        os_dir_close(d)
+    }
+    mut r = cat_free(dir)
+}
+
+// The first bytes of the part number index of the record of the part on
+// the edge e, at the address blob.
+fn rec_head(g: *Graph, blob: i64, e: i64, part: i64, index: i64) (r: i64) {
+    mut r = buf_copy(blob, "alang record 1\n", 15)
+    __byte_store(blob, 15, 0)
+    mut r = buf_copy(blob + 16, i64(&g.me), 32)
+    __mem_store(blob + 48, e | (part << 32))
+    __mem_store(blob + 56, index)
+    mut r = 0
+}
+
+// The values that the part p got over the edge e and that are not in the
+// store yet become a part of its record there.  When the store cannot
+// take them, the record has a hole: the graph ends when the part must
+// start again from it (rec_missing).
+fn again_seal(g: *Graph, p: *Part, e: i64) (r: i64) {
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let b: *Buf = &cell.got
+    let n: i64 = buf_len(b)
+    let values: i64 = cell.ngot - cell.seg_values
+    let blob: i64 = __malloc(REC_HEAD + n)
+    let w: i64 = __alloca(REC_ENTRY)
+    mut r = 0
+    if blob > 0 && n > 0 {
+        if cell.segs.cap == 0 {
+            mut r = buf_init(&cell.segs, 1024)
+        }
+        mut r = rec_head(g, blob, e, p.no, buf_len(&cell.segs) / REC_ENTRY)
+        mut r = buf_copy(blob + REC_HEAD, buf_ptr(b), n)
+        match store_put_bytes(blob, REC_HEAD + n) {
+            Ok(made) => {
+                mut r = rec_own(g, made)
+                store_id_bytes(view([u8], w, 32), made)
+            },
+            Err(why) => {
+                str_free(why)
+                store_id_bytes(view([u8], w, 32), store_blob_id(blob, REC_HEAD + n))
+            },
+        }
+        __mem_store(w + 32, n)
+        __mem_store(w + 40, values)
+        __mem_store(w + 48, 0)
+        mut r = buf_bytes(&cell.segs, w, REC_ENTRY)
+        mut cell.seg_bytes = cell.seg_bytes + n
+        mut cell.seg_values = cell.seg_values + values
+        mut r = buf_clear(b)
+    }
+    if blob > 0 {
+        mut r = __release(blob, REC_HEAD + n)
+    }
+    mut r = 0
+}
+
+// Where the values of the record of the cell are from the byte pos on:
+// their address, and how many bytes stand there in one piece.  They are
+// the last values, in memory, or a part of the record in the store,
+// which is mapped until rec_done; -1 bytes when that part is not in the
+// store of this daemon.
+fn rec_at(cell: *Cell, pos: i64) (addr: i64, len: i64) {
+    let from: i64 = 0       // the first byte of the part that is looked at
+    let k: i64 = 0
+    mut addr = 0
+    mut len = 0
+    if pos >= cell.seg_bytes {
+        mut addr = buf_ptr(&cell.got) + pos - cell.seg_bytes
+        mut len = buf_len(&cell.got) - (pos - cell.seg_bytes)
+    }
+    while pos < cell.seg_bytes && (k + 1) * REC_ENTRY <= buf_len(&cell.segs) && len == 0 {
+        let en: i64 = buf_ptr(&cell.segs) + k * REC_ENTRY
+        let bytes: i64 = __mem_load(en + 32)
+        if pos < from + bytes {
+            mut len = -1
+            if __mem_load(en + 48) == 0 {
+                match store_view_bytes(store_obj(view([u8], en, 32), STORE_BLOB, REC_HEAD + bytes), 0, REC_HEAD + bytes) {
+                    Ok(a) => {
+                        mut addr = a + REC_HEAD + pos - from
+                        mut len = bytes - (pos - from)
+                        mut g_rec_en = en
+                    },
+                    Err(why) => { str_free(why) },
+                }
+            }
+        }
+        mut from = from + bytes
+        mut k = k + 1
+    }
+    return
+}
+
+// The part of a record that rec_at mapped is needed no more.
+fn rec_done() (r: i64) {
+    if g_rec_en != 0 {
+        store_unmap(store_obj(view([u8], g_rec_en, 32), STORE_BLOB, REC_HEAD + __mem_load(g_rec_en + 32)))
+        mut g_rec_en = 0
+    }
+    mut r = 0
+}
+
+// The part p must get values again that are not in the store of this
+// daemon any more: the graph cannot go on.
+fn rec_missing(g: *Graph, p: *Part) (r: i64) {
+    mut r = hub_over(g, "this host must start again, and a part of the record of what it got is not in the store of this daemon (was the store full, or cleared?)", p)
+}
+
+// One part of the record of a cell that is still the blob of the daemon
+// that sent the state, the one at the place k of its list: it is written
+// again under the mark of this daemon, and the other one, when this
+// daemon fetched it (fetched 1), goes.  1, or 0 when the store cannot.
+fn rec_rewrap(g: *Graph, cell: *Cell, k: i64, fetched: i64) (r: i64) {
+    let en: i64 = buf_ptr(&cell.segs) + k * REC_ENTRY
+    let n: i64 = REC_HEAD + __mem_load(en + 32)
+    let o: StoreObj = store_obj(view([u8], en, 32), STORE_BLOB, n)
+    let blob: i64 = __malloc(n)
+    let ok: i64 = 0
+    let e: i64 = 0
+    if blob > 0 {
+        match store_view_bytes(o, 0, n) {
+            Ok(a) => {
+                mut e = buf_copy(blob, a, n)
+                store_unmap(o)
+                mut e = buf_copy(blob + 16, i64(&g.me), 32)
+                match store_put_bytes(blob, n) {
+                    Ok(made) => {
+                        mut e = rec_own(g, made)
+                        store_id_bytes(view([u8], en, 32), made)
+                        __mem_store(en + 48, 0)
+                        mut g.rec_foreign = g.rec_foreign - 1
+                        mut ok = 1
+                    },
+                    Err(why) => { str_free(why) },
+                }
+            },
+            Err(why) => { str_free(why) },
+        }
+        mut e = __release(blob, n)
+    }
+    if ok == 1 && fetched == 1 {
+        let gone: bool = store_remove(o)
+    }
+    mut r = ok
+}
+
+// On a daemon that begins to follow the graph g: the parts of the
+// records that the hub has in its store come here, one after the other,
+// and then the steps of the hub are done (stand_go_on).  Every wait is
+// here, in the coroutine.
+coro rec_copier(g: *Graph) {
+    let e: i64 = 0
+    let i: i64 = 0
+    let k: i64 = 0
+    let ok: i64 = 1
+    let s: i64 = 0
+    while e < g.nedges && ok == 1 {
+        mut i = 0
+        while i < g.nparts && ok == 1 {
+            let cell: *Cell = hub_cell(g, e, i)
+            mut k = 0
+            while (k + 1) * REC_ENTRY <= buf_len(&cell.segs) && ok == 1 {
+                // (the list may have moved while this coroutine waited)
+                if __mem_load(buf_ptr(&cell.segs) + k * REC_ENTRY + 48) == 1 {
+                    let o: StoreObj = rec_obj(cell, k)
+                    let fetched: i64 = 0
+                    if g.state == 2 {
+                        mut ok = 0
+                    } else if !store_has(o) {
+                        let f: *OFetch = __malloc(__size_of(OFetch))
+                        mut f.gr = g
+                        mut f.o = o
+                        mut f.whole = 1
+                        mut f.ga = 0
+                        mut f.gb = 1 << 40
+                        mut f.wake = __chan_create(1)
+                        mut f.copy = 1
+                        mut s = hub_spawn(g, __coro_create(obj_fetcher, f))
+                        mut s = __chan_recv_b(f.wake)
+                        if f.err != 0 {
+                            mut ok = 0
+                        }
+                        mut s = __chan_free(f.wake)
+                        mut s = __release(i64(f), __size_of(OFetch))
+                        mut fetched = 1
+                    }
+                    if ok == 1 {
+                        mut ok = rec_rewrap(g, cell, k, fetched)
+                    }
+                }
+                mut k = k + 1
+            }
+            mut i = i + 1
+        }
+        mut e = e + 1
+    }
+    mut s = stand_go_on(g, ok)
+    mut s = hub_less(g)
+}
+
+// The blob of the part at the place k of the list of the cell.
+fn rec_obj(cell: *Cell, k: i64) (o: StoreObj) {
+    let en: i64 = buf_ptr(&cell.segs) + k * REC_ENTRY
+    mut o = store_obj(view([u8], en, 32), STORE_BLOB, REC_HEAD + __mem_load(en + 32))
 }
 
 // === Values from a part that may have started again ===
@@ -595,33 +931,53 @@ fn again_feed(g: *Graph, p: *Part, e: i64) (r: i64) {
     if p.running == 1 && reads > 0 {
         if (cell.bits & 4) == 0 {
             let can: i64 = cell.can_take + n - cell.got_values
-            while cell.got_values < n && can > 0 {
-                // a frame of about 256 KiB at most
-                let b = part_out(p)
-                let from: i64 = cell.got_since
-                let at: i64 = from
-                let k: i64 = 0
-                while cell.got_values + k < n && k < can && at - from < 262144 {
-                    mut at = at + again_size(msg, buf_ptr(&cell.got) + at)
-                    mut k = k + 1
+            while cell.got_values < n && can > 0 && g.state < 2 {
+                // a frame of about 256 KiB at most, from one piece of the
+                // record: its last values in memory, or a part of it in
+                // the store
+                let (a, len) = rec_at(cell, cell.got_since)
+                if len <= 0 {
+                    mut r = rec_missing(g, p)
+                    mut can = 0
+                } else {
+                    let b = part_out(p)
+                    let at: i64 = 0
+                    let k: i64 = 0
+                    while cell.got_values + k < n && k < can && at < 262144 && at < len {
+                        mut at = at + again_size(msg, a + at)
+                        mut k = k + 1
+                    }
+                    mut r = hub_head(b, 'D', e, k, at)
+                    mut r = buf_bytes(b, a, at)
+                    mut r = part_wake(p)
+                    mut can = can - k
+                    mut cell.got_since = cell.got_since + at
+                    mut cell.got_values = cell.got_values + k
                 }
-                mut r = hub_head(b, 'D', e, k, at - from)
-                mut r = buf_bytes(b, buf_ptr(&cell.got) + from, at - from)
-                mut r = part_wake(p)
-                mut can = can - k
-                mut cell.got_since = at
-                mut cell.got_values = cell.got_values + k
+                mut r = rec_done()
             }
         } else {
             // it has finished early; the first time it had more values by
             // then than now: they are for others, too
-            if cell.got_values < n {
-                if reads == 2 {
-                    let s: [u8] = buf_view(&cell.got)
-                    mut r = again_back(g, p, e, s[cell.got_since..], n - cell.got_values)
+            while cell.got_values < n && g.state < 2 {
+                let (a, len) = rec_at(cell, cell.got_since)
+                if len <= 0 {
+                    mut r = rec_missing(g, p)
+                } else {
+                    // the values of this piece
+                    let at: i64 = 0
+                    let k: i64 = 0
+                    while cell.got_values + k < n && at < len {
+                        mut at = at + again_size(msg, a + at)
+                        mut k = k + 1
+                    }
+                    if reads == 2 {
+                        mut r = again_back(g, p, e, view([u8], a, at), k)
+                    }
+                    mut cell.got_since = cell.got_since + at
+                    mut cell.got_values = cell.got_values + k
                 }
-                mut cell.got_since = buf_len(&cell.got)
-                mut cell.got_values = n
+                mut r = rec_done()
             }
         }
         // the end of the edge; a part that finished early the first time
