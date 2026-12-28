@@ -85,11 +85,13 @@ for (const ent of Deno.readDirSync(dir)) {
     // (of the server: g_srv_*; of the engine, between the thread that runs
     // a job and the team's: the matrices, which the first writes before a
     // job, the scores and choices of an index of positions, which one
-    // writes and the other reads in turns, and the fade and beta of the
-    // heads of linear attention, written before the job that reads them)
-    expect('shared globals: g_srv_conns, g_srv_slots and g_srv_waiting, and the engine\'s g_mats, g_iscore, g_isel, g_iseln and g_lgb',
+    // writes and the other reads in turns, the fade and beta of the
+    // heads of linear attention, written before the job that reads them,
+    // and the position of the first row of the caches with a window,
+    // which moves before a block's jobs)
+    expect('shared globals: g_srv_conns, g_srv_slots and g_srv_waiting, and the engine\'s g_mats, g_iscore, g_isel, g_iseln, g_lgb and g_ring_base',
         api.gvSharedGlobals(M).map(g => g.name).sort().join(' ')
-        == 'g_iscore g_isel g_iseln g_lgb g_mats g_srv_conns g_srv_slots g_srv_waiting');
+        == 'g_iscore g_isel g_iseln g_lgb g_mats g_ring_base g_srv_conns g_srv_slots g_srv_waiting');
     // the graph: listeners, a connection for every one that comes, the model
     const g = G.graphs.find(x => x.name == 'srv_graph'), T = g && api.gvGraphScene(M, g);
     const card = t => T.nodes.find(n => n.t == t);

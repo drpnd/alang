@@ -125,8 +125,8 @@ struct Layer {
     o_bias: i64,
     q_norm: i64,        // f32
     k_norm: i64,
-    kc: i64,            // the cache of keys: g_max_pos * nkv * hd floats
-    vc: i64,            // and of values
+    kc: i64,            // the cache of keys: kv_rows(li) rows of hd numbers
+    vc: i64,            // for each of nkv heads, and of values (cache.al)
 
     // ATT_MLA
     qa: i64,            // q_a_proj: g_q_rank rows of g_h

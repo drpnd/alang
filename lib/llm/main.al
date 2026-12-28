@@ -17,6 +17,9 @@
 // after the prompt, the speeds go to the standard error.
 //
 //   --tokens N    print N tokens (the first comes from the prompt; 3)
+//   --prompt T,T,...  the tokens of the prompt (any bytes between the
+//                 numbers); --prompt @FILE: the numbers of the file, for
+//                 a prompt longer than a command line takes
 //   --batch B     the prompt in blocks of up to B tokens (default 32,
 //                 unless the backend chooses another)
 //   --max-pos P   room for P positions in the cache of keys and values
@@ -115,10 +118,32 @@ fn main(args: [string]) (r: i64) {
         } else if arg_is(a, "--trace") == 1 {
             mut trace = 1
         } else if arg_is(a, "--prompt") == 1 {
-            // whole numbers with anything between them
+            // whole numbers with anything between them, in the argument
+            // or (@FILE) in the file
+            if v == 0 {
+                mut r = fail("--prompt takes T,T,... or @FILE")
+            }
             mut np = 0
             let pv: [u8] = cs(v)
+            if pv.len > 1 && pv[0] == '@' {
+                // (config.al)
+                mut pv = file_bytes(v + 1)
+                if pv.len == 0 {
+                    mut r = fail_about(v + 1, ": no numbers in the file, or no such file")
+                }
+            }
+            let nn: i64 = 0
             let p: i64 = 0
+            while p < pv.len {
+                if is_digit(pv[p]) == 1 && (p == 0 || is_digit(pv[p - 1]) == 0) {
+                    mut nn = nn + 1
+                }
+                mut p = p + 1
+            }
+            if nn > prompt.len {
+                mut prompt = make([i64], nn)
+            }
+            mut p = 0
             while p < pv.len {
                 if is_digit(pv[p]) == 1 {
                     mut prompt[np] = read_num(pv, p)

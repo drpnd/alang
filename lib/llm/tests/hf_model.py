@@ -20,6 +20,11 @@ writes into OUTDIR
                          times 10^6), then the N tokens, as PROGRAM
                          --trace prints them
     logits.f32           the logits after the last position (f32)
+    trace-kv16.txt       the same when every key and value the attention
+    logits-kv16.f32      reads is rounded to bf16 first, as the engine's
+                         cache of bf16 keeps them (lib/llm/cache.al); for
+                         latent attention (GLM-5, DeepSeek), whose latents
+                         stay f32, the same as trace.txt and logits.f32
 
 The weights of the file are the weights the model computes with: every
 weight is rounded to the type of the file first (and an fp8 weight to its
@@ -299,6 +304,24 @@ def earliest_topk():
     torch.Tensor.topk = topk
 
 
+def kv_bf16(on):
+    """From here on, every key and value that the attention of the model
+    reads is rounded to bf16 first (on), or not: the attention of
+    transformers through ALL_ATTENTION_FUNCTIONS (every family here
+    computes it with "sdpa")."""
+    from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
+    if not hasattr(kv_bf16, "plain"):
+        kv_bf16.plain = ALL_ATTENTION_FUNCTIONS["sdpa"]
+    plain = kv_bf16.plain
+
+    def rounded(module, query, key, value, *a, **kw):
+        key = key.to(torch.bfloat16).to(query.dtype)
+        value = value.to(torch.bfloat16).to(query.dtype)
+        return plain(module, query, key, value, *a, **kw)
+
+    ALL_ATTENTION_FUNCTIONS["sdpa"] = rounded if on else plain
+
+
 # ------------------------------------------------------------ the families
 
 
@@ -485,24 +508,29 @@ def main():
             part = tensors[k::parts]
             write_safetensors(os.path.join(out, f"model-{k + 1:05d}-of-{parts:05d}.safetensors"), part)
 
-    # the prompt, then the greedy tokens: every time the whole sequence
-    ids = list(prompt)
-    gen = []
-    with torch.no_grad():
-        while len(gen) < ntok:
-            logits = model(input_ids=torch.tensor([ids])).logits[0].float().numpy()
-            nxt = int(np.argmax(logits[-1]))
-            gen.append(nxt)
-            if len(gen) < ntok:
-                ids.append(nxt)
-    lines = []
-    for p in range(len(ids)):
-        top = float(logits[p].max())
-        lines.append(f"pos {p} in {ids[p]} out {int(np.argmax(logits[p]))} top {int(top * 1e6)}")
-    lines.append(" ".join(str(t) for t in gen))
-    with open(os.path.join(out, "trace.txt"), "w") as f:
-        f.write("\n".join(lines) + "\n")
-    logits[-1].astype(np.float32).tofile(os.path.join(out, "logits.f32"))
+    # the prompt, then the greedy tokens: every time the whole sequence;
+    # with the keys and values as they are, and rounded to bf16
+    latent = kind in ("glm_moe_dsa", "deepseek_v32", "deepseek_v3")
+    for kv16, suffix in ((False, ""), (True, "-kv16")):
+        kv_bf16(kv16 and not latent)
+        ids = list(prompt)
+        gen = []
+        with torch.no_grad():
+            while len(gen) < ntok:
+                logits = model(input_ids=torch.tensor([ids])).logits[0].float().numpy()
+                nxt = int(np.argmax(logits[-1]))
+                gen.append(nxt)
+                if len(gen) < ntok:
+                    ids.append(nxt)
+        lines = []
+        for p in range(len(ids)):
+            top = float(logits[p].max())
+            lines.append(f"pos {p} in {ids[p]} out {int(np.argmax(logits[p]))} top {int(top * 1e6)}")
+        lines.append(" ".join(str(t) for t in gen))
+        with open(os.path.join(out, "trace" + suffix + ".txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        logits[-1].astype(np.float32).tofile(os.path.join(out, "logits" + suffix + ".f32"))
+    kv_bf16(False)
     return 0
 
 

@@ -32,13 +32,14 @@ completions on each model: the answer must be the text of the tokens that
 --chat gives for the same messages (both take the token with the largest
 logit), whole and as a stream.  For Qwen 3.5, whose layers of linear
 attention keep a state instead of the keys and values of every position,
-one server answers requests that share less and less of their start with
-the one before, and a conversation that goes on (with an answer whose
-thoughts its template leaves out), each as a server that starts afresh
-answers it alone: the server goes back to where a request parts from the
-last one (lib/llm/states.al).  With --back only that, with the options
-that follow it given to every server (--backend mlx: the engine on the
-GPU).
+and for Gemma 4 12B, whose local layers keep only the last positions of
+their window of 8 (lib/llm/cache.al), one server answers requests that
+share less and less of their start with the one before, and a
+conversation that goes on (with an answer whose thoughts its template
+leaves out), each as a server that starts afresh answers it alone: the
+server goes back to where a request parts from the last one
+(lib/llm/states.al).  With --back only that, with the options that
+follow it given to every server (--backend mlx: the engine on the GPU).
 
 Needs python3 with torch, transformers and tokenizers.
 """
@@ -66,6 +67,10 @@ FAMILIES = {
 
 # what an answer starts with after the turn's head
 THINK = {"Qwen 3.5": "<think>\n"}
+
+# the families whose servers go back to a slot (lib/llm/states.al): linear
+# attention, and windows whose caches keep only their last positions
+BACK = ("Qwen 3.5", "Gemma 4 12B")
 
 
 def make_gemma_tokenizer(path):
@@ -297,25 +302,30 @@ def main():
     fails = 0
     if len(sys.argv) > 3 and sys.argv[3] == "--back":
         extra = sys.argv[4:]
-        style, preset, _ = FAMILIES["Qwen 3.5"]
-        tok_path = os.path.join(work, style + ".json")
-        subprocess.run([sys.executable, os.path.join(HERE, "tokenizer_check.py"), "--make", style, tok_path],
-                       check=True)
-        model = os.path.join(work, preset)
-        made = subprocess.run([sys.executable, os.path.join(HERE, "hf_model.py"), preset, model, "--f32",
-                               "--vocab", str(Tokenizer.from_file(tok_path).get_vocab_size()), "--tokens", "1"],
-                              capture_output=True)
-        if made.returncode != 0:
-            print("FAIL: Qwen 3.5: hf_model.py: %s" % made.stderr.decode(errors="replace")[-300:])
-            return 1
-        for more in ([], ["--batch", "4"]):
-            ok, why = back_case(exe, model, tok_path, port, extra + more)
-            if ok:
-                print("PASS: Qwen 3.5 server %s: requests that part from the one before at other places, "
-                      "and a conversation, answered as alone (%s)" % (" ".join(extra + more), why))
+        for family in BACK:
+            style, preset, _ = FAMILIES[family]
+            tok_path = os.path.join(work, style + ".json")
+            if style == "gemma":
+                make_gemma_tokenizer(tok_path)
             else:
-                print("FAIL: Qwen 3.5 server %s: %s" % (" ".join(extra + more), why))
+                subprocess.run([sys.executable, os.path.join(HERE, "tokenizer_check.py"), "--make", style,
+                                tok_path], check=True)
+            model = os.path.join(work, preset)
+            made = subprocess.run([sys.executable, os.path.join(HERE, "hf_model.py"), preset, model, "--f32",
+                                   "--vocab", str(Tokenizer.from_file(tok_path).get_vocab_size()), "--tokens", "1"],
+                                  capture_output=True)
+            if made.returncode != 0:
+                print("FAIL: %s: hf_model.py: %s" % (family, made.stderr.decode(errors="replace")[-300:]))
                 fails += 1
+                continue
+            for more in ([], ["--batch", "4"]):
+                ok, why = back_case(exe, model, tok_path, port, extra + more)
+                if ok:
+                    print("PASS: %s server %s: requests that part from the one before at other places, "
+                          "and a conversation, answered as alone (%s)" % (family, " ".join(extra + more), why))
+                else:
+                    print("FAIL: %s server %s: %s" % (family, " ".join(extra + more), why))
+                    fails += 1
         return 1 if fails else 0
     for family, (style, preset, template) in FAMILIES.items():
         tok_path = os.path.join(work, style + ".json")
@@ -357,8 +367,11 @@ def main():
         else:
             print("FAIL: %s server: %s" % (family, why))
             fails += 1
-        if family == "Qwen 3.5":
-            for extra in ([], ["--batch", "4"], ["--think", "off"]):
+        if family in BACK:
+            extras = [[], ["--batch", "4"]]
+            if family == "Qwen 3.5":
+                extras.append(["--think", "off"])
+            for extra in extras:
                 ok, why = back_case(exe, model, tok_path, port, extra)
                 if ok:
                     print("PASS: %s server %s: requests that part from the one before at other places, "

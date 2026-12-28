@@ -43,10 +43,11 @@
 //                               the logits after the last token.  Returns
 //                               the token after the last one
 //
-// The cache has room for g_max_pos positions.  A later call may start at
-// any position up to the end of the last one: the positions from there
-// on are written again (/clear, and the server when the next request
-// shares only the start of the last).
+// The cache has room for g_max_pos positions (the library's engines: a
+// layer with a window, for its window and as much again, cache.al).  A
+// later call may start at any position up to the end of the last one:
+// the positions from there on are written again (/clear, and the server
+// when the next request shares only the start of the last).
 
 let g_vocab: i64 = 0    // the size of the vocabulary (be_start)
 let g_max_pos: i64 = 1024  // the room of the cache (--max-pos)

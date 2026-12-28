@@ -73,5 +73,5 @@ fn be_option(a: i64, v: i64) (r: i64) {
 }
 
 fn be_usage() (r: string) {
-    mut r = " [--backend cpu|mlx] [--workers W] [--bf16] [--alang-kernels] [--block-kib K] [--shared S] [--mlx-bits B] [--mlx-group G]"
+    mut r = " [--backend cpu|mlx] [--workers W] [--bf16] [--alang-kernels] [--block-kib K] [--shared S] [--cache bf16|f32] [--mlx-bits B] [--mlx-group G]"
 }

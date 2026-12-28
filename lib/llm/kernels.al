@@ -107,3 +107,47 @@ kernel fn kdelta(s: [f32], q: [f32], k: [f32], v: [f32], o: [f32], gb: [f32]) (r
     }
     mut r = 0
 }
+
+// The words s into d, the first first: the bits of numbers of any type
+// (a cache of bf16 or f32 moved or copied, cache.al).  d may start below
+// s in the same memory.
+kernel fn kcopy32(d: [u32], s: [u32]) (r: i64)
+{
+    let i: i64 = 0
+    while i + 8 <= d.len && i + 8 <= s.len {
+        store(d, i, load(i32x8, s, i))
+        mut i = i + 8
+    }
+    while i < d.len && i < s.len {
+        mut d[i] = s[i]
+        mut i = i + 1
+    }
+    mut r = i
+}
+
+// y = y + s[p] v[p] for every row p of v (rows of y.len bf16, one after
+// the other), the rows in order and every element rounded as v_axpy
+// rounds: the values of a cache of bf16 times the weights of the
+// attention (attn.al).
+kernel fn kmix_bf16(y: [f32], s: [f32], v: [bf16]) (r: i64)
+{
+    let n: i64 = y.len
+    let p: i64 = 0
+    while p < s.len {
+        let row: [bf16] = v[p * n .. p * n + n]
+        let w: f32x8 = f32x8(s[p])
+        let i: i64 = 0
+        while i + 16 <= row.len && i + 16 <= y.len {
+            store(y, i, load(f32x8, y, i) + w * load(f32x8, row, i))
+            store(y, i + 8, load(f32x8, y, i + 8) + w * load(f32x8, row, i + 8))
+            mut i = i + 16
+        }
+        let ws: f32 = s[p]
+        while i < row.len && i < y.len {
+            mut y[i] = y[i] + ws * row[i]
+            mut i = i + 1
+        }
+        mut p = p + 1
+    }
+    mut r = 0
+}

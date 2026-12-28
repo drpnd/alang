@@ -14,9 +14,11 @@
 # a time and in blocks of 4 gives the bits of the whole prompt in one
 # block (the default, up to 32 tokens).
 #
-# Each file runs twice.  With --bf16 the reference computes with the
-# bf16 weights, and the largest logit must agree to about six digits at
-# every position.  With the 8-bit weights (the default) the reference
+# Each file runs twice, with the cache of keys and values in f32 as the
+# reference keeps it (--cache f32; lib/llm/tests/run.sh checks the cache
+# of bf16).  With --bf16 the reference computes with the bf16 weights,
+# and the largest logit must agree to about six digits at every
+# position.  With the 8-bit weights (the default) the reference
 # makes the matrices and vectors q8 exactly as the kernels do (--q8):
 # the largest logit must agree to about six digits at most positions;
 # at a few, an element of a vector lies so close to the middle between
@@ -56,8 +58,8 @@ check() {
         FAIL=$((FAIL + 1))
         return
     }
-    compare "$name, 8-bit" "$model" --q8 -- "$@"
-    compare "$name, --bf16" "$model" -- --bf16 "$@"
+    compare "$name, 8-bit" "$model" --q8 -- --cache f32 "$@"
+    compare "$name, --bf16" "$model" -- --bf16 --cache f32 "$@"
 }
 
 # compare LABEL MODEL REFERENCE_OPTIONS -- RUN_OPTIONS

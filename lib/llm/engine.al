@@ -3,7 +3,7 @@
 //
 //   PROGRAM MODEL [--tokens N] [--prompt T,T,...] [--workers W] [--bf16]
 //           [--alang-kernels] [--batch B] [--block-kib K] [--max-pos P]
-//           [--shared S] [--trace] ...
+//           [--cache bf16|f32] [--shared S] [--trace] ...
 //
 // MODEL is a model.safetensors, one part of a model in parts
 // (model-00001-of-00002.safetensors), or the folder of either.  The
@@ -34,6 +34,9 @@
 // alone, one forward pass per token, so the tokens are the same; only
 // the time to the first token is shorter.
 //
+// The caches of keys and values are bf16, and a layer with a window
+// keeps only the window and as much again (cache.al).
+//
 // A layer of linear attention (Qwen 3.5, linear.al) keeps a state for
 // each head instead of the keys and values of the positions.  A block
 // that starts before the end of the last one goes back to the states at
@@ -60,6 +63,9 @@
 //                 their keys and values from an earlier layer (default
 //                 18 when the hidden size is 2560, E4B, and 20
 //                 otherwise, E2B)
+//   --cache bf16  the caches of keys and values in bf16 (the default),
+//   --cache f32   or in f32: the bits of the engine before they had a
+//                 type (cache.al; for the GPU's engine too)
 //
 // The engine's functions are cpu_start, cpu_forward, cpu_option and
 // cpu_usage; cpu.al makes them the backend's (be_*), and cpu_mlx.al
@@ -205,6 +211,7 @@ fn cpu_layers(toks: [i64], pos: i64) (r: i64) {
         mut r = per_layer_inputs(toks)
     }
     mut r = rope_tables()
+    mut r = kv_cpu_room(pos, g_bn)
     let li: i64 = 0
     while li < g_nl {
         mut r = layer(li)
@@ -213,16 +220,20 @@ fn cpu_layers(toks: [i64], pos: i64) (r: i64) {
     mut r = norm_block(g_final_norm)
 }
 
-// Back to the states of linear attention at pos, which is before the
-// end of the last block (states.al): from the latest slot at or before
-// pos, the tokens from there to pos run again.  Returns 1.
+// Back to the states of linear attention and the windows of the caches
+// at pos, which is before the end of the last block (states.al): from the
+// latest slot at or before pos, the tokens from there to pos run again.
+// Returns 1.
 fn cpu_back(pos: i64) (r: i64) {
     let s: i64 = rs_from(pos)
     let from: i64 = 0
-    mut r = linear_load(s)
     if s >= 0 {
         mut from = g_rs_pos[s]
     }
+    if g_rs_lin == 1 {
+        mut r = linear_load(s)
+    }
+    mut r = kv_load(s, from)
     while from < pos {
         let n: i64 = pos - from
         if n > g_bmax {
@@ -250,11 +261,19 @@ fn cpu_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
     if g_rs_on == 1 {
         let back: i64 = 0
         if pos < g_rs_end {
-            mut back = cpu_back(pos)
+            mut back = 1
+            if rs_must_back(pos) == 1 {
+                mut r = cpu_back(pos)
+            } else {
+                mut r = rs_forget(pos)
+            }
         }
         let s: i64 = rs_take(n, pos, back)
         if s >= 0 {
-            mut r = linear_save(s)
+            if g_rs_lin == 1 {
+                mut r = linear_save(s)
+            }
+            mut r = kv_save(s, pos)
         }
     }
     mut r = cpu_layers(toks, pos)
@@ -431,28 +450,8 @@ fn std_sizes() (r: i64) {
         mut li = li + 1
     }
     // a layer's own caches; a layer that shares takes its source's
-    mut li = 0
-    while li < g_nl {
-        if g_layers[li].att == ATT_STD && g_layers[li].shared == 0 {
-            let n: i64 = g_max_pos * g_layers[li].nkv * g_layers[li].hd * 4 + 64
-            mut g_layers[li].kc = __malloc(n)
-            mut g_layers[li].vc = __malloc(n)
-            if g_layers[li].kc <= 0 || g_layers[li].vc <= 0 {
-                mut r = fail("no memory for the cache of keys and values (--max-pos)")
-            }
-        }
-        mut li = li + 1
-    }
-    mut li = 0
-    while li < g_nl {
-        if g_layers[li].att == ATT_STD && g_layers[li].shared == 1 {
-            let src: i64 = g_layers[li].kv_src
-            mut g_layers[li].kc = g_layers[src].kc
-            mut g_layers[li].vc = g_layers[src].vc
-        }
-        mut li = li + 1
-    }
-    mut r = 0
+    mut r = kv_setup()
+    mut r = kv_alloc()
 }
 
 let g_fam: string = ""      // the family of the model (model_read), for the messages
@@ -613,8 +612,18 @@ fn cpu_option(a: i64, v: i64) (r: i64) {
         mut g_nshared = arg_num(v)
         mut r = 2
     }
+    if arg_is(a, "--cache") == 1 {
+        if v != 0 && arg_is(v, "bf16") == 1 {
+            mut g_kv_f32 = 0
+        } else if v != 0 && arg_is(v, "f32") == 1 {
+            mut g_kv_f32 = 1
+        } else {
+            mut r = fail("--cache takes bf16 or f32")
+        }
+        mut r = 2
+    }
 }
 
 fn cpu_usage() (r: string) {
-    mut r = " [--workers W] [--bf16] [--alang-kernels] [--block-kib K] [--shared S]"
+    mut r = " [--workers W] [--bf16] [--alang-kernels] [--block-kib K] [--shared S] [--cache bf16|f32]"
 }

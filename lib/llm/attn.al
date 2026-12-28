@@ -13,7 +13,8 @@
 // is the one it would have alone: the same kernels on the same numbers,
 // and a token's attention reads the cache only up to its own position.
 // So a block gives the bits of its tokens one at a time; a token that is
-// generated is a block of one.
+// generated is a block of one.  (The caches, their rows and their type:
+// cache.al.)
 //
 // The buffers hold one vector per token of a block: token b's at b times
 // the stride of the buffer (g_h for g_x, g_xn and g_o; g_qn for g_q and
@@ -267,11 +268,20 @@ fn heads(t: i64, u: i64) (r: i64) {
         if g_layers[li].v_norm == 1 {
             mut r = rmsnorm(vh, vh, 0)
         }
-        let kc: [f32] = view([f32], g_layers[li].kc, g_max_pos * kvn)
-        let vc: [f32] = view([f32], g_layers[li].vc, g_max_pos * kvn)
-        let o: i64 = pos * kvn + h * hd
-        mut r = v_scale(kc[o..o + hd], kh, 1.0)
-        mut r = v_scale(vc[o..o + hd], vh, 1.0)
+        // row pos - base of head h (cache.al)
+        let rows: i64 = kv_rows(li)
+        let o: i64 = (h * rows + pos - kv_base(li)) * hd
+        if g_kv_f32 == 1 {
+            let kc: [f32] = view([f32], g_layers[li].kc, rows * kvn)
+            let vc: [f32] = view([f32], g_layers[li].vc, rows * kvn)
+            mut r = v_scale(kc[o..o + hd], kh, 1.0)
+            mut r = v_scale(vc[o..o + hd], vh, 1.0)
+        } else {
+            let kb: [bf16] = view([bf16], g_layers[li].kc, rows * kvn)
+            let vb: [bf16] = view([bf16], g_layers[li].vc, rows * kvn)
+            mut r = v_to_bf16(kb[o..o + hd], kh)
+            mut r = v_to_bf16(vb[o..o + hd], vh)
+        }
     }
     mut r = 0
 }
@@ -283,9 +293,10 @@ fn heads(t: i64, u: i64) (r: i64) {
 fn job_add_att(li: i64) (r: i64) {
     let rows: i64 = g_bn * g_nh
     let hd: i64 = g_layers[li].hd
-    let rb: i64 = (g_bpos + g_bn) * hd * 8
+    let es: i64 = 2 * kv_esize()
+    let rb: i64 = (g_bpos + g_bn) * hd * es
     if g_layers[li].full == 0 && g_bpos + g_bn > g_window {
-        mut rb = g_window * hd * 8
+        mut rb = g_window * hd * es
     }
     if g_nh * hd > g_qn || rows > g_att_units {
         mut r = fail("the attention does not fit")
@@ -299,44 +310,61 @@ fn job_add_att(li: i64) (r: i64) {
 
 // Row u of the attention task t: head h = u % g_nh of token b = u / g_nh
 // reads the cache up to the token's position, as one token alone does,
-// with scratch of its own (row u of g_att_sc and g_att_tmp).
+// with scratch of its own (row u of g_att_sc and g_att_tmp).  The rows of
+// the positions it reads lie one after the other (cache.al): of f32, a
+// product and a sum for each; of bf16, the products of all of them at
+// once (__vec_matvec_bf16_f32) and their sum by kmix_bf16.
 fn attend(t: i64, u: i64) (r: i64) {
     let li: i64 = __mem_load(t + T_A)
     let b: i64 = u / g_nh
     let h: i64 = u % g_nh
     let hd: i64 = g_layers[li].hd
     let nkv: i64 = g_layers[li].nkv
-    let kvn: i64 = nkv * hd
+    let rows: i64 = kv_rows(li)
+    let base: i64 = kv_base(li)
     let pos: i64 = __mem_load(t + T_C) + b
-    let kc: [f32] = view([f32], g_layers[li].kc, g_max_pos * kvn)
-    let vc: [f32] = view([f32], g_layers[li].vc, g_max_pos * kvn)
     let qh: [f32] = g_q[b * g_qn + h * hd..b * g_qn + (h + 1) * hd]
     let oh: [f32] = g_att[b * g_qn + h * hd..b * g_qn + (h + 1) * hd]
     let start: i64 = 0
     if g_layers[li].full == 0 {
-        if pos >= g_window {
-            mut start = pos - g_window + 1
-        }
+        mut start = kv_window_start(pos)
     }
     let sc = g_att_sc[u * g_max_pos..u * g_max_pos + pos - start + 1]
     let kvh: i64 = h / (g_nh / nkv)
-    let p: i64 = start
-    while p <= pos {
-        let ko: i64 = p * kvn + kvh * hd
-        mut sc[p - start] = v_dot(qh, kc[ko..ko + hd])
-        mut p = p + 1
-    }
+    // the row of the position start of head kvh
+    let o0: i64 = (kvh * rows + start - base) * hd
     let scale: f64 = g_layers[li].att_scale
-    if scale != 1.0 {
-        mut r = v_scale(sc, sc, scale)
-    }
-    mut r = softmax(sc, g_att_tmp[u * g_max_pos..u * g_max_pos + sc.len])
-    mut r = v_fill(oh, 0.0)
-    mut p = start
-    while p <= pos {
-        let vo: i64 = p * kvn + kvh * hd
-        mut r = v_axpy(oh, sc[p - start], vc[vo..vo + hd])
-        mut p = p + 1
+    if g_kv_f32 == 1 {
+        let kc: [f32] = view([f32], g_layers[li].kc, rows * nkv * hd)
+        let vc: [f32] = view([f32], g_layers[li].vc, rows * nkv * hd)
+        let p: i64 = 0
+        while p < sc.len {
+            let ko: i64 = o0 + p * hd
+            mut sc[p] = v_dot(qh, kc[ko..ko + hd])
+            mut p = p + 1
+        }
+        if scale != 1.0 {
+            mut r = v_scale(sc, sc, scale)
+        }
+        mut r = softmax(sc, g_att_tmp[u * g_max_pos..u * g_max_pos + sc.len])
+        mut r = v_fill(oh, 0.0)
+        mut p = 0
+        while p < sc.len {
+            let vo: i64 = o0 + p * hd
+            mut r = v_axpy(oh, sc[p], vc[vo..vo + hd])
+            mut p = p + 1
+        }
+    } else {
+        let kb: [bf16] = view([bf16], g_layers[li].kc, rows * nkv * hd)
+        let vb: [bf16] = view([bf16], g_layers[li].vc, rows * nkv * hd)
+        let n: i64 = sc.len * hd
+        mut r = v_matvec_bf16(sc, kb[o0..o0 + n], qh)
+        if scale != 1.0 {
+            mut r = v_scale(sc, sc, scale)
+        }
+        mut r = softmax(sc, g_att_tmp[u * g_max_pos..u * g_max_pos + sc.len])
+        mut r = v_fill(oh, 0.0)
+        mut r = kmix_bf16(oh, sc, vb[o0..o0 + n])
     }
     mut r = 0
 }

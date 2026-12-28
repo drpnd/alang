@@ -146,6 +146,22 @@ fn v_from_bf16(d: [f32], w: [bf16]) (r: i64) {
     mut r = __vec_bf16_to_f32(d.ptr, w.ptr, d.len)
 }
 
+// d = a rounded to bf16 (to the nearest, to even on a tie)
+fn v_to_bf16(d: [bf16], a: [f32]) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_to_bf16")
+    let i: i64 = 0
+    while i < d.len {
+        mut d[i] = a[i]
+        mut i = i + 1
+    }
+}
+
+// d[k] = the dot product of row k of w (rows of x.len bf16) and x
+fn v_matvec_bf16(d: [f32], w: [bf16], x: [f32]) (r: i64) {
+    mut r = same_len(w.len, d.len * x.len, "v_matvec_bf16")
+    mut r = __vec_matvec_bf16_f32(d.ptr, w.ptr, x.ptr, d.len, x.len)
+}
+
 fn v_dot(a: [f32], b: [f32]) (r: f64) {
     let c: i64 = same_len(a.len, b.len, "v_dot")
     mut r = __vec_dot_f32(a.ptr, b.ptr, a.len)

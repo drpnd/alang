@@ -11,13 +11,20 @@
 #    E2B, E4B, 12B, 26B-A4B and 31B, GLM-5 with and without groups of
 #    experts, DeepSeek-V3 and V3.2, GLM-4.5, Llama, Llama 3, Mistral,
 #    Qwen 2, 3 and 3.5) and says what transformers computes with it; examples/llm
-#    --bf16 must give the same tokens and, to 2e-4, the same logits, at
-#    every position.  Some of them again one token at a time, with other
+#    --bf16 --cache f32 must give the same tokens and, to 2e-4, the same
+#    logits, at every position.  With the cache of bf16 (the default) the
+#    same against transformers with every key and value rounded to bf16
+#    (trace-kv16.txt), to 1e-2: a key that lies near the middle between
+#    two bf16 numbers rounds one way in the engine and the other in
+#    transformers, and moves a logit of these tiny models by up to a few
+#    in a thousand.  Some of them again one token at a time, with other
 #    numbers of workers and the kernels written in alang, from a model in
 #    parts, from f32 and f16 files, and from fp8 files with every expert
 #    in tensors of its own, as GLM-5.3 is published; Qwen 3.5 with a
 #    prompt of 150 tokens (its linear attention over several of the
-#    reference's pieces of 64).
+#    reference's pieces of 64); Gemma 4 with a prompt of 150 tokens, many
+#    times its window of 8 (the caches of the local layers move down
+#    every few blocks, lib/llm/cache.al).
 # 3. The 8-bit weights (the default) on those models: the same bytes with
 #    --batch 1, three workers and --alang-kernels, and the largest logits
 #    of the prompt within 50% of the reference (the rounding to 8 bits
@@ -27,11 +34,14 @@
 #    one with dfvm-store put --link, and copied into one, read by its name.
 # 4. The engine on Apple's GPU (--backend mlx), when the program has it
 #    (macOS with MLX: lib/llm/build.sh): every family it runs on its tiny
-#    model in f32 files with --bf16, whose products stay f32, against
-#    transformers to 2e-4, in blocks of 3 and 5 too (the windows of the
-#    local layers); the 8-bit weights on the bf16 files as in 3; Qwen
-#    3.5's server going back on the GPU (chat_check.py --back); and the
-#    models with experts or latent attention refused with a message.
+#    model in f32 files with --bf16 --cache f32, whose products stay f32,
+#    against transformers to 2e-4, in blocks of 3 and 5 too (the windows
+#    of the local layers); with the cache of bf16, whose attention takes
+#    the queries as bf16 too, the logits of the prompt within 20% of
+#    trace-kv16.txt (a tiny model's logits move that far); the 8-bit
+#    weights on the bf16 files as in 3; the servers of Qwen 3.5 and Gemma
+#    4 going back on the GPU (chat_check.py --back, with --cache f32); and
+#    the models with experts or latent attention refused with a message.
 # 5. The byte-level tokenizer against the tokenizers library
 #    (tokenizer_check.py), the turns of --chat and the server for GLM,
 #    Qwen and Llama 3 (chat_check.py; the server listens on PORT, 18471),
@@ -91,16 +101,38 @@ make() {
     [ -f "$M/trace.txt" ] || { tail -3 "$WORK/make.log"; return 1; }
 }
 
-# exact LABEL [options of the program]: --bf16 against the reference in $M
-# (the model is $M, or what MODEL names)
+# exact LABEL [options of the program]: --bf16 --cache f32 against the
+# reference in $M (the model is $M, or what MODEL names)
 exact() {
     local label="$1"
     shift
-    if ! "$WORK/llm" "${MODEL:-$M}" --bf16 --trace --tokens 10 --prompt "$PROMPT" --logits "$M/got.f32" "$@" > "$M/got.txt" 2> "$M/got.err"; then
+    if ! "$WORK/llm" "${MODEL:-$M}" --bf16 --cache f32 --trace --tokens 10 --prompt "$PROMPT" --logits "$M/got.f32" "$@" > "$M/got.txt" 2> "$M/got.err"; then
         fail "$label - $(tail -1 "$M/got.err")"
         return
     fi
     if out=$(python3 "$T/hf_compare.py" "$M/trace.txt" "$M/got.txt" "$M/logits.f32" "$M/got.f32"); then
+        pass "$label - $(echo "$out" | tail -1)"
+    else
+        echo "$out" | head -5
+        fail "$label"
+    fi
+}
+
+# kv16 LABEL [options of the program]: --bf16 with the cache of bf16
+# against the reference whose keys and values are rounded to bf16 (with
+# KV16_PROMPT=N the largest logits of the N positions of the prompt
+# alone: over a long prompt two logits that lie within the noise of the
+# rounding come now and then, and the next tokens are others then)
+kv16() {
+    local label="$1, the cache of bf16"
+    shift
+    if ! "$WORK/llm" "$M" --bf16 --trace --tokens 10 --prompt "$PROMPT" --logits "$M/got16.f32" "$@" > "$M/got16.txt" 2> "$M/got16.err"; then
+        fail "$label - $(tail -1 "$M/got16.err")"
+        return
+    fi
+    local how=("$M/logits-kv16.f32" "$M/got16.f32")
+    [ -n "${KV16_PROMPT:-}" ] && how=(--prompt "$KV16_PROMPT")
+    if out=$(python3 "$T/hf_compare.py" "$M/trace-kv16.txt" "$M/got16.txt" "${how[@]}" --rtol 1e-2); then
         pass "$label - $(echo "$out" | tail -1)"
     else
         echo "$out" | head -5
@@ -141,12 +173,14 @@ for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-26b gemma4-31b glm5 glm5-groups
         continue
     fi
     exact "$p"
+    kv16 "$p"
     eight "$p"
 done
 for p in gemma4-e2b gemma4-26b glm5 qwen3 qwen3.5; do
     make "$p" "$WORK/$p" --seed 3 || { fail "$p - hf_model.py"; continue; }
     exact "$p, a token at a time, 3 workers, the kernels in alang" --batch 1 --workers 3 --alang-kernels
     exact "$p, blocks of 5, one worker" --batch 5 --workers 1
+    kv16 "$p, a token at a time" --batch 1 --workers 3
     make "$p" "$WORK/$p" --parts 3 --f32 || { fail "$p - hf_model.py"; continue; }
     exact "$p, f32 in 3 files"
     make "$p" "$WORK/$p" --f16 || { fail "$p - hf_model.py"; continue; }
@@ -169,6 +203,22 @@ if (cd "$WORK" && python3 "$T/hf_model.py" qwen3.5 "$M" --seed 5 --prompt "$LONG
 else
     fail "qwen3.5, a prompt of 150 tokens - hf_model.py"
 fi
+# the same prompt for Gemma 4, whose local layers see the last 8
+# positions: their caches have the rows of 8 positions and 32 more (or
+# the block's), and move down
+for p in gemma4-e4b gemma4-12b; do
+    M="$WORK/$p-long"
+    rm -rf "$M"
+    if (cd "$WORK" && python3 "$T/hf_model.py" $p "$M" --seed 5 --prompt "$LONG" --tokens 10 > "$WORK/make.log" 2>&1 < /dev/null); then
+        PROMPT="$LONG" exact "$p, a prompt of 150 tokens"
+        PROMPT="$LONG" exact "$p, a prompt of 150 tokens in blocks of 7" --batch 7
+        PROMPT="$LONG" exact "$p, a prompt of 150 tokens a token at a time" --batch 1 --workers 3
+        PROMPT="$LONG" KV16_PROMPT=150 kv16 "$p, a prompt of 150 tokens"
+        PROMPT="$LONG" KV16_PROMPT=150 kv16 "$p, a prompt of 150 tokens in blocks of 7" --batch 7
+    else
+        fail "$p, a prompt of 150 tokens - hf_model.py"
+    fi
+done
 
 echo "== models of the store"
 # The folder of a model linked into a store (dfvm-store put --link: every
@@ -217,6 +267,14 @@ if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/
              qwen3.5-27b; do
         make "$p" "$WORK/$p" --f32 || { fail "$p - hf_model.py"; continue; }
         exact "$p on the GPU, f32" --backend mlx
+        f="$M/gpu16"
+        if "$WORK/llm" "$M" --backend mlx --bf16 --trace --tokens 10 --prompt "$PROMPT" > "$f.txt" 2> "$f.err" \
+            && out=$(python3 "$T/hf_compare.py" "$M/trace-kv16.txt" "$f.txt" --rtol 0.2 --prompt 14); then
+            pass "$p on the GPU, f32, the cache of bf16 - $(echo "$out" | tail -1)"
+        else
+            echo "$out" | head -5
+            fail "$p on the GPU, f32, the cache of bf16 - $(tail -1 "$f.err")"
+        fi
         case $p in
             gemma4-e2b|gemma4-12b|mistral|qwen2|qwen3.5)
                 exact "$p on the GPU, f32, blocks of 3" --backend mlx --batch 3
@@ -240,7 +298,20 @@ if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/
     else
         fail "qwen3.5 on the GPU, a prompt of 150 tokens - hf_model.py"
     fi
-    sub "chat_check.py --back --backend mlx" python3 "$T/chat_check.py" "$WORK/llm" "$PORT" --back --backend mlx
+    M="$WORK/gemma4-e4b-long-gpu"
+    rm -rf "$M"
+    if (cd "$WORK" && python3 "$T/hf_model.py" gemma4-e4b "$M" --f32 --seed 5 --prompt "$LONG" --tokens 10 > "$WORK/make.log" 2>&1 < /dev/null); then
+        PROMPT="$LONG" exact "gemma4-e4b on the GPU, f32, a prompt of 150 tokens" --backend mlx
+        PROMPT="$LONG" exact "gemma4-e4b on the GPU, f32, a prompt of 150 tokens in blocks of 7" --backend mlx --batch 7
+        PROMPT="$LONG" exact "gemma4-e4b on the GPU, f32, a prompt of 150 tokens a token at a time" --backend mlx --batch 1
+    else
+        fail "gemma4-e4b on the GPU, a prompt of 150 tokens - hf_model.py"
+    fi
+    # (with --cache f32: the GPU computes a token in a block a little
+    # otherwise than in another block, and a key near the middle between
+    # two bf16 numbers then rounds the other way, which may change a tiny
+    # model's answer; going back is the same with either cache)
+    sub "chat_check.py --back --backend mlx" python3 "$T/chat_check.py" "$WORK/llm" "$PORT" --back --backend mlx --cache f32
     for p in gemma4-26b glm5; do
         make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
         if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt "$PROMPT" > /dev/null 2> "$M/gpu.err"; then

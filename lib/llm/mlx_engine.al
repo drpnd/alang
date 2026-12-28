@@ -2,7 +2,7 @@
 // (lib/mlx.al).  The backend that --backend mlx chooses (cpu_mlx.al).
 //
 //   PROGRAM MODEL --backend mlx [--bf16] [--mlx-bits B] [--batch B]
-//           [--max-pos P] [--trace] [--chat | --serve ...] ...
+//           [--max-pos P] [--cache bf16|f32] [--trace] [--chat | --serve ...] ...
 //
 // It reads the model as the CPU engine does (model_read, engine.al: the
 // family's file fills the tables of model.al from config.json and the
@@ -40,12 +40,16 @@
 // The embeddings and the per-layer inputs (Gemma 4 E2B and E4B) stay in
 // the file: the rows of a block's tokens are read there and sent to the
 // GPU, as on the CPU.  The output layer is a matrix like the others.
-// The hidden states, the norms, the rotations, the attention and the
-// cache of keys and values are f32 (the cache: g_max_pos positions of
-// every layer that has keys and values of its own), and so are the
-// states of linear attention, which go back as states.al says: a slot
-// keeps the arrays of the states (MLX does not change an array, so a
-// slot costs nothing until the states move on).
+// The hidden states, the norms, the rotations and the attention are f32,
+// and so are the states of linear attention, which go back as states.al
+// says: a slot keeps the arrays of the states (MLX does not change an
+// array, so a slot costs nothing until the states move on).  The caches
+// of keys and values are bf16 (--cache f32: f32), with the rows that
+// cache.al says: every position of a layer that sees them all, the
+// window and as much again of a layer with a window.  With a cache of
+// bf16 the queries become bf16 too, for the attention, as transformers
+// and MLX's own models attend in a model of bf16, and its result f32
+// again.  A slot keeps the arrays of the windows as it keeps the states.
 //
 // Blocks.  The prompt runs in blocks of 512 tokens unless --batch says
 // otherwise (the GPU computes a block of 512 about as fast as one of 32;
@@ -53,8 +57,11 @@
 // a block in another order than one token, so the logits of a token
 // differ a little with the block it comes in; when only the last token's
 // logits are wanted (a prompt, a message), the last token runs alone
-// after the others, so that an answer is the same whether the server had
-// the start of its prompt in the cache or not.
+// after the others, so that an answer depends little on whether the
+// server had the start of its prompt in the cache (with --cache f32 the
+// answers of the tiny models of the tests do not; in bf16 a key near the
+// middle between two bf16 numbers may round the other way when its
+// position came in another block).
 //
 // MLX and the bridge of lib/mlx.al (tools/mlx/alang_mlx.cpp) are linked
 // into the program: tools/mlx/build.sh builds it.  A program built
@@ -81,7 +88,7 @@ struct MxMat {
 }
 
 // A layer's vectors (f32, id 0: none) and the caches of its keys and
-// values: [1, nkv, g_max_pos, hd] (id 0 for a layer that takes them from
+// values: [1, nkv, kv_rows(li), hd] (id 0 for a layer that takes them from
 // layer kv_src).
 struct MxLayer {
     n_att_in: MlxArray,
@@ -141,11 +148,14 @@ let g_mx_b: [i64]
 // answers.
 let g_mx_out: [MlxArray]
 
-// The kernel of linear attention, and the states of linear attention in
-// the slots of states.al: slot s, layer li at s * g_nl + li (id 0: none).
+// The kernel of linear attention, and the states of linear attention and
+// the caches of the layers with a window in the slots of states.al: slot
+// s, layer li at s * g_nl + li (id 0: none).
 let g_mx_delta: MlxKernel
 let g_mx_slot_cs: [MlxArray]
 let g_mx_slot_ss: [MlxArray]
+let g_mx_slot_kc: [MlxArray]
+let g_mx_slot_vc: [MlxArray]
 // the inputs of the kernel, the shapes of its outputs, their types, the
 // grid and a group of its threads, its template ("Dk=128,..."), and the
 // two arrays of a concatenation
@@ -220,9 +230,9 @@ fn mx_positions(c: MlxArray, nkv: i64, lo: i64, hi: i64, hd: i64) (r: MlxArray) 
     mut r = c.slice(g_mx_a[..4], g_mx_b[..4])
 }
 
-// The cache c with the positions pos .. pos + T of u [1, nkv, T, hd]: a
-// new array that takes the place of c (c's handle is freed, so that the
-// new one may take its memory).
+// The cache c with the rows pos .. pos + T of u [1, nkv, T, hd]: a new
+// array that takes the place of c (c's handle is freed, so that the new
+// one may take its memory, unless a slot keeps c).
 fn mx_cache_put(c: MlxArray, u: MlxArray, nkv: i64, pos: i64, n: i64, hd: i64) (r: MlxArray) {
     mut g_mx_a[0] = 0
     mut g_mx_a[1] = 0
@@ -233,7 +243,10 @@ fn mx_cache_put(c: MlxArray, u: MlxArray, nkv: i64, pos: i64, n: i64, hd: i64) (
     mut g_mx_b[2] = pos + n
     mut g_mx_b[3] = hd
     mut r = c.slice_update(u, g_mx_a[..4], g_mx_b[..4])
-    c.free()
+    // (a slot's array stays; the new one is then a copy)
+    if mx_held(c) == 0 {
+        c.free()
+    }
     mut r = r.keep()
 }
 
@@ -443,9 +456,12 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     mut g_mx_a = make([i64], 8)
     mut g_mx_b = make([i64], 8)
     mut g_mx_out = make([MlxArray], 2 * g_nl + 4)
+    let rv = kv_setup()
     let rk = rs_setup()
     mut g_mx_slot_cs = make([MlxArray], RS_SLOTS * g_nl)
     mut g_mx_slot_ss = make([MlxArray], RS_SLOTS * g_nl)
+    mut g_mx_slot_kc = make([MlxArray], RS_SLOTS * g_nl)
+    mut g_mx_slot_vc = make([MlxArray], RS_SLOTS * g_nl)
 
     // the weights
     mut g_mxm = make([MxMat], g_nmats + 1)
@@ -492,10 +508,14 @@ fn mlxe_start(model: i64, lrows: i64, t0: i64) (r: i64) {
         if ly.att == ATT_STD && ly.shared == 0 {
             mut g_mx_a[0] = 1
             mut g_mx_a[1] = nkv
-            mut g_mx_a[2] = g_max_pos
+            mut g_mx_a[2] = kv_rows(li)
             mut g_mx_a[3] = hd
-            mut g_mxl[li].kc = mx_need(mlx_zeros(g_mx_a[..4]), "the cache of keys (--max-pos)").keep()
-            mut g_mxl[li].vc = mx_need(mlx_zeros(g_mx_a[..4]), "the cache of values (--max-pos)").keep()
+            let t = MLX_BF16
+            if g_kv_f32 == 1 {
+                mut t = MLX_F32
+            }
+            mut g_mxl[li].kc = mx_need(mlx_zeros_of(g_mx_a[..4], t), "the cache of keys (--max-pos)").keep()
+            mut g_mxl[li].vc = mx_need(mlx_zeros_of(g_mx_a[..4], t), "the cache of values (--max-pos)").keep()
         }
     }
     if g_rs_on == 1 {
@@ -658,16 +678,22 @@ fn mx_held(a: MlxArray) (r: i64) {
         if g_mx_slot_cs[i].id == a.id || g_mx_slot_ss[i].id == a.id {
             mut r = 1
         }
+        if g_mx_slot_kc[i].id == a.id || g_mx_slot_vc[i].id == a.id {
+            mut r = 1
+        }
     }
 }
 
-// a freed unless it is a state of the layers or of a slot.
+// a freed unless it is a state or a cache of the layers or of a slot.
 fn mx_drop(a: MlxArray) {
     if a.id == 0 || mx_held(a) == 1 {
         return
     }
     for li in 0..g_nl {
         if g_mxl[li].cs.id == a.id || g_mxl[li].ss.id == a.id {
+            return
+        }
+        if g_mxl[li].kc.id == a.id || g_mxl[li].vc.id == a.id {
             return
         }
     }
@@ -684,19 +710,28 @@ fn mx_states_set(li: i64, cs: MlxArray, ss: MlxArray) {
     mx_drop(os)
 }
 
-// The states of every layer of linear attention into slot s.
+// The states of every layer of linear attention and the caches of the
+// layers with a window into slot s.
 fn mx_states_save(s: i64) {
     for li in 0..g_nl {
+        let i = s * g_nl + li
         if g_layers[li].att == ATT_LINEAR {
-            let i = s * g_nl + li
             let oc = g_mx_slot_cs[i]
             let os = g_mx_slot_ss[i]
             mut g_mx_slot_cs[i] = g_mxl[li].cs
             mut g_mx_slot_ss[i] = g_mxl[li].ss
             mx_drop(oc)
             mx_drop(os)
+        } else if kv_ring(li) == 1 && g_layers[li].shared == 0 {
+            let ok = g_mx_slot_kc[i]
+            let ov = g_mx_slot_vc[i]
+            mut g_mx_slot_kc[i] = g_mxl[li].kc
+            mut g_mx_slot_vc[i] = g_mxl[li].vc
+            mx_drop(ok)
+            mx_drop(ov)
         }
     }
+    mut g_kv_slot_base[s] = g_ring_base
 }
 
 // The states of slot s, or those at position 0 (zero) for s < 0.
@@ -715,13 +750,46 @@ fn mx_states_load(s: i64) {
             } else {
                 mx_states_set(li, g_mx_slot_cs[s * g_nl + li], g_mx_slot_ss[s * g_nl + li])
             }
+        } else if kv_ring(li) == 1 && g_layers[li].shared == 0 && s >= 0 {
+            // (at position 0 the rows are written before they are read)
+            let ok = g_mxl[li].kc
+            let ov = g_mxl[li].vc
+            mut g_mxl[li].kc = g_mx_slot_kc[s * g_nl + li]
+            mut g_mxl[li].vc = g_mx_slot_vc[s * g_nl + li]
+            mx_drop(ok)
+            mx_drop(ov)
         }
+    }
+    mut g_ring_base = 0
+    if s >= 0 {
+        mut g_ring_base = g_kv_slot_base[s]
     }
 }
 
-// Back to the states at pos, before the end of the last block (states.al):
-// from the latest slot at or before pos, the tokens from there to pos run
-// again.  Returns 1.
+// Before a block of n tokens at pos: the positions the windows need down
+// to the first rows of their caches, when the block would go past the
+// last (cache.al).
+fn mx_kv_room(pos: i64, n: i64) {
+    let nb = kv_room(pos, n)
+    if nb < 0 {
+        return
+    }
+    let rows = pos - nb
+    for li in 0..g_nl {
+        let ly = g_layers[li]
+        if kv_ring(li) == 1 && ly.shared == 0 && rows > 0 {
+            let k = mx_positions(g_mxl[li].kc, ly.nkv, nb - g_ring_base, pos - g_ring_base, ly.hd)
+            let v = mx_positions(g_mxl[li].vc, ly.nkv, nb - g_ring_base, pos - g_ring_base, ly.hd)
+            mut g_mxl[li].kc = mx_cache_put(g_mxl[li].kc, k, ly.nkv, 0, rows, ly.hd)
+            mut g_mxl[li].vc = mx_cache_put(g_mxl[li].vc, v, ly.nkv, 0, rows, ly.hd)
+        }
+    }
+    mut g_ring_base = nb
+}
+
+// Back to the states and the windows at pos, before the end of the last
+// block (states.al): from the latest slot at or before pos, the tokens
+// from there to pos run again.  Returns 1.
 fn mx_back(pos: i64) (r: i64) {
     let s = rs_from(pos)
     mx_states_load(s)
@@ -923,17 +991,26 @@ fn mx_attention(li: i64, x: MlxArray, n: i64, pos: i64, wmask: MlxArray) (r: Mlx
             mut v = v.rms_norm(mx_none(), g_eps)
         }
         mut v = mx_swap12(v)
-        mut g_mxl[li].kc = mx_cache_put(g_mxl[li].kc, k, nkv, pos, n, hd)
-        mut g_mxl[li].vc = mx_cache_put(g_mxl[li].vc, v, nkv, pos, n, hd)
+        if g_kv_f32 == 0 {
+            mut k = k.as_type(MLX_BF16)
+            mut v = v.as_type(MLX_BF16)
+        }
+        let row = pos - kv_base(li)
+        mut g_mxl[li].kc = mx_cache_put(g_mxl[li].kc, k, nkv, row, n, hd)
+        mut g_mxl[li].vc = mx_cache_put(g_mxl[li].vc, v, nkv, row, n, hd)
     }
     // the keys the block sees: all up to its last token, or the window
     let src = ly.kv_src
     let lo = 0
-    if ly.full == 0 && pos >= g_window {
-        mut lo = pos - g_window + 1
+    if ly.full == 0 {
+        mut lo = kv_window_start(pos)
     }
-    let keys = mx_positions(g_mxl[src].kc, nkv, lo, pos + n, hd)
-    let vals = mx_positions(g_mxl[src].vc, nkv, lo, pos + n, hd)
+    let base = kv_base(li)
+    let keys = mx_positions(g_mxl[src].kc, nkv, lo - base, pos + n - base, hd)
+    let vals = mx_positions(g_mxl[src].vc, nkv, lo - base, pos + n - base, hd)
+    if g_kv_f32 == 0 {
+        mut q = q.as_type(MLX_BF16)
+    }
     let a = mx_none()
     if n == 1 {
         mut a = mlx_sdpa(q, keys, vals, ly.att_scale, mx_none())
@@ -941,6 +1018,9 @@ fn mx_attention(li: i64, x: MlxArray, n: i64, pos: i64, wmask: MlxArray) (r: Mlx
         mut a = mlx_sdpa(q, keys, vals, ly.att_scale, wmask)
     } else {
         mut a = mlx_sdpa_causal(q, keys, vals, ly.att_scale)
+    }
+    if g_kv_f32 == 0 {
+        mut a = a.as_type(MLX_F32)
     }
     mut a = mx_reshape2(mx_swap12(a), n, g_nh * hd)
     if gate.id != 0 {
@@ -1007,6 +1087,7 @@ fn mx_layer(li: i64, x: MlxArray, n: i64, pos: i64, wmask: MlxArray, ple: MlxArr
 fn mx_run(toks: [i64], pos: i64, lf: i64, at: i64, lrow: i64) {
     let n = toks.len
     let mark = mlx_mark()
+    mx_kv_room(pos, n)
     for b in 0..n {
         let row = tv(g_mx_x, b, g_h, g_h)
         let k = embed_row(row, g_embed, g_embed_ty, toks[b])
@@ -1092,7 +1173,12 @@ fn mlxe_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
     if g_rs_on == 1 {
         let back = 0
         if pos < g_rs_end {
-            mut back = mx_back(pos)
+            mut back = 1
+            if rs_must_back(pos) == 1 {
+                mut r = mx_back(pos)
+            } else {
+                mut r = rs_forget(pos)
+            }
         }
         let s = rs_take(n, pos, back)
         if s >= 0 {

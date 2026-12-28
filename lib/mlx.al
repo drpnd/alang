@@ -268,6 +268,8 @@ fn mlx_scalar(x: f64) (r: MlxArray) { mut r = MlxArray { id: amx_scalar(x, MLX_F
 fn mlx_scalar_of(x: f64, t: i64) (r: MlxArray) { mut r = MlxArray { id: amx_scalar(x, t) } }
 
 fn mlx_zeros(shape: [i64]) (r: MlxArray) { mut r = MlxArray { id: amx_fill(shape, 0, 0.0, MLX_F32) } }
+// (zeros of the type t: MLX_BF16, MLX_F32, ...)
+fn mlx_zeros_of(shape: [i64], t: i64) (r: MlxArray) { mut r = MlxArray { id: amx_fill(shape, 0, 0.0, t) } }
 fn mlx_ones(shape: [i64]) (r: MlxArray) { mut r = MlxArray { id: amx_fill(shape, 1, 0.0, MLX_F32) } }
 fn mlx_full(shape: [i64], x: f64) (r: MlxArray) { mut r = MlxArray { id: amx_fill(shape, 2, x, MLX_F32) } }
 
