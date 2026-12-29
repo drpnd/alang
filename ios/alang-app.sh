@@ -4,7 +4,7 @@
 #
 #   ios/alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local]
 #                    [--plist FILE] [--entitlements FILE] [--assets DIR]
-#                    SOURCE.al OUT [SWIFT...]
+#                    [--strings DIR] SOURCE.al OUT [SWIFT...]
 #
 # OUT gets NAME.app (NAME: the name of SOURCE with a capital letter,
 # life.al -> Life; BUNDLE_ID: org.alang.NAME in small letters, with "-"
@@ -30,6 +30,14 @@
 # for the simulator: app groups, keychain access groups, aps-environment.
 # The simulator checks no profile, so any team's entitlements work there.
 #
+# --strings gives the app its languages: DIR has a folder for each
+# (en.lproj, ja.lproj, ...) with InfoPlist.strings, the texts of its
+# Info.plist in that language (what iOS asks the person for the app,
+# NSCameraUsageDescription, and the name below the icon,
+# CFBundleDisplayName), and other .strings files.  They go into the app,
+# checked and written as Xcode writes them, and CFBundleLocalizations
+# names the languages, which iOS offers for the app in Settings.
+#
 # --assets gives the app an asset catalog of its own (DIR.xcassets, with
 # the icon AppIcon) in place of ios/app/Assets.xcassets, the icon of
 # alang; actool compiles it into the app, as Xcode does.
@@ -46,6 +54,7 @@ LOCAL=0
 PLIST=""
 ENTS=""
 ASSETS="$KIT/app/Assets.xcassets"
+STRINGS=""
 ROOT_ARGS=()
 ARGS=()
 while [ $# -gt 0 ]; do
@@ -57,13 +66,14 @@ while [ $# -gt 0 ]; do
         --plist) PLIST="$2"; shift ;;
         --entitlements) ENTS="$2"; shift ;;
         --assets) ASSETS="$2"; shift ;;
+        --strings) STRINGS="$2"; shift ;;
         -*) echo "alang-app.sh: unknown option $1" >&2; exit 2 ;;
         *) ARGS+=("$1") ;;
     esac
     shift
 done
 if [ ${#ARGS[@]} -lt 2 ]; then
-    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] [--plist FILE] [--entitlements FILE] [--assets DIR] SOURCE.al OUT [SWIFT...]" >&2
+    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] [--plist FILE] [--entitlements FILE] [--assets DIR] [--strings DIR] SOURCE.al OUT [SWIFT...]" >&2
     exit 2
 fi
 fail() {
@@ -83,6 +93,20 @@ fi
 for f in "$PLIST" "$ENTS"; do
     [ -z "$f" ] || plutil -lint -s "$f" || fail "$f is no property list"
 done
+# the languages: the names of the folders NAME.lproj of --strings
+LANGS=()
+if [ -n "$STRINGS" ]; then
+    [ -d "$STRINGS" ] || fail "$STRINGS is no folder"
+    for d in "$STRINGS"/*.lproj; do
+        [ -d "$d" ] || continue
+        for f in "$d"/*.strings; do
+            [ -f "$f" ] || continue
+            plutil -lint -s "$f" || fail "$f is no strings file"
+        done
+        LANGS+=("$(basename "$d" .lproj)")
+    done
+    [ ${#LANGS[@]} -gt 0 ] || fail "$STRINGS has no folder NAME.lproj"
+fi
 [ -f "$ASSETS/AppIcon.appiconset/Contents.json" ] \
     || fail "$ASSETS is no asset catalog with an icon AppIcon (AppIcon.appiconset)"
 SDK="$(xcrun --sdk iphonesimulator --show-sdk-path 2> /dev/null)"
@@ -158,6 +182,19 @@ xcrun actool "$ASSETS" --compile "$APP" --platform iphonesimulator \
 [ -f "$APP/Assets.car" ] && [ -f "$WORK/assets.plist" ] \
     || { cat "$WORK/actool.txt" >&2; fail "actool could not compile $ASSETS"; }
 add_keys "$WORK/assets.plist"
+# the texts of each language, as binary property lists (as Xcode writes
+# them), and the list of the languages
+if [ ${#LANGS[@]} -gt 0 ]; then
+    for lang in "${LANGS[@]}"; do
+        mkdir -p "$APP/$lang.lproj" || exit 1
+        for f in "$STRINGS/$lang.lproj"/*.strings; do
+            [ -f "$f" ] || continue
+            plutil -convert binary1 -o "$APP/$lang.lproj/$(basename "$f")" "$f" \
+                || fail "$f could not be written into the app"
+        done
+    done
+    set_key CFBundleLocalizations -json "$(printf '%s\n' "${LANGS[@]}" | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().split()))')"
+fi
 [ -z "$PLIST" ] || add_keys "$PLIST"
 
 codesign --force --sign - "$APP" 2> /dev/null || fail "codesign failed"

@@ -1,0 +1,3 @@
+/* The name of the test app ios_wake.al in English (ios/alang-xcode.py
+   --strings lib/tests/ios_wake_strings). */
+"CFBundleDisplayName" = "WakeTest";

@@ -10,7 +10,8 @@
 #      so does the Xcode project examples/ios/Examples.xcodeproj
 #      (xcodebuild), which is what ios/alang-xcode.py writes.  The test app
 #      of lib/ios.al and AlangKit (lib/tests/ios_test.al) runs in the
-#      simulator and passes its checks.  With IOS_TEAM the examples are
+#      simulator and passes its checks, and has its texts in Japanese and
+#      in English (--strings).  With IOS_TEAM the examples are
 #      also built for a device and signed by Xcode with that team.
 #   3. The life of an app (lib/tests/ios_wake.al): its keys of Info.plist
 #      and entitlements (ios/alang-xcode.py and ios/alang-app.sh), its
@@ -210,7 +211,7 @@ if [ -n "$DEVICE" ]; then
     # lib/tests/net_serve.js on this machine, which the simulator reaches
     # at 127.0.0.1 (the app is built with --local for that)
     if "$ROOT/ios/alang-app.sh" --name AlangTest --id org.alang.test --local \
-            --plist "$ROOT/lib/tests/ios_test.plist" \
+            --plist "$ROOT/lib/tests/ios_test.plist" --strings "$ROOT/lib/tests/ios_strings" \
             --entitlements "$ROOT/lib/tests/ios_test.entitlements" "$ROOT/lib/tests/ios_test.al" \
             "$TMPDIR/app" "$ROOT/ios/app/AlangApp.swift" "$ROOT/lib/tests/ios_test.swift" \
             > "$TMPDIR/test.log" 2>&1 \
@@ -268,6 +269,26 @@ if [ -n "$DEVICE" ]; then
             fail "the position once"
             cat "$TMPDIR/pos1.out" "$TMPDIR/pos2.out" | grep -v "^objc\[" | tr -d '\r' | head -10
         fi
+        # its languages (--strings): the texts of its Info.plist in the
+        # language that it is started in, as a person sets it for the app
+        if plutil -extract CFBundleLocalizations json -o - "$TMPDIR/app/AlangTest.app/Info.plist" 2> /dev/null \
+                | grep -qx '\["en","ja"\]' \
+            && [ -f "$TMPDIR/app/AlangTest.app/ja.lproj/InfoPlist.strings" ]; then
+            pass "ios/alang-app.sh --strings: the folders of the languages, and CFBundleLocalizations"
+        else
+            fail "ios/alang-app.sh --strings: the folders of the languages, and CFBundleLocalizations"
+        fi
+        for lang in ja en; do
+            SIMCTL_CHILD_ALANG_TEST_STRINGS=$lang run_limited 30 "$TMPDIR/strings.out" \
+                xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test \
+                -AppleLanguages "($lang)"
+            if grep -q "4 of 4 checks passed" "$TMPDIR/strings.out"; then
+                pass "the texts of the Info.plist in the app's language: $lang"
+            else
+                fail "the texts of the Info.plist in the app's language: $lang"
+                grep -v "^objc\[" "$TMPDIR/strings.out" | tr -d '\r' | head -10
+            fi
+        done
         # the secret that the app kept: there after a new start of the app,
         # and read by a program linked as an extension of it is, with the
         # keychain group that they share (ios_secret_ext.al)
@@ -380,7 +401,7 @@ if [ -n "$SIM_SDK" ]; then
     WAKE_APP=""
     if python3 "$ROOT/ios/alang-xcode.py" --project Wake --root "$ROOT" "$TMPDIR/wake" \
             "$ROOT/lib/tests/ios_wake.al:WakeTest:org.alang.waketest" \
-            --plist "$ROOT/lib/tests/ios_wake.plist" \
+            --plist "$ROOT/lib/tests/ios_wake.plist" --strings "$ROOT/lib/tests/ios_wake_strings" \
             --entitlements "$ROOT/lib/tests/ios_wake.entitlements" \
             --extension "$ROOT/lib/tests/ios_wake_service.al:WakeService" \
             --entitlements "$ROOT/lib/tests/ios_wake_service.entitlements" > "$TMPDIR/wake.log" 2>&1; then
@@ -411,6 +432,14 @@ if [ -n "$SIM_SDK" ]; then
                 pass "the keys of the app and of its extension are in their Info.plist"
             else
                 fail "the keys of the app or of its extension are not in their Info.plist"
+            fi
+            if plutil -extract CFBundleDisplayName raw "$products/WakeTest.app/ja.lproj/InfoPlist.strings" \
+                    2> /dev/null | grep -qx "起動テスト" \
+                && [ -f "$products/WakeTest.app/en.lproj/InfoPlist.strings" ] \
+                && grep -q "knownRegions = (en, Base, ja, );" "$TMPDIR/wake/Wake.xcodeproj/project.pbxproj"; then
+                pass "ios/alang-xcode.py --strings: the texts of each language in the app"
+            else
+                fail "ios/alang-xcode.py --strings: the texts of each language in the app"
             fi
         else
             fail "the app and its extension do not build with xcodebuild"

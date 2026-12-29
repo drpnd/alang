@@ -75,6 +75,28 @@ fn done()
     finish()
 }
 
+// --- the languages of the app (ios/alang-app.sh --strings) ---
+
+extern fn test_localized(key: string) (r: string)
+extern fn test_localization() (r: string)
+
+// The texts of lib/tests/ios_strings in the language lang, which the
+// app was started in (-AppleLanguages).
+fn test_strings(lang: string)
+{
+    same("the language the app runs in", test_localization(), lang)
+    if str_eq(lang, "ja") {
+        same("what iOS asks for the camera, in Japanese", test_localized("NSCameraUsageDescription"),
+            "lib/ios.alの試験で、QRコードを読み取り、写真を撮ります。")
+        same("the name below the icon, in Japanese", test_localized("CFBundleDisplayName"), "alangテスト")
+    } else {
+        same("what iOS asks for the camera, in English", test_localized("NSCameraUsageDescription"),
+            "The test of lib/ios.al reads QR codes and takes pictures.")
+        same("the name below the icon, in English", test_localized("CFBundleDisplayName"), "AlangTest")
+    }
+    same("the languages the person has set, as the app sees them", ios_info("languages"), lang)
+}
+
 // --- the main thread, from another one (ios_main) ---
 
 extern fn test_on_main() (yes: bool)
@@ -1240,6 +1262,14 @@ fn main() (r: i64)
             test_files()
             done()
         })
+        mut g_waiting = g_waiting + 1
+        return
+    }
+    // the languages, in a start of its own for each
+    let strings = test_env("ALANG_TEST_STRINGS")
+    if str_len(strings) > 0 {
+        test_strings(strings)
+        ios_after(0, |t| done())
         mut g_waiting = g_waiting + 1
         return
     }

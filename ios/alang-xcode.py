@@ -31,6 +31,14 @@ for that extension:
                        ios/app/AlangApp.swift (of an extension:
                        ios/app/NotificationService.swift); once for each
                        file.
+  --strings DIR        its languages: DIR has a folder for each (en.lproj,
+                       ja.lproj, ...) with InfoPlist.strings, the texts of
+                       its Info.plist in that language (what iOS asks the
+                       person for it, NSCameraUsageDescription, and the
+                       name below the icon, CFBundleDisplayName), and
+                       other .strings files.  Each file becomes a
+                       localized resource of the target, and the project
+                       knows the languages.
   --assets DIR         an asset catalog of an app's own (DIR.xcassets), in
                        place of ios/app/Assets.xcassets, the icon of alang;
                        it has the app's icon as AppIcon (AppIcon.appiconset
@@ -77,6 +85,7 @@ not what this script would write.
 import hashlib
 import os
 import plistlib
+import subprocess
 import sys
 
 KIT = os.path.dirname(os.path.abspath(__file__))
@@ -146,6 +155,7 @@ def project(name, out, root, team, apps):
     product_files = []
     targets = []
     swift_refs = {}  # path of a Swift file -> its reference
+    regions = set()  # the languages of --strings
 
     def swift_ref(path):
         """The reference of a Swift file, one for each file: those of
@@ -242,6 +252,26 @@ def project(name, out, root, team, apps):
             "{isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; "
             f"files = ({kit_bf} /* {kit} in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; }}")
         resources = ""
+        for fname, langs in strings_of(a["strings"]):
+            # a localized file: a variant group of a file for each language
+            group = ident(name, tname, "strings", fname)
+            kids = []
+            for lang in langs:
+                path = os.path.join(a["strings"], lang + ".lproj", fname)
+                ref = ident(name, "file", path_from(out, path))
+                add("PBXFileReference", ref, lang,
+                    "{isa = PBXFileReference; lastKnownFileType = text.plist.strings; "
+                    f"name = {quote(lang)}; path = {quote(path_from(out, path))}; sourceTree = SOURCE_ROOT; }}")
+                kids.append(f"{ref} /* {lang} */, ")
+                regions.add(lang)
+            add("PBXVariantGroup", group, fname,
+                f"{{isa = PBXVariantGroup; children = ({''.join(kids)}); name = {quote(fname)}; "
+                'sourceTree = "<group>"; }')
+            other_files.append((group, fname))
+            bf = ident(name, tname, fname + " in Resources")
+            add("PBXBuildFile", bf, fname + " in Resources",
+                f"{{isa = PBXBuildFile; fileRef = {group} /* {fname} */; }}")
+            resources += f"{bf} /* {fname} in Resources */, "
         if not extension:
             assets = a["assets"] or os.path.join(KIT, "app", "Assets.xcassets")
             assets_ref = file_ref(assets, "folder.assetcatalog")
@@ -249,7 +279,7 @@ def project(name, out, root, team, apps):
             assets_bf = ident(name, tname, "assets in Resources")
             add("PBXBuildFile", assets_bf, assets_base + " in Resources",
                 f"{{isa = PBXBuildFile; fileRef = {assets_ref} /* {assets_base} */; }}")
-            resources = f"{assets_bf} /* {assets_base} in Resources */, "
+            resources = f"{assets_bf} /* {assets_base} in Resources */, " + resources
         add("PBXResourcesBuildPhase", res_ph, "Resources",
             "{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; "
             f"files = ({resources}); runOnlyForDeploymentPostprocessing = 0; }}")
@@ -397,7 +427,8 @@ def project(name, out, root, team, apps):
         "{isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; "
         f"LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = {{{attrs}}}; }}; "
         f'buildConfigurationList = {plist} /* Build configuration list for PBXProject "{name}" */; '
-        "developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); "
+        "developmentRegion = en; hasScannedForEncodings = 0; "
+        f"knownRegions = ({''.join(quote(r) + ', ' for r in ['en', 'Base'] + sorted(regions - {'en', 'Base'}))}); "
         f"mainGroup = {main_group}; minimizedProjectReferenceProxies = 1; "
         f'packageReferences = ({pkg} /* XCLocalSwiftPackageReference "{kit_rel}" */, ); '
         f"preferredProjectObjectVersion = 60; productRefGroup = {products} /* Products */; "
@@ -450,6 +481,20 @@ def scheme(project_name, target, app):
             '   </ProfileAction>\n   <AnalyzeAction\n      buildConfiguration = "Debug">\n'
             '   </AnalyzeAction>\n   <ArchiveAction\n      buildConfiguration = "Release"\n'
             '      revealArchiveInOrganizer = "YES">\n   </ArchiveAction>\n</Scheme>\n')
+
+
+def strings_of(folder):
+    """The files of the languages of the folder of --strings: (name of a
+    .strings file, the languages that have it), in order; none for ""."""
+    if not folder:
+        return []
+    files = {}
+    for d in sorted(os.listdir(folder)):
+        if d.endswith(".lproj") and os.path.isdir(os.path.join(folder, d)):
+            for f in sorted(os.listdir(os.path.join(folder, d))):
+                if f.endswith(".strings"):
+                    files.setdefault(f, []).append(d[:-len(".lproj")])
+    return sorted(files.items())
 
 
 def fail(text):
@@ -523,6 +568,22 @@ def main(argv):
             last["assets"] = path
             i += 2
             continue
+        if a == "--strings":
+            if last is None:
+                fail("--strings comes after the app or the extension it is for")
+            path = os.path.abspath(value())
+            if not os.path.isdir(path):
+                fail(f"no such folder: {argv[i + 1]}")
+            if not strings_of(path):
+                fail(f"{argv[i + 1]} has no folder NAME.lproj with a .strings file")
+            for fname, langs in strings_of(path):
+                for lang in langs:
+                    f = os.path.join(path, lang + ".lproj", fname)
+                    if subprocess.run(["plutil", "-lint", "-s", f]).returncode != 0:
+                        fail(f"{f} is no strings file")
+            last["strings"] = path
+            i += 2
+            continue
         if a in ("--entitlements", "--plist", "--swift"):
             if last is None:
                 fail(f"{a} comes after the app or the extension it is for")
@@ -554,7 +615,7 @@ def main(argv):
                 fail(f"the bundle ID of an extension begins with the app's and a dot: {bundle}")
             last = {"source": source, "name": ename, "bundle": bundle, "local": False,
                     "swift": [os.path.join(KIT, "app", "NotificationService.swift")], "own_swift": False,
-                    "entitlements": "", "plist": "", "assets": "", "extensions": []}
+                    "entitlements": "", "plist": "", "assets": "", "strings": "", "extensions": []}
             app["extensions"].append(last)
             i += 2
             continue
@@ -575,7 +636,7 @@ def main(argv):
         last = {"source": source, "name": app, "bundle": bundle,
                 "local": len(parts) > 3 and parts[3] == "local",
                 "swift": [os.path.join(KIT, "app", "AlangApp.swift")], "own_swift": False,
-                "entitlements": "", "plist": "", "assets": "", "extensions": []}
+                "entitlements": "", "plist": "", "assets": "", "strings": "", "extensions": []}
         apps.append(last)
         i += 1
     if out is None or not apps:

@@ -102,6 +102,20 @@ public func test_color_dark(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CCha
     return AlangHost.give("\(byte(r)) \(byte(g)) \(byte(b)) \(number(Double(a)))")
 }
 
+/// The text of the Info.plist key in the language of the app (its
+/// InfoPlist.strings), "" for none.
+@_cdecl("test_localized")
+public func test_localized(_ key: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    let k = AlangHost.string(key)
+    return AlangHost.give((Bundle.main.localizedInfoDictionary?[k] as? String) ?? "")
+}
+
+/// The language that the app runs in, of those it has.
+@_cdecl("test_localization")
+public func test_localization() -> UnsafePointer<CChar>? {
+    AlangHost.give(Bundle.main.preferredLocalizations.first ?? "")
+}
+
 /// Whether this is the main thread.
 @_cdecl("test_on_main")
 public func test_on_main() -> Bool {

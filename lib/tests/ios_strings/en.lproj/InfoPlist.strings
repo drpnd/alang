@@ -1,0 +1,6 @@
+/* The texts of the Info.plist of the test app ios_test.al in English
+   (ios/alang-app.sh --strings lib/tests/ios_strings). */
+"CFBundleDisplayName" = "AlangTest";
+"NSCameraUsageDescription" = "The test of lib/ios.al reads QR codes and takes pictures.";
+"NSLocationWhenInUseUsageDescription" = "The test of lib/ios.al reads where the device is, once.";
+"NSFaceIDUsageDescription" = "The test of lib/ios.al asks who holds the device.";

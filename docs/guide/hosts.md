@@ -1408,9 +1408,10 @@ are: writing the project again keeps them.
 
 ```bash
 python3 $ALANG_HOME/ios/alang-xcode.py --team TEAM . wallet.al:Wallet:com.example.wallet \
-    --plist Wallet.plist --entitlements Wallet.entitlements --swift WalletApp.swift \
+    --plist Wallet.plist --entitlements Wallet.entitlements --strings languages --swift WalletApp.swift \
     --extension notify.al:WalletNotify --entitlements WalletNotify.entitlements
-$ALANG_HOME/ios/alang-app.sh --plist Wallet.plist --entitlements Wallet.entitlements wallet.al out
+$ALANG_HOME/ios/alang-app.sh --plist Wallet.plist --entitlements Wallet.entitlements \
+    --strings languages wallet.al out
 ```
 
 - `--plist FILE`: keys added to the Info.plist that Xcode makes
@@ -1427,6 +1428,29 @@ $ALANG_HOME/ios/alang-app.sh --plist Wallet.plist --entitlements Wallet.entitlem
   shares with its extensions, `keychain-access-groups` for keys they
   share. `alang-app.sh` puts them into the program as the simulator reads
   them, as Xcode does for it; the simulator checks no profile.
+- `--strings DIR`: the app's languages. `DIR` has a folder for each
+  (`en.lproj`, `ja.lproj`, ...) with `InfoPlist.strings`, the texts of
+  the Info.plist in that language: what iOS asks the person for the app
+  (`NSCameraUsageDescription`, `NSFaceIDUsageDescription`,
+  `NSLocalNetworkUsageDescription`, ...) and the name below the icon
+  (`CFBundleDisplayName`). The keys stay in `--plist`, in the language
+  that is shown when the phone's is none of the app's.
+
+  ```text
+  /* ja.lproj/InfoPlist.strings */
+  "CFBundleDisplayName" = "ウォレット";
+  "NSCameraUsageDescription" = "QRコードを読み取ります。";
+  ```
+
+  `alang-app.sh` writes them into the app as Xcode does, with
+  `CFBundleLocalizations` naming the languages; the project of
+  `alang-xcode.py` has each file as a localized resource and knows the
+  languages. iOS shows the texts in the language that the person set
+  for the phone, and offers the app's languages in Settings (Apps, the
+  app, Language), where the person may choose another one for the app
+  (`lib/tests/ios_strings`; tried in the simulator: the question for the
+  camera in Japanese on a phone set to Japanese, in English on one set
+  to English).
 - `--swift FILE`: Swift files of the app instead of
   `ios/app/AlangApp.swift` (once for each file); after `--extension`, of
   the extension.
