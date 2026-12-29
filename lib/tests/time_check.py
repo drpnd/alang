@@ -17,6 +17,7 @@ database may be of another version than the files.
 """
 
 import datetime
+import os
 import random
 import subprocess
 import sys
@@ -29,7 +30,7 @@ UTC = datetime.timezone.utc
 
 
 def run(command, zone, lines):
-    env = {"TZ": zone, "PATH": "/usr/bin:/bin:/opt/local/bin:/usr/local/bin"}
+    env = dict(os.environ, TZ=zone)
     out = subprocess.run(command, input="\n".join(lines) + "\n", capture_output=True, text=True, env=env,
                          timeout=300)
     if out.returncode != 0:
@@ -59,7 +60,7 @@ def browser_want(zone, moments):
               " const t = new Date((s + 60 * m) * 1000);"
               " return `${m} ${t.getUTCFullYear()}-${two(t.getUTCMonth() + 1)}-${two(t.getUTCDate())} `"
               " + `${two(t.getUTCHours())}:${two(t.getUTCMinutes())}:${two(t.getUTCSeconds())}`; }).join('\\n'));")
-    env = {"TZ": zone, "PATH": "/usr/bin:/bin:/opt/local/bin:/usr/local/bin"}
+    env = dict(os.environ, TZ=zone)
     out = subprocess.run(["deno", "eval", script], input="\n".join(str(s) for s in moments) + "\n",
                          capture_output=True, text=True, env=env, timeout=120)
     return out.stdout.split("\n")
