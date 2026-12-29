@@ -61,6 +61,7 @@ fn graph_order_start(n: *GraphNode) (r: i64) {
             }
             mut c = __coro_create(graph_router, n, e.rd, graph_box_of(e))
         }
+        mut n.helper = c
         if g_gr_mk != 0 {
             mut r = graph_link_add(c, g_gr_mk, -1)
         } else {

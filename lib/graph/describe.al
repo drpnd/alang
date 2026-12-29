@@ -74,6 +74,10 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
         mut g_gr_lsamp = 0
         mut g_gr_names = 0
         mut g_gr_word = 0
+        if g_gr_ck_cli == 0 { mut g_gr_ck = 0 }
+        mut g_gr_ckw = 0
+        mut g_gr_ck_in = 0
+        mut g_gr_ck_seq = 0
     }
     mut g_gr_name = name
     mut g_gr_argc = argc
@@ -110,6 +114,9 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
             mut more = 1
         } else if graph_same(a, "--graph-tap") == 1 {
             mut g_gr_tap = 1
+            mut more = 1
+        } else if graph_starts(a, "--graph-checkpoint=") == 1 {
+            mut r = graph_ck_option(a + 19)
             mut more = 1
         }
         if more == 1 {
@@ -786,7 +793,14 @@ fn graph_link() (r: i64) {
         if e.full != 0 { mut r = graph_full_set(e) }
         mut i = i + 1
     }
-    mut r = graph_firsts_in()
+    // checkpoints (checkpoint.al): what cannot be in such a graph, and the
+    // checkpoint that it goes on from, whose edges hold what they held
+    if g_gr_ck != 0 { mut r = graph_ck_prepare() }
+    if g_gr_ck_in != 0 {
+        mut r = graph_ck_edges_in()
+    } else {
+        mut r = graph_firsts_in()
+    }
     mut g_gr_q = __sched_create()
     // a failure in a coroutine ends it, not the program (graph_failed)
     if g_gr_guards == 1 && __target_os() != TARGET_WEB { __mem_store(g_gr_q + 2296, 1) }
@@ -890,6 +904,11 @@ fn graph_writes(e: i64) (r: i64) {
         while o.edge != x { mut o = &o[1] }
         mut r = o.ch
     }
+    // a source with state sends to the channel that its worker hands on
+    if g_gr_st != 0 {
+        let st: *GraphState = g_gr_st
+        if st.src == edge.wr { mut r = st.rd }
+    }
 }
 
 // 1 while copies of node i are to be started here.
@@ -917,6 +936,8 @@ fn graph_more(i: i64) (r: i64) {
 fn graph_start(i: i64, c: i64) (r: i64) {
     let n = graph_n(i)
     let co: i64 = c
+    let st0: i64 = g_gr_st
+    let work0: i64 = 0
     if co == 0 { mut r = graph_fail("a node cannot start: not enough memory, or too many arguments") }
     if graph_worked(i) == 1 {
         mut g_gr_work.co = co
@@ -925,13 +946,19 @@ fn graph_start(i: i64, c: i64) (r: i64) {
     }
     if n.order == GRAPH_ORDERED {
         mut g_gr_work.co = co
+        mut work0 = i64(g_gr_work)
         mut co = __coro_create(graph_oworker, g_gr_work, n)
         if co == 0 { mut r = graph_fail("not enough memory") }
     }
     if g_gr_st != 0 {
         let st: *GraphState = g_gr_st
         mut st.co = co
-        mut co = __coro_create(graph_sworker, st)
+        if n.reads == 0 {
+            // a source with state: its worker hands on what it sends
+            mut co = __coro_create(graph_ssource, st)
+        } else {
+            mut co = __coro_create(graph_sworker, st)
+        }
         if co == 0 { mut r = graph_fail("not enough memory") }
         mut g_gr_st = 0
     }
@@ -939,7 +966,7 @@ fn graph_start(i: i64, c: i64) (r: i64) {
     mut n.started = n.started + 1
     if i < 4294967296 {
         let k = &g_gr_co[g_gr_cos]
-        mut *k = GraphCopy { co: co, node: i, part: g_gr_made }
+        mut *k = GraphCopy { co: co, node: i, part: g_gr_made, st: st0, work: work0 }
         mut g_gr_cos = g_gr_cos + 1
     } else {
         // a copy of a node of a copy that spawn started
@@ -1064,6 +1091,7 @@ fn graph_run() (r: i64) {
         }
     }
     mut r = graph_help(__coro_create(graph_ends))
+    if g_gr_ckw != 0 { mut r = graph_ck_start() }
     if web == 1 {
         mut i = graph_go()
         mut r = 0
@@ -1088,6 +1116,8 @@ fn graph_run() (r: i64) {
         if g_gr_record != 0 { mut r = graph_rec_flush(1) }
         mut r = 0
         if i > 0 && __mem_load(g_gr_q + 96) == 1 { mut r = graph_stuck() }
+        // the graph has ended well: its checkpoint goes
+        if g_gr_ckw != 0 { mut r = graph_ck_remove() }
         // the graph has ended well: the names of its sinks of the store
         // (a part swaps them when its daemon says so, graph_ends)
         if g_gr_names > 0 && g_gr_end_f != 0 && g_gr_part == 0 { mut r = __call_fn(g_gr_end_f) }

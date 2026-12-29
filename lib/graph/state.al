@@ -61,7 +61,11 @@ fn graph_state_start(n: *GraphNode) (r: i64) {
         __mem_store(st.live + k * 8, 0)
         __mem_store(st.saved + k * 8, 0)
     }
-    if n.order == GRAPH_BY_KEY {
+    if n.reads == 0 {
+        // a source: it sends to st.rd, and graph_ssource hands that on to
+        // its edge
+        mut st.src = graph_e(graph_p(n.writes).edge).wr
+    } else if n.order == GRAPH_BY_KEY {
         mut st.src = __mem_load(n.own + n.started * 8)
     } else {
         mut st.src = graph_e(graph_p(n.reads).edge).rd
@@ -166,6 +170,97 @@ coro graph_sworker(st: *GraphState) (r: stream<i32>) {
         }
     }
     mut e = __release(one, 8)
+}
+
+// A source with state (NAME[state] that reads no edge): its copy sends to
+// st.rd, a channel of one value, and this worker, which resumes it, hands
+// each value on to the edge, st.src.  When the copy waits to send its
+// next value, all before it is on the edge, and its state says what comes
+// next (SYNTAX.md, "The state of a node"): the worker copies the state
+// aside, and a checkpoint holds the source there.  A failure starts the
+// copy again with the state as it was then; what it sent stays sent.
+coro graph_ssource(st: *GraphState) (r: stream<i32>) {
+    let me: i64 = __coro_self()
+    let n: *GraphNode = st.node
+    let to: i64 = st.src
+    let e: i64 = 0
+    let c: i64 = 0
+    let go: i64 = 1
+    let open: i64 = 1
+    let failed: i64 = 0
+    while go == 1 {
+        // a checkpoint holds the sources here
+        if g_gr_ckw != 0 {
+            while __atomic_load(g_gr_ckw) != 0 { mut e = __chan_wait_recv(__mem_load(g_gr_ckw + 8)) }
+        }
+        mut c = st.co
+        mut failed = graph_sresume(st, me)
+        if failed == 0 && __coro_done(c) == 1 { mut go = 0 }
+        // what it sent goes on to the edge
+        while __chan_len(st.rd) > 0 {
+            let v: i64 = __chan_recv(st.rd)
+            let sent: i64 = 0
+            while sent == 0 {
+                let w: i64 = -1
+                if open == 1 { mut w = __chan_send(to, v) }
+                if w == 1 {
+                    mut sent = 1
+                } else if w < 0 {
+                    // nobody reads the edge: the copy hears it at its next
+                    // send
+                    mut e = graph_drop_word(graph_box_of(graph_e(graph_p(n.writes).edge)), v)
+                    if open == 1 { mut e = __chan_close(st.rd) }
+                    mut open = 0
+                    mut sent = 1
+                } else {
+                    __mem_store(me + 40, to)
+                    __mem_store(me + 32, 1)
+                    yield 0
+                    __mem_store(me + 32, 0)
+                }
+            }
+        }
+        if failed == 1 {
+            mut e = graph_failed(n, st.ft, st.flen, st.fstatus, 1)
+            if g_gr_texts != 0 {
+                let q: i64 = graph_texts()
+                while q != 0 {
+                    let fe = graph_e(__mem_load(q))
+                    if __chan_send_b(fe.wr, __mem_load(q + 8)) != 1 { mut e = __release(__mem_load(q + 8), __str_len(__mem_load(q + 8)) + 1) }
+                    let next: i64 = __mem_load(q + 16)
+                    mut e = __release(q, 24)
+                    mut q = next
+                }
+            }
+            // with the state from when it last waited to send
+            mut e = msg_move(st.live, st.saved, st.size)
+            while __chan_recv_b(g_gr_lockc) != 1 { }
+            mut g_gr_st = i64(st)
+            mut g_gr_copy = st.copy
+            mut g_gr_made = 0
+            mut c = __call_fn(n.made)
+            mut g_gr_st = 0
+            mut g_gr_made = 0
+            mut e = __chan_send(g_gr_lockc, 1)
+            if c == 0 { mut e = graph_fail("a node cannot start again: not enough memory") }
+            mut st.co = c
+        } else if go == 1 {
+            let why: i64 = __mem_load(c + 32)
+            let ch: i64 = __mem_load(c + 40)
+            if why == 1 && ch == st.rd {
+                // it waits to send its next value: its state says what
+                // comes next
+                mut e = msg_move(st.saved, st.live, st.size)
+            } else {
+                // it waits for something else, or lets others run
+                __mem_store(me + 32, why)
+                __mem_store(me + 40, ch)
+                yield 0
+                __mem_store(me + 32, 0)
+                __mem_store(me + 40, 0)
+            }
+        }
+    }
 }
 
 // by F: every value of the channel from to the channel of the copy of its

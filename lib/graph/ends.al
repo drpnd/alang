@@ -182,6 +182,8 @@ coro graph_ends() {
             while __chan_recv_b(g_gr_lockc) != 1 { }
             mut s = graph_hold()
             mut s = graph_ended(__chan_recv(g_gr_end))
+            // the nodes have ended: so do the checkpoints
+            if g_gr_ckw != 0 && g_gr_left == 1 { mut s = graph_ck_end() }
             mut d = graph_dones()
             mut s = graph_let_go()
             mut s = __chan_send(g_gr_lockc, 1)

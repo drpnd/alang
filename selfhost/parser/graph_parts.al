@@ -500,8 +500,9 @@ fn gp_check_opts(i: i64) (r: i64)
 }
 
 // Node i has state: a coroutine of the program, not spawn, not on a group,
-// that reads one edge, whose last parameter is *S with S a struct of
-// numbers and bools (gp_flat), which the library copies.
+// that reads one edge, or a source that yields to one edge, whose last
+// parameter is *S with S a struct of numbers and bools (gp_flat), which
+// the library copies.
 fn gp_check_state(i: i64) (r: i64)
 {
     let nd: i64 = 0
@@ -526,7 +527,9 @@ fn gp_check_state(i: i64) (r: i64)
         mut r = error_at(line, "state is for a coroutine of the program, whose last parameter *S is the address of its state", __mem_load(nd))
     } else if ast_kind(f) != ND_CORO {
         mut r = error_at(line, "state is for a coroutine of the program, whose last parameter *S is the address of its state", __mem_load(nd))
-    } else if gp_port_count(__mem_load(nd + GN_READS)) != 1 {
+    } else if gp_port_count(__mem_load(nd + GN_READS)) == 0 && (__mem_load(nd + GN_EXTRA) == 0 || gp_port_count(__mem_load(nd + GN_WRITES)) != 1) {
+        mut r = error_at(line, "a source with state yields the values of one edge, and its state says what comes next", __mem_load(nd))
+    } else if gp_port_count(__mem_load(nd + GN_READS)) > 1 {
         mut r = error_at(line, "a node with state reads one edge: the library hands its copies one value at a time", __mem_load(nd))
     } else {
         mut l = ast_a(f)
@@ -572,6 +575,235 @@ fn gp_write_state(i: i64) (r: i64)
     let c: i64 = 0
     mut c = emit_node(ND_SIZE_OF, gp_state_type(i), 0, 0, 0)
     mut c = emit_call("graph_state_node", gp_args(emit_ident(gp_node_var(i)), c, 0))
+    __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + GN_LINE))
+    mut r = gp_stmt(c)
+}
+
+// The names that a coroutine declares outside its loop (gp_keeps), up to
+// 256, and how many there are.
+let g_gp_kn: i64 = 0
+let g_gp_knn: i64 = 0
+
+// 1 when the name is one of them.
+fn gp_kn_outer(name: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    if name != 0 {
+        while i < g_gp_knn {
+            if my_str_eq(__mem_load(g_gp_kn + i * 8), name) == 1 { mut r = 1 }
+            mut i = i + 1
+        }
+    }
+}
+
+// One more of them: 1 when there is no room, and the caller says no.
+fn gp_kn_add(name: string) (r: i64)
+{
+    mut r = 1
+    if g_gp_knn < 256 {
+        __mem_store(g_gp_kn + g_gp_knn * 8, name)
+        mut g_gp_knn = g_gp_knn + 1
+        mut r = 0
+    }
+}
+
+// The variable at the root of the place nd (NAME, NAME.f, NAME[i], *NAME),
+// or 0.
+fn gp_kn_root(nd: i64) (r: string)
+{
+    let k: i64 = 0
+    let w: i64 = 0
+    mut r = 0
+    mut w = nd
+    while w > 0 && r == 0 {
+        mut k = ast_kind(w)
+        if k == ND_IDENT {
+            mut r = ast_val(w)
+        } else if k == ND_FIELD || k == ND_INDEX || k == ND_DEREF {
+            mut w = ast_a(w)
+        } else {
+            mut w = 0
+        }
+    }
+}
+
+// 1 when the call nd takes a value of the channel named p.
+fn gp_kn_takes(nd: i64, p: string) (r: i64)
+{
+    let name: string = 0
+    let a: i64 = 0
+    mut r = 0
+    mut name = ast_val(nd)
+    mut a = ast_a(nd)
+    if a > 0 {
+        if ast_kind(ast_a(a)) == ND_IDENT {
+            if my_str_eq(ast_val(ast_a(a)), p) == 1 {
+                if my_str_eq(name, "__chan_take") == 1 { mut r = 1 }
+                if my_str_eq(name, "__chan_recv") == 1 { mut r = 1 }
+                if my_str_eq(name, "__chan_recv_b") == 1 { mut r = 1 }
+                if my_str_eq(name, "__chan_recv_n") == 1 { mut r = 1 }
+                if my_str_eq(name, "__chan_wait_recv") == 1 { mut r = 1 }
+                if my_str_eq(name, "chan_recv") == 1 { mut r = 1 }
+                if my_str_eq(name, "chan_try_recv") == 1 { mut r = 1 }
+            }
+        }
+    }
+}
+
+// 1 when the statements or the expression nd change no variable that is
+// declared outside the loop, nor a place through one, and take no value
+// of the channel named p; 0 when they do, or select.
+fn gp_kn_walk(nd: i64, p: string) (r: i64)
+{
+    let k: i64 = 0
+    let w: i64 = 0
+    mut r = 1
+    if nd > 0 {
+        mut k = ast_kind(nd)
+        if k == ND_LIST {
+            mut w = nd
+            while w > 0 && r == 1 {
+                if ast_kind(w) == ND_LIST {
+                    mut r = gp_kn_walk(ast_a(w), p)
+                    mut w = ast_b(w)
+                } else {
+                    mut r = gp_kn_walk(w, p)
+                    mut w = 0
+                }
+            }
+        } else if k == ND_LET {
+            if ast_c(nd) == 1 && gp_kn_outer(ast_val(nd)) == 1 { mut r = 0 }
+            if r == 1 { mut r = gp_kn_walk(ast_b(nd), p) }
+        } else if k == ND_ASSIGN {
+            if gp_kn_outer(gp_kn_root(ast_a(nd))) == 1 { mut r = 0 }
+            if r == 1 { mut r = gp_kn_walk(ast_b(nd), p) }
+        } else if k == ND_LET_MULTI {
+            if ast_val(nd) != 1 {
+                mut w = ast_a(nd)
+                while w > 0 {
+                    if gp_kn_outer(ast_val(ast_a(w))) == 1 { mut r = 0 }
+                    mut w = ast_b(w)
+                }
+            }
+            if r == 1 { mut r = gp_kn_walk(ast_b(nd), p) }
+        } else if k == ND_CALL {
+            if gp_kn_takes(nd, p) == 1 { mut r = 0 }
+            if r == 1 { mut r = gp_kn_walk(ast_a(nd), p) }
+        } else if k == ND_SELECT {
+            mut r = 0
+        } else if k == ND_IF || k == ND_FOR {
+            mut r = gp_kn_walk(ast_a(nd), p)
+            if r == 1 { mut r = gp_kn_walk(ast_b(nd), p) }
+            if r == 1 { mut r = gp_kn_walk(ast_c(nd), p) }
+        } else if k == ND_WHILE || k == ND_BINOP || k == ND_INDEX {
+            mut r = gp_kn_walk(ast_a(nd), p)
+            if r == 1 { mut r = gp_kn_walk(ast_b(nd), p) }
+        } else if k == ND_MATCH {
+            mut r = gp_kn_walk(ast_a(nd), p)
+            mut w = ast_b(nd)
+            while w > 0 && r == 1 {
+                mut r = gp_kn_walk(ast_b(ast_a(w)), p)
+                mut w = ast_b(w)
+            }
+        } else if k == ND_UNOP || k == ND_RETURN || k == ND_YIELD || k == ND_TRY || k == ND_FIELD || k == ND_DEREF || k == ND_ADDR || k == ND_REGION || k == ND_CONV {
+            mut r = gp_kn_walk(ast_a(nd), p)
+        }
+    }
+}
+
+// The name of the channel of the loop w, when it is for v in P as
+// parse_for writes it (emit_for_chan):
+//   while 1 == 1 { if __chan_take(P) == 1 { let v = ...  BODY } else { ... } }
+// else 0.
+fn gp_kn_loop(w: i64) (r: string)
+{
+    let c: i64 = 0
+    let first: i64 = 0
+    let call: i64 = 0
+    mut r = 0
+    mut c = ast_a(w)
+    if ast_kind(c) == ND_BINOP && ast_val(c) == OP_EQ && ast_b(w) > 0 {
+        if ast_kind(ast_a(c)) == ND_INT && ast_kind(ast_b(c)) == ND_INT {
+            mut first = ast_a(ast_b(w))
+            if ast_kind(first) == ND_IF {
+                mut c = ast_a(first)
+                if ast_kind(c) == ND_BINOP && ast_val(c) == OP_EQ {
+                    mut call = ast_a(c)
+                    if ast_kind(call) == ND_CALL && my_str_eq(ast_val(call), "__chan_take") == 1 && ast_a(call) > 0 {
+                        if ast_kind(ast_a(ast_a(call))) == ND_IDENT { mut r = ast_val(ast_a(ast_a(call))) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The coroutine f keeps nothing from one value to the next, so that a
+// checkpoint of its graph (lib/graph/checkpoint.al) may start it again
+// between two values: its body is lets, then one loop for v in P over a
+// parameter P, then anything, and what the loop does changes no variable
+// declared outside it, nor a place through one, and takes no other value
+// of P.  The number of P among the parameters, or -1.
+fn gp_keeps(f: i64) (r: i64)
+{
+    let l: i64 = 0
+    let st: i64 = 0
+    let w: i64 = 0
+    let k: i64 = 0
+    let p: string = 0
+    let bad: i64 = 0
+    let lp: i64 = 0
+    mut r = -1
+    if g_gp_kn == 0 { mut g_gp_kn = malloc(256 * 8) }
+    mut g_gp_knn = 0
+    mut l = ast_a(f)
+    while l > 0 {
+        mut bad = bad + gp_kn_add(ast_val(ast_a(l)))
+        mut l = ast_b(l)
+    }
+    mut l = ast_c(f)
+    while l > 0 && lp == 0 && bad == 0 {
+        mut st = ast_a(l)
+        if ast_kind(st) == ND_LET && ast_c(st) != 1 {
+            mut bad = bad + gp_kn_add(ast_val(st))
+        } else if ast_kind(st) == ND_LET_MULTI && ast_val(st) == 1 {
+            mut w = ast_a(st)
+            while w > 0 {
+                mut bad = bad + gp_kn_add(ast_val(ast_a(w)))
+                mut w = ast_b(w)
+            }
+        } else if ast_kind(st) == ND_WHILE {
+            mut p = gp_kn_loop(st)
+            if p == 0 { mut bad = 1 } else { mut lp = st }
+        } else {
+            mut bad = 1
+        }
+        mut l = ast_b(l)
+    }
+    if lp > 0 && bad == 0 {
+        // the place of P among the parameters
+        mut l = ast_a(f)
+        mut k = 0
+        while l > 0 && r < 0 {
+            if my_str_eq(ast_val(ast_a(l)), p) == 1 { mut r = k }
+            mut k = k + 1
+            mut l = ast_b(l)
+        }
+        // what the loop does with a value
+        if r >= 0 {
+            if gp_kn_walk(ast_b(ast_a(ast_b(lp))), p) == 0 { mut r = -1 }
+        }
+    }
+}
+
+// The coroutine of node i keeps nothing from one value to the next, and
+// its loop reads the channel of parameter k (gp_keeps):
+//   graph_keeps(graph.nI, K)
+fn gp_write_keeps(i: i64, k: i64) (r: i64)
+{
+    let c: i64 = 0
+    mut c = emit_call("graph_keeps", gp_args(emit_ident(gp_node_var(i)), emit_int(k), 0))
     __mem_store(g_ast_line + c * 8, __mem_load(g_gp_node + i * 96 + GN_LINE))
     mut r = gp_stmt(c)
 }

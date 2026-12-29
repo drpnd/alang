@@ -235,28 +235,30 @@ coro graph_pairs(p: *GraphPart) (r: stream<i32>) {
     let left: i64 = p.nin
     let dead: i64 = 0
     let s: i64 = 0
-    // combine_latest: the newest value of each edge
-    let have: i64 = 0
-    let late: i64 = __malloc(48)
-    if late == 0 { mut s = graph_fail("not enough memory") }
-    __mem_store(late, 0)
-    __mem_store(late + 8, 0)
-    // join: the last N values of each edge, and their keys: two rings of N
-    // pairs, how many each has and where the next goes
+    // combine_latest: the newest value of each edge (p.have has a bit for
+    // each that has one); join: the last N values of each edge, and their
+    // keys: two rings of N pairs, how many each has and where the next
+    // goes.  They are in p.keep and p.keepr, where a checkpoint finds them,
+    // or puts them before the part starts.
+    let have: i64 = p.have
+    let late: i64 = p.keep
     let n: i64 = p.z
     if p.kind == GRAPH_PART_JOIN && n < 1 { mut s = graph_part_fail(p, "join keeps N values of each edge, and N is 1 or more, not", __str_fmt_int(n)) }
     if p.kind == GRAPH_PART_COMBINE { mut n = 0 }
-    let ring: i64 = 0
-    if n > 0 {
+    if late == 0 {
+        mut late = __malloc(48)
+        if late == 0 { mut s = graph_fail("not enough memory") }
+        for k in 0..6 { __mem_store(late + k * 8, 0) }
+        mut p.keep = late
+    }
+    let ring: i64 = p.keepr
+    if n > 0 && ring == 0 {
         mut ring = __malloc(n * 32)
         if ring == 0 { mut s = graph_fail("not enough memory") }
+        mut p.keepr = ring
     }
     let count: i64 = late + 16
     let next: i64 = late + 32
-    __mem_store(count, 0)
-    __mem_store(count + 8, 0)
-    __mem_store(next, 0)
-    __mem_store(next + 8, 0)
     // what it sends, up to 64 at once, and the matches of one value
     let out: i64 = __malloc((64 + n) * 8)
     if out == 0 { mut s = graph_fail("not enough memory") }
@@ -275,6 +277,7 @@ coro graph_pairs(p: *GraphPart) (r: stream<i32>) {
                     if (have >> k) & 1 == 1 { mut s = graph_drop_in(p, k, __mem_load(late + k * 8)) }
                     __mem_store(late + k * 8, v)
                     mut have = have | (1 << k)
+                    mut p.have = have
                     if have == 3 {
                         __mem_store(out + cnt * 8, __call_fn(f, __mem_load(late), __mem_load(late + 8)))
                         mut cnt = cnt + 1
@@ -359,7 +362,8 @@ coro graph_timed(p: *GraphPart) (r: stream<i32>) {
     let open: i64 = 1
     if kind == GRAPH_PART_TICKS { mut open = 0 }
     let dead: i64 = 0
-    let tick: i64 = 0
+    // ticks: the next number; from a checkpoint the one it keeps
+    let tick: i64 = p.ckpos
     let held: i64 = 0
     let has: i64 = 0
     let out: i64 = p.buf + 512
@@ -367,6 +371,10 @@ coro graph_timed(p: *GraphPart) (r: stream<i32>) {
     let junk: i64 = __malloc(64)
     if junk == 0 { mut s = graph_fail("not enough memory") }
     while dead == 0 && (open == 1 || kind == GRAPH_PART_TICKS) {
+        // a checkpoint holds ticks here
+        if g_gr_ckw != 0 && kind == GRAPH_PART_TICKS {
+            while __atomic_load(g_gr_ckw) != 0 { mut s = __chan_wait_recv(__mem_load(g_gr_ckw + 8)) }
+        }
         // what came
         while open == 1 && __chan_len(p.mid) > 0 {
             let b: i64 = __chan_recv(p.mid)
@@ -452,6 +460,8 @@ coro graph_timed(p: *GraphPart) (r: stream<i32>) {
             }
         }
         mut cnt = 0
+        // the next tick, which a checkpoint keeps
+        if kind == GRAPH_PART_TICKS { mut p.ckpos = tick }
         // wait for a batch or for the time
         if dead == 0 && (open == 1 || kind == GRAPH_PART_TICKS) && (kind == GRAPH_PART_TICKS || __chan_len(p.mid) == 0) {
             if due == 0 {

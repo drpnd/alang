@@ -125,6 +125,8 @@
 //                streams, TCP and UDP
 //   link.al      the link of a part to its daemon: the frames; and what
 //                web/graph.js calls
+//   checkpoint.al  checkpoints of the whole graph (graph_checkpoint), and
+//                a graph that goes on from its last one
 
 import "lib/target.al"
 import "lib/buf.al"
@@ -270,8 +272,14 @@ struct GraphNode {
                         // group of hosts the daemon keeps the calls
     mfloats: i64,       //   1 when the code computes with floats
     merr: i64,          //   1 for a function that gives a Result
-    needs: string       // what its host must have, in the words of
+    needs: string,      // what its host must have, in the words of
                         // lib/host.al ("macos,aarch64,mlx"), or 0
+    keeps: i64,         // a coroutine of the program that keeps nothing
+                        // from one value to the next (the compiler says
+                        // so, graph_keeps): 1 + the number of the
+                        // parameter whose channel its loop reads; 0 for
+                        // any other node
+    helper: i64         // ordered: graph_reorder; by F: graph_router
 }
 
 // The results of one value of a node whose copies keep the order: its
@@ -381,8 +389,11 @@ struct GraphPort {
 struct GraphCopy {
     co: i64,            // its coroutine
     node: i64,
-    part: i64           // its GraphPart when the node is a part of the
+    part: i64,          // its GraphPart when the node is a part of the
                         // library, or 0
+    st: i64,            // its GraphState when the node has state, or 0
+    work: i64           // its GraphWork when its values keep their order
+                        // (graph_oworker), or 0
 }
 
 // A graph that stands in another one, while its function describes it.
@@ -494,3 +505,4 @@ import "lib/graph/joins.al"
 import "lib/graph/yields.al"
 import "lib/graph/places.al"
 import "lib/graph/link.al"
+import "lib/graph/checkpoint.al"

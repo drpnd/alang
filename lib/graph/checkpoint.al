@@ -1,0 +1,1071 @@
+// lib/graph/checkpoint.al: a file of lib/graph.al, which imports it:
+// checkpoints of a whole graph, and a graph that goes on from its last one.
+
+// --- checkpoints ---------------------------------------------------------------
+//
+// let k: i64 = graph_checkpoint(PLACE, SECONDS) in the block graph, or
+// PROGRAM --graph-checkpoint=PLACE[,SECONDS] ARGUMENTS (which wins, and
+// =off turns them off), keeps the state of the whole graph in PLACE every
+// SECONDS: "file:PATH", or "store:NAME" in a program that has the store
+// (lib/graph_store.al).  A program that finds a checkpoint there when it
+// starts goes on from it; when the graph has ended well, the checkpoint is
+// removed.  SYNTAX.md, "Checkpoints", has the rules.
+//
+// A checkpoint is taken at a quiet moment (graph_ckpointer).  The sources
+// hold: each waits at the place where all that it sent is on its edge,
+// and what it keeps says where it goes on (the byte of its file, the next
+// tick, the state of a source with state).  The other nodes take what is
+// on the edges until each one waits for a value, between two values.
+// Then nothing runs: the scheduler has no coroutine to run, no worker
+// runs one but the worker of the checkpoint, and none waits for a
+// descriptor or the time (graph_ck_idle).  The checkpoint takes what the
+// edges hold, the state of each copy of a node that has one, and where
+// each source and each sink of a file is; the counts of the steps of the
+// workers show that nothing ran while it read.  Then the sources go on,
+// and the checkpoint goes to its place.  A source that waits for room in
+// its edge is at such a place too; any other node that waits for room, or
+// for a value in the middle of its work, keeps the moment from coming, and
+// after three looks at a graph in which nothing runs the checkpoint is
+// left for the next time.
+//
+// The library knows the state of its parts, of a node with state
+// (NAME[state]), and of a coroutine of the program that keeps nothing from
+// one value to the next (the compiler says so: graph_keeps).  A graph with
+// any other node has no checkpoints, and says which node it is.  The
+// program that goes on from a checkpoint may be another build of the same
+// graph: what is compared is its shape (the nodes with their copies and
+// the sizes of their state, the edges with their types and sizes) and its
+// arguments.
+//
+// The checkpoint, all numbers with the lowest byte first:
+//
+//   "AGC1", 4 bytes the version (1), 8 bytes its number
+//   the shape of the graph: 4 bytes its length, the text
+//   4 bytes how many arguments, and each: 4 bytes its length, the text
+//   4 bytes how many entries, and each: 1 byte its kind, 3 bytes 0, 4
+//   bytes a, 4 bytes b, 4 bytes length, and that many bytes
+//
+// The entries: 'E' what the edge a holds, b values, each its length in 4
+// bytes and its bytes (as the record of --graph-record has them); 'S' the
+// state of copy b of node a, its bytes; 'P' what copy b of node a, a part
+// of the library, keeps (graph_ck_part).
+
+const GRAPH_CK_EDGE = 'E'           // the values that an edge holds
+const GRAPH_CK_STATE = 'S'          // the state of a copy of a node
+const GRAPH_CK_PART = 'P'           // what a copy of a part keeps
+
+// The words of the scheduler that say whether something runs
+// (selfhost/dfvm_rt.al, "The scheduler": SC_QUEUE_COUNT, SC_BUSY,
+// SC_STARTED, SC_IO_COUNT, SC_WORKERS), and in the record of a worker
+// its count of coroutines in its queue and of its steps (WK_COUNT,
+// WK_STEPS).
+const GRAPH_SC_QUEUE_COUNT = 40
+const GRAPH_SC_BUSY = 104
+const GRAPH_SC_STARTED = 112
+const GRAPH_SC_IO_COUNT = 2192
+const GRAPH_SC_WORKERS = 4096
+const GRAPH_WK_SIZE = 128
+const GRAPH_WK_COUNT = 24
+const GRAPH_WK_STEPS = 32
+// The words of a coroutine (CO_WAIT, CO_WAIT_FOR, CO_LINK, CO_SLOTS): why
+// it waits (1 for room in a channel, 2 for a value), for what, its worker
+// while it runs, and its parameters.
+const GRAPH_CO_WAIT = 32
+const GRAPH_CO_WAIT_FOR = 40
+const GRAPH_CO_LINK = 56
+const GRAPH_CO_SLOTS = 72
+// The words of a channel (CH_TAIL, CH_COUNT, CH_SLOTS): where the next
+// value to read is, how many there are, and the slots.
+const GRAPH_CH_TAIL = 16
+const GRAPH_CH_COUNT = 24
+const GRAPH_CH_SLOTS = 80
+
+let g_gr_ck: string = 0     // the place of the checkpoints, or 0: none
+let g_gr_ck_ms: i64 = 60000 // the time between two, in milliseconds
+let g_gr_ck_cli: i64 = 0    // 1 when --graph-checkpoint said so
+let g_gr_ckw: i64 = 0       // with checkpoints two words: 1 while the
+                            // sources hold, and the channel that they wait
+                            // on then (it is closed when they go on)
+let g_gr_ck_old: i64 = 0    // the channels of the two holds before: freed
+let g_gr_ck_old2: i64 = 0   //   when nobody can wait for them any more
+let g_gr_ck_in: *Buf = 0    // the checkpoint that the graph goes on from
+let g_gr_ck_ents: i64 = 0   //   where its entries begin, how many there
+let g_gr_ck_nents: i64 = 0  //   are
+let g_gr_ck_seq: i64 = 0    // the number of the last checkpoint
+let g_gr_ck_bell: i64 = -1  // a socket pair: the checkpoint waits on the
+let g_gr_ck_ring: i64 = -1  //   one, and the end of the graph rings the other
+let g_gr_ck_shape: *Buf = 0 // the shape of the graph
+let g_gr_ck_why: *Buf = 0   // why there was no quiet moment
+let g_gr_ck_told: i64 = 0   // 1 when that was said
+let g_gr_ck_made: i64 = 0   // how many checkpoints were written
+let g_gr_ck_put: i64 = 0    // lib/graph_store.al for "store:NAME": put the
+let g_gr_ck_get: i64 = 0    //   bytes (NAME, ADDRESS, LENGTH), 0 when it
+let g_gr_ck_drop: i64 = 0   //   went well; get them (NAME), a *Buf or 0;
+                            //   and take the name away (NAME)
+
+// Keep the graph in place every seconds (SYNTAX.md, "Checkpoints").  In
+// the block graph: let k: i64 = graph_checkpoint("file:run.ck", 60).
+// --graph-checkpoint on the command line wins.
+fn graph_checkpoint(place: string, seconds: i64) (r: i64) {
+    mut r = 0
+    if seconds < 1 { mut r = graph_fail("graph_checkpoint(PLACE, SECONDS): a checkpoint every SECONDS, which is 1 or more") }
+    if g_gr_ck_cli == 0 {
+        mut r = graph_ck_place(place)
+        mut g_gr_ck = place
+        mut g_gr_ck_ms = seconds * 1000
+    }
+}
+
+// The place of checkpoints is "file:PATH" or "store:NAME".
+fn graph_ck_place(place: string) (r: i64) {
+    mut r = 0
+    let ok: i64 = 0
+    if graph_starts(place + 0, "file:") == 1 && __byte_load(place, 5) != 0 { mut ok = 1 }
+    if graph_starts(place + 0, "store:") == 1 && __byte_load(place, 6) != 0 { mut ok = 1 }
+    if ok == 0 { mut r = graph_fail(__str_cat("the place of checkpoints is file:PATH or store:NAME, not ", place)) }
+}
+
+// --graph-checkpoint=PLACE[,SECONDS], or =off.
+fn graph_ck_option(t: i64) (r: i64) {
+    mut r = 0
+    mut g_gr_ck_cli = 1
+    if graph_same(t, "off") == 1 {
+        mut g_gr_ck = 0
+    } else {
+        let n: i64 = __str_len(t)
+        let comma: i64 = -1
+        for i in 0..n {
+            if __byte_load(t, i) == ',' { mut comma = i }
+        }
+        let len: i64 = n
+        if comma > 0 && comma + 1 < n {
+            let secs: i64 = 0
+            let good: i64 = 1
+            for i in comma + 1..n {
+                let c: i64 = __byte_load(t, i)
+                if c < '0' || c > '9' { mut good = 0 } else { mut secs = secs * 10 + c - '0' }
+            }
+            if good == 1 {
+                if secs < 1 { mut r = graph_fail("--graph-checkpoint=PLACE,SECONDS: a checkpoint every SECONDS, which is 1 or more") }
+                mut g_gr_ck_ms = secs * 1000
+                mut len = comma
+            }
+        }
+        let place: i64 = __malloc(len + 1)
+        if place == 0 { mut r = graph_fail("not enough memory") }
+        mut r = msg_move(place, t, len)
+        __byte_store(place, len, 0)
+        mut r = graph_ck_place(place)
+        mut g_gr_ck = place
+    }
+}
+
+// The coroutine of node i keeps nothing from one value to the next, and
+// its loop reads the channel of its parameter number k (the compiler
+// writes this call; selfhost/parser/graph_parts.al, gp_keeps).
+fn graph_keeps(i: i64, k: i64) (r: i64) {
+    let n = graph_n(i)
+    mut n.keeps = k + 1
+    mut r = 0
+}
+
+// --- numbers and values ----------------------------------------------------------
+
+// 8 bytes of v, the lowest first, into b; and back.
+fn graph_ck_u64(b: *Buf, v: i64) (r: i64) {
+    for k in 0..8 { mut r = buf_byte(b, (v >> (k * 8)) & 255) }
+}
+fn graph_ck_get64(p: i64) (r: i64) {
+    mut r = 0
+    for k in 0..8 { mut r = r | (__byte_load(p, k) << (k * 8)) }
+}
+
+// A text into b: 4 bytes its length, and the text.
+fn graph_ck_text(b: *Buf, s: string) (r: i64) {
+    let n: i64 = 0
+    if s != 0 { mut n = __str_len(s) }
+    mut r = graph_rec_u32(b, n)
+    if n > 0 { mut r = buf_bytes(b, s, n) }
+}
+
+// The value v of the edge e into b: 4 bytes its length, and its bytes.
+fn graph_ck_val(b: *Buf, e: *GraphEdge, v: i64) (r: i64) {
+    mut r = 0
+    if e.is_msg == 1 {
+        let n: i64 = 0
+        if v != 0 { mut n = msg_len(v) }
+        mut r = graph_rec_u32(b, n)
+        if n > 0 { mut r = buf_add(b, msg_bytes(v)) }
+    } else if e.box > 0 {
+        mut r = graph_rec_u32(b, e.box)
+        if v != 0 {
+            mut r = buf_bytes(b, v, e.box)
+        } else {
+            for k in 0..e.box { mut r = buf_byte(b, 0) }
+        }
+    } else if graph_same(e.type, "string") == 1 {
+        mut r = graph_ck_text(b, v)
+    } else {
+        mut r = graph_rec_u32(b, 8)
+        mut r = graph_ck_u64(b, v)
+    }
+}
+
+// A value of the edge e from its n bytes at p: a new message, struct or
+// string, or the number.
+fn graph_ck_unval(e: *GraphEdge, p: i64, n: i64) (v: i64) {
+    let s: i64 = 0
+    if e.is_msg == 1 {
+        mut v = i64(msg_new(n))
+        if v == 0 { mut s = graph_fail("not enough memory") }
+        mut s = msg_move(v + 16, p, n)
+    } else if e.box > 0 {
+        mut v = graph_box(p, e.box)
+    } else if graph_same(e.type, "string") == 1 {
+        mut v = __malloc(n + 1)
+        if v == 0 { mut s = graph_fail("not enough memory") }
+        mut s = msg_move(v, p, n)
+        __byte_store(v, n, 0)
+    } else {
+        mut v = graph_ck_get64(p)
+    }
+}
+
+// The edge of the port number k of the list that begins with first.
+fn graph_ck_port_edge(first: i64, k: i64) (e: *GraphEdge) {
+    let p: i64 = first
+    let j: i64 = 0
+    while j < k && p != 0 {
+        mut p = graph_p(p).next
+        mut j = j + 1
+    }
+    mut e = graph_e(graph_p(p).edge)
+}
+
+// A hash of the n bytes at p, which a checkpoint compares.
+fn graph_ck_hash(p: i64, n: i64) (r: i64) {
+    mut r = n + 0x1B873593CC9E2D51
+    for i in 0..n {
+        mut r = (r ^ __byte_load(p, i)) * 0x100000001B3
+    }
+}
+
+// The hash of the bytes of the file path that stand before pos, up to
+// 64 KiB of them, and the size of the file: a source of a file goes on
+// from a checkpoint only when they are the same.
+fn graph_ck_file_mark(path: string, pos: i64) (h: i64, size: i64) {
+    mut h = 0
+    mut size = -1
+    let fd: i64 = __os_open(path, 0)
+    if fd >= 0 {
+        mut size = __os_seek(fd, 0, 2)
+        let from: i64 = pos - 65536
+        if from < 0 { mut from = 0 }
+        let n: i64 = pos - from
+        if n > 0 && size >= pos {
+            let b: i64 = __malloc(n)
+            if b == 0 { let f: i64 = graph_fail("not enough memory") }
+            let s: i64 = __os_seek(fd, from, 0)
+            let got: i64 = 0
+            let k: i64 = 1
+            while got < n && k > 0 {
+                mut k = __os_read(fd, b + got, n - got)
+                if k > 0 { mut got = got + k }
+            }
+            mut h = graph_ck_hash(b, got)
+            mut s = __release(b, n)
+        }
+        let c: i64 = __os_close(fd)
+    }
+}
+
+// --- the shape, and the checkpoint to go on from -------------------------------
+
+// The shape of the graph, which the checkpoint has and which a graph that
+// goes on from it must have too.
+fn graph_ck_shape_text() (r: i64) {
+    let b: *Buf = __malloc(24)
+    mut r = buf_init(b, 1024)
+    for i in 0..g_gr_nodes {
+        let n = &g_gr_node[i]
+        mut r = buf_str(b, "node ")
+        mut r = buf_str(b, n.name)
+        mut r = buf_byte(b, ' ')
+        mut r = buf_num(b, n.here)
+        mut r = buf_byte(b, ' ')
+        mut r = buf_num(b, n.stsize)
+        mut r = buf_byte(b, ' ')
+        mut r = buf_num(b, n.keeps)
+        mut r = buf_byte(b, '\n')
+    }
+    for k in 0..g_gr_edges {
+        let e = &g_gr_edge[k]
+        mut r = buf_str(b, "edge ")
+        mut r = buf_str(b, e.name)
+        mut r = buf_byte(b, ' ')
+        mut r = buf_str(b, e.type)
+        mut r = buf_byte(b, ' ')
+        mut r = buf_num(b, e.size)
+        mut r = buf_byte(b, '\n')
+    }
+    mut g_gr_ck_shape = b
+    mut r = 0
+}
+
+// "graph NAME: TEXT PLACE TEXT2" stops the graph.
+fn graph_ck_fail(text: string, text2: string) (r: i64) {
+    let b: *Buf = __malloc(24)
+    mut r = buf_init(b, 256)
+    mut r = buf_str(b, "graph ")
+    mut r = buf_str(b, g_gr_name)
+    mut r = buf_str(b, ": ")
+    mut r = buf_str(b, text)
+    mut r = buf_str(b, g_gr_ck)
+    mut r = buf_str(b, text2)
+    mut r = buf_byte(b, 0)
+    mut r = graph_fail(buf_ptr(b))
+}
+
+// Before the channels of the edges are made (graph_link): what cannot be
+// in a graph with checkpoints, the shape, and the checkpoint that is
+// there, if one is.
+fn graph_ck_prepare() (r: i64) {
+    mut r = 0
+    if __target_os() == TARGET_WEB { mut r = graph_fail("a page keeps no checkpoints of a graph") }
+    if g_gr_part != 0 { mut r = graph_fail("checkpoints are for a graph that runs as one program; a daemon keeps those of its graphs") }
+    if g_gr_record != 0 || g_gr_replay != 0 { mut r = graph_fail("--graph-record and --graph-replay do not go with checkpoints") }
+    for k in 0..g_gr_edges {
+        let e = &g_gr_edge[k]
+        if e.norec == 1 && e.writers + e.readers > 0 {
+            mut r = graph_fail(__str_cat(__str_cat("a checkpoint cannot keep the values of the edge ", graph_end_of(k, 0)), " writes: they are slices or addresses, which mean nothing in another run"))
+        }
+    }
+    mut g_gr_ckw = __malloc(16)
+    if g_gr_ckw == 0 { mut r = graph_fail("not enough memory") }
+    __mem_store(g_gr_ckw, 0)
+    __mem_store(g_gr_ckw + 8, 0)
+    mut g_gr_ck_why = __malloc(24)
+    mut r = buf_init(g_gr_ck_why, 256)
+    mut r = graph_ck_shape_text()
+    mut r = graph_ck_read()
+}
+
+// The bytes of the checkpoint at its place, or 0 when there is none.
+fn graph_ck_bytes() (b: *Buf) {
+    mut b = 0
+    let s: i64 = 0
+    if graph_starts(g_gr_ck + 0, "store:") == 1 {
+        if g_gr_ck_get == 0 { mut s = graph_ck_fail("this program has no store (lib/graph_store.al) for its checkpoints in ", ": give it file:PATH") }
+        mut b = __call_fn(g_gr_ck_get, g_gr_ck + 6)
+    } else {
+        let fd: i64 = __os_open(g_gr_ck + 5, 0)
+        if fd >= 0 {
+            mut b = __malloc(24)
+            mut s = buf_init(b, 65536)
+            let n: i64 = 1
+            while n > 0 {
+                if buf_room(b, 65536) == 0 { mut s = graph_fail("not enough memory") }
+                mut n = __os_read(fd, buf_ptr(b) + buf_len(b), 65536)
+                if n > 0 { mut b.len = buf_len(b) + n }
+            }
+            mut s = __os_close(fd)
+        }
+    }
+}
+
+// The checkpoint at the place, if there is one: it is of this graph, and
+// of these arguments.
+fn graph_ck_read() (r: i64) {
+    mut r = 0
+    let b: *Buf = graph_ck_bytes()
+    if b != 0 {
+        let p: i64 = buf_ptr(b)
+        let end: i64 = p + buf_len(b)
+        if buf_len(b) < 20 || __byte_load(p, 0) != 'A' || __byte_load(p, 1) != 'G' || __byte_load(p, 2) != 'C' || __byte_load(p, 3) != '1' {
+            mut r = graph_ck_fail("there is something at ", " that is no checkpoint of a graph: remove it, or give another place")
+        }
+        if graph_rec_get32(p + 4) != 1 { mut r = graph_ck_fail("the checkpoint ", " is of another version of the library") }
+        mut g_gr_ck_seq = graph_ck_get64(p + 8)
+        let at: i64 = p + 16
+        let n: i64 = graph_rec_get32(at)
+        if at + 4 + n > end || n != buf_len(g_gr_ck_shape) {
+            mut r = graph_ck_fail("the checkpoint ", " is of another graph: remove it, or give another place")
+        }
+        for i in 0..n {
+            if __byte_load(at + 4, i) != __byte_load(buf_ptr(g_gr_ck_shape), i) {
+                mut r = graph_ck_fail("the checkpoint ", " is of another graph: remove it, or give another place")
+            }
+        }
+        mut at = at + 4 + n
+        let argc: i64 = graph_rec_get32(at)
+        mut at = at + 4
+        let same: i64 = 1
+        if argc != g_gr_argc - 1 { mut same = 0 }
+        for k in 0..argc {
+            let len: i64 = graph_rec_get32(at)
+            if same == 1 {
+                let a: i64 = __mem_load(g_gr_argv + (k + 1) * 8)
+                if __str_len(a) != len { mut same = 0 }
+                if same == 1 {
+                    for i in 0..len {
+                        if __byte_load(a, i) != __byte_load(at + 4, i) { mut same = 0 }
+                    }
+                }
+            }
+            mut at = at + 4 + len
+        }
+        if same == 0 { mut r = graph_ck_fail("the checkpoint ", " is of a run with other arguments: remove it, or give another place") }
+        mut g_gr_ck_nents = graph_rec_get32(at)
+        mut g_gr_ck_ents = at + 4
+        mut g_gr_ck_in = b
+    }
+}
+
+// The entry of the kind for a and b in the checkpoint to go on from: the
+// address of its bytes, and their length; 0 when there is none.
+fn graph_ck_find(kind: i64, a: i64, b: i64) (p: i64, n: i64) {
+    mut p = 0
+    mut n = 0
+    let at: i64 = g_gr_ck_ents
+    let k: i64 = 0
+    while k < g_gr_ck_nents && p == 0 {
+        let len: i64 = graph_rec_get32(at + 12)
+        if __byte_load(at, 0) == kind && graph_rec_get32(at + 4) == a && graph_rec_get32(at + 8) == b {
+            mut p = at + 16
+            mut n = len
+        }
+        mut at = at + 16 + len
+        mut k = k + 1
+    }
+}
+
+// In place of the first values of the edges (graph_firsts_in): what the
+// edges held at the checkpoint.
+fn graph_ck_edges_in() (r: i64) {
+    for k in 0..g_gr_fpn {
+        let e = graph_e(__mem_load(g_gr_fpend + k * 8))
+        while __chan_len(e.first) > 0 { mut r = graph_free(e, __chan_recv(e.first)) }
+        mut r = __chan_free(e.first)
+        mut e.first = 0
+    }
+    mut g_gr_fpn = 0
+    let at: i64 = g_gr_ck_ents
+    for k in 0..g_gr_ck_nents {
+        let len: i64 = graph_rec_get32(at + 12)
+        if __byte_load(at, 0) == GRAPH_CK_EDGE {
+            let e = graph_e(graph_rec_get32(at + 4))
+            let m: i64 = graph_rec_get32(at + 8)
+            let p: i64 = at + 16
+            for j in 0..m {
+                let n: i64 = graph_rec_get32(p)
+                let v: i64 = graph_ck_unval(e, p + 4, n)
+                if e.rd == 0 || __chan_send(e.rd, v) != 1 { mut r = graph_fail(__str_cat(e.name, ": no room for the values of the edge at the checkpoint")) }
+                mut p = p + 4 + n
+            }
+        }
+        mut at = at + 16 + len
+    }
+    mut r = 0
+}
+
+// --- the nodes ----------------------------------------------------------------------
+
+// Why the copy c cannot be in a graph with checkpoints, or 0 when it can.
+fn graph_ck_refused(c: *GraphCopy) (why: string) {
+    let n = graph_n(c.node)
+    mut why = 0
+    if c.st != 0 || n.spawn != 0 {
+        mut why = 0
+    } else if c.work != 0 {
+        if n.keeps == 0 { mut why = ": a coroutine whose values keep their order keeps nothing from one value to the next in a graph with checkpoints (the compiler sees that it reads one edge in a for loop that changes nothing outside it)" }
+    } else if c.part != 0 {
+        let p: *GraphPart = c.part
+        let kind: i64 = p.kind
+        if kind == GRAPH_PART_SOURCE {
+            let u: i64 = graph_uri_kind(p.x)
+            if u != GRAPH_URI_FILE && graph_starts(p.x, "store:") == 0 { mut why = ": a checkpoint cannot start this source again where it was; a source of a file, of the store, ticks, or a source with state can (NAME[state])" }
+        } else if kind == GRAPH_PART_SINK {
+            let u: i64 = graph_uri_kind(p.x)
+            if u != GRAPH_URI_FILE && u != GRAPH_URI_STDOUT && graph_starts(p.x, "store:") == 0 { mut why = ": what went to this place after a checkpoint would go there once more; a checkpoint takes stdout, a file and the store" }
+        } else if kind == GRAPH_PART_WINDOW_MS || kind == GRAPH_PART_TIMEOUT || kind == GRAPH_PART_DEBOUNCE {
+            mut why = ": a part of time does not go with checkpoints, whose pauses would change what it sends"
+        }
+    } else if n.keeps == 0 {
+        mut why = ": a coroutine that keeps what it knows in its own variables cannot go on from a checkpoint: give it state (NAME[state]), or let it read one edge in a for loop that changes nothing outside the loop"
+    }
+}
+
+// 1 when the coroutine co waits (why: 1 for room, 2 for a value) for the
+// channel ch.
+fn graph_ck_waits(co: i64, why: i64, ch: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(co + GRAPH_CO_WAIT) == why && __mem_load(co + GRAPH_CO_WAIT_FOR) == ch { mut r = 1 }
+}
+
+// 1 when the coroutine co has finished, or waits for a value of the
+// channel ch, which has none.
+fn graph_ck_between(co: i64, ch: i64) (r: i64) {
+    mut r = 0
+    if __coro_done(co) == 1 {
+        mut r = 1
+    } else if graph_ck_waits(co, 2, ch) == 1 && __chan_len(ch) == 0 {
+        mut r = 1
+    }
+}
+
+// 1 when the part p, whose coroutine is co, is between two values: all
+// that it keeps is in p, and all that it sent is on its edges.
+fn graph_ck_part_between(p: *GraphPart, co: i64) (r: i64) {
+    let kind: i64 = p.kind
+    let hold: i64 = __mem_load(g_gr_ckw + 8)
+    let in0: i64 = 0
+    if p.nin > 0 { mut in0 = __mem_load(p.ins) }
+    mut r = 0
+    if kind == GRAPH_PART_SOURCE {
+        // held, or waiting for room: what it keeps says where it goes on
+        if graph_ck_waits(co, 2, hold) == 1 || graph_ck_waits(co, 1, __mem_load(p.outs)) == 1 { mut r = 1 }
+    } else if kind == GRAPH_PART_TICKS {
+        mut r = graph_ck_waits(co, 2, hold)
+    } else if kind == GRAPH_PART_COMBINE || kind == GRAPH_PART_JOIN {
+        mut r = graph_ck_between(co, p.mid)
+        for k in 0..p.nin {
+            if graph_ck_between(__mem_load(p.helpers + k * 8), __mem_load(p.ins + k * 8)) == 0 { mut r = 0 }
+        }
+    } else if kind == GRAPH_PART_MERGE && p.helpers != 0 {
+        mut r = graph_ck_waits(co, 2, p.done)
+        for k in 0..p.nin {
+            if graph_ck_between(__mem_load(p.helpers + k * 8), __mem_load(p.ins + k * 8)) == 0 { mut r = 0 }
+        }
+    } else if kind == GRAPH_PART_SINK || kind == GRAPH_PART_REDUCE || kind == GRAPH_PART_ZIP {
+        mut r = graph_ck_waits(co, 2, in0)
+    } else if p.kin < p.nin {
+        // map, filter, scan, window, concat and the others of graph_flow
+        mut r = graph_ck_waits(co, 2, __mem_load(p.ins + p.kin * 8))
+    }
+}
+
+// 1 when the copy c is between two values; else 0, and why goes into
+// g_gr_ck_why.
+fn graph_ck_clean(c: *GraphCopy) (r: i64) {
+    let co: i64 = c.co
+    let n = graph_n(c.node)
+    mut r = 1
+    if __coro_done(co) == 0 {
+        if c.st != 0 {
+            let st: *GraphState = c.st
+            let sc: i64 = st.co
+            if n.reads == 0 {
+                // a source with state waits to send its next value, and its
+                // worker is held
+                mut r = graph_ck_waits(co, 2, __mem_load(g_gr_ckw + 8))
+                if __coro_done(sc) == 0 && __mem_load(sc) != 0 {
+                    if graph_ck_waits(sc, 1, st.rd) == 0 || __chan_len(st.rd) != 0 { mut r = 0 }
+                }
+            } else {
+                mut r = 0
+                if __coro_done(sc) == 1 {
+                    mut r = 1
+                } else if graph_ck_between(sc, st.rd) == 1 && graph_ck_waits(co, 2, st.src) == 1 {
+                    mut r = 1
+                }
+            }
+        } else if c.work != 0 {
+            let w: *GraphWork = c.work
+            mut r = graph_ck_between(w.co, w.rd)
+            if w.value >= 0 { mut r = 0 }
+            if n.helper != 0 && graph_ck_between(n.helper, n.done) == 0 { mut r = 0 }
+        } else if c.part != 0 {
+            mut r = graph_ck_part_between(c.part, co)
+        } else if n.spawn != 0 {
+            let s: *GraphSpawn = n.spawn
+            mut r = 0
+            if s.live == 0 && __mem_load(co + GRAPH_CO_WAIT) == 2 { mut r = 1 }
+        } else if n.keeps > 0 {
+            mut r = graph_ck_between(co, __mem_load(co + GRAPH_CO_SLOTS + (n.keeps - 1) * 8))
+        } else {
+            mut r = 0
+        }
+        // by F: the helper that gives each value to its copy
+        if n.order == GRAPH_BY_KEY && n.helper != 0 {
+            let e = graph_e(graph_p(n.reads).edge)
+            if graph_ck_between(n.helper, e.rd) == 0 { mut r = 0 }
+        }
+        if r == 0 {
+            let s: i64 = buf_clear(g_gr_ck_why)
+            mut s = graph_wait_line(g_gr_ck_why, n, co, 1)
+        }
+    }
+}
+
+// 1 when every copy of a node is between two values.
+fn graph_ck_clean_all() (r: i64) {
+    mut r = 1
+    let k: i64 = 0
+    while k < g_gr_cos && r == 1 {
+        mut r = graph_ck_clean(&g_gr_co[k])
+        mut k = k + 1
+    }
+}
+
+// -1 when a coroutine of the scheduler runs, may run, or waits for a
+// descriptor or the time, besides the one whose worker is mine; else the
+// steps of the other workers so far, which change when one of them runs
+// a coroutine or a builtin of channels.
+fn graph_ck_idle(mine: i64) (r: i64) {
+    let q: i64 = g_gr_q
+    mut r = -1
+    if __atomic_load(q + GRAPH_SC_BUSY) == 1 && __atomic_load(q + GRAPH_SC_QUEUE_COUNT) == 0 && __atomic_load(q + GRAPH_SC_IO_COUNT) == 0 {
+        let sum: i64 = 0
+        let ok: i64 = 1
+        for k in 0..__atomic_load(q + GRAPH_SC_STARTED) {
+            let rec: i64 = q + GRAPH_SC_WORKERS + k * GRAPH_WK_SIZE
+            if __atomic_load(rec + GRAPH_WK_COUNT) != 0 { mut ok = 0 }
+            if rec != mine { mut sum = sum + __atomic_load(rec + GRAPH_WK_STEPS) }
+        }
+        if ok == 1 { mut r = sum }
+    }
+}
+
+// --- what a checkpoint keeps ---------------------------------------------------------
+
+// The head of an entry into b, of len bytes that follow.
+fn graph_ck_entry(b: *Buf, kind: i64, a: i64, x: i64, len: i64) (r: i64) {
+    mut r = buf_byte(b, kind)
+    for k in 0..3 { mut r = buf_byte(b, 0) }
+    mut r = graph_rec_u32(b, a)
+    mut r = graph_rec_u32(b, x)
+    mut r = graph_rec_u32(b, len)
+}
+
+// The length of an entry that begins at the length at in b, written now
+// that its bytes are there.
+fn graph_ck_entry_end(b: *Buf, at: i64) (r: i64) {
+    let n: i64 = buf_len(b) - at - 4
+    let p: i64 = buf_ptr(b) + at
+    for k in 0..4 { __byte_store(p, k, (n >> (k * 8)) & 255) }
+    mut r = 0
+}
+
+// What copy k of node i keeps, a part p of the library, into b (an entry
+// 'P'), when it keeps something.
+fn graph_ck_part(b: *Buf, i: i64, k: i64, p: *GraphPart) (r: i64) {
+    let kind: i64 = p.kind
+    let n = graph_n(i)
+    mut r = 0
+    let keeps: i64 = 0
+    if kind == GRAPH_PART_REDUCE || kind == GRAPH_PART_SCAN || kind == GRAPH_PART_CONCAT || kind == GRAPH_PART_WINDOW || kind == GRAPH_PART_COMBINE || kind == GRAPH_PART_JOIN || kind == GRAPH_PART_TICKS || kind == GRAPH_PART_SOURCE { mut keeps = 1 }
+    if kind == GRAPH_PART_SINK && graph_uri_kind(p.x) == GRAPH_URI_FILE { mut keeps = 1 }
+    if keeps == 1 {
+        mut r = graph_ck_entry(b, GRAPH_CK_PART, i, k, 0)
+        let at: i64 = buf_len(b) - 4
+        if kind == GRAPH_PART_REDUCE || kind == GRAPH_PART_SCAN {
+            mut r = graph_ck_val(b, graph_ck_port_edge(n.writes, 0), p.x)
+        } else if kind == GRAPH_PART_CONCAT {
+            mut r = graph_ck_u64(b, p.kin)
+        } else if kind == GRAPH_PART_WINDOW {
+            let e = graph_ck_port_edge(n.reads, 0)
+            mut r = graph_ck_u64(b, p.wn)
+            for j in 0..p.wn {
+                if p.in_msg == 1 && p.in_box == 0 {
+                    mut r = graph_ck_val(b, e, __mem_load(p.win + j * 8))
+                } else {
+                    mut r = buf_bytes(b, p.win + j * p.y, p.y)
+                }
+            }
+        } else if kind == GRAPH_PART_COMBINE {
+            mut r = graph_ck_u64(b, p.have)
+            for j in 0..2 {
+                if (p.have >> j) & 1 == 1 { mut r = graph_ck_val(b, graph_ck_port_edge(n.reads, j), __mem_load(p.keep + j * 8)) }
+            }
+        } else if kind == GRAPH_PART_JOIN {
+            let size: i64 = p.z
+            for j in 0..2 {
+                let cnt: i64 = 0
+                let next: i64 = 0
+                if p.keep != 0 {
+                    mut cnt = __mem_load(p.keep + 16 + j * 8)
+                    mut next = __mem_load(p.keep + 32 + j * 8)
+                }
+                mut r = graph_ck_u64(b, cnt)
+                mut r = graph_ck_u64(b, next)
+                let e = graph_ck_port_edge(n.reads, j)
+                for m in 0..cnt {
+                    let slot: i64 = p.keepr + (j * size + m) * 16
+                    mut r = graph_ck_u64(b, __mem_load(slot + 8))
+                    mut r = graph_ck_val(b, e, __mem_load(slot))
+                }
+            }
+        } else if kind == GRAPH_PART_SOURCE && graph_uri_kind(p.x) == GRAPH_URI_FILE {
+            mut r = graph_ck_u64(b, p.ckpos)
+            let (h, size) = graph_ck_file_mark(p.x + 5, p.ckpos)
+            mut r = graph_ck_u64(b, h)
+        } else {
+            // the source of the store, the sink of a file, ticks
+            mut r = graph_ck_u64(b, p.ckpos)
+        }
+        mut r = graph_ck_entry_end(b, at)
+    }
+}
+
+// The checkpoint of the graph as it is now, at a quiet moment.
+fn graph_ck_take() (b: *Buf) {
+    let r: i64 = 0
+    mut b = __malloc(24)
+    if b == 0 { mut r = graph_fail("not enough memory") }
+    mut r = buf_init(b, 65536)
+    mut r = buf_str(b, "AGC1")
+    mut r = graph_rec_u32(b, 1)
+    mut r = graph_ck_u64(b, g_gr_ck_seq + 1)
+    mut r = graph_rec_u32(b, buf_len(g_gr_ck_shape))
+    mut r = buf_add(b, buf_view(g_gr_ck_shape))
+    mut r = graph_rec_u32(b, g_gr_argc - 1)
+    for k in 1..g_gr_argc { mut r = graph_ck_text(b, __mem_load(g_gr_argv + k * 8)) }
+    let count_at: i64 = buf_len(b)
+    mut r = graph_rec_u32(b, 0)
+    let count: i64 = 0
+    // what the edges hold
+    for k in 0..g_gr_edges {
+        let e = &g_gr_edge[k]
+        let ch: i64 = e.rd
+        if ch != 0 {
+            let m: i64 = __mem_load(ch + GRAPH_CH_COUNT)
+            if m > 0 {
+                let cap: i64 = __mem_load(ch)
+                let tail: i64 = __mem_load(ch + GRAPH_CH_TAIL)
+                mut r = graph_ck_entry(b, GRAPH_CK_EDGE, k, m, 0)
+                let at: i64 = buf_len(b) - 4
+                for j in 0..m {
+                    mut r = graph_ck_val(b, e, __mem_load(ch + GRAPH_CH_SLOTS + ((tail + j) % cap) * 8))
+                }
+                mut r = graph_ck_entry_end(b, at)
+                mut count = count + 1
+            }
+        }
+    }
+    // what the copies keep: the number of each copy among those of its
+    // node is in seen
+    let seen: i64 = __malloc(g_gr_nodes * 8 + 8)
+    if seen == 0 { mut r = graph_fail("not enough memory") }
+    for i in 0..g_gr_nodes { __mem_store(seen + i * 8, 0) }
+    for k in 0..g_gr_cos {
+        let c = &g_gr_co[k]
+        let i: i64 = c.node
+        let j: i64 = __mem_load(seen + i * 8)
+        __mem_store(seen + i * 8, j + 1)
+        if c.st != 0 {
+            let st: *GraphState = c.st
+            mut r = graph_ck_entry(b, GRAPH_CK_STATE, i, j, st.size)
+            mut r = buf_bytes(b, st.live, st.size)
+            mut count = count + 1
+        } else if c.part != 0 {
+            let before: i64 = buf_len(b)
+            mut r = graph_ck_part(b, i, j, c.part)
+            if buf_len(b) > before { mut count = count + 1 }
+        }
+    }
+    mut r = __release(seen, g_gr_nodes * 8 + 8)
+    let p: i64 = buf_ptr(b) + count_at
+    for k in 0..4 { __byte_store(p, k, (count >> (k * 8)) & 255) }
+}
+
+// --- going on from a checkpoint -------------------------------------------------------
+
+// Copy k of node i, which is c, goes on from the checkpoint: its state,
+// or what its part keeps.
+fn graph_ck_restore(c: *GraphCopy, i: i64, k: i64) (r: i64) {
+    let n = graph_n(i)
+    mut r = 0
+    if c.st != 0 {
+        let st: *GraphState = c.st
+        let (at, len) = graph_ck_find(GRAPH_CK_STATE, i, k)
+        if at != 0 && len == st.size {
+            mut r = msg_move(st.live, at, len)
+            mut r = msg_move(st.saved, at, len)
+        }
+    } else if c.part != 0 {
+        let p: *GraphPart = c.part
+        let kind: i64 = p.kind
+        let (at, len) = graph_ck_find(GRAPH_CK_PART, i, k)
+        if at != 0 {
+            if kind == GRAPH_PART_REDUCE || kind == GRAPH_PART_SCAN {
+                mut p.x = graph_ck_unval(graph_ck_port_edge(n.writes, 0), at + 4, graph_rec_get32(at))
+            } else if kind == GRAPH_PART_CONCAT {
+                mut p.kin = graph_ck_get64(at)
+            } else if kind == GRAPH_PART_WINDOW {
+                let e = graph_ck_port_edge(n.reads, 0)
+                let wn: i64 = graph_ck_get64(at)
+                let q: i64 = at + 8
+                for j in 0..wn {
+                    if p.in_msg == 1 && p.in_box == 0 {
+                        let m: i64 = graph_rec_get32(q)
+                        let v: i64 = graph_ck_unval(e, q + 4, m)
+                        let one: i64 = __malloc(8)
+                        __mem_store(one, v)
+                        mut r = graph_win_put(p, v)
+                        mut r = __release(one, 8)
+                        mut q = q + 4 + m
+                    } else {
+                        // the bytes of the element, as graph_win_put puts them
+                        let v: i64 = 0
+                        if p.in_box > 0 {
+                            mut v = graph_box(q, p.in_box)
+                        } else if p.z == 1 {
+                            mut v = __f64_bits(f64(__mem_load_f32(q)))
+                        } else {
+                            for m in 0..p.y { mut v = v | (__byte_load(q, m) << (m * 8)) }
+                        }
+                        mut r = graph_win_put(p, v)
+                        mut q = q + p.y
+                    }
+                }
+            } else if kind == GRAPH_PART_COMBINE {
+                mut p.keep = __malloc(48)
+                if p.keep == 0 { mut r = graph_fail("not enough memory") }
+                for j in 0..6 { __mem_store(p.keep + j * 8, 0) }
+                mut p.have = graph_ck_get64(at)
+                let q: i64 = at + 8
+                for j in 0..2 {
+                    if (p.have >> j) & 1 == 1 {
+                        let m: i64 = graph_rec_get32(q)
+                        __mem_store(p.keep + j * 8, graph_ck_unval(graph_ck_port_edge(n.reads, j), q + 4, m))
+                        mut q = q + 4 + m
+                    }
+                }
+            } else if kind == GRAPH_PART_JOIN {
+                let size: i64 = p.z
+                if size < 1 { mut size = 1 }
+                mut p.keep = __malloc(48)
+                mut p.keepr = __malloc(size * 32)
+                if p.keep == 0 || p.keepr == 0 { mut r = graph_fail("not enough memory") }
+                for j in 0..6 { __mem_store(p.keep + j * 8, 0) }
+                let q: i64 = at
+                for j in 0..2 {
+                    let cnt: i64 = graph_ck_get64(q)
+                    __mem_store(p.keep + 16 + j * 8, cnt)
+                    __mem_store(p.keep + 32 + j * 8, graph_ck_get64(q + 8))
+                    mut q = q + 16
+                    let e = graph_ck_port_edge(n.reads, j)
+                    for m in 0..cnt {
+                        let slot: i64 = p.keepr + (j * size + m) * 16
+                        __mem_store(slot + 8, graph_ck_get64(q))
+                        let vn: i64 = graph_rec_get32(q + 8)
+                        __mem_store(slot, graph_ck_unval(e, q + 12, vn))
+                        mut q = q + 12 + vn
+                    }
+                }
+            } else if kind == GRAPH_PART_SOURCE && graph_uri_kind(p.x) == GRAPH_URI_FILE {
+                mut p.ckpos = graph_ck_get64(at)
+                mut p.ckon = 1
+                let (h, size) = graph_ck_file_mark(p.x + 5, p.ckpos)
+                if size < p.ckpos || h != graph_ck_get64(at + 8) {
+                    mut r = graph_fail(__str_cat(__str_cat(__str_cat(n.name, ": the file "), p.x + 5), " is not what it was at the checkpoint, so the source cannot go on where it was"))
+                }
+            } else {
+                mut p.ckpos = graph_ck_get64(at)
+                mut p.ckon = 1
+            }
+        }
+    }
+}
+
+// The copies of the nodes are there and have not run: none may be in a
+// graph with checkpoints that cannot; a graph that goes on from a
+// checkpoint gets what they kept; and the checkpoints begin.
+fn graph_ck_start() (r: i64) {
+    mut r = 0
+    let seen: i64 = __malloc(g_gr_nodes * 8 + 8)
+    if seen == 0 { mut r = graph_fail("not enough memory") }
+    for i in 0..g_gr_nodes { __mem_store(seen + i * 8, 0) }
+    for k in 0..g_gr_cos {
+        let c = &g_gr_co[k]
+        let i: i64 = c.node
+        let why: string = graph_ck_refused(c)
+        if why != 0 { mut r = graph_ck_fail(__str_cat(__str_cat("the node ", graph_n(i).name), " is in a graph with checkpoints in "), why) }
+        let j: i64 = __mem_load(seen + i * 8)
+        __mem_store(seen + i * 8, j + 1)
+        if g_gr_ck_in != 0 { mut r = graph_ck_restore(c, i, j) }
+    }
+    mut r = __release(seen, g_gr_nodes * 8 + 8)
+    let fds: i64 = __malloc(8)
+    if __socket_pair(1, 1, 0, fds) != 0 { mut r = graph_fail("graph: no socket pair for checkpoints") }
+    mut g_gr_ck_bell = __mem_load(fds) & 4294967295
+    mut g_gr_ck_ring = __mem_load(fds) >> 32
+    mut r = __release(fds, 8)
+    mut r = __fcntl_set_nonblock(g_gr_ck_bell)
+    mut r = __fcntl_set_nonblock(g_gr_ck_ring)
+    let c: i64 = __coro_create(graph_ckpointer)
+    if c == 0 { mut r = graph_fail("not enough memory") }
+    mut g_gr_left = g_gr_left + 1
+    mut r = graph_help(c)
+}
+
+// The last node has ended (graph_ended): the checkpoints end too.
+fn graph_ck_end() (r: i64) {
+    let one: i64 = __malloc(8)
+    __mem_store(one, 1)
+    mut r = __os_write(g_gr_ck_ring, one, 1)
+    mut r = __release(one, 8)
+}
+
+// The sources hold (on 1), or go on (on 0).
+fn graph_ck_hold(on: i64) (r: i64) {
+    mut r = 0
+    if on == 1 {
+        let h: i64 = __chan_create(1)
+        if h == 0 { mut r = graph_fail("not enough memory") }
+        __mem_store(g_gr_ckw + 8, h)
+        __atomic_store(g_gr_ckw, 1)
+    } else {
+        let h: i64 = __mem_load(g_gr_ckw + 8)
+        __atomic_store(g_gr_ckw, 0)
+        mut r = __chan_close(h)
+        // nobody waits for the channel of the hold before the last one
+        if g_gr_ck_old2 != 0 { mut r = __chan_free(g_gr_ck_old2) }
+        mut g_gr_ck_old2 = g_gr_ck_old
+        mut g_gr_ck_old = h
+    }
+}
+
+// The checkpoint b goes to its place, in place of the one before.
+fn graph_ck_write(b: *Buf) (r: i64) {
+    mut r = 0
+    if graph_starts(g_gr_ck + 0, "store:") == 1 {
+        mut r = __call_fn(g_gr_ck_put, g_gr_ck + 6, buf_ptr(b), buf_len(b))
+    } else {
+        let path: string = g_gr_ck + 5
+        let tmp: string = __str_cat(path, ".tmp")
+        let fd: i64 = __os_create(tmp, 420)
+        mut r = -1
+        if fd >= 0 {
+            mut r = graph_bytes_out(fd, 0, buf_ptr(b), buf_len(b))
+            if r == 0 { mut r = __os_sync(fd) }
+            let c: i64 = __os_close(fd)
+            if r == 0 { mut r = __os_rename(tmp, path) }
+            if r != 0 { mut c = __os_unlink(tmp) }
+        }
+        let f: i64 = __release(tmp, __str_len(tmp) + 1)
+    }
+    if r == 0 {
+        mut g_gr_ck_seq = g_gr_ck_seq + 1
+        mut g_gr_ck_made = g_gr_ck_made + 1
+    } else {
+        mut r = graph_ck_tell("cannot write the checkpoint")
+    }
+    mut r = buf_free(b)
+    mut r = __release(b, 24)
+}
+
+// The graph has ended well: its checkpoint goes.
+fn graph_ck_remove() (r: i64) {
+    mut r = 0
+    if g_gr_ck != 0 && g_gr_ckw != 0 {
+        if graph_starts(g_gr_ck + 0, "store:") == 1 {
+            if g_gr_ck_drop != 0 { mut r = __call_fn(g_gr_ck_drop, g_gr_ck + 6) }
+        } else {
+            mut r = __os_unlink(g_gr_ck + 5)
+        }
+    }
+    mut r = 0
+}
+
+// Say once why a checkpoint was not taken: text, and what g_gr_ck_why has.
+fn graph_ck_tell(text: string) (r: i64) {
+    mut r = 0
+    if g_gr_ck_told == 0 {
+        mut g_gr_ck_told = 1
+        let b: *Buf = __malloc(24)
+        mut r = buf_init(b, 256)
+        mut r = buf_str(b, "graph ")
+        mut r = buf_str(b, g_gr_name)
+        mut r = buf_str(b, ": no checkpoint in ")
+        mut r = buf_str(b, g_gr_ck)
+        mut r = buf_str(b, " this time: ")
+        mut r = buf_str(b, text)
+        mut r = buf_byte(b, '\n')
+        mut r = buf_add(b, buf_view(g_gr_ck_why))
+        mut r = __os_write(2, buf_ptr(b), buf_len(b))
+        mut r = buf_free(b)
+    }
+}
+
+// The checkpoints of the graph, every g_gr_ck_ms: hold the sources, wait
+// for a quiet moment, take what the graph has, let the sources go on, and
+// write it.  It also says when every node waits and nothing can come
+// (graph_stuck), which the scheduler cannot see while this waits for the
+// time.
+coro graph_ckpointer() {
+    let me: i64 = __coro_self()
+    let s: i64 = 0
+    let junk: i64 = __malloc(64)
+    let due: i64 = __clock_ns() + g_gr_ck_ms * 1000000
+    let quiet: i64 = 0
+    let last: i64 = -1
+    let limit: i64 = g_gr_ck_ms * 1000000
+    if limit < 5000000000 { mut limit = 5000000000 }
+    while g_gr_left > 1 {
+        let now: i64 = __clock_ns()
+        let t: i64 = due
+        if g_gr_keep == 0 && t > now + 100000000 { mut t = now + 100000000 }
+        if quiet > 0 { mut t = now + 1000000 }
+        if t > now {
+            mut s = io_wait_read_until(g_gr_ck_bell, t)
+            if s > 0 { mut s = __os_read(g_gr_ck_bell, junk, 64) }
+        }
+        if g_gr_left > 1 && __clock_ns() >= due {
+            // a checkpoint: the sources hold, and the others run dry
+            mut s = graph_ck_hold(1)
+            let t0: i64 = __clock_ns()
+            let done: i64 = 0
+            let unclean: i64 = 0
+            let b: *Buf = 0
+            while done == 0 {
+                mut s = io_wait_read_for(g_gr_ck_bell, 1)
+                if s > 0 { mut s = __os_read(g_gr_ck_bell, junk, 64) }
+                if g_gr_left <= 1 {
+                    mut done = 4
+                } else {
+                    let mine: i64 = __mem_load(me + GRAPH_CO_LINK)
+                    let w1: i64 = graph_ck_idle(mine)
+                    if w1 >= 0 {
+                        if graph_ck_clean_all() == 1 {
+                            mut b = graph_ck_take()
+                            if graph_ck_idle(mine) == w1 {
+                                mut done = 1
+                            } else {
+                                mut s = buf_free(b)
+                                mut s = __release(b, 24)
+                                mut b = 0
+                            }
+                        } else {
+                            mut unclean = unclean + 1
+                            if unclean >= 3 { mut done = 2 }
+                        }
+                    } else {
+                        mut unclean = 0
+                    }
+                    if done == 0 && __clock_ns() - t0 > limit { mut done = 3 }
+                }
+            }
+            mut s = graph_ck_hold(0)
+            if done == 1 { mut s = graph_ck_write(b) }
+            if done == 2 { mut s = graph_ck_tell("this node does not get to the place between two values while the sources hold") }
+            if done == 3 { mut s = graph_ck_tell("the graph did not come to a quiet moment while the sources held") }
+            mut due = __clock_ns() + g_gr_ck_ms * 1000000
+            mut quiet = 0
+        } else if g_gr_left > 1 && g_gr_keep == 0 {
+            // every node waits, and nothing can come
+            let w: i64 = graph_ck_idle(__mem_load(me + GRAPH_CO_LINK))
+            if w >= 0 && (quiet == 0 || w == last) {
+                mut quiet = quiet + 1
+                mut last = w
+            } else {
+                mut quiet = 0
+            }
+            if quiet >= 3 {
+                // the copies wait: say for what
+                mut s = graph_stuck()
+            }
+        }
+    }
+    mut s = __release(junk, 64)
+}

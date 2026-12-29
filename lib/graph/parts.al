@@ -81,8 +81,18 @@ struct GraphPart {
     bell: i64,          // a part of time: the socket it waits on for a
     ring: i64,          //   batch or the time, and the one its helper
                         //   rings; 0 for none
-    memo: i64           // the record of its node when that says memo
+    memo: i64,          // the record of its node when that says memo
                         //   (lib/graph_store.al), or 0
+    kin: i64,           // concat: the number of the edge it reads now
+    ckpos: i64,         // what a checkpoint keeps of a source, a sink or
+                        //   ticks (lib/graph/checkpoint.al): the byte of
+                        //   the file at which the next value begins, the
+                        //   bytes written, the next tick
+    ckon: i64,          //   1 when the part starts from a checkpoint
+    keep: i64,          // combine_latest and join: what they keep, 48
+    keepr: i64,         //   bytes (graph_pairs), and the rings of join
+    have: i64           //   (N * 32 bytes); combine_latest: a bit for
+                        //   each edge that has given a value
 }
 
 // The channels of the ports that begin with first, from the address at
@@ -538,7 +548,10 @@ fn graph_unsent(p: *GraphPart, j: i64, at: i64, k: i64) (r: i64) {
 coro graph_flow(p: *GraphPart) (r: stream<i32>) {
     let me: i64 = __coro_self()
     let nout: i64 = p.nout
-    for k in 0..p.nin {
+    // concat reads its edges one after the other: the number of the one
+    // it reads is in p.kin, where a checkpoint finds it
+    let k: i64 = p.kin
+    while k < p.nin {
         let from: i64 = __mem_load(p.ins + k * 8)
         while p.open > 0 && __chan_wait_recv(from) == 1 {
             let m: i64 = __chan_recv_n(from, p.buf, 64)
@@ -578,6 +591,8 @@ coro graph_flow(p: *GraphPart) (r: stream<i32>) {
                 }
             }
         }
+        mut k = k + 1
+        mut p.kin = k
     }
     if p.done != 0 { let s: i64 = __chan_send(p.done, 1) }
     // what scan kept
@@ -606,6 +621,8 @@ coro graph_reduce(p: *GraphPart) {
     while __chan_wait_recv(from) == 1 {
         let m: i64 = __chan_recv_n(from, p.buf, 64)
         for i in 0..m { mut acc = __call_fn(f, __mem_load(p.buf + i * 8), acc) }
+        // where a checkpoint finds it
+        mut p.x = acc
     }
     if __chan_send_b(__mem_load(p.outs), acc) != 1 { let s: i64 = graph_drop_out(p, acc) }
 }

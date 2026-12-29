@@ -1183,6 +1183,13 @@ fn gp_write() (r: i64)
             if __mem_load(nd + GN_PART) == 0 {
                 mut w = 0
                 if ast_kind(f) == ND_CORO { mut w = 1 }
+                // a coroutine that keeps nothing from one value to the next,
+                // and a function at the end of a chain, for checkpoints
+                if w == 1 && __mem_load(g_gp_nopt + i * 64 + 48) != 1 {
+                    mut ty = gp_keeps(f)
+                    if ty >= 0 { mut r = gp_write_keeps(i, ty) }
+                }
+                if w == 0 && __mem_load(nd + GN_WRITES) == 0 { mut r = gp_write_keeps(i, 0) }
                 if w == 0 && __mem_load(nd + GN_WRITES) != 0 {
                     // a function that gives a value is map(F)
                     mut f = gp_fn_closure(i)
@@ -1203,6 +1210,8 @@ fn gp_write() (r: i64)
                     }
                 }
             } else if __mem_load(nd + GN_PART) == PART_PROGRAM_ROUTE {
+                // a route keeps nothing from one value to the next
+                mut r = gp_write_keeps(i, 0)
                 mut w = 0
                 if gp_port_count(__mem_load(nd + GN_WRITES)) != 1 { mut w = 1 }
                 mut f = gp_closure(nd, gp_route_coro(__mem_load(nd + GN_EXTRA), w), 1)

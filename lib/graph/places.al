@@ -148,6 +148,8 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
         mut fd = __os_open(uri + 5, 0)
         mut waits = 0
         if fd < 0 { mut s = graph_part_fail(p, "cannot open the file", uri + 5) }
+        // from a checkpoint: on from the first value that was not sent
+        if p.ckon == 1 && p.ckpos > 0 { mut s = __os_seek(fd, p.ckpos, 0) }
     }
     if kind == GRAPH_URI_STDIN {
         mut fd = 0
@@ -197,14 +199,24 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
     // an edge of strings: a string for every line, from the bytes in line
     let lines: i64 = graph_same(p.type, "string")
     let line: *Buf = 0
+    // p.ckpos is the byte at which the next value that was not sent
+    // begins (a checkpoint keeps it); for lines the end of each line of a
+    // batch is in ends
+    let got: i64 = p.ckpos
+    let ends: i64 = 0
     if lines == 1 {
         mut line = __malloc(24)
         mut s = buf_init(line, 256)
         mut size = 4096
         mut raw = __malloc(size)
-        if raw == 0 { mut s = graph_fail("not enough memory") }
+        mut ends = __malloc(512)
+        if raw == 0 || ends == 0 { mut s = graph_fail("not enough memory") }
     }
     while open == 1 && lines == 1 {
+        // a checkpoint holds the sources here
+        if g_gr_ckw != 0 {
+            while __atomic_load(g_gr_ckw) != 0 { mut s = __chan_wait_recv(__mem_load(g_gr_ckw + 8)) }
+        }
         if waits == 1 { mut s = io_wait_read(fd) }
         let n: i64 = 0
         if kind == GRAPH_URI_FILE || kind == GRAPH_URI_STDIN {
@@ -213,6 +225,8 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
             mut n = __socket_recv(fd, raw, size, 0)
         }
         if n == -4 { mut n = 0 } else if n <= 0 { mut open = 0 }
+        let base: i64 = got
+        if n > 0 { mut got = got + n }
         // the lines, 64 at a time, and at the end what follows the last one
         let i: i64 = 0
         let more: i64 = 1
@@ -222,6 +236,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
                 let c: i64 = __byte_load(raw, i)
                 if c == '\n' {
                     __mem_store(at + k * 8, graph_line(line))
+                    __mem_store(ends + k * 8, base + i + 1)
                     mut k = k + 1
                 } else {
                     mut s = buf_byte(line, c)
@@ -232,6 +247,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
                 mut more = 0
                 if open == 0 && buf_len(line) > 0 {
                     __mem_store(at + k * 8, graph_line(line))
+                    __mem_store(ends + k * 8, got)
                     mut k = k + 1
                 }
             }
@@ -240,6 +256,8 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
                     mut s = __release(__mem_load(at + j * 8), __str_len(__mem_load(at + j * 8)) + 1)
                     mut open = 0
                     mut more = 0
+                } else {
+                    mut p.ckpos = __mem_load(ends + j * 8)
                 }
             }
         }
@@ -247,9 +265,14 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
     if lines == 1 {
         mut s = buf_free(line)
         mut s = __release(raw, size)
+        mut s = __release(ends, 512)
         mut open = 0
     }
     while open == 1 {
+        // a checkpoint holds the sources here
+        if g_gr_ckw != 0 {
+            while __atomic_load(g_gr_ckw) != 0 { mut s = __chan_wait_recv(__mem_load(g_gr_ckw + 8)) }
+        }
         if p.out_msg == 1 {
             mut m = msg_new(65536)
             if m == 0 { mut s = graph_fail("not enough memory") }
@@ -286,6 +309,12 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
             let w: i64 = __chan_send_n(to, at + sent * 8, k - sent)
             if w > 0 {
                 mut sent = sent + w
+                // the byte of the next value (a message is the n bytes read)
+                if p.out_msg == 1 {
+                    mut p.ckpos = p.ckpos + n
+                } else {
+                    mut p.ckpos = p.ckpos + w * vs
+                }
             } else if w < 0 {
                 for i in sent..k { mut s = graph_drop_out(p, __mem_load(at + i * 8)) }
                 mut open = 0
@@ -375,7 +404,14 @@ coro graph_sink(p: *GraphPart) {
     mut s = buf_init(b, 2048)
     if kind == GRAPH_URI_STDOUT { mut fd = 1 }
     if kind == GRAPH_URI_FILE {
-        mut fd = __os_create(uri + 5, 420)
+        if p.ckon == 1 {
+            // from a checkpoint: the file as it was then, and on behind it
+            mut fd = __os_open(uri + 5, 1)
+            if fd >= 0 && __os_truncate(fd, p.ckpos) != 0 { mut s = graph_part_fail(p, "cannot cut back the file", uri + 5) }
+            if fd >= 0 { mut s = __os_seek(fd, p.ckpos, 0) }
+        } else {
+            mut fd = __os_create(uri + 5, 420)
+        }
         if fd < 0 { mut s = graph_part_fail(p, "cannot write the file", uri + 5) }
     }
     if kind == GRAPH_URI_TCP {
@@ -463,6 +499,8 @@ coro graph_sink(p: *GraphPart) {
             if kind == GRAPH_URI_FILE { mut s = graph_part_fail(p, "cannot write to the file", uri + 5) }
             mut open = 0
         }
+        // the bytes written so far, which a checkpoint keeps
+        mut p.ckpos = p.ckpos + n
     }
     if kind != GRAPH_URI_STDOUT { mut s = __os_close(fd) }
     mut s = buf_free(b)
