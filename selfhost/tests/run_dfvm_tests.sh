@@ -2274,6 +2274,22 @@ count(3) |> x
 count(3) |> y
 (x, y) |> two[state] |> sink(\"stdout\") }" \
     "error: line 11: a node with state reads one edge: the library hands its copies one value at a time: two"
+# a source with state yields the values of one edge
+dfvm_compile_error_test "dfvm_err_graph_state_source_chan" \
+    "$STATE_SRC
+coro from(out: chan<i64>, st: *T) { chan_send(out, st.n) }
+graph main { from[state] |> sink(\"stdout\") }" \
+    "error: line 7: a source with state yields the values of one edge, and its state says what comes next: from"
+dfvm_compile_error_test "dfvm_err_graph_state_source_edges" \
+    "$STATE_SRC
+coro both(st: *T) (a: stream<i64>, b: stream<i64>) { yield a <- st.n
+yield b <- st.n }
+graph main { x = chan<i64>(2)
+y = chan<i64>(2)
+both[state] |> (a: x, b: y)
+x |> sink(\"stdout\")
+y |> sink(\"stdout\") }" \
+    "error: line 10: a source with state yields the values of one edge, and its state says what comes next: both"
 dfvm_compile_error_test "dfvm_err_graph_result_edges" \
     "$PORT_SRC
 fn twice(v: i64) (r: i64) { mut r = v * 2 }

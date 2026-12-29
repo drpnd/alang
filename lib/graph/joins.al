@@ -195,33 +195,51 @@ coro graph_zip(p: *GraphPart) (r: stream<i32>) {
     let vb: i64 = p.buf + 512
     let open: i64 = 1
     let s: i64 = 0
-    while open == 1 && __chan_wait_recv(a) == 1 {
-        let m: i64 = __chan_recv_n(a, va, 64)
-        let got: i64 = 0
-        while got < m && open == 1 {
-            if __chan_wait_recv(b) == 1 {
-                mut got = got + __chan_recv_n(b, vb + got * 8, m - got)
+    let go: i64 = 1
+    // p.pend says where it is, p.pm how many values of a it has, p.pgot
+    // how many of b, and p.psent how many results are sent: a checkpoint
+    // keeps them, and a zip that goes on from one begins there
+    while go == 1 {
+        if p.pend == 0 {
+            if open == 1 && __chan_wait_recv(a) == 1 {
+                mut p.pm = __chan_recv_n(a, va, 64)
+                mut p.pgot = 0
+                mut p.pend = 1
             } else {
-                mut open = 0
+                mut go = 0
             }
-        }
-        for i in got..m { mut s = graph_drop_in(p, 0, __mem_load(va + i * 8)) }
-        for i in 0..got { __mem_store(va + i * 8, __call_fn(f, __mem_load(va + i * 8), __mem_load(vb + i * 8))) }
-        let sent: i64 = 0
-        while sent < got {
-            let w: i64 = __chan_send_n(to, va + sent * 8, got - sent)
-            if w > 0 {
-                mut sent = sent + w
-            } else if w < 0 {
-                for i in sent..got { mut s = graph_drop_out(p, __mem_load(va + i * 8)) }
-                mut sent = got
-                mut open = 0
+        } else if p.pend == 1 {
+            if p.pgot < p.pm && open == 1 {
+                if __chan_wait_recv(b) == 1 {
+                    mut p.pgot = p.pgot + __chan_recv_n(b, vb + p.pgot * 8, p.pm - p.pgot)
+                } else {
+                    mut open = 0
+                }
             } else {
-                __mem_store(me + 40, to)
-                __mem_store(me + 32, 1)
-                yield 0
-                __mem_store(me + 32, 0)
+                let got: i64 = p.pgot
+                for i in got..p.pm { mut s = graph_drop_in(p, 0, __mem_load(va + i * 8)) }
+                for i in 0..got { __mem_store(va + i * 8, __call_fn(f, __mem_load(va + i * 8), __mem_load(vb + i * 8))) }
+                mut p.psent = 0
+                mut p.pend = 2
             }
+        } else {
+            let got: i64 = p.pgot
+            while p.psent < got {
+                let w: i64 = __chan_send_n(to, va + p.psent * 8, got - p.psent)
+                if w > 0 {
+                    mut p.psent = p.psent + w
+                } else if w < 0 {
+                    for i in p.psent..got { mut s = graph_drop_out(p, __mem_load(va + i * 8)) }
+                    mut p.psent = got
+                    mut open = 0
+                } else {
+                    __mem_store(me + 40, to)
+                    __mem_store(me + 32, 1)
+                    yield 0
+                    __mem_store(me + 32, 0)
+                }
+            }
+            mut p.pend = 0
         }
     }
 }

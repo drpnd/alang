@@ -91,8 +91,15 @@ struct GraphPart {
     ckon: i64,          //   1 when the part starts from a checkpoint
     keep: i64,          // combine_latest and join: what they keep, 48
     keepr: i64,         //   bytes (graph_pairs), and the rings of join
-    have: i64           //   (N * 32 bytes); combine_latest: a bit for
+    have: i64,          //   (N * 32 bytes); combine_latest: a bit for
                         //   each edge that has given a value
+    pend: i64,          // graph_flow: 1 while what a batch gives is sent;
+                        //   zip: 0 it reads the first edge, 1 the second,
+                        //   2 it sends
+    pj: i64,            //   the edge it sends to (graph_flow), and how
+    psent: i64,         //   many of those values are sent
+    pm: i64,            // zip: the values of the first edge in its batch,
+    pgot: i64           //   and how many of the second edge it has
 }
 
 // The channels of the ports that begin with first, from the address at
@@ -553,33 +560,46 @@ coro graph_flow(p: *GraphPart) (r: stream<i32>) {
     let k: i64 = p.kin
     while k < p.nin {
         let from: i64 = __mem_load(p.ins + k * 8)
-        while p.open > 0 && __chan_wait_recv(from) == 1 {
-            let m: i64 = __chan_recv_n(from, p.buf, 64)
-            if m > 0 {
-                let s: i64 = graph_step(p, m)
-                // the texts of failures for an edge (fail: EDGE)
-                if g_gr_texts != 0 {
-                    let q: i64 = graph_texts()
-                    while q != 0 {
-                        let fe = graph_e(__mem_load(q))
-                        if __chan_send_b(fe.wr, __mem_load(q + 8)) != 1 { mut s = __release(__mem_load(q + 8), __str_len(__mem_load(q + 8)) + 1) }
-                        let next: i64 = __mem_load(q + 16)
-                        mut s = __release(q, 24)
-                        mut q = next
+        let more: i64 = 1
+        while more == 1 {
+            if p.pend == 0 {
+                if p.open > 0 && __chan_wait_recv(from) == 1 {
+                    let m: i64 = __chan_recv_n(from, p.buf, 64)
+                    if m > 0 {
+                        let s: i64 = graph_step(p, m)
+                        // the texts of failures for an edge (fail: EDGE)
+                        if g_gr_texts != 0 {
+                            let q: i64 = graph_texts()
+                            while q != 0 {
+                                let fe = graph_e(__mem_load(q))
+                                if __chan_send_b(fe.wr, __mem_load(q + 8)) != 1 { mut s = __release(__mem_load(q + 8), __str_len(__mem_load(q + 8)) + 1) }
+                                let next: i64 = __mem_load(q + 16)
+                                mut s = __release(q, 24)
+                                mut q = next
+                            }
+                        }
+                        mut p.pend = 1
                     }
+                } else {
+                    mut more = 0
                 }
-                for j in 0..nout {
+            }
+            if p.pend == 1 {
+                // what the batch gives, edge after edge (p.pj, p.psent: a
+                // checkpoint keeps what is not sent yet, and a part that
+                // goes on from one begins here)
+                while p.pj < nout {
+                    let j: i64 = p.pj
                     let to: i64 = __mem_load(p.outs + j * 8)
                     let n: i64 = __mem_load(p.count + j * 8)
                     let at: i64 = p.buf + (j + 1) * 512
-                    let sent: i64 = 0
-                    while sent < n {
-                        let w: i64 = __chan_send_n(to, at + sent * 8, n - sent)
+                    while p.psent < n {
+                        let w: i64 = __chan_send_n(to, at + p.psent * 8, n - p.psent)
                         if w > 0 {
-                            mut sent = sent + w
+                            mut p.psent = p.psent + w
                         } else if w < 0 {
-                            mut s = graph_unsent(p, j, at + sent * 8, n - sent)
-                            mut sent = n
+                            let s: i64 = graph_unsent(p, j, at + p.psent * 8, n - p.psent)
+                            mut p.psent = n
                         } else {
                             // wait for room in the edge
                             __mem_store(me + 40, to)
@@ -588,7 +608,11 @@ coro graph_flow(p: *GraphPart) (r: stream<i32>) {
                             __mem_store(me + 32, 0)
                         }
                     }
+                    mut p.pj = j + 1
+                    mut p.psent = 0
                 }
+                mut p.pj = 0
+                mut p.pend = 0
             }
         }
         mut k = k + 1

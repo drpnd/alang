@@ -53,6 +53,8 @@
 const GRAPH_CK_EDGE = 'E'           // the values that an edge holds
 const GRAPH_CK_STATE = 'S'          // the state of a copy of a node
 const GRAPH_CK_PART = 'P'           // what a copy of a part keeps
+const GRAPH_CK_SEND = 'Q'           // what a copy of a part sends next
+const GRAPH_CK_ZIP = 'Z'            // what a copy of zip has in its hands
 const GRAPH_CK_OBJ = 80             // the bytes of a StoreObj (lib/store.al)
 
 // The words of the scheduler that say whether something runs
@@ -286,30 +288,39 @@ fn graph_ck_hash(p: i64, n: i64) (r: i64) {
     }
 }
 
-// The hash of the bytes of the file path that stand before pos, up to
-// 64 KiB of them, and the size of the file: a source of a file goes on
-// from a checkpoint only when they are the same.
+// The hash of n bytes of the file fd from the byte from on.
+fn graph_ck_file_hash(fd: i64, from: i64, n: i64) (h: i64) {
+    mut h = 0
+    if n > 0 {
+        let b: i64 = __malloc(n)
+        if b == 0 { let f: i64 = graph_fail("not enough memory") }
+        let s: i64 = __os_seek(fd, from, 0)
+        let got: i64 = 0
+        let k: i64 = 1
+        while got < n && k > 0 {
+            mut k = __os_read(fd, b + got, n - got)
+            if k > 0 { mut got = got + k }
+        }
+        mut h = graph_ck_hash(b, got)
+        mut s = __release(b, n)
+    }
+}
+
+// A hash of the bytes of the file path before pos, the first 64 KiB of
+// them and the last 64 KiB, and the size of the file: a source of a file
+// goes on from a checkpoint only when they are the same.
 fn graph_ck_file_mark(path: string, pos: i64) (h: i64, size: i64) {
     mut h = 0
     mut size = -1
     let fd: i64 = __os_open(path, 0)
     if fd >= 0 {
         mut size = __os_seek(fd, 0, 2)
-        let from: i64 = pos - 65536
-        if from < 0 { mut from = 0 }
-        let n: i64 = pos - from
-        if n > 0 && size >= pos {
-            let b: i64 = __malloc(n)
-            if b == 0 { let f: i64 = graph_fail("not enough memory") }
-            let s: i64 = __os_seek(fd, from, 0)
-            let got: i64 = 0
-            let k: i64 = 1
-            while got < n && k > 0 {
-                mut k = __os_read(fd, b + got, n - got)
-                if k > 0 { mut got = got + k }
-            }
-            mut h = graph_ck_hash(b, got)
-            mut s = __release(b, n)
+        if size >= pos {
+            let n: i64 = pos
+            if n > 65536 { mut n = 65536 }
+            let from: i64 = pos - 65536
+            if from < n { mut from = n }
+            mut h = graph_ck_file_hash(fd, 0, n) * 31 + graph_ck_file_hash(fd, from, pos - from)
         }
         let c: i64 = __os_close(fd)
     }
@@ -582,8 +593,16 @@ fn graph_ck_part_between(p: *GraphPart, co: i64) (r: i64) {
         for k in 0..p.nin {
             if graph_ck_between(__mem_load(p.helpers + k * 8), __mem_load(p.ins + k * 8)) == 0 { mut r = 0 }
         }
-    } else if kind == GRAPH_PART_SINK || kind == GRAPH_PART_REDUCE || kind == GRAPH_PART_ZIP {
+    } else if kind == GRAPH_PART_SINK || kind == GRAPH_PART_REDUCE {
         mut r = graph_ck_waits(co, 2, in0)
+    } else if kind == GRAPH_PART_ZIP {
+        // between two batches, waiting for the second edge, or for room
+        if p.pend == 0 { mut r = graph_ck_waits(co, 2, in0) }
+        if p.pend == 1 { mut r = graph_ck_waits(co, 2, __mem_load(p.ins + 8)) }
+        if p.pend == 2 { mut r = graph_ck_waits(co, 1, __mem_load(p.outs)) }
+    } else if p.pend == 1 {
+        // what a batch gave waits for room: p has it
+        mut r = graph_ck_waits(co, 1, __mem_load(p.outs + p.pj * 8))
     } else if p.kin < p.nin {
         // map, filter, scan, window, concat and the others of graph_flow
         mut r = graph_ck_waits(co, 2, __mem_load(p.ins + p.kin * 8))
@@ -758,6 +777,102 @@ fn graph_ck_part(b: *Buf, i: i64, k: i64, p: *GraphPart) (r: i64) {
     }
 }
 
+// What copy k of node i, a part p of the library, has to send and has not
+// sent, into b: an entry 'Q' when it waits for room, and for zip an entry
+// 'Z' with the values it has taken: where it is (p.pend), the values of the
+// first edge (p.pm), of the second (p.pgot), or the results not sent.
+fn graph_ck_send(b: *Buf, i: i64, k: i64, p: *GraphPart) (r: i64) {
+    let n = graph_n(i)
+    mut r = 0
+    if p.kind == GRAPH_PART_ZIP && p.pend > 0 {
+        mut r = graph_ck_entry(b, GRAPH_CK_ZIP, i, k, 0)
+        let at: i64 = buf_len(b) - 4
+        mut r = graph_ck_u64(b, p.pend)
+        if p.pend == 1 {
+            mut r = graph_ck_u64(b, p.pm)
+            mut r = graph_ck_u64(b, p.pgot)
+            let ea = graph_ck_port_edge(n.reads, 0)
+            let eb = graph_ck_port_edge(n.reads, 1)
+            for j in 0..p.pm { mut r = graph_ck_val(b, ea, __mem_load(p.buf + j * 8)) }
+            for j in 0..p.pgot { mut r = graph_ck_val(b, eb, __mem_load(p.buf + 512 + j * 8)) }
+        } else {
+            let eo = graph_ck_port_edge(n.writes, 0)
+            mut r = graph_ck_u64(b, p.pgot - p.psent)
+            for j in p.psent..p.pgot { mut r = graph_ck_val(b, eo, __mem_load(p.buf + j * 8)) }
+        }
+        mut r = graph_ck_entry_end(b, at)
+    } else if p.kind != GRAPH_PART_ZIP && p.pend == 1 {
+        mut r = graph_ck_entry(b, GRAPH_CK_SEND, i, k, 0)
+        let at: i64 = buf_len(b) - 4
+        for j in 0..p.nout {
+            let first: i64 = 0
+            let last: i64 = __mem_load(p.count + j * 8)
+            if j < p.pj { mut first = last }
+            if j == p.pj { mut first = p.psent }
+            mut r = graph_ck_u64(b, last - first)
+            let e = graph_ck_port_edge(n.writes, j)
+            for m in first..last { mut r = graph_ck_val(b, e, __mem_load(p.buf + (j + 1) * 512 + m * 8)) }
+        }
+        mut r = graph_ck_entry_end(b, at)
+    }
+}
+
+// Copy k of node i, a part p, goes on with what it had to send (graph_ck_send).
+fn graph_ck_resend(i: i64, k: i64, p: *GraphPart) (r: i64) {
+    let n = graph_n(i)
+    mut r = 0
+    let (at, len) = graph_ck_find(GRAPH_CK_SEND, i, k)
+    if at != 0 {
+        let q: i64 = at
+        for j in 0..p.nout {
+            let m: i64 = graph_ck_get64(q)
+            mut q = q + 8
+            let e = graph_ck_port_edge(n.writes, j)
+            for x in 0..m {
+                let vn: i64 = graph_rec_get32(q)
+                __mem_store(p.buf + (j + 1) * 512 + x * 8, graph_ck_unval(e, q + 4, vn))
+                mut q = q + 4 + vn
+            }
+            __mem_store(p.count + j * 8, m)
+        }
+        mut p.pj = 0
+        mut p.psent = 0
+        mut p.pend = 1
+    }
+    let (za, zlen) = graph_ck_find(GRAPH_CK_ZIP, i, k)
+    if za != 0 {
+        mut p.pend = graph_ck_get64(za)
+        let q: i64 = za + 8
+        if p.pend == 1 {
+            mut p.pm = graph_ck_get64(q)
+            mut p.pgot = graph_ck_get64(q + 8)
+            mut q = q + 16
+            let ea = graph_ck_port_edge(n.reads, 0)
+            let eb = graph_ck_port_edge(n.reads, 1)
+            for j in 0..p.pm {
+                let vn: i64 = graph_rec_get32(q)
+                __mem_store(p.buf + j * 8, graph_ck_unval(ea, q + 4, vn))
+                mut q = q + 4 + vn
+            }
+            for j in 0..p.pgot {
+                let vn: i64 = graph_rec_get32(q)
+                __mem_store(p.buf + 512 + j * 8, graph_ck_unval(eb, q + 4, vn))
+                mut q = q + 4 + vn
+            }
+        } else {
+            let eo = graph_ck_port_edge(n.writes, 0)
+            mut p.pgot = graph_ck_get64(q)
+            mut p.psent = 0
+            mut q = q + 8
+            for j in 0..p.pgot {
+                let vn: i64 = graph_rec_get32(q)
+                __mem_store(p.buf + j * 8, graph_ck_unval(eo, q + 4, vn))
+                mut q = q + 4 + vn
+            }
+        }
+    }
+}
+
 // The checkpoint of the graph as it is now, at a quiet moment.
 fn graph_ck_take() (b: *Buf) {
     let r: i64 = 0
@@ -812,6 +927,9 @@ fn graph_ck_take() (b: *Buf) {
             let before: i64 = buf_len(b)
             mut r = graph_ck_part(b, i, j, c.part)
             if buf_len(b) > before { mut count = count + 1 }
+            let before2: i64 = buf_len(b)
+            mut r = graph_ck_send(b, i, j, c.part)
+            if buf_len(b) > before2 { mut count = count + 1 }
         }
     }
     mut r = __release(seen, g_gr_nodes * 8 + 8)
@@ -836,6 +954,7 @@ fn graph_ck_restore(c: *GraphCopy, i: i64, k: i64) (r: i64) {
     } else if c.part != 0 {
         let p: *GraphPart = c.part
         let kind: i64 = p.kind
+        mut r = graph_ck_resend(i, k, p)
         let (at, len) = graph_ck_find(GRAPH_CK_PART, i, k)
         if at != 0 {
             if kind == GRAPH_PART_REDUCE || kind == GRAPH_PART_SCAN {
