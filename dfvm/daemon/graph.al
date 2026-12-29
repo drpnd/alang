@@ -3178,6 +3178,8 @@ fn hub_free(g: *Graph) (r: i64) {
     }
     mut r = part_close(i64(&g.timer_fd), 0)
     mut r = part_close(i64(&g.timer_fd), 1)
+    // checkpoint.al
+    mut r = hub_ck_free(g)
     mut r = __release(g.parts, 32 * __size_of(Part))
     mut r = __release(g.args, __mem_load(g.args))
     mut r = __chan_free(g.wake)

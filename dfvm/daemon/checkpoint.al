@@ -666,3 +666,38 @@ fn hub_ck_line(g: *Graph) (r: i64) {
         mut r = hub_line(g, b)
     }
 }
+
+// The graph is gone (hub_free): what its checkpoints had.
+fn hub_ck_free(g: *Graph) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    if g.ck_bell >= 0 {
+        mut r = net_close(g.ck_bell)
+        mut r = net_close(g.ck_ring)
+        mut g.ck_bell = -1
+        mut g.ck_ring = -1
+    }
+    if g.ck_path != 0 {
+        mut r = cat_free(g.ck_path)
+        mut g.ck_path = 0
+    }
+    if g.ck_in != 0 {
+        mut r = buf_free(g.ck_in)
+        free(g.ck_in)
+        mut g.ck_in = 0
+    }
+    if g.ck_q != 0 {
+        mut r = buf_free(g.ck_q)
+        free(g.ck_q)
+        mut g.ck_q = 0
+    }
+    while i < g.nparts {
+        let p: *Part = hub_part(g, i)
+        if p.ck_blob != 0 {
+            mut r = buf_free(p.ck_blob)
+            free(p.ck_blob)
+            mut p.ck_blob = 0
+        }
+        mut i = i + 1
+    }
+}
