@@ -469,7 +469,12 @@ and linear attention (Gemma 4 26B-A4B, GLM-4.5, GLM-5, DeepSeek, Qwen
   of the blocks are summed and scaled in the order of the CPU's kernels
   (`vec_matvec_q8`, `vec_matvec_q4k`, `vec_matvec_q6k`,
   `vec_matvec_q4_0`); `tests/cuda_check.al` checks it on random numbers
-  of many shapes. The norms, exponentials and the attention's sums are
+  of many shapes. A block of 16 tokens or more multiplies q8, Q4_K and
+  Q6_K matrices on the tensor cores: an instruction `mma` takes a block of
+  32 values (16 for Q6_K's parts) of 16 tokens and 8 rows, whose whole
+  numbers are exact, and the terms go into the sums in the CPU's order
+  (for q8 class by class, as the CPU folds its 8 partial sums), so these
+  products are the same bits too, 3 to 10 times as fast. The norms, exponentials and the attention's sums are
   the GPU's own, so the two engines' logits differ in their last digits.
 - **A token's numbers do not depend on its block**, as on the CPU: every
   kernel computes a row of a token the same way whatever the block, the

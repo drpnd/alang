@@ -27,6 +27,8 @@ let g_k_mm_q8: i64 = 0
 let g_k_mm_q8_tc: i64 = 0
 let g_k_mm_q40: i64 = 0
 let g_k_mm_q4k: i64 = 0
+let g_k_mm_q4k_tc: i64 = 0
+let g_k_mm_q6k_tc: i64 = 0
 let g_k_mm_q6k: i64 = 0
 let g_k_q6k_pad: i64 = 0
 let g_k_q40_split: i64 = 0
@@ -331,6 +333,15 @@ fn check_k(kind: i64, rows: i64, cols: i64, ntok: i64) {
     let gd = make([f32], ntok * rows)
     mut ok = cuda_get(gd.ptr, dd, ntok * rows * 4)
     check(ok && same_bits(cd.ptr, gd.ptr, ntok * rows * 4), format("{what}: the products"))
+    // the same on the tensor cores
+    cuda_zero(dd, ntok * rows * 4)
+    if kind == 4 {
+        go(g_k_mm_q4k_tc, (rows + 63) / 64, (ntok + 31) / 32, 128, 7)
+    } else {
+        go(g_k_mm_q6k_tc, (rows + 63) / 64, (ntok + 31) / 32, 128, 7)
+    }
+    mut ok = cuda_get(gd.ptr, dd, ntok * rows * 4)
+    check(ok && same_bits(cd.ptr, gd.ptr, ntok * rows * 4), format("{what}: the products on the tensor cores"))
     cuda_free(dw)
     cuda_free(dk)
     cuda_free(dx)
@@ -550,6 +561,30 @@ fn bench() {
             }
             let gbs = bytes / ns
             println(format("Q{kind}_K {rows} x {cols}, a token: {ns} ns, {gbs} GB/s of the file's blocks"))
+            // 512 tokens, by warps of 4 tokens and on the tensor cores
+            let nt = 512
+            let xk2 = cuda_alloc(nt * nb * 304)
+            let dd2 = cuda_alloc(nt * rows * 4)
+            cuda_zero(xk2, nt * nb * 304)
+            mut g_args[0] = dd2
+            mut g_args[2] = xk2
+            mut g_args[5] = nt
+            let ktc = g_k_mm_q4k_tc
+            if kind == 6 {
+                mut ktc = g_k_mm_q6k_tc
+            }
+            cuda_mark(0)
+            go(k, (rows + 3) / 4, nt / 4, 128, 7)
+            cuda_mark(1)
+            go(ktc, (rows + 63) / 64, nt / 32, 128, 7)
+            cuda_mark(2)
+            let n1 = cuda_elapsed(0, 1)
+            let n2 = cuda_elapsed(1, 2)
+            let g1 = rows * cols / 1000 * nt / n1
+            let g2 = rows * cols / 1000 * nt / n2
+            println(format("  512 tokens: {n1} ns ({g1} T MAC/s); on the tensor cores {n2} ns ({g2} T MAC/s)"))
+            cuda_free(xk2)
+            cuda_free(dd2)
             cuda_free(w)
             cuda_free(xk)
             cuda_free(dd)
@@ -577,6 +612,8 @@ fn main() (r: i64) {
     mut g_k_mm_q8_tc = cuda_kernel(m, "k_mm_q8_tc")
     mut g_k_mm_q40 = cuda_kernel(m, "k_mm_q40")
     mut g_k_mm_q4k = cuda_kernel(m, "k_mm_q4k")
+    mut g_k_mm_q4k_tc = cuda_kernel(m, "k_mm_q4k_tc")
+    mut g_k_mm_q6k_tc = cuda_kernel(m, "k_mm_q6k_tc")
     mut g_k_mm_q6k = cuda_kernel(m, "k_mm_q6k")
     mut g_k_q6k_pad = cuda_kernel(m, "k_q6k_pad")
     mut g_k_q40_split = cuda_kernel(m, "k_q40_split")
@@ -600,7 +637,8 @@ fn main() (r: i64) {
         check_q8(shapes[i], shapes[i + 1], shapes[i + 2])
         mut i = i + 3
     }
-    let kshapes = [3, 256, 1, 7, 512, 3, 64, 2560, 1, 9, 1280, 5, 130, 5120, 1, 4, 5376, 6, 33, 1536, 9]
+    let kshapes = [3, 256, 1, 7, 512, 3, 64, 2560, 1, 9, 1280, 5, 130, 5120, 1, 4, 5376, 6, 33, 1536, 9,
+                   70, 2560, 33, 129, 1536, 64, 65, 6656, 17]
     mut i = 0
     while i < kshapes.len {
         check_k(4, kshapes[i], kshapes[i + 1], kshapes[i + 2])

@@ -20,8 +20,11 @@
 // the sums of 16), and Q4_0 blocks a q8 vector, as vec_matvec_q4k,
 // vec_matvec_q6k and vec_matvec_q4_0 do.  So every product is the CPU
 // engine's to the last bit, and a token's numbers do not depend on how
-// many tokens a block has.  bf16 and f32 matrices (--bf16) multiply an
-// f32 vector, in an order of their own (the same for every block).
+// many tokens a block has.  Blocks of many tokens take the tensor cores
+// (k_mm_q8_tc, k_mm_q4k_tc, k_mm_q6k_tc): an mma's whole numbers are
+// exact, and the terms go into the sums in the same order.  bf16 and f32
+// matrices (--bf16) multiply an f32 vector, in an order of their own
+// (the same for every block).
 //
 // Every kernel computes a token's numbers the same way whatever the
 // block it comes in: the norms by a row of their own, the attention of a
@@ -875,6 +878,243 @@ EXT void k_mm_q6k(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int
 		}
 		if (lane < nt)
 			dst[(t0 + lane) * dstride + r] = lane == 0 ? total[0] : lane == 1 ? total[1] : lane == 2 ? total[2] : total[3];
+	}
+}
+
+__device__ __forceinline__ void mma_s8_k16(int *c, const unsigned *a, unsigned b)
+{
+	asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 "
+		     "{%0, %1, %2, %3}, {%4, %5}, {%6}, {%7, %8, %9, %10};\n"
+		     : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
+		     : "r"(a[0]), "r"(a[1]), "r"(b), "r"(0), "r"(0), "r"(0), "r"(0));
+}
+
+// Q4_K times q8k for blocks of many tokens, on the tensor cores: the
+// numbers of k_mm_q4k, to the bit.  Each part of 32 values of a block is
+// an mma of m16n8k32 (the 4-bit numbers as bytes); a part's whole number
+// times its scale is added to the block's S, the mins times the vector's
+// sums to its M (whole numbers, exact), and the block's term to the
+// row's sum in the order of the blocks.  Tiles as k_mm_q8_tc.
+EXT void __launch_bounds__(128) k_mm_q4k_tc(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int cols,
+				    int ntok, long dstride)
+{
+	int lane = threadIdx.x & 31, g = lane >> 2, q = lane & 3;
+	long r0 = ((long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * 8 * TC_N;
+	long t0 = (long)blockIdx.y * 16 * TC_M;
+	if (r0 >= rows)
+		return;
+	int nb = cols >> 8;
+	float tot[TC_E];
+	for (int e = 0; e < TC_E; e++)
+		tot[e] = 0.0f;
+	for (int b = 0; b < nb; b++) {
+		int S[TC_E], M[TC_E];
+		for (int e = 0; e < TC_E; e++) {
+			S[e] = 0;
+			M[e] = 0;
+		}
+		// the thread's rows: their blocks, scales and mins
+		const uint8_t *blk[TC_N][2];
+		int sc[TC_N][2][8], mn[TC_N][2][8];
+		float d[TC_N][2], dm[TC_N][2];
+		for (int n = 0; n < TC_N; n++) {
+			for (int i = 0; i < 2; i++) {
+				long r = r0 + 8 * n + 2 * q + i;
+				if (r >= rows)
+					r = rows - 1;
+				blk[n][i] = w + (r * nb + b) * 144;
+				for (int k = 0; k < 8; k++)
+					q4k_scale(blk[n][i] + 4, k, &sc[n][i][k], &mn[n][i][k]);
+				d[n][i] = __half2float(*(const __half *)blk[n][i]);
+				dm[n][i] = __half2float(*(const __half *)(blk[n][i] + 2));
+			}
+		}
+		// the tokens' blocks: their scales and the sums of 16
+		float e[TC_M][2];
+		int xs[TC_M][2][8];
+		const uint8_t *xb[TC_M][2];
+		bool tin[TC_M][2];
+		for (int m = 0; m < TC_M; m++) {
+			for (int i = 0; i < 2; i++) {
+				long t = t0 + 16 * m + g + 8 * i;
+				tin[m][i] = t < ntok;
+				xb[m][i] = xq + ((tin[m][i] ? t : 0) * (long)nb + b) * 304;
+				e[m][i] = tin[m][i] ? *(const float *)(xb[m][i] + 288) : 0.0f;
+				const int16_t *s16 = (const int16_t *)(xb[m][i] + 256);
+				for (int k = 0; k < 8; k++)
+					xs[m][i][k] = tin[m][i] ? s16[2 * k] + s16[2 * k + 1] : 0;
+			}
+		}
+		for (int k = 0; k < 8; k++) {
+			unsigned a[TC_M][4], bb[TC_N][2];
+			for (int m = 0; m < TC_M; m++) {
+				const uint8_t *xa = xb[m][0] + 32 * k + 4 * q;
+				const uint8_t *xc = xb[m][1] + 32 * k + 4 * q;
+				a[m][0] = tin[m][0] ? *(const unsigned *)xa : 0;
+				a[m][1] = tin[m][1] ? *(const unsigned *)xc : 0;
+				a[m][2] = tin[m][0] ? *(const unsigned *)(xa + 16) : 0;
+				a[m][3] = tin[m][1] ? *(const unsigned *)(xc + 16) : 0;
+			}
+			int sh = 4 * (k & 1);
+			for (int n = 0; n < TC_N; n++) {
+				// the B of the mma: column g is row r0 + 8 n + g
+				long rw = r0 + 8 * n + g;
+				const uint8_t *bw = w + ((rw < rows ? rw : rows - 1) * nb + b) * 144 + 16 + 32 * (k >> 1) + 4 * q;
+				unsigned u0 = *(const unsigned *)bw, u1 = *(const unsigned *)(bw + 16);
+				bb[n][0] = rw < rows ? (u0 >> sh) & 0x0f0f0f0fu : 0;
+				bb[n][1] = rw < rows ? (u1 >> sh) & 0x0f0f0f0fu : 0;
+			}
+			for (int m = 0; m < TC_M; m++) {
+				for (int n = 0; n < TC_N; n++) {
+					int c[4];
+					mma_s8(c, a[m], bb[n]);
+					int *ss = S + (m * TC_N + n) * 4;
+					for (int i = 0; i < 4; i++)
+						ss[i] += sc[n][i & 1][k] * c[i];
+				}
+			}
+		}
+		for (int m = 0; m < TC_M; m++) {
+			for (int n = 0; n < TC_N; n++) {
+				for (int i = 0; i < 4; i++) {
+					int ti = i >> 1, ri = i & 1;
+					int mm = 0;
+					for (int k = 0; k < 8; k++)
+						mm += mn[n][ri][k] * xs[m][ti][k];
+					int at = (m * TC_N + n) * 4 + i;
+					M[at] = mm;
+					float t2 = __fmul_rn(__fmul_rn(d[n][ri], e[m][ti]), (float)S[at]);
+					float t4 = __fmul_rn(__fmul_rn(dm[n][ri], e[m][ti]), (float)M[at]);
+					tot[at] = __fadd_rn(tot[at], __fsub_rn(t2, t4));
+				}
+			}
+		}
+	}
+	for (int m = 0; m < TC_M; m++) {
+		for (int n = 0; n < TC_N; n++) {
+			for (int i = 0; i < 4; i++) {
+				long t = t0 + 16 * m + g + 8 * (i >> 1);
+				long r = r0 + 8 * n + 2 * q + (i & 1);
+				if (t < ntok && r < rows)
+					dst[t * dstride + r] = tot[(m * TC_N + n) * 4 + i];
+			}
+		}
+	}
+}
+
+// Q6_K (in blocks of CU_Q6K_PAD bytes) times q8k for blocks of many
+// tokens, on the tensor cores: the numbers of k_mm_q6k, to the bit.  Each
+// part of 16 values (a scale of its own) is an mma of m16n8k16 of the
+// 6-bit numbers (q + 32, 0 .. 63) as bytes; S of a block is the sum of
+// the scales times (the part's whole number less 32 times the vector's
+// sum of the part), and the blocks' terms are added in their order.
+EXT void __launch_bounds__(128) k_mm_q6k_tc(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int cols,
+				    int ntok, long dstride)
+{
+	int lane = threadIdx.x & 31, g = lane >> 2, q = lane & 3;
+	long r0 = ((long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * 8 * TC_N;
+	long t0 = (long)blockIdx.y * 16 * TC_M;
+	if (r0 >= rows)
+		return;
+	int nb = cols >> 8;
+	float tot[TC_E];
+	for (int e = 0; e < TC_E; e++)
+		tot[e] = 0.0f;
+	for (int b = 0; b < nb; b++) {
+		int S[TC_E];
+		for (int e = 0; e < TC_E; e++)
+			S[e] = 0;
+		float d[TC_N][2];
+		unsigned scw[TC_N][2][4];      // the 16 scales of a row, 4 a word
+		for (int n = 0; n < TC_N; n++) {
+			for (int i = 0; i < 2; i++) {
+				long r = r0 + 8 * n + 2 * q + i;
+				if (r >= rows)
+					r = rows - 1;
+				const uint8_t *bl = w + (r * nb + b) * 224;
+				uint4 sv = *(const uint4 *)(bl + 192);
+				scw[n][i][0] = sv.x;
+				scw[n][i][1] = sv.y;
+				scw[n][i][2] = sv.z;
+				scw[n][i][3] = sv.w;
+				d[n][i] = __half2float(*(const __half *)(bl + 208));
+			}
+		}
+		float e[TC_M][2];
+		const uint8_t *xb[TC_M][2];
+		bool tin[TC_M][2];
+		for (int m = 0; m < TC_M; m++) {
+			for (int i = 0; i < 2; i++) {
+				long t = t0 + 16 * m + g + 8 * i;
+				tin[m][i] = t < ntok;
+				xb[m][i] = xq + ((tin[m][i] ? t : 0) * (long)nb + b) * 304;
+				e[m][i] = tin[m][i] ? *(const float *)(xb[m][i] + 288) : 0.0f;
+			}
+		}
+#pragma unroll
+		for (int k = 0; k < 16; k++) {
+			// values v = 16 k + 4 q + j of the block: half h, i, l
+			int v = 16 * k + 4 * q;
+			int h = v >> 7, vv = v & 127, l = vv & 31, i2 = vv >> 5;
+			unsigned a[TC_M][2], bb[TC_N];
+			for (int m = 0; m < TC_M; m++) {
+				a[m][0] = tin[m][0] ? *(const unsigned *)(xb[m][0] + 16 * k + 4 * q) : 0;
+				a[m][1] = tin[m][1] ? *(const unsigned *)(xb[m][1] + 16 * k + 4 * q) : 0;
+			}
+			for (int n = 0; n < TC_N; n++) {
+				long rw = r0 + 8 * n + g;
+				const uint8_t *bl = w + ((rw < rows ? rw : rows - 1) * nb + b) * 224;
+				unsigned lo = *(const unsigned *)(bl + 64 * h + l + 32 * (i2 & 1));
+				unsigned hi = *(const unsigned *)(bl + 128 + 32 * h + l);
+				unsigned u = ((lo >> (i2 < 2 ? 0 : 4)) & 0x0f0f0f0fu) | (((hi >> (2 * i2)) & 0x03030303u) << 4);
+				bb[n] = rw < rows ? u : 0;
+			}
+			for (int m = 0; m < TC_M; m++) {
+				for (int n = 0; n < TC_N; n++) {
+					int c[4];
+					mma_s8_k16(c, a[m], bb[n]);
+					int *ss = S + (m * TC_N + n) * 4;
+					for (int i = 0; i < 4; i++) {
+						int sck = (int)(signed char)(scw[n][i & 1][k >> 2] >> (8 * (k & 3)));
+						ss[i] += sck * c[i];
+					}
+				}
+			}
+		}
+		// less 32 times the scales times the vector's sums of 16
+		for (int m = 0; m < TC_M; m++) {
+			for (int ti = 0; ti < 2; ti++) {
+				int xs[16];
+				const int16_t *s16 = (const int16_t *)(xb[m][ti] + 256);
+#pragma unroll
+				for (int k = 0; k < 16; k++)
+					xs[k] = tin[m][ti] ? s16[k] : 0;
+				for (int n = 0; n < TC_N; n++) {
+					for (int ri = 0; ri < 2; ri++) {
+						int corr = 0;
+#pragma unroll
+						for (int k = 0; k < 16; k++)
+							corr += (int)(signed char)(scw[n][ri][k >> 2] >> (8 * (k & 3))) * xs[k];
+						S[(m * TC_N + n) * 4 + 2 * ti + ri] -= 32 * corr;
+					}
+				}
+			}
+		}
+		for (int at = 0; at < TC_E; at++) {
+			int m = at / (TC_N * 4), n = (at / 4) % TC_N, i = at & 3;
+			float t2 = __fmul_rn(__fmul_rn(d[n][i & 1], e[m][i >> 1]), (float)S[at]);
+			tot[at] = __fadd_rn(tot[at], t2);
+		}
+	}
+	for (int m = 0; m < TC_M; m++) {
+		for (int n = 0; n < TC_N; n++) {
+			for (int i = 0; i < 4; i++) {
+				long t = t0 + 16 * m + g + 8 * (i >> 1);
+				long r = r0 + 8 * n + 2 * q + (i & 1);
+				if (t < ntok && r < rows)
+					dst[t * dstride + r] = tot[(m * TC_N + n) * 4 + i];
+			}
+		}
 	}
 }
 
