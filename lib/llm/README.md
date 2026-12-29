@@ -507,8 +507,9 @@ itself:
 takes the GPU 6.2 ms, of which the products, at about 1.5 TB/s of the
 1.6 its memory has, are some 3.5 ms; the relay launches its 760
 kernels in 0.9 ms while the GPU runs them. A prompt of 30,000 tokens
-(`--max-pos 32768`) takes about 14 s: the attention of a long prompt is
-the GPU's cores' work, not yet the tensor cores'.
+(`--max-pos 32768`) takes 17 s, and a token after it 12 ms: the
+attention of a long prompt is the work of the GPU's cores, not yet of
+its tensor cores.
 
 | Option or variable | |
 |---|---|
