@@ -15,12 +15,13 @@
 //            (--bf16)
 //   MF_F32   f32 values: where they lie in the file, or, for f16 and fp8
 //            weights with --bf16, a copy
-//   MF_Q4K   the Q4_K blocks of a GGUF file (safetensors.al, "Blocks")
-//            where they lie in the file, never copied: the default for
-//            them (with --bf16 they become an f32 copy).  The vector is
-//            made q8k (blocks of 256 values with one scale, and the sums
-//            of their bytes; dfvm/ASSEMBLY.md, "8-bit vectors of 256")
-//            before each product
+//   MF_Q4K   the Q4_K, Q6_K or Q4_0 blocks of a GGUF file
+//   MF_Q6K   (safetensors.al, "Blocks") where they lie in the file, never
+//   MF_Q40   copied: the default for them (with --bf16 they become an
+//            f32 copy).  The vector is made q8k (blocks of 256 values
+//            with one scale, and the sums of their bytes; dfvm/
+//            ASSEMBLY.md, "8-bit vectors of 256") for Q4_K and Q6_K, q8
+//            for Q4_0, before each product
 //
 // The Q8_0 blocks of a GGUF file become an 8-bit copy as other weights
 // do, without a rounding: a block of 32 has a scale and a byte for each
@@ -37,6 +38,8 @@ const MF_Q8 = 1
 const MF_BF16 = 2
 const MF_F32 = 3
 const MF_Q4K = 4
+const MF_Q6K = 5
+const MF_Q40 = 6
 
 const FP8_BLOCK = 128
 
@@ -73,9 +76,9 @@ fn q8k_size(n: i64) (r: i64) {
 // 1 q8, 2 q8k, 0 nothing (floats).
 fn form_vec(form: i64) (r: i64) {
     mut r = 0
-    if form == MF_Q8 {
+    if form == MF_Q8 || form == MF_Q40 {
         mut r = 1
-    } else if form == MF_Q4K {
+    } else if form == MF_Q4K || form == MF_Q6K {
         mut r = 2
     }
 }
@@ -89,6 +92,18 @@ fn form_row(form: i64, cols: i64) (r: i64) {
         mut r = q8_size(cols)
     } else if form == MF_Q4K {
         mut r = st_span(ST_Q4_K, cols)
+    } else if form == MF_Q6K {
+        mut r = st_span(ST_Q6_K, cols)
+    } else if form == MF_Q40 {
+        mut r = st_span(ST_Q4_0, cols)
+    }
+}
+
+// 1 for the forms of the blocks of GGUF files.
+fn form_blocks(form: i64) (r: i64) {
+    mut r = 0
+    if form == MF_Q4K || form == MF_Q6K || form == MF_Q40 {
+        mut r = 1
     }
 }
 
@@ -188,9 +203,14 @@ fn mat_ready(m: i64) (r: i64) {
     let rows: i64 = g_mats[m].rows
     let cols: i64 = g_mats[m].cols
     let ty: i64 = g_mats[m].ty
-    if g_q8 == 1 && ty == ST_Q4_K {
+    if g_q8 == 1 && (ty == ST_Q4_K || ty == ST_Q6_K || ty == ST_Q4_0) {
         mut g_mats[m].w = g_mats[m].src
         mut g_mats[m].form = MF_Q4K
+        if ty == ST_Q6_K {
+            mut g_mats[m].form = MF_Q6K
+        } else if ty == ST_Q4_0 {
+            mut g_mats[m].form = MF_Q40
+        }
     } else if g_q8 == 1 && g_mats[m].keep == 0 {
         let bytes: i64 = rows * q8_size(cols)
         let q: i64 = __malloc(bytes + 64)
@@ -479,7 +499,7 @@ fn job_add_groups(dst: i64, m: i64, x: i64, xs: i64, groups: i64, per: i64, cols
     if g_mats[m].rows != groups * per || g_mats[m].cols != cols {
         mut r = fail("a matrix is not of the size it is used with")
     }
-    if form == MF_Q4K {
+    if form_blocks(form) == 1 {
         mut r = fail("latent attention with matrices of a GGUF file is not built")
     }
     let row_bytes: i64 = form_row(form, cols)
@@ -679,6 +699,10 @@ fn rows_mv(form: i64, dst: i64, w: i64, r0: i64, n: i64, cols: i64, x: i64, xq: 
         }
     } else if form == MF_Q4K {
         mut r = __vec_matvec_q4k(dst, w + r0 * form_row(form, cols), xq, n, cols)
+    } else if form == MF_Q6K {
+        mut r = __vec_matvec_q6k(dst, w + r0 * form_row(form, cols), xq, n, cols)
+    } else if form == MF_Q40 {
+        mut r = __vec_matvec_q4_0(dst, w + r0 * form_row(form, cols), xq, n, cols)
     } else if form == MF_BF16 {
         if g_alang_k == 1 {
             mut r = kmatvec_bf16(view([f32], dst, n), view([bf16], w + r0 * cols * 2, n * cols), view([f32], x, cols))
@@ -779,7 +803,7 @@ fn job_rows_block(t: i64, dst: i64, ud: i64, r0: i64, n: i64) (r: i64) {
     let form: i64 = __mem_load(t + T_FORM)
     let o: [f32] = view([f32], dst, (nt - 1) * os + n)
     let u: [f32] = view([f32], ud, (nt - 1) * os + n)
-    if form == MF_Q4K {
+    if form_blocks(form) == 1 {
         // the vectors one after the other over the rows of the piece
         let b: i64 = 0
         while b < nt {

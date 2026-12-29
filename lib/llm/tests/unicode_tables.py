@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Write lib/llm/unicode.al: which characters are letters, numbers and
-marks, as the tokenizers library takes them (its regular expressions'
-\\p{L}, \\p{N} and \\p{M}), so that the library's tokenizer splits a
-text where tokenizers does.
+marks, and which letters are capitals and small letters, as the
+tokenizers library takes them (its regular expressions' \\p{L}, \\p{N},
+\\p{M}, [\\p{Lu}\\p{Lt}] and \\p{Ll}), so that the library's tokenizer
+splits a text where tokenizers does.
 
     unicode_tables.py [OUT]        (OUT: lib/llm/unicode.al)
 
@@ -66,6 +67,8 @@ def main():
     letters = ranges(classify(r"\p{L}"))
     numbers = ranges(classify(r"\p{N}"))
     marks = ranges(classify(r"\p{M}"))
+    upper = ranges(classify(r"[\p{Lu}\p{Lt}]"))
+    lower = ranges(classify(r"\p{Ll}"))
     if marks[0][0] < 768:
         raise SystemExit("unicode_tables.py: a mark below U+0300, which uni_mark takes for none")
     spaces = classify(r"\s")
@@ -85,10 +88,18 @@ def main():
 //   uni_space(c)    1 when it is white space
 //   uni_mark(c)     1 when it is a mark (an accent or another character
 //                   that goes with the one before it)
+//   uni_upper(c)    1 when it is a capital letter (\\p{Lu}, and \\p{Lt},
+//                   such as Dz)
+//   uni_lower(c)    1 when it is a small letter (\\p{Ll}); a letter that
+//                   is neither (\\p{Lm}, \\p{Lo}: of scripts without
+//                   capitals) counts as both in the expression of GPT-4o
+//                   (bytelevel.al)
 
 let g_uni_letters: [i64]    // ranges: first and behind the last, ascending
 let g_uni_numbers: [i64]
 let g_uni_marks: [i64]
+let g_uni_upper: [i64]
+let g_uni_lower: [i64]
 
 // The numbers of the text s (for every range: how far it starts behind
 // the end of the one before, and its length) as ranges into t from n on:
@@ -108,8 +119,8 @@ fn uni_ranges(t: [i64], n: i64, s: string) (r: i64) {
         if i < v.len {
             mut c = v[i]
         }
-        if c >= 48 && c <= 57 {
-            mut x = x * 10 + c - 48
+        if c >= '0' && c <= '9' {
+            mut x = x * 10 + c - '0'
             mut have = 1
         } else if have == 1 {
             if k % 2 == 0 {
@@ -149,7 +160,7 @@ fn uni_in(t: [i64], c: i64) (r: i64) {
 fn uni_letter(c: i64) (r: i64) {
     if c < 128 {
         mut r = 0
-        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
             mut r = 1
         }
         return
@@ -163,7 +174,7 @@ fn uni_letter(c: i64) (r: i64) {
 fn uni_number(c: i64) (r: i64) {
     if c < 128 {
         mut r = 0
-        if c >= 48 && c <= 57 {
+        if c >= '0' && c <= '9' {
             mut r = 1
         }
         return
@@ -192,6 +203,34 @@ fn uni_mark(c: i64) (r: i64) {
     mut r = uni_in(g_uni_marks, c)
 }
 
+fn uni_upper(c: i64) (r: i64) {
+    if c < 128 {
+        mut r = 0
+        if c >= 'A' && c <= 'Z' {
+            mut r = 1
+        }
+        return
+    }
+    if g_uni_upper.len == 0 {
+        mut g_uni_upper = uni_upper_table()
+    }
+    mut r = uni_in(g_uni_upper, c)
+}
+
+fn uni_lower(c: i64) (r: i64) {
+    if c < 128 {
+        mut r = 0
+        if c >= 'a' && c <= 'z' {
+            mut r = 1
+        }
+        return
+    }
+    if g_uni_lower.len == 0 {
+        mut g_uni_lower = uni_lower_table()
+    }
+    mut r = uni_in(g_uni_lower, c)
+}
+
 '''
     with open(out, "w") as f:
         f.write(head)
@@ -200,6 +239,10 @@ fn uni_mark(c: i64) (r: i64) {
         f.write(table("uni_number_table", "The numbers", numbers))
         f.write("\n")
         f.write(table("uni_mark_table", "The marks", marks))
+        f.write("\n")
+        f.write(table("uni_upper_table", "The capitals", upper))
+        f.write("\n")
+        f.write(table("uni_lower_table", "The small letters", lower))
     return 0
 
 

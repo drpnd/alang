@@ -16,7 +16,9 @@ repository's text, in the forms the library has: GLM's and Llama 3's
 (the regular expression of cl100k, ignore_merges; styles glm and
 llama3, which differ in their special tokens), Qwen's (one number a
 piece; style qwen), Qwen 3.5's (Qwen's with marks in words; style
-qwen35) and GPT-2's (ByteLevel with its own expression; style gpt2).  With files (the tokenizer.json of zai-org/GLM-5.3,
+qwen35), GPT-2's (ByteLevel with its own expression; style gpt2) and
+GPT-4o's (o200k: words by their capitals with the endings of English;
+style gpt4o, as Muse Glimmer has it).  With files (the tokenizer.json of zai-org/GLM-5.3,
 Qwen/Qwen3-8B, ...) it checks those.  --make writes one of the small
 tokenizers (for chat_check.py).  Needs python3 with tokenizers.
 
@@ -42,6 +44,10 @@ QWEN = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|"
         r" ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+")
 QWEN35 = (r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}|"
           r" ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+")
+O200K = (r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+"
+         r"(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+"
+         r"[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|"
+         r"\s*[\r\n]+|\s+(?!\S)|\s+")
 
 SAMPLES = [
     "Hello", "The capital of France is", " leading space", "two  spaces", "line1\nline2",
@@ -55,10 +61,14 @@ SAMPLES = [
     "    indented code\n        more", "trailing spaces   \n   next", " ", "  ", "\r\n", "'", "''s", " 's", "'S",
     "😀😃😄 👍🏽 🇯🇵", "x²+y³=z⁴", "１２３ ｆｕｌｌ ｗｉｄｔｈ", "\x01\x02 control \x7f", "tab\tend\t",
     "q\u0301 x\u0308y \u0301alone .\u0301. (\u20dd) 1\u0301", "مَرْحَبًا بِكُمْ", "नमस्ते दुनिया", "ক্ষমা",
+    "HTTPServer XMLHttpRequest McDonald's DON'T HELLO'S x'S iPhone ABCdef aBC A", "ǅemal ǈubljana ǅ",
+    "ʰʲello ʰ ǂǃ 日本Tokyo Tokyo日本 ÉCOLE École", "a/b//c\n/ x!/\n !!/ /", "A\u0301B\u0301c Ä\u0308",
+    "x\u0301Y y\u0301 \u0301A",
 ]
 ALPHABET = list("abcXYZ  \n\r\t'.,!?-_()[]0123456789") + ["é", "日", "本", "語", "😀", "\u3000", "\u00a0", "'s", "'ll",
                                                            " the", "ing", "٣", "ⅷ", "\u2028", "α", "β",
-                                                           "\u0301", "\u093f", "\u0651", "\u20dd"]
+                                                           "\u0301", "\u093f", "\u0651", "\u20dd", "A", "Q",
+                                                           "ǅ", "ʰ", "/", "É"]
 
 
 def make_tokenizer(path, style):
@@ -70,7 +80,7 @@ def make_tokenizer(path, style):
         except OSError:
             pass
     corpus = text.split("\n") + SAMPLES * 5
-    regex = {"qwen": QWEN, "qwen35": QWEN35}.get(style, CL100K)
+    regex = {"qwen": QWEN, "qwen35": QWEN35, "gpt4o": O200K}.get(style, CL100K)
     tok = Tokenizer(models.BPE(ignore_merges=style != "gpt2"))
     if style == "gpt2":
         tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=True)
@@ -99,6 +109,8 @@ def make_tokenizer(path, style):
         "qwen35": (("<|endoftext|>", True), ("<|im_start|>", True), ("<|im_end|>", True),
                    ("<tool_call>", False), ("</tool_call>", False), ("<think>", False), ("</think>", False)),
         "gpt2": (("<|endoftext|>", True), ("<|im_start|>", True), ("<|im_end|>", True)),
+        "gpt4o": (("<|begin_of_text|>", True), ("<|end_of_text|>", True), ("<|start|>", True),
+                  ("<|message|>", True), ("<|eom|>", True), ("<|eot|>", True)),
     }[style]
     for k, (t, special) in enumerate(specials):
         added.append({"id": n + k, "content": t, "single_word": False, "lstrip": False,
@@ -195,11 +207,12 @@ def main():
     else:
         work = tempfile.mkdtemp()
         atexit.register(shutil.rmtree, work, ignore_errors=True)
-        for style in ("glm", "llama3", "qwen", "qwen35", "gpt2"):
+        for style in ("glm", "llama3", "qwen", "qwen35", "gpt2", "gpt4o"):
             path = os.path.join(work, style + ".json")
             make_tokenizer(path, style)
             fails += check(exe, path, "a tokenizer in the form of " + {"glm": "GLM", "llama3": "Llama 3", "qwen": "Qwen",
-                                                                       "qwen35": "Qwen 3.5", "gpt2": "GPT-2"}[style])
+                                                                       "qwen35": "Qwen 3.5", "gpt2": "GPT-2",
+                                                                       "gpt4o": "GPT-4o (Muse Glimmer)"}[style])
     return 1 if fails else 0
 
 

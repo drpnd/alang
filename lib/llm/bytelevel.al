@@ -28,6 +28,13 @@
 //   GPT-2 (ByteLevel with use_regex)
 //     's|'t|'re|'ve|'m|'ll|'d |  ?\p{L}+ |  ?\p{N}+ |  ?[^\s\p{L}\p{N}]+
 //     | \s+(?!\S) | \s+
+//   GPT-4o (o200k; Llama 4, Muse Glimmer): words by their capitals, with
+//   the endings of English behind them
+//     [^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+
+//       (?i:'s|'t|'re|'ve|'m|'ll|'d)?
+//     | [^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*
+//       (?i:'s|'t|'re|'ve|'m|'ll|'d)?
+//     | \p{N}{1,3} |  ?[^\s\p{L}\p{N}]+[\r\n/]* | \s*[\r\n]+ | \s+(?!\S) | \s+
 //
 // At every place the first of the alternatives that matches is taken, as
 // the library of regular expressions does (not the longest).  Letters,
@@ -50,6 +57,8 @@ let g_bl_digits: i64 = 0    // the most numbers of a piece; 0: any number of
 let g_bl_lines: i64 = 0     // 1: \r and \n end a piece of signs, and
                             // white space up to its last \r or \n is a piece
 let g_bl_marks: i64 = 0     // 1: marks are part of words and not signs
+let g_bl_case: i64 = 0      // 1: the words of GPT-4o, by their capitals (bl_case)
+let g_bl_slash: i64 = 0     // 1: a / ends a piece of signs as \r and \n do
 let g_u8_len: i64 = 0       // the bytes of the character utf8_at read
 
 // The code of the character of s at p, with its bytes in g_u8_len; a byte
@@ -152,6 +161,115 @@ fn bl_word(s: [u8], p: i64) (r: i64) {
     }
 }
 
+// === The words of GPT-4o ===
+//
+// A word is one character that may lead it (no letter, number, \r or
+// \n), or none, then by the first of these that matches: capitals and
+// letters of both kinds as many as there are, then small letters and
+// letters of both kinds, at least one (CASE_LOW); or capitals and letters
+// of both kinds, at least one, then small letters and letters of both
+// kinds (CASE_HIGH); then 's, 't, 're, 've, 'm, 'll or 'd, if it is there,
+// in capitals too.  Letters of both kinds are those of scripts without
+// capitals and the marks.  As the expression backtracks, the first form
+// ends its capitals at the last letter of both kinds among them, when no
+// small letter follows them.
+
+const CASE_UPPER = 1        // \p{Lu}, \p{Lt}
+const CASE_LOWER = 2        // \p{Ll}
+const CASE_BOTH = 3         // \p{Lm}, \p{Lo}, \p{M}
+const CASE_LOW = 1          // [U]*[L]+
+const CASE_HIGH = 2         // [U]+[L]*
+
+// CASE_* of the character of s at p (its bytes in g_u8_len), 0 for
+// another one or the end.
+fn bl_case_at(s: [u8], p: i64) (r: i64) {
+    mut r = 0
+    mut g_u8_len = 0
+    if p < s.len {
+        let c: i64 = utf8_at(s, p)
+        if uni_letter(c) == 1 {
+            if uni_upper(c) == 1 {
+                mut r = CASE_UPPER
+            } else if uni_lower(c) == 1 {
+                mut r = CASE_LOWER
+            } else {
+                mut r = CASE_BOTH
+            }
+        } else if uni_mark(c) == 1 {
+            mut r = CASE_BOTH
+        }
+    }
+}
+
+// Where a word of the form form (CASE_LOW, CASE_HIGH) that starts at q
+// ends, before its ending of English; -1 when there is none.
+fn bl_case_word(s: [u8], q: i64, form: i64) (r: i64) {
+    // the capitals and letters of both kinds, and the last of both kinds
+    let e: i64 = q
+    let both: i64 = -1
+    let k: i64 = bl_case_at(s, e)
+    while k == CASE_UPPER || k == CASE_BOTH {
+        if k == CASE_BOTH {
+            mut both = e
+        }
+        mut e = e + g_u8_len
+        mut k = bl_case_at(s, e)
+    }
+    mut r = -1
+    let start: i64 = -1
+    if form == CASE_LOW {
+        if k == CASE_LOWER {
+            mut start = e
+        } else {
+            mut start = both
+        }
+    } else if e > q {
+        mut start = e
+    }
+    if start >= 0 {
+        mut r = start
+        mut k = bl_case_at(s, r)
+        while k == CASE_LOWER || k == CASE_BOTH {
+            mut r = r + g_u8_len
+            mut k = bl_case_at(s, r)
+        }
+    }
+}
+
+// Where the word of GPT-4o that starts at p (whose character has the
+// class cl, l0 bytes and the first byte c0) ends, its ending included;
+// -1 when no word starts there.
+fn bl_case(s: [u8], p: i64, cl: i64, l0: i64, c0: i64) (r: i64) {
+    let c: i64 = utf8_at(s, p)
+    let letter: i64 = uni_letter(c)
+    let mark: i64 = uni_mark(c)
+    mut r = -1
+    if letter == 1 {
+        mut r = bl_case_word(s, p, CASE_LOW)
+        if r < 0 {
+            mut r = bl_case_word(s, p, CASE_HIGH)
+        }
+    } else if cl != BL_NUMBER && c0 != '\r' && c0 != '\n' {
+        // the character may lead the word
+        mut r = bl_case_word(s, p + l0, CASE_LOW)
+        if r < 0 && mark == 1 {
+            mut r = bl_case_word(s, p, CASE_LOW)
+        }
+        if r < 0 {
+            mut r = bl_case_word(s, p + l0, CASE_HIGH)
+        }
+    }
+    if r >= 0 && r < s.len && s[r] == '\'' {
+        let a: i64 = bl_low(s, r + 1)
+        let b: i64 = bl_low(s, r + 2)
+        if a == 's' || a == 't' || a == 'm' || a == 'd' {
+            mut r = r + 2
+        } else if (a == 'r' && b == 'e') || (a == 'v' && b == 'e') || (a == 'l' && b == 'l') {
+            mut r = r + 3
+        }
+    }
+}
+
 // Where the piece of s that starts at p (below s.len) ends.
 fn bl_next(s: [u8], p: i64) (r: i64) {
     if g_bl_split == 0 {
@@ -160,8 +278,14 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     let cl: i64 = bl_at(s, p)
     let l0: i64 = g_u8_len
     let c0: i64 = s[p]
+    if g_bl_case == 1 {
+        mut r = bl_case(s, p, cl, l0, c0)
+        if r >= 0 {
+            return
+        }
+    }
     // 's 't 're 've 'm 'll 'd
-    if c0 == '\'' {
+    if c0 == '\'' && g_bl_case == 0 {
         let a: i64 = bl_low(s, p + 1)
         let b: i64 = bl_low(s, p + 2)
         if a == 's' || a == 't' || a == 'm' || a == 'd' {
@@ -175,7 +299,9 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     // space); a word that starts with a mark is the same whether the
     // mark leads or not
     let q: i64 = -1
-    if bl_wordy(cl) == 1 {
+    if g_bl_case == 1 {
+        // (no word starts here)
+    } else if bl_wordy(cl) == 1 {
         mut q = p
     } else if g_bl_lead == 1 {
         if cl != BL_NUMBER && c0 != '\r' && c0 != '\n' {
@@ -217,7 +343,7 @@ fn bl_next(s: [u8], p: i64) (r: i64) {
     if bl_at(s, q) == BL_OTHER {
         mut r = bl_run(s, q, BL_OTHER)
         if g_bl_lines == 1 {
-            while r < s.len && (s[r] == '\r' || s[r] == '\n') {
+            while r < s.len && (s[r] == '\r' || s[r] == '\n' || (s[r] == '/' && g_bl_slash == 1)) {
                 mut r = r + 1
             }
         }
@@ -260,6 +386,8 @@ fn bl_setup(pre: [u8]) (r: i64) {
     mut g_bl_digits = 0
     mut g_bl_lines = 0
     mut g_bl_marks = 0
+    mut g_bl_case = 0
+    mut g_bl_slash = 0
     let rx: i64 = find_text(pre, 0, "\"Regex\"")
     if rx >= 0 {
         mut g_bl_split = 1
@@ -272,6 +400,13 @@ fn bl_setup(pre: [u8]) (r: i64) {
         }
         if find_text(pre, rx, "[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?\\\\p{L}+") >= 0 {
             mut g_bl_lead = 1
+        } else if find_text(pre, rx, "[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+") >= 0 {
+            // GPT-4o: words by their capitals, marks in them (and in signs)
+            if find_text(pre, rx, "[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*") < 0 || find_text(pre, rx, " ?[^\\\\s\\\\p{L}\\\\p{N}]+") < 0 {
+                mut r = fail("the tokenizer splits the text by a regular expression the library does not have")
+            }
+            mut g_bl_lead = 1
+            mut g_bl_case = 1
         } else if find_text(pre, rx, "[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{L}\\\\p{M}]+") >= 0 {
             // Qwen 3.5: marks in words, and so not in signs
             if find_text(pre, rx, " ?[^\\\\s\\\\p{L}\\\\p{M}\\\\p{N}]+") < 0 {
@@ -293,6 +428,9 @@ fn bl_setup(pre: [u8]) (r: i64) {
         }
         if find_text(pre, rx, "[\\\\r\\\\n]*|\\\\s*[\\\\r\\\\n]+") >= 0 {
             mut g_bl_lines = 1
+        } else if find_text(pre, rx, "[\\\\r\\\\n/]*|\\\\s*[\\\\r\\\\n]+") >= 0 {
+            mut g_bl_lines = 1
+            mut g_bl_slash = 1
         }
     } else {
         // ByteLevel alone: GPT-2's expression unless use_regex is false
