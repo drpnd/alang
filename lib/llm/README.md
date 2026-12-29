@@ -5,13 +5,15 @@ model's `config.json` and safetensors files (or llama.cpp's GGUF file,
 with weights in blocks of 4 to 8 bits), the forward pass on every
 core of the CPU for the families of models below, or on Apple's GPU
 through MLX (`--backend mlx`, the families without experts and latent
-attention), the tokenizer of `tokenizer.json`, a chat in the model's
+attention), or on an NVIDIA GPU through CUDA (`--backend cuda`, the
+families without experts, latent or linear attention, and GGUF files),
+the tokenizer of `tokenizer.json`, a chat in the model's
 turns, an HTTP server with OpenAI's chat completions and sampling, and
 the program's command line.
 
 | Program | What |
 |---|---|
-| [`llm`](../../examples/llm/README.md) | every family below, with the turns of the model whose tokenizer it reads (`examples/llm/llm.al`: three imports and a name); on the CPU, or on the GPU with `--backend mlx` |
+| [`llm`](../../examples/llm/README.md) | every family below, with the turns of the model whose tokenizer it reads (`examples/llm/llm.al`: three imports and a name); on the CPU, on Apple's GPU with `--backend mlx`, or on an NVIDIA GPU with `--backend cuda` |
 | [`gemma4_fast`](../../examples/llm/gemma4/cpu/README.md) | the same engines with Gemma 4's turns only; also reads a Gemma 4 E2B or E4B file without its `config.json` |
 | [`gemma4_mlx`](../../examples/llm/gemma4/mlx/README.md) | Gemma 4 E2B and E4B on Apple's GPU, through a C++ library on MLX with the whole forward pass in C++: another backend under the same command line, from before the engine had the GPU |
 
@@ -137,7 +139,7 @@ families has not been run yet.
 | `text.al` | printing, `fail`, texts as slices, numbers in text, arguments |
 | | **the backends** |
 | `cpu.al` | the CPU engine as the backend |
-| `cpu_mlx.al` | the CPU engine and the GPU's, one chosen by `--backend cpu` or `mlx` |
+| `cpu_mlx.al` | the CPU engine and the GPUs', one chosen by `--backend cpu`, `mlx` or `cuda` |
 | `build.sh` | builds a program of the library: with MLX linked in on a Mac that has it (`tools/mlx/build.sh`), else with `dfvm-as --exec --host-stubs` |
 | | **the CPU engine** (`cpu_engine.al` imports these) |
 | `engine.al` | `model_read` reads the model and picks its family (for both engines); `cpu_start` and `cpu_forward`, the backend's start and a block of tokens; the engine's options |
@@ -154,6 +156,10 @@ families has not been run yet.
 | `kernels.al` | three kernel functions the engine adds to `lib/kernels.al` (`kdelta`: a token through the state of a head of linear attention) |
 | | **the engine on Apple's GPU** |
 | `mlx_engine.al` | the layers of `model.al` with the arrays of `lib/mlx.al`: the weights onto the GPU (8-bit, or the file's), the caches, a block of tokens (`mlxe_start`, `mlxe_forward`) |
+| | **the engine on NVIDIA's GPUs** |
+| `cuda_engine.al` | the layers of `model.al` with kernels of its own on the GPU (`lib/cuda.al`): the weights onto the GPU (8-bit as the CPU engine makes them, the blocks of GGUF files, or the file's), the caches and their windows, a block of tokens (`cudae_start`, `cudae_forward`); `ALANG_CUDA_PROFILE=N` times every kernel, `ALANG_CUDA_SPAN=1` each forward pass |
+| `cuda_kernels.cu` | the kernels in CUDA C: the products of q8, Q4_K, Q6_K, Q4_0 and bf16 matrices (the 8-bit ones in the CPU's order, to the bit), norms that make the next product's 8-bit vector, the heads, the attention in pieces of 256 positions, the MLP, the logits |
+| `cuda_kernels.al`, `cuda_embed.sh` | the kernels as the text of PTX, which the driver compiles for its GPU; `cuda_embed.sh` writes it with `nvcc` after every change of `cuda_kernels.cu` |
 | | **templates** |
 | `turns.al` | the template for every family: the turns whose special tokens the tokenizer has |
 | `turns_gemma4.al`, `turns_glm.al`, `turns_chatml.al`, `turns_muse.al` | the turns of Gemma 4, of GLM, of ChatML (Qwen) and Llama 3, of Muse Glimmer |
@@ -165,6 +171,7 @@ families has not been run yet.
 | `tests/tokenizer_check.py`, `chat_check.py` | the byte-level tokenizer and the turns against the `tokenizers` library |
 | `tests/unicode_tables.py` | writes `unicode.al` |
 | `tests/serve_check.py` | the server of a program with a real model, checked with OpenAI's Python client (`--backend mlx` behind the port: on the GPU) |
+| `tests/cuda_check.al` | the kernels of `cuda_kernels.cu` against the CPU's kernels of the DFVM assembler, bit for bit (`run.sh --cuda`, `examples/cuda/tests/run.sh`) |
 
 ## A program
 
@@ -178,8 +185,9 @@ fn be_name() (r: string) {
 }
 ```
 
-That is `examples/llm/llm.al`: the library, its two engines (the CPU's,
-and the GPU's for `--backend mlx`), the template for every family, and
+That is `examples/llm/llm.al`: the library, its three engines (the
+CPU's, Apple's GPU's for `--backend mlx`, and NVIDIA's GPU's for
+`--backend cuda`), the template for every family, and
 the program's name for its messages. The self-hosting compiler builds it
 from the top of the repository, where the paths of the imports start;
 `lib/llm/build.sh PROGRAM.al OUT` (`examples/llm/build.sh`) links MLX
@@ -188,9 +196,13 @@ no Python; `tools/mlx/build.sh`:
 `dfvm-as --object --libc` and `clang++`), and elsewhere, or with
 `ALANG_MLX=0`, makes it an executable with `dfvm-as --exec
 --host-stubs`, which has the CPU engine alone (`--backend mlx` there
-ends with "this host has no function amx_gpu"). `lib/llm/cpu.al` in
-place of `cpu_mlx.al` is the CPU engine alone, built by `dfvm-as --exec`
-anywhere.
+ends with "this host has no function amx_gpu"). The engine of CUDA
+needs nothing linked in: such a program built anywhere (from a Mac too,
+`dfvm-as --exec --target=linux`) runs `--backend cuda` on Linux where
+NVIDIA's driver and the relay of `lib/cuda.al` are (`bash
+tools/cuda/build.sh`, once, with `cc`; no CUDA toolkit). `lib/llm/cpu.al`
+in place of `cpu_mlx.al` is the CPU engine alone, built by `dfvm-as
+--exec` anywhere.
 
 A program with another backend (a remote machine, another library)
 imports `llm.al` and a template and defines the backend's functions
@@ -429,6 +441,62 @@ Its 8-bit weights are 4.4 GiB with the output layer (the embeddings
 themselves stay in the file), and the states of its 24 layers of linear
 attention 50 MiB.
 
+## The engine on NVIDIA's GPUs
+
+`--backend cuda` (a program of `cpu_mlx.al`) runs the model on an NVIDIA
+GPU with kernels of its own (`cuda_kernels.cu`) through `lib/cuda.al`;
+`cuda_engine.al` describes it. The program needs nothing linked in: it
+is the same executable of `dfvm-as --exec` as for the CPU (built on a
+Mac too, `--target=linux`), and runs on Linux where NVIDIA's driver
+and the relay of `lib/cuda.al` are (`bash tools/cuda/build.sh`, once,
+with `cc`: no CUDA toolkit, to build or to run). It reads the model with
+`model_read` and runs every layer with attention per head and an MLP:
+Gemma 4 E2B, E4B, 12B and 31B, Llama, Mistral, Qwen 2 and 3, and Muse
+Glimmer, from safetensors files or GGUF files. Experts, latent attention
+and linear attention (Gemma 4 26B-A4B, GLM-4.5, GLM-5, DeepSeek, Qwen
+3.5) are refused with a message that says so.
+
+- **The weights go onto the GPU at the start.** By default bf16, f16 and
+  f32 matrices become 8-bit there, the numbers of the CPU engine's q8
+  copies to the bit (a kernel makes them from the file's values as
+  `vec_bf16_to_q8` does); the Q4_K, Q6_K and Q4_0 blocks of a GGUF file
+  stay blocks, and its Q8_0 blocks become the CPU's q8 copy of them. With
+  `--bf16` the GPU keeps the values of the file (bf16 or f32; others as
+  f32) and multiplies them with f32 vectors. The embeddings and Gemma's
+  per-layer inputs stay in the file, as on the CPU.
+- **Every product of 8-bit weights is the CPU's to the last bit.** The
+  vector of a product is made q8 or q8k on the GPU, and the whole numbers
+  of the blocks are summed and scaled in the order of the CPU's kernels
+  (`vec_matvec_q8`, `vec_matvec_q4k`, `vec_matvec_q6k`,
+  `vec_matvec_q4_0`); `tests/cuda_check.al` checks it on random numbers
+  of many shapes. The norms, exponentials and the attention's sums are
+  the GPU's own, so the two engines' logits differ in their last digits.
+- **A token's numbers do not depend on its block**, as on the CPU: every
+  kernel computes a row of a token the same way whatever the block, the
+  attention of a token and a head in pieces of 256 positions that begin
+  at multiples of 256 and are joined in their order. A prompt runs in
+  blocks of 512 tokens (`--batch` otherwise, `--trace` 32), and the
+  server's answers do not depend on what it had in the cache.
+- **Fewer launches.** The norm at the end of a part of a layer adds it to
+  the hidden state, norms the next part's input and makes it the 8-bit
+  vector of the next product, in one kernel (`k_post`); the attention,
+  the MLP's activation and the per-layer gate make their output 8-bit
+  too. A block's launches (about 900 a token for Gemma 4 E4B) go to the
+  relay in one batch.
+- **The caches** are bf16 (`--cache f32`: f32) with the rows of
+  `cache.al`; a layer with a window keeps the window and as much again,
+  and a slot of `states.al` keeps a copy of the windows on the GPU, so
+  the server goes back as on the CPU.
+
+| Option or variable | |
+|---|---|
+| `--backend cuda` | the engine on the NVIDIA GPU |
+| `--bf16` | the weights of the file (f32 products) |
+| `--cache bf16` or `f32` | the type of the caches (default bf16) |
+| `ALANG_CUDA_DEVICE` | the number of the GPU (default 0) |
+| `ALANG_CUDA_PROFILE=N` | every kernel timed alone (the GPU waits after each), and the time of each kind after N forward passes |
+| `ALANG_CUDA_SPAN=1` | the GPU's time of each forward pass, the program's and the relay's |
+
 ## Long contexts
 
 Gemma 4 reads 128K positions (`max_position_embeddings`); give the room
@@ -574,7 +642,13 @@ near the reference; Gemma 4 with a prompt of 150 tokens, many times its
 window of 8, in blocks of 32, 7 and 1), the
 engine on the GPU where the program has it (every family it runs, from
 f32 files: every logit; in blocks of 3 and 5; 8-bit: logits near the
-reference; the models it does not run refused), the byte-level
+reference; the models it does not run refused), the engine on an NVIDIA
+GPU where there is one (`run.sh --cuda` alone: its kernels against the
+CPU's bit for bit; every family it runs from f32 files, every logit, in
+blocks of 3 and 5, and with the cache of bf16; 8-bit and the blocks of
+GGUF files: the same bytes in blocks of 1 and 5, logits near the
+reference; Gemma 4 with a prompt of 150 tokens; the server going back;
+the models it does not run refused), the byte-level
 tokenizer against the `tokenizers` library, the turns of
 `--chat` and the server's answers for GLM, Qwen, Qwen 3.5 and Llama 3
 (for Qwen 3.5 and Gemma 4 also requests that part from the one before

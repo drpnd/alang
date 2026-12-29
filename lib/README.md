@@ -25,7 +25,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 | `time.al` | clocks |
 | `sys.al` | the system and the processor the program runs on, random bytes |
 | `target.al` | the numbers of the systems and processors by name (`TARGET_LINUX`), for libraries that differ between them |
-| `host.al` | what this machine is and has, in the words of `needs(...)`: `host_has("mlx")`, `host_words`, and whether needs hold (`host_lacks`); `lib/graph.al` and `dfvmd` check the needs of nodes with it |
+| `host.al` | what this machine is and has, in the words of `needs(...)`: `host_has("mlx")`, `host_has("cuda")`, `host_words`, and whether needs hold (`host_lacks`); `lib/graph.al` and `dfvmd` check the needs of nodes with it |
 | `proc.al` | start programs, wait for them, stop them |
 | `spawn.al` | coroutines whose memory goes back at their end |
 | `msg.al` | messages, blocks of bytes that coroutines hand to each other |
@@ -95,7 +95,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 
 | File | |
 |---|---|
-| [`llm/`](llm/README.md) | language models run here: on the CPU and, with `--backend mlx`, on Apple's GPU |
+| [`llm/`](llm/README.md) | language models run here: on the CPU, with `--backend mlx` on Apple's GPU, and with `--backend cuda` on an NVIDIA GPU |
 | `llmc.al` | a client of models over HTTP (the APIs of OpenAI and Anthropic) |
 | `agent.al` | agents: a model that calls the functions of the program |
 | `bot.al`, `bot_page.al` | bots: agents that people talk to, on a terminal, over HTTP and WebSocket, with a chat page (`bot_page.al` is written by `bot_embed.sh` from `bot_page.html`) |
@@ -109,6 +109,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 | `web_worker.al` | a program in a worker of the page, which may wait: messages, connections, files that stay, locks, keys (`web/worker.js`) |
 | `ios.al` | the screen of an iOS app (`ios/AlangKit`) |
 | `mlx.al` | arrays on Apple's GPU with MLX (`tools/mlx`) |
+| `cuda.al` | memory, modules of PTX and kernels on an NVIDIA GPU, through the relay of CUDA's driver (`tools/cuda`) |
 | `fuse.al` | file systems in user space (on macOS with `tools/fuse`) |
 
 ## Tests

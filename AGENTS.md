@@ -67,12 +67,15 @@ file systems in user space (`lib/fuse.al`: FUSE on Linux and FreeBSD by
 its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
 (`lib/mlx.al`: arrays of MLX and kernels of Metal through the bridge
 `tools/mlx/alang_mlx.cpp`, programs built by `tools/mlx/build.sh`, MLX
-itself by `tools/mlx/install.sh`, with no Python),
+itself by `tools/mlx/install.sh`, with no Python), NVIDIA's GPUs
+(`lib/cuda.al`: memory and kernels of PTX through the relay of CUDA's
+driver `tools/cuda/`, built with cc, no CUDA toolkit),
 graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
 language models (from safetensors files, or llama.cpp's GGUF files with
-weights of 4 to 8 bits: `lib/llm/gguf.al`) on the CPU and, with
-`--backend mlx`, on Apple's GPU
-through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format, the
+weights of 4 to 8 bits: `lib/llm/gguf.al`) on the CPU, with
+`--backend mlx` on Apple's GPU through `lib/mlx.al`, and with
+`--backend cuda` on an NVIDIA GPU through `lib/cuda.al` (its kernels are
+`lib/llm/cuda_kernels.cu`); its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format, the
 daemon `dfvmd` in `dfvm/daemon/`, the control plane `dfvm-control` in
 `dfvm/control/`, and `dfvm-store`, the store from the shell, in
 `dfvm/store/`), `web/` (JavaScript for pages),
@@ -81,7 +84,8 @@ daemon `dfvmd` in `dfvm/daemon/`, the control plane `dfvm-control` in
 `llm/`, the programs of `lib/llm`, with `llm/gemma4/`; and the apps:
 `net/`, `mail/`, `agent/`, `web/`, `ios/`, ...), `tools/` (graphview, the
 viewer, editor and live view of the graph of a program; `fuse/`, the
-relay of `lib/fuse.al` on macOS; `mlx/`, the bridge of `lib/mlx.al`), `docs/guide/` (the guide
+relay of `lib/fuse.al` on macOS; `mlx/`, the bridge of `lib/mlx.al`;
+`cuda/`, the relay of `lib/cuda.al`), `docs/guide/` (the guide
 for programs in alang outside this repository, with `check_samples.py`,
 `install.sh`, a project template, and `make_html.py`, which writes the
 guide and the manual as HTML pages), `.github/workflows/ci.yml` (the
@@ -160,7 +164,8 @@ every push.
   `dfvm/daemon/tests/mixed.sh SSH_HOST`: one graph over this machine and
   another one of another system (a Mac and a Linux server), by hand
 - `lib/llm/tests/run.sh`: the LLM library: its engines (the CPU's, and
-  the GPU's where MLX is) on a tiny model of every family against
+  the GPUs' where MLX or an NVIDIA GPU is; `--cuda` the latter alone) on
+  a tiny model of every family against
   Hugging Face's transformers, its tokenizers
   against the `tokenizers` library, the turns of its chat (needs python3
   with torch, transformers and tokenizers; `run_all.sh llm`)
@@ -186,6 +191,10 @@ every push.
   `mlx_check.py`) and `examples/mlx` (needs a Mac with Apple silicon,
   MLX, which `tools/mlx/install.sh` builds from its source into
   `~/.alang/mlx`, and NumPy for the check; `run_all.sh mlx`)
+- `examples/cuda/tests/run.sh`: `lib/cuda.al` on an NVIDIA GPU
+  (`lib/tests/cuda_test.al`), the kernels of `lib/llm`'s engine on the
+  GPU against the CPU's, bit for bit (`lib/llm/tests/cuda_check.al`),
+  and `examples/cuda` (Linux with NVIDIA's driver; `run_all.sh cuda`)
 - `examples/passkey/tests/run.sh`: the passkey server of
   `examples/passkey` against an authenticator in Python, and its page in
   Chrome with the virtual authenticator of DevTools (needs deno and
@@ -269,6 +278,11 @@ every push.
 - The chat page of `lib/bot.al` is `lib/bot_page.html`;
   `lib/bot_embed.sh` writes it into `lib/bot_page.al`: run it after every
   change of the page.
+- The kernels of `lib/llm`'s engine on NVIDIA's GPUs are
+  `lib/llm/cuda_kernels.cu`; `lib/llm/cuda_embed.sh` writes their PTX
+  into `lib/llm/cuda_kernels.al` with nvcc (where nvcc is: Linux, the
+  CUDA toolkit or pip's nvidia-cuda-nvcc): run it after every change of
+  the kernels.
 - A global that several files use is declared in `selfhost/parser/base.al`
   (the C bootstrap wanted a global declared above its first use; the
   compiler itself does not need it).

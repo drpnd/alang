@@ -1,4 +1,4 @@
-# llm: a language model on the CPU or on Apple's GPU, in alang
+# llm: a language model on the CPU or on a GPU, in alang
 
 `llm` runs a language model as Hugging Face publishes it, or as a GGUF
 file of llama.cpp, on every core of the CPU: Gemma 4 (E2B, E4B, 12B,
@@ -7,15 +7,21 @@ V3.2, Llama, Mistral, Qwen 2 and 3, Qwen 3.5 (0.8B to 27B) and Muse
 Glimmer (30B, 1.5 30B); from GGUF files Gemma 4 and Muse Glimmer, with
 weights of 4 to 8 bits; or, with `--backend mlx`, on the GPU of a Mac
 with Apple silicon through MLX (the families without experts and latent
-attention: Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen, Qwen 3.5). It is a program of the LLM library,
+attention: Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen, Qwen 3.5);
+or, with `--backend cuda`, on an NVIDIA GPU on Linux (the families
+without experts, latent and linear attention, from safetensors and GGUF
+files: Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen 2 and 3, Muse
+Glimmer). It is a program of the LLM library,
 [`lib/llm`](../../lib/llm/README.md): its source, `llm.al`, is three
 imports and a name. The self-hosting compiler and the DFVM assembler
 build it alone (no C compiler, linker or library), and on a Mac with MLX
-`clang++` links MLX into it.
+`clang++` links MLX into it. On Linux, the same program runs on an
+NVIDIA GPU where its driver and the relay of `lib/cuda.al` are
+(`bash tools/cuda/build.sh`, once, with `cc`; no CUDA toolkit).
 
 ```
 import "lib/llm/llm.al"        // the command line, the tokenizer, the chat, the server
-import "lib/llm/cpu_mlx.al"    // the CPU engine for every family, and the GPU's
+import "lib/llm/cpu_mlx.al"    // the CPU engine for every family, and the GPUs'
 import "lib/llm/turns.al"      // the turns of the model whose tokenizer is read
 
 fn be_name() (r: string) {
@@ -57,6 +63,7 @@ M=$(echo ~/.cache/huggingface/hub/models--Qwen--Qwen3.5-4B/snapshots/*)
 hf download google/gemma-4-12B-it --local-dir ~/models/gemma-4-12B-it
 /tmp/llm ~/models/gemma-4-12B-it --chat
 /tmp/llm ~/models/gemma-4-12B-it --chat --backend mlx
+/tmp/llm ~/models/gemma-4-12B-it --chat --backend cuda    # Linux, an NVIDIA GPU
 ```
 
 | Model | Files | In memory (8-bit) |

@@ -53,6 +53,16 @@ Homebrew's and MacPorts' `mlx` and `MLX_PREFIX`: no Python, to build
 or to run. See `docs/guide/libraries.md`,
 "Apple's GPU: MLX and Metal", and [examples/mlx](../examples/mlx/README.md).
 
+## Programs on NVIDIA's GPUs (cuda)
+
+`tools/cuda/build.sh [OUT]` builds `alang-cuda-relay` into
+`$ALANG_HOME/bin` (else `~/.alang/bin`, or `OUT`) with `cc`: the relay
+that makes the calls of CUDA's driver for a program of `lib/cuda.al`,
+which has no C library. It loads `libcuda.so.1` when it runs, so it
+needs no part of the CUDA toolkit; the programs are built by
+`dfvm-as --exec` as any other. See `docs/guide/libraries.md`, "NVIDIA's
+GPUs: CUDA", and [examples/cuda](../examples/cuda/README.md).
+
 dfv (the IR of the C bootstrap as a graph) and aldb (a debugger on top of
 the C bootstrap) went with the bootstrap; they are at the tag
 c-bootstrap.

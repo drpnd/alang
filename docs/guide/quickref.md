@@ -239,10 +239,11 @@ every processor, and proofs of ranges);
 (`a.tool(...)`, `a.ask(question)`), `bot` (`bot.console()`,
 `bot.serve(address, port)`), `mailagent` (a model reads a mailbox:
 `ma.sync("INBOX")`, summaries, the list of tasks), `llm/` (a language
-model on the CPU, or on Apple's GPU with `--backend mlx`, from its
-safetensors; a cache of bf16, Gemma 4's 128K positions with
+model on the CPU, on Apple's GPU with `--backend mlx`, or on an NVIDIA
+GPU with `--backend cuda`, from its safetensors or GGUF file; a cache of bf16, Gemma 4's 128K positions with
 `--max-pos 131072`), `mlx` (arrays and kernels of Metal on Apple's GPU, built
-by `tools/mlx/build.sh`), `kernels` (vector kernels); `web` (page),
+by `tools/mlx/build.sh`), `cuda` (memory and kernels of PTX on an NVIDIA
+GPU, through the relay of `tools/cuda`), `kernels` (vector kernels); `web` (page),
 `ios` (screen).
 No fixed number of digits for floats: [libraries](libraries.md).
 `lib/README.md` is the map of every file of `lib/`.
@@ -270,8 +271,9 @@ No fixed number of digits for floats: [libraries](libraries.md).
 | servers and clients to start from | [network examples](../../examples/net/README.md) |
 | language models, agents with tools, bots | [agents and bots](libraries.md#agents-and-bots), [examples](../../examples/agent/README.md) |
 | an agent that reads mail, summarizes it and keeps the tasks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
-| a language model on the CPU or Apple's GPU, long contexts | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
+| a language model on the CPU, Apple's GPU or an NVIDIA GPU, long contexts | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
 | arrays and kernels of Metal on Apple's GPU | [MLX and Metal](libraries.md#apples-gpu-mlx-and-metal) |
+| memory and kernels on an NVIDIA GPU | [CUDA](libraries.md#nvidias-gpus-cuda), [examples/cuda](../../examples/cuda/README.md) |
 | passkeys, one-time passwords | [passkeys](libraries.md#passkeys), [one-time passwords](libraries.md#one-time-passwords) |
 | mail and LDAP servers, mailboxes on the disk | [serving mailboxes](libraries.md#serving-mailboxes-imap), [LDAP](libraries.md#directories-ldap), [mail examples](../../examples/mail/README.md) |
 | file systems in user space | [FUSE](libraries.md#file-systems-in-user-space-fuse) |

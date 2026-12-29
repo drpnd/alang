@@ -70,8 +70,9 @@ that before you use one.
 | `lib/agent.al` | agents: a model that calls functions of the program until it has an answer; their memory | llmc |
 | `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn, lineedit |
 | `lib/mlx.al` | arrays on Apple's GPU with MLX: operations, reductions, norms, and kernels of Metal Shading Language written in the program (macOS on Apple silicon; built by `tools/mlx/build.sh`, [below](#apples-gpu-mlx-and-metal)) | str, buf |
+| `lib/cuda.al` | NVIDIA's GPUs with CUDA: memory, copies, modules of PTX and their kernels, launches in batches, events (Linux with NVIDIA's driver; the relay `tools/cuda`, [below](#nvidias-gpus-cuda)) | str, buf, host |
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
-| `lib/llm/` | language models on the CPU, and on Apple's GPU with MLX (`--backend mlx`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen, Qwen 3.5, Muse Glimmer from their safetensors files, and Gemma 4 and Muse Glimmer from the GGUF files of llama.cpp (4 to 8 bits a weight); tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx |
+| `lib/llm/` | language models on the CPU, on Apple's GPU with MLX (`--backend mlx`), and on NVIDIA's GPUs with CUDA (`--backend cuda`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen, Qwen 3.5, Muse Glimmer from their safetensors files, and Gemma 4 and Muse Glimmer from the GGUF files of llama.cpp (4 to 8 bits a weight); tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx, cuda |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas; the app's life (a start in the background, remote notifications, background tasks, the network's changes) and its extensions | |
 
@@ -119,6 +120,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Zero-knowledge proofs](#zero-knowledge-proofs) ·
 [Language models](#language-models) ·
 [Apple's GPU: MLX and Metal](#apples-gpu-mlx-and-metal) ·
+[NVIDIA's GPUs: CUDA](#nvidias-gpus-cuda) ·
 [What there is not](#what-there-is-not)
 
 ## Files, strings, clocks and the system
@@ -3326,7 +3328,7 @@ Not libraries, but code to copy from or import by path:
 | Path | |
 |---|---|
 | `examples/lang/` | small programs of the language, a folder for each topic: `basics/`, `algorithms/`, `types/`, `memory/`, `concurrency/`, `graphs/`, `sockets/`, `routes/`, `modules/`, `compiler/` ([the map of the examples](../../examples/README.md)) |
-| `examples/llm/`, `examples/llm/gemma4/cpu/`, `examples/llm/gemma4/mlx/` | the programs of `lib/llm`: every family of models, and Gemma 4 alone (`gemma4_fast`), each on the CPU or on Apple's GPU (`--backend mlx`); and Gemma 4 on the GPU through a library in C++ ([language models](#language-models)) |
+| `examples/llm/`, `examples/llm/gemma4/cpu/`, `examples/llm/gemma4/mlx/` | the programs of `lib/llm`: every family of models, and Gemma 4 alone (`gemma4_fast`), each on the CPU, on Apple's GPU (`--backend mlx`) or on an NVIDIA GPU (`--backend cuda`); and Gemma 4 on the GPU through a library in C++ ([language models](#language-models)) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/totp/` | one-time passwords: `authenticator.al` (a new secret and its otpauth:// URI, the code of now, a check of a code as a server does it, with a file that keeps the counter) and `vectors.al` (the tables of RFC 4226 and RFC 6238, made again) ([its README](../../examples/totp/README.md)) |
 | `examples/passkey/` | accounts that sign in with passkeys: `server.al` (a server of `lib/passkey.al`: accounts, their passkeys, sessions), `web.al` (its page) and `ios.al` (the same as an iOS app) ([its README](../../examples/passkey/README.md)) |
@@ -3336,6 +3338,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/agent/` | programs with language models: `ask.al` (one question, the answer as it comes), `assistant.al` (an agent on the terminal with a clock, a calculator, a folder to read and notes), `server.al` (a bot with its chat page), `pipeline.al` (two agents as nodes of a graph), and `tools.al`, the tools they share ([its README](../../examples/agent/README.md)) |
 | `examples/mailagent/` | `mail_agent.al`: an agent that reads a mailbox over IMAP, lets a model (Gemma 4 E4B-it on this machine, or any other) write a summary of every mail, and keeps the list of what the mail asks of its reader; it waits for mail (IDLE), writes a briefing, and answers questions on the terminal or a page; `demo.sh` runs it on a mailbox of example mails ([its README](../../examples/mailagent/README.md)) |
 | `examples/mlx/` | programs of `lib/mlx.al` on Apple's GPU: `matmul.al` (the product of matrices and its speed, in f32 and TF32), `mandelbrot.al` (a kernel of Metal written in the program), `attention.al` (a transformer's attention), each checked against alang on the CPU ([its README](../../examples/mlx/README.md)) |
+| `examples/cuda/` | `bandwidth.al`: an NVIDIA GPU, a kernel of PTX written in the program, the speed of its memory ([its README](../../examples/cuda/README.md)) |
 | `examples/fuse/` | file systems of `lib/fuse.al`: `hellofs.al` (only reads: a greeting, a clock, files of numbers and a link) and `memfs.al` (a file system in memory: files, directories, new names, links, permissions, times) ([its README](../../examples/fuse/README.md)) |
 | `examples/mail/` | a small mail system: an SMTP server that delivers into Maildirs and mbox files, an IMAP server, an LDAP server of the users, and their clients (`smtp_client.al` writes mail with MIME, `imap_client.al` reads and moves it, `ldap_search.al`) ([its README](../../examples/mail/README.md)) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
@@ -3471,14 +3474,14 @@ of 64 bits takes 217 ms to make and 26 ms to check on ristretto255 (G1:
 `lib/llm/` runs a language model as Hugging Face publishes it (a folder
 with `config.json`, the safetensors file or files and `tokenizer.json`),
 or as llama.cpp's GGUF file (one file with the settings, the tokenizer
-and the weights in blocks of 4 to 8 bits), on every core of the CPU, or
-(safetensors) on Apple's GPU through MLX. A program of it is three
-imports and a name:
+and the weights in blocks of 4 to 8 bits), on every core of the CPU,
+(safetensors) on Apple's GPU through MLX, or on an NVIDIA GPU through
+CUDA. A program of it is three imports and a name:
 
 <!-- check: skip -->
 ```alang
 import "lib/llm/llm.al"        // the command line, the tokenizer, the chat, the server
-import "lib/llm/cpu_mlx.al"    // the CPU engine, and the GPU's (--backend mlx)
+import "lib/llm/cpu_mlx.al"    // the CPU engine, and the GPUs' (--backend mlx, cuda)
 import "lib/llm/turns.al"      // the turns of the model whose tokenizer is read
 
 fn be_name() (r: string) {
@@ -3495,6 +3498,7 @@ The library has `main`:
 bash examples/llm/build.sh /tmp/llm
 /tmp/llm ~/models/gemma-4-12B-it --chat
 /tmp/llm ~/models/gemma-4-12B-it --chat --backend mlx       # on Apple's GPU
+/tmp/llm ~/models/gemma-4-12B-it --chat --backend cuda      # on an NVIDIA GPU (Linux)
 /tmp/llm ~/models/gemma-4-12B-it --serve --port 8080
 /tmp/llm ~/models/gemma-4-12B-it --prompt 2,818,5279 --tokens 20
 /tmp/llm ~/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --chat --think off
@@ -3525,7 +3529,9 @@ builds either: on a Mac with MLX (`bash tools/mlx/install.sh`, once;
 below, "Apple's GPU: MLX and Metal") it links MLX into
 the program (`tools/mlx/build.sh`), elsewhere it assembles it with
 `dfvm-as --exec --host-stubs`, and there `--backend mlx` ends with "this
-host has no function amx_gpu".
+host has no function amx_gpu". `--backend cuda` needs nothing linked in:
+on Linux with NVIDIA's driver it needs the relay of `lib/cuda.al` (`bash
+tools/cuda/build.sh`, once; [below](#nvidias-gpus-cuda)).
 
 | Family | `model_type` | Models |
 |---|---|---|
@@ -3567,6 +3573,18 @@ from the bf16 file).
   s (the CPU: 4.9 s), then 20 ms a token (4-bit: 13 ms; the CPU: 21 to
   24 ms). Qwen 3.5 4B: 779 tokens in 0.8 s (the CPU: 5.5 s), then 17 ms
   a token (4-bit: 11 ms; the CPU: 22 ms).
+- `--backend cuda` runs the same layers on an NVIDIA GPU with kernels
+  of its own (`lib/llm/cuda_engine.al`, through `lib/cuda.al`): the
+  families without experts, latent and linear attention (Gemma 4 E2B,
+  E4B, 12B, 31B, Llama, Mistral, Qwen 2 and 3, Muse Glimmer), from
+  safetensors and from GGUF files. Its matrices are the CPU engine's
+  8-bit numbers, made on the GPU, or the blocks of a GGUF file, and every
+  product of them is the CPU's to the last bit; `--bf16` keeps the
+  file's values. A token's numbers do not depend on the block it comes
+  in. On an RTX PRO 6000 (Blackwell, 96 GB): Gemma 4 E4B-it reads a
+  prompt of 790 tokens in 0.5 s and writes a token in 6.5 ms (the CPU
+  engine on 48 cores: 6.0 s and 42 ms); Muse Glimmer 1.5 30B from its
+  Q4_K file answers on the same GPU.
 - The tokenizer reads `tokenizer.json` (BPE with byte fallback, as
   Gemma's; byte-level, as GLM's, Qwen's, Qwen 3.5's, Llama 3's and Muse
   Glimmer's, with GPT-4o's expression) and gives the ids of the
@@ -3685,6 +3703,72 @@ every operation against NumPy and runs the examples. The engine of
 models](#language-models)) is written with it; `examples/llm/gemma4/mlx` is
 an older way, Gemma 4 through a bridge of its own with the whole forward
 pass in C++.
+
+## NVIDIA's GPUs: CUDA
+
+`lib/cuda.al` gives a program on Linux an NVIDIA GPU at the level of
+CUDA's driver: memory of the GPU, copies to it and from it, modules of
+PTX (the GPU's assembly, which the driver compiles for the GPU it has)
+and their kernels, and launches on a grid of blocks of threads. The
+program writes its kernels as PTX in a string, or has them from CUDA C
+with `nvcc -ptx` once (as `lib/llm/cuda_embed.sh` does for the engine of
+`lib/llm`).
+
+<!-- check: skip -->
+```alang
+import "lib/cuda.al"
+
+fn main() (r: i64) {
+    if !cuda_open() { println(cuda_error()); return 1 }
+    println(cuda_device_name())               // NVIDIA RTX PRO 6000 Blackwell ...
+    let xs = make([f32], 1024)
+    let d = cuda_alloc(4096)
+    cuda_put(d, xs.ptr, 4096)                 // to the GPU
+    let m = cuda_module(PTX)                  // a text of PTX with a kernel "scale"
+    let k = cuda_kernel(m, "scale")
+    let args = [d, cuda_f32(2.5), 1024]       // an address, an f32, a number
+    cuda_launch(k, 4, 1, 1, 256, 1, 1, 0, args)
+    let ok = cuda_get(xs.ptr, d, 4096)        // waits for the kernel
+    if !cuda_ok() { println(cuda_error()) }
+    mut r = 0
+}
+```
+
+A program of alang on Linux has no C library, and the driver of CUDA is
+one: so a small relay of C makes the calls of the driver for the
+program (`tools/cuda/alang-cuda-relay.c`). `cuda_open` starts it with a
+socket; the program sends its commands in batches, and launches, copies
+on the GPU and zeros wait in the batch until something needs an answer
+(`cuda_alloc`, `cuda_get`, `cuda_module`, `cuda_kernel`, `cuda_sync`,
+`cuda_flush`): a thousand launches are one message. The relay loads
+`libcuda.so.1` when it runs, so it is built with `cc` alone, without the
+CUDA toolkit, and the program itself is an ordinary executable of
+`dfvm-as --exec`, which a Mac builds too (`--target=linux`).
+
+```bash
+bash tools/cuda/build.sh                   # once: ~/.alang/bin/alang-cuda-relay
+```
+
+| | |
+|---|---|
+| the GPU | `cuda_open()`, `cuda_device_name()`, `cuda_info(CUDA_MEMORY)` and `CUDA_SMS`, `CUDA_MAJOR`, `CUDA_MINOR`, `CUDA_DRIVER`, `CUDA_L2`, `CUDA_BUS`, `CUDA_MEM_CLOCK`, ...; `cuda_close()` |
+| memory | `cuda_alloc(bytes)` (an address of the GPU, an `i64`), `cuda_free(d)`, `cuda_put(d, src, bytes)`, `cuda_put_f32(d, xs)`, `cuda_get(dst, d, bytes)`, `cuda_get_f32(xs, d)`, `cuda_copy(d, s, bytes)`, `cuda_zero(d, bytes)` |
+| kernels | `cuda_module(ptx)`, `cuda_module_bytes(b)`, `cuda_kernel(m, name)`, `cuda_shared(k, bytes)`, `cuda_launch(k, gx, gy, gz, bx, by, bz, shared, args)`; parameters as words: addresses, numbers, `cuda_f32(x)`, `cuda_f64(x)` |
+| order and time | `cuda_flush()`, `cuda_sync()`, `cuda_mark(n)` and `cuda_elapsed(a, b)` (the GPU's nanoseconds between two events), `cuda_clock()` and `cuda_result(i)` (the relay's) |
+| failures | `cuda_ok()`, `cuda_error()` (the driver's words, and the compiler's for a module of PTX), `cuda_clear()` |
+
+A failure (no GPU, no memory, a module that does not compile) keeps its
+reason; the commands after it are left out until `cuda_clear()`, so a
+chain is checked once at its end with `cuda_ok()`. A kernel that fails
+shows at the next answer of the GPU, and the GPU's context is lost then.
+The relay is found in `ALANG_CUDA_RELAY`, `$ALANG_HOME/bin`,
+`~/.alang/bin` and `/usr/local/bin`; `ALANG_CUDA_DEVICE` chooses the GPU.
+`host_has("cuda")` says whether the relay and NVIDIA's driver are here,
+and the functions that reach the GPU say `needs(cuda)`, so a node of a
+graph that calls them runs where there is one ([hosts that
+fit](distributed.md#hosts-that-fit-mac-and-linux-mlx-fuse)).
+`bash examples/cuda/tests/run.sh` runs `lib/tests/cuda_test.al`, the
+kernels of `lib/llm` against the CPU's, and `examples/cuda`.
 
 ## What there is not
 

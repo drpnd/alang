@@ -341,6 +341,25 @@ bash tools/mlx/build.sh examples/mlx/mandelbrot.al /tmp/mb && /tmp/mb          #
 See [examples/mlx](examples/mlx/README.md) and the guide,
 [Apple's GPU](docs/guide/libraries.md#apples-gpu-mlx-and-metal).
 
+### Compute on NVIDIA's GPUs
+
+`lib/cuda.al` gives a program on Linux an NVIDIA GPU: its memory, modules
+of PTX and their kernels, launches in batches. A small relay of C makes
+the calls of CUDA's driver for the program, which has no C library;
+`tools/cuda/build.sh` builds it with `cc`, no CUDA toolkit. `lib/llm`
+runs language models on such a GPU with `--backend cuda` (Gemma 4,
+Llama, Mistral, Qwen, Muse Glimmer, from safetensors and GGUF files),
+with kernels whose products of 8-bit weights are the CPU engine's to the
+last bit.
+
+```bash
+bash tools/cuda/build.sh                                       # the relay, once
+bash examples/llm/build.sh /tmp/llm && /tmp/llm MODEL --chat --backend cuda
+```
+
+See [examples/cuda](examples/cuda/README.md) and the guide,
+[NVIDIA's GPUs](docs/guide/libraries.md#nvidias-gpus-cuda).
+
 ### One Graph over Several Machines
 
 A graph runs on one machine, or with each node where you
@@ -413,6 +432,7 @@ bash examples/mailagent/tests/run.sh   # the mail agent of examples/mailagent, w
 bash examples/trie/tests/run.sh        # Poptrie and Palmtrie of examples/trie, also against Python
 bash examples/fuse/tests/run.sh        # lib/fuse.al without a mount, and memfs and hellofs mounted where FUSE is there
 bash examples/mlx/tests/run.sh         # lib/mlx.al on Apple's GPU against NumPy, and examples/mlx (needs MLX)
+bash examples/cuda/tests/run.sh        # lib/cuda.al and examples/cuda, and lib/llm's kernels against the CPU's (an NVIDIA GPU)
 bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
 ```
 

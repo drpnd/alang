@@ -759,6 +759,17 @@ On an M5 Max the GPU reads the 11,800 tokens or so of that page in 9 s
 and then writes 40 tokens a second; a prompt of 131,000 tokens takes
 165 s.
 
+On Linux with an NVIDIA GPU the same program runs on the GPU with
+`--backend cuda`: it needs only NVIDIA's driver and a small relay that
+`cc` builds once (no CUDA toolkit), and the program built on the Mac
+runs there (`dfvm-as --exec --target=linux`, or `examples/llm/build.sh`
+on the Linux machine):
+
+```bash
+bash "$ALANG_HOME/tools/cuda/build.sh"                 # once: ~/.alang/bin/alang-cuda-relay
+/tmp/llm $M --chat --backend cuda
+```
+
 - On the terminal the chat reads with the keys of a shell: the arrows,
   Ctrl-A, Ctrl-E, Ctrl-W, Up and Ctrl-R for the messages before. Enter
   sends the message; Alt-Enter, Ctrl-J or a `\` at the end of the line

@@ -44,7 +44,7 @@ runs them as WebAssembly, and `run_ios_tests.sh` in the iOS simulator.
 
 | Folder | |
 |---|---|
-| [`llm/`](llm/README.md) | language models of `lib/llm`: `llm.al` for every family it knows, on the CPU or on Apple's GPU; [`llm/gemma4/`](llm/gemma4/README.md) has the programs for Gemma 4 alone: `cpu/` (`gemma4_fast`), `mlx/` (`gemma4_mlx`, its forward pass in C++ on MLX) and `plain/` (the first engine, in one file) |
+| [`llm/`](llm/README.md) | language models of `lib/llm`: `llm.al` for every family it knows, on the CPU, on Apple's GPU or on an NVIDIA GPU; [`llm/gemma4/`](llm/gemma4/README.md) has the programs for Gemma 4 alone: `cpu/` (`gemma4_fast`), `mlx/` (`gemma4_mlx`, its forward pass in C++ on MLX) and `plain/` (the first engine, in one file) |
 | [`net/`](net/README.md) | servers and clients of UDP, QUIC, SMTP and HTTP, and a notes server with a page and an iOS app |
 | [`mail/`](mail/README.md) | a small mail system: SMTP, IMAP and LDAP servers and their clients, over Maildirs |
 | [`agent/`](agent/README.md) | programs with a language model: one question, an assistant with tools, a bot with a chat page, two agents as a graph |
@@ -55,6 +55,7 @@ runs them as WebAssembly, and `run_ios_tests.sh` in the iOS simulator.
 | `graph/` | the Mandelbrot set from two daemons and a page (`build.sh`) |
 | `playground/` | an editor in a page that compiles alang and runs it, in the page or on a daemon (`build.sh`) |
 | [`mlx/`](mlx/README.md) | `lib/mlx.al` on Apple's GPU: the product of matrices, a kernel of Metal, attention |
+| [`cuda/`](cuda/README.md) | `lib/cuda.al` on an NVIDIA GPU: a kernel of PTX written in the program, the speed of the GPU's memory |
 | [`store/`](store/README.md) | the store in a graph: a picture whose rows are rendered once (`memo`), and whose results get a name of the store (`sink("store:NAME")`) |
 | [`fuse/`](fuse/README.md) | file systems in user space: `hellofs.al` and `memfs.al` |
 | [`trie/`](trie/README.md) | Poptrie and Palmtrie, the tables of routers and packet filters, with lookups of many keys at once |
