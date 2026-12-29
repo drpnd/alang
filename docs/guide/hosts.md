@@ -752,11 +752,50 @@ crashed, 137 after `web_worker_stop`). `web_post(w, bytes)` sends to it.
 | `lib/web_worker.al` | |
 |---|---|
 | `web_post(0, bytes)` | to the page |
-| `web_wait(ms)` | waits at most `ms` (-1: no end, 0: only look): `WEB_PAGE` (1) for a message of the page (`web_message()`), the number of a connection that has something to read or has ended, `WEB_TIME_OVER` (0), `-38` without shared memory |
+| `web_wait(ms)` | waits at most `ms` (-1: no end, 0: only look): `WEB_PAGE` (1) for a message of the page (`web_message()`), the number of a connection that has something to read or has ended (or of `web_dial_begin` that stands or did not come about), `WEB_TIME_OVER` (0), `-38` without shared memory |
 | `web_dial(url, ms)` | a connection (a WebSocket, `wss://...`): its number, 2 or more; `-111` refused, `-110` not within the time |
+| `web_dial_begin(url)`, `web_dialed(c)` | a connection that is dialed while the program goes on: its number at once; `web_wait` gives it when it stands or did not come about, and `web_dialed` says which: `WEB_LINE_UP` (1), `WEB_LINE_DIALED` (0, not yet), `WEB_LINE_DOWN` (-1); `web_close(c)` gives it up at any time |
 | `web_send(c, bytes)`, `web_recv(c, buf, ms)`, `web_close(c)` | one message out; the next message in, as much as fits into `buf` (the rest with the next call), 0 at the end, `-11` (`WEB_AGAIN`, `os_again`) when the time is over |
 | `web_key_make(name)`, `web_key_mac(name, data, out)`, `web_key_drop(name)` | keys of HMAC-SHA-256 that the browser keeps and no script can read ([above](#keys-that-the-browser-keeps)) |
 | `os_open`, `os_create`, `os_create_new`, `os_read`, `os_write`, `os_seek_to`, `os_truncate`, `os_sync`, `os_rename`, `os_remove`, `os_mkdir`, `os_rmdir`, `os_dir_open`, `os_lock` (`lib/os.al`) | the files of the browser for the site (the origin private file system), which stay when the page is closed |
+
+`web_dial` waits, and hears nothing of its page meanwhile: on a network
+that has gone silent (a train), a worker that dials again and again would
+leave a press of the person without an answer for as long as it tries.
+`web_dial_begin` dials while the worker goes on waiting in `web_wait` for
+its page and for the line:
+
+<!-- check: web -->
+```alang
+import "lib/web_worker.al"
+
+fn main() (r: i64) {
+    let line = web_dial_begin("wss://example.org/wallet")
+    let go = true
+    while go {
+        let got = web_wait(-1)
+        if got == WEB_PAGE {
+            let m: [u8] = web_message()
+            let ok = web_post(0, m)         // answered at once
+            free(m)
+        } else if got == line {
+            if web_dialed(line) == WEB_LINE_DOWN {
+                web_close(line)             // and later dial again
+                mut go = false
+            }
+            // WEB_LINE_UP: web_send and web_recv on it
+        } else if got < 0 {
+            mut go = false
+        }
+    }
+    mut r = 0
+}
+```
+
+Tried in Chrome: a worker whose line to an address that never answers is
+dialed heard ten messages of its page each within a millisecond, gave the
+line up, and dialed again a line that stood and carried its bytes and
+one that did not come about.
 
 The files are those of the site in this browser, the same in every tab;
 another browser, or another profile, has others, and the person can clear

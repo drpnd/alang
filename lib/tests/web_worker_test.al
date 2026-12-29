@@ -15,6 +15,12 @@
 //            in the middle of it leaves it
 //   journaled  "new (none) 1": the next worker has finished it
 //   plain    on a page without shared memory: "plain -38 -38 -38"
+//   dialing  dials /never, which never answers ("dialing C D"), and posts
+//            back each "ping" of the page meanwhile until "stop" comes;
+//            then gives the line up and dials /echo and /none: "dialed
+//            STILL GONE UP ECHO DOWN SAID" (web_dialed of /never before
+//            it was given up and after, of /echo, its echo, of /none, and
+//            how often web_wait gave /never)
 //
 // Everything it says goes to the page with web_post.
 
@@ -356,6 +362,68 @@ fn wait()
     say(__str_cat(__str_cat("waited ", __str_fmt_int(took)), __str_cat(" r=", __str_fmt_int(r))))
 }
 
+fn dialing()
+{
+    let c = web_dial_begin(ws_url("/never"))
+    let first = web_dialed(c)
+    say(format("dialing {c} {first}"))
+    let said = 0
+    let go = true
+    while go {
+        let got = web_wait(-1)
+        if got == WEB_PAGE {
+            let m: [u8] = web_message()
+            if m.len == 4 && m[0] == 's' {
+                mut go = false
+            } else if m.len == 4 && m[0] == 'p' {
+                let ok = web_post(0, m)
+            }
+            free(m)
+        } else if got == c {
+            mut said = said + 1
+            let d = web_dialed(c)
+        } else if got < 0 {
+            mut go = false
+        }
+    }
+    let still = web_dialed(c)
+    web_close(c)
+    let gone = web_dialed(c)
+    // dial again: one that stands, then one that does not come about
+    let e = web_dial_begin(ws_url("/echo"))
+    let up = WEB_LINE_DIALED
+    let tries = 0
+    while up == WEB_LINE_DIALED && tries < 100 {
+        let got = web_wait(5000)
+        if got == WEB_PAGE {
+            let m: [u8] = web_message()
+            free(m)
+        }
+        mut up = web_dialed(e)
+        mut tries = tries + 1
+    }
+    let echo = 0
+    if up == WEB_LINE_UP && web_send(e, str_bytes("again")) == 5 {
+        let buf: [u8] = make([u8], 16)
+        if web_recv(e, buf, 5000) == 5 && buf[0] == 'a' { mut echo = 1 }
+    }
+    web_close(e)
+    let n = web_dial_begin(ws_url("/none"))
+    let down = WEB_LINE_DIALED
+    mut tries = 0
+    while down == WEB_LINE_DIALED && tries < 100 {
+        let got = web_wait(5000)
+        mut down = web_dialed(n)
+        mut tries = tries + 1
+    }
+    // said once, web_wait gives it no more: only its end, for web_recv
+    let after = web_wait(0)
+    let buf: [u8] = make([u8], 16)
+    let end = web_recv(n, buf, 0)
+    web_close(n)
+    say(format("dialed {still} {gone} {up} {echo} {down} {said} {after} {end}"))
+}
+
 fn main() (r: i64)
 {
     let mode = param("mode")
@@ -380,6 +448,8 @@ fn main() (r: i64)
     } else if str_eq(mode, "journaled") {
         let gone = os_open(".alang-rename") == -2 && str_find(listing(""), "j/4", 0) >= 0
         say(__str_cat(__str_cat(read_text("j/old"), " "), __str_cat(read_text("j/new"), __str_cat(" ", __str_fmt_int(i64(gone))))))
+    } else if str_eq(mode, "dialing") {
+        dialing()
     } else if str_eq(mode, "plain") {
         // a page without cross-origin isolation: nothing waits
         let w = web_wait(0)

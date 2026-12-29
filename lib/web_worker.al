@@ -60,7 +60,8 @@ extern fn web_post(w: i64, data: [u8]) (r: bool) needs(web)
 // milliseconds (-1: as long as it takes; 0: only look).  WEB_PAGE (1)
 // when a message of the page came, whose bytes web_message gives; the
 // number of a connection (2 and more) that has bytes to read or has ended,
-// which web_recv gives then without waiting; WEB_TIME_OVER (0) when the
+// which web_recv gives then without waiting, or that web_dial_begin dialed
+// and now stands or did not come about (web_dialed); WEB_TIME_OVER (0) when the
 // time is over; WEB_NOT_HERE (-38) when the worker cannot wait.
 extern fn web_wait(ms: i64) (r: i64) needs(web)
 
@@ -100,8 +101,26 @@ extern fn web_file_read(i: i64, at: i64, buf: [u8]) (n: i64) needs(web)
 // for an address that is not ws: or wss:.
 extern fn web_dial(url: string, ms: i64) (c: i64) needs(web)
 
+// A connection to url that is dialed while the program goes on, so that
+// it hears its page meanwhile: its number (2 or more) at once, -22 for an
+// address that is not ws: or wss:.  web_wait gives the number when the
+// connection stands or did not come about, as it gives one that has bytes,
+// and web_dialed says which.  web_close gives it up at any time, also
+// while it is dialed.
+extern fn web_dial_begin(url: string) (c: i64) needs(web)
+
+// What web_dialed says of a connection of web_dial_begin.
+const WEB_LINE_UP = 1           // it stands (or stood: web_recv gives its end)
+const WEB_LINE_DIALED = 0       // it is dialed yet
+const WEB_LINE_DOWN = -1        // it did not come about
+
+// WEB_LINE_UP, WEB_LINE_DIALED or WEB_LINE_DOWN; -9 when there is no such
+// connection.  Once it has said up or down, web_wait no longer gives the
+// number for it (only for bytes, or the end).
+extern fn web_dialed(c: i64) (r: i64) needs(web)
+
 // Send the bytes as one message: their number, or -32 when the connection
-// has ended, -9 when there is no such connection.  It waits while more
+// has ended or does not stand yet, -9 when there is no such connection.  It waits while more
 // than 4 MiB wait to go out.
 extern fn web_send(c: i64, data: [u8]) (r: i64) needs(web)
 
@@ -112,7 +131,7 @@ extern fn web_send(c: i64, data: [u8]) (r: i64) needs(web)
 // over; -9 when there is no such connection.
 extern fn web_recv(c: i64, buf: [u8], ms: i64) (n: i64) needs(web)
 
-// Close the connection; its number is not used again.
+// Close the connection, or stop dialing it; its number is not used again.
 extern fn web_close(c: i64) needs(web)
 
 // --- keys that the browser keeps ---

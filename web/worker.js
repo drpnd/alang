@@ -105,6 +105,8 @@ const host = {
     web_isolated: () => sab !== null,
 
     web_dial: (url, ms) => r("dial", url, ms),
+    web_dial_begin: (url) => r("dial_begin", url),
+    web_dialed: (c) => r("dialed", c),
     web_send: (c, data) => ask("send", [c], data.slice()).r,
     web_recv: (c, buf, ms) => {
         const a = ask("recv", [c, buf.length, ms]);

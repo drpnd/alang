@@ -81,15 +81,16 @@ function waitFor(check, ms, timeout) {
 
 // --- connections ---
 
-const connections = new Map();  // number -> { ws, queue: [bytes], at, open, ended, opened }
+const connections = new Map();  // number -> { ws, queue: [bytes], at, open, ended, told, dialing, stood, news }
 let nextConnection = 2;         // 1 is a message of the page in web_wait
 const QUEUED = 1 << 22;         // web_send waits while more than this waits to go out
 
-// The connection that has something to read, or that ended and was not
-// read to its end yet.
+// The connection that has something to read, that ended and was not read
+// to its end yet, or that was dialed and now stands or did not come about
+// (web_dialed was not asked yet).
 function readyConnection() {
     for (const [c, conn] of connections) {
-        if (conn.queue.length > 0 || (conn.ended && !conn.told)) return c;
+        if (conn.queue.length > 0 || (conn.ended && !conn.told) || conn.news) return c;
     }
     return 0;
 }
@@ -135,6 +136,57 @@ function dial(url, ms) {
         settle(ECONNREFUSED);
         wake();
     };
+}
+
+// A connection dialed while the program goes on (web_dial_begin): its
+// number at once; it dials until it stands or ends, and web_wait says it
+// then, until web_dialed is asked.  web_close gives it up at any time.
+function dialBegin(url) {
+    let ws;
+    try {
+        const u = new URL(url);
+        if (u.protocol !== "ws:" && u.protocol !== "wss:") return answer(EINVAL);
+        ws = new WebSocket(u.href);
+    } catch {
+        return answer(EINVAL);
+    }
+    ws.binaryType = "arraybuffer";
+    const c = nextConnection++;
+    const conn = { ws, queue: [], at: 0, open: false, ended: false, told: false, dialing: true, stood: false, news: false };
+    connections.set(c, conn);
+    ws.onopen = () => {
+        conn.open = conn.stood = true;
+        conn.dialing = false;
+        conn.news = true;
+        wake();
+    };
+    ws.onmessage = (event) => {
+        conn.queue.push(typeof event.data === "string" ? new TextEncoder().encode(event.data) : new Uint8Array(event.data));
+        wake();
+    };
+    ws.onclose = () => {
+        conn.open = false;
+        conn.ended = true;
+        if (conn.dialing) {
+            conn.dialing = false;
+            conn.news = true;
+        }
+        wake();
+    };
+    answer(c);
+}
+
+// Of a connection of web_dial_begin: 1 it stands (or stood), 0 it is
+// dialed yet, -1 it did not come about.
+function dialed(c) {
+    const conn = connections.get(c);
+    if (!conn) return answer(EBADF);
+    if (conn.dialing) return answer(0);
+    conn.news = false;
+    if (conn.stood) return answer(1);
+    // nothing more to say of it: web_recv would only give its end
+    conn.told = true;
+    return answer(-1);
 }
 
 function send(c, bytes) {
@@ -579,6 +631,8 @@ const ops = {
     }, ms, 0),
 
     dial: (url, ms) => dial(url, ms),
+    dial_begin: (url) => dialBegin(url),
+    dialed: (c) => dialed(c),
     send: (c, bytes) => send(c, bytes),
     recv: (c, most, ms) => recv(c, most, ms),
     close: (c) => {
@@ -696,7 +750,8 @@ onmessage = ({ data }) => {
         data.port.onmessage = ({ data: q }) => {
             asked = asked.then(async () => {
                 if (q.op !== "rest" && q.op !== "wait" && !q.op.startsWith("key") && !q.op.startsWith("file_")
-                    && q.op !== "dial" && q.op !== "send" && q.op !== "recv" && q.op !== "close") {
+                    && q.op !== "dial" && q.op !== "dial_begin" && q.op !== "dialed" && q.op !== "send" && q.op !== "recv"
+                    && q.op !== "close") {
                     await ready;
                     if (!top) return answer(ENOSYS);
                 }
