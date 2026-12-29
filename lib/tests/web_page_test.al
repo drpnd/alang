@@ -17,6 +17,9 @@
 //            makes two steps, "chat" and "photo"; "leave" is kept with
 //            web_save and shown in #left by the next page
 //   copy     a click on #copy copies "an invitation" (#copied: what f got)
+//   address  #home: web_info of "standalone" and "evicts"; a step "chat",
+//            then what stands behind the # of the address taken away
+//            (#before and #after: web_url), then a step "photo"
 //   keys     #msg sends its text on return ([TEXT] in #sent), not while a
 //            word of an input method is chosen; #held: web_held of the last
 //            key; #above puts fifty lines above those of #lines and keeps
@@ -28,7 +31,14 @@
 //   position #pos "R LAT LON ERROR" of web_position
 //   video    #pickvideo picks a video and makes it anew 160 lines high with
 //            a red square in each frame: #made "OK FRAMES PLAIN ZERO
-//            PROGRESS", played in #vid
+//            PROGRESS", played in #vid; #picksound picks a video and makes
+//            it anew from 500 ms with its sound: #smade "ROUND OK BYTES
+//            STATUS", played in #svid and put to made.mp4 of the server
+//   feed     big.mp4 (or ?file=) played in #fvid from bytes that the program gives
+//            (web_video_from), each answer 5 ms later and of at most 256
+//            KiB, none past the first 1.5 MB until a click on #more:
+//            #given "ASKS GIVEN HIGHEST" (bytes given, the end of the
+//            farthest)
 //   camera   the camera in #cam, read 64 by 48 every 100 ms for two
 //            seconds: #camera "READS CHANGES"
 //   pictures photo.jpg (turned, with the place in its Exif) opened
@@ -576,6 +586,103 @@ fn video()
     show("#state", "ready")
 }
 
+// --- the home screen, and the # of the address (request 53) ---
+
+fn address()
+{
+    let standalone = web_info("standalone")
+    let evicts = web_info("evicts")
+    show("#home", format("{standalone} {evicts}"))
+    web_forward("chat")
+    show("#before", web_url())
+    web_hash_clear()
+    show("#after", web_url())
+    web_forward("photo")
+}
+
+// --- a video with its sound, and one from bytes given (request 54) ---
+
+let g_sround: i64 = 0
+
+fn sound()
+{
+    web_on(web_find("#picksound"), "click", |e| {
+        web_pick(2, 1, |n| {
+            web_video_frames(0)
+            web_video_make(0, 500, 0, 0, true, 0, |ok| {
+                let v: [u8] = web_data()
+                mut g_sround = g_sround + 1
+                let round = g_sround
+                let size = v.len
+                web_set_video(web_find("#svid"), v)
+                // to the server too, where the test looks at it
+                web_request("PUT", "made.mp4", "", v, |status| show("#smade", format("{round} {ok} {size} {status}")))
+                free(v)
+            })
+        })
+    })
+}
+
+let g_big: [u8]
+let g_asks: i64 = 0
+let g_given: i64 = 0
+let g_highest: i64 = 0
+let g_limit: i64 = 1500000
+let g_held: [i64]
+let g_nheld: i64 = 0
+let g_feed: i64 = 0
+
+fn feed_show()
+{
+    show("#given", format("{g_asks} {g_given} {g_highest}"))
+}
+
+// The bytes at at, 5 ms later, at most 256 KiB, and none past the limit
+// yet: held until #more.
+fn feed_give(at: i64)
+{
+    if at >= g_limit {
+        if g_nheld < g_held.len {
+            mut g_held[g_nheld] = at
+            mut g_nheld = g_nheld + 1
+        }
+        return
+    }
+    let later = web_after(5, |t| {
+        let end = at + 262144
+        if end > g_big.len { mut end = g_big.len }
+        if end > g_limit { mut end = g_limit }
+        web_video_give(g_feed, at, g_big[at..end])
+        mut g_given = g_given + end - at
+        if end > g_highest { mut g_highest = end }
+        feed_show()
+    })
+}
+
+fn feed()
+{
+    mut g_feed = web_find("#fvid")
+    mut g_held = make([i64], 64)
+    let file = param("file")
+    if str_eq(file, "") { mut file = "big.mp4" }
+    web_request("GET", file, "", make([u8], 0), |status| {
+        mut g_big = web_answer_data()
+        mut g_limit = 1500000
+        web_video_from(g_feed, g_big.len, |at| {
+            mut g_asks = g_asks + 1
+            feed_show()
+            feed_give(at)
+        })
+        show("#state", format("ready {status} {g_big.len}"))
+    })
+    web_on(web_find("#more"), "click", |e| {
+        mut g_limit = g_big.len
+        let n = g_nheld
+        mut g_nheld = 0
+        for i in 0..n { feed_give(g_held[i]) }
+    })
+}
+
 fn main() (r: i64)
 {
     let mode = param("mode")
@@ -594,6 +701,11 @@ fn main() (r: i64)
         show("#state", "ready")
     } else if str_eq(mode, "video") {
         video()
+        sound()
+    } else if str_eq(mode, "address") {
+        address()
+    } else if str_eq(mode, "feed") {
+        feed()
     } else if str_eq(mode, "files") {
         files()
     } else if str_eq(mode, "position") {

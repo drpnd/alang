@@ -15,7 +15,7 @@
 // of the site (Content-Security-Policy: script-src 'self'
 // 'wasm-unsafe-eval').
 
-import { start } from "./page.js";
+import { scriptAddress, start } from "./page.js";
 
 // The script element of this file: the one whose src is this module.
 function me() {
@@ -49,7 +49,8 @@ async function service(name) {
         const url = new URL("service.js", import.meta.url);
         url.searchParams.set("program", name);
         url.searchParams.set("release", release);
-        await navigator.serviceWorker.register(url, { type: "module", scope: new URL("./", document.baseURI).pathname });
+        await navigator.serviceWorker.register(scriptAddress(url), { type: "module",
+            scope: new URL("./", document.baseURI).pathname });
     } catch (e) {
         console.error("start.js: the service worker:", e && e.message ? e.message : e);
     }

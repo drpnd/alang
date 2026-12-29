@@ -187,8 +187,16 @@ A page whose server sends a strict policy runs no script that is written
 in the page, and loads scripts and modules only from its own site:
 
 ```text
-Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval';
+  require-trusted-types-for 'script'; trusted-types alang
 ```
+
+(one line). The last two parts ask for Trusted Types where the browser
+has them: no text becomes a script (`innerHTML`, `eval`, the address of
+a worker as a string). `web/page.js` starts its workers and `web/start.js`
+the service worker through a policy of its own named `alang`, which makes
+addresses only of the scripts in the folder of `page.js`; the page allows
+it by name. A browser without Trusted Types passes over the two parts.
 
 `web/start.js` starts the program under that policy:
 `<script type="module" src="start.js" data-program="app.wasm">`, with
@@ -249,10 +257,10 @@ the same headers.
 | `web_passkey_create(options, f)`, `web_passkey_get(options, autofill, f)`, `web_passkey_cancel()`, `web_passkey_ready(f)` | passkeys ([below](#passkeys-on-a-page)) |
 | `web_key_make(name, f)`, `web_key_mac(name, data, f)`, `web_key_drop(name, f)` | keys of HMAC-SHA-256 that the browser keeps and no script can read ([below](#keys-that-the-browser-keeps)) |
 | `web_camera(e, facing, f)`, `web_camera_read`, `web_pick(what, most, f)`, `web_picture_open`, `web_jpeg`, `web_set_picture` | the camera, pictures picked, opened and written anew ([below](#the-camera-and-pictures-on-a-page)) |
-| `web_file_pick`, `web_file_read`, `web_file_save`, `web_position`, `web_video_make`, `web_set_video` | files in and out, the position, video ([below](#files-the-position-and-video-on-a-page)) |
+| `web_file_pick`, `web_file_read`, `web_file_save`, `web_position`, `web_video_make`, `web_set_video`, `web_video_from` | files in and out, the position, video ([below](#files-the-position-and-video-on-a-page)) |
 | `web_held()`, `web_add_before(parent, e, next)`, `web_scroll_at(e)`, `web_scroll_room(e)`, `web_scroll_to(e, y)` | keys held and words of input methods; an element in front of another; where an element is scrolled ([below](#keys-that-are-held-and-scrolling)) |
 | `web_notify_allow(f)`, `web_notify(id, title, text)`, `web_notify_drop(id)`, `web_badge(n)`, `web_push_register(key, f)`, `web_push_drop(f)`, `web_done(n, result)` | notifications and pushes, with the service worker of the site ([below](#the-service-worker-no-network-releases-pushes)) |
-| `web_on_app(name, f)`, `web_forward(name)`, `web_info(name)`, `web_copy(text, f)` | the life of the page, the person's language and clock, the clipboard ([below](#the-life-of-a-page-the-persons-language-the-clipboard)) |
+| `web_on_app(name, f)`, `web_forward(name)`, `web_info(name)`, `web_hash_clear()`, `web_copy(text, f)` | the life of the page, the person's language and clock, the home screen, the address, the clipboard ([below](#the-life-of-a-page-the-persons-language-the-clipboard)) |
 | `web_worker(name, f)`, `web_post(w, bytes)`, `web_worker_status(w)`, `web_worker_stop(w)`, `web_isolated()`; `web_message()` in `f` | a program in a worker of the page, which may wait ([below](#a-program-in-a-worker)) |
 
 `web_data()`, `web_message()` and `web_answer_data()` give a new slice
@@ -326,9 +334,21 @@ fn main() (r: i64) {
 
 `web_info(name)`: `languages` (`"ja-JP en"`, the person's order),
 `region` (`"JP"`), `hours` (`"12"` or `"24"`), `zone`
-(`"Asia/Tokyo"`), `isolated` (`"1"` with shared memory). A program in a
-worker has it too. `time_zone_minutes(s)` of `lib/time.al` gives the
-browser's minutes ahead of UTC there ([libraries](libraries.md#the-time-of-a-place)).
+(`"Asia/Tokyo"`), `isolated` (`"1"` with shared memory), `standalone`
+(`"1"` when the page runs from the home screen or as an app of its own,
+`"0"` in a tab), `evicts` (`"1"` in a browser that deletes what a site
+kept after seven days of use without a visit: Safari and the browsers of
+iOS, all of them WebKit; a page from the home screen counts its own days
+of use). A page that keeps what matters tells the person to put it on the
+home screen when `evicts` is `"1"` and `standalone` is `"0"`, and nobody
+else. A program in a worker has `web_info` too (`standalone` is `""`
+there). `time_zone_minutes(s)` of `lib/time.al` gives the browser's
+minutes ahead of UTC there ([libraries](libraries.md#the-time-of-a-place)).
+
+`web_hash_clear()` takes what stands behind the `#` of the address out of
+it, without a new step (`history.replaceState`): an invitation that came
+that way is read with `web_url()` and then does not stay in the address,
+nor come back with a reload or with back to a step that had it.
 
 `web_copy(text, f)` puts the text on the clipboard: `f(1)`, or `f(0)`
 when the browser refuses (most allow it only in the handler of a click or
@@ -338,7 +358,10 @@ Tried in Chrome (`lib/tests/web_page_check.js`): the time in Berlin and
 Tokyo on both sides of the changes of 2026 with the zone of the tab set,
 the languages and clock of `de-DE`, `ja-JP` and `en-US`, each event of a
 page once (hidden and seen, offline and back, two steps back, the page
-left), and a click that copies.
+left), a click that copies, `standalone` and `evicts` in a tab and as
+Safari of an iPhone from the home screen (its agent and
+`navigator.standalone`), and an address without its `#` after the call,
+after back twice and after a reload.
 
 ### Files, the position and video on a page
 
@@ -349,8 +372,59 @@ left), and a click that copies.
 | `web_worker_files(w)` | the files to a program in a worker, which reads them with `web_file_read(i, at, buf)` as a call that waits |
 | `web_share(text, f)`, `web_open(url)` | the system's sheet where there is one; another tab, with `noopener` and `noreferrer` |
 | `web_position(ms, f)`, `web_position_read(out)` | one reading, as `ios_position` (a browser does not say whether it was simulated) |
-| `web_video_ready(f)`, `web_video_make(i, from, to, lines, sound, most_bytes, f)`, `web_video_frames(frame)`, `web_frame_read`, `web_frame_write`, `web_on_progress(f)`, `web_video_stop()` | a video made anew with WebCodecs, as `ios_video_make`, its bytes in `web_data()`; its sound is left out on the web |
+| `web_video_ready(f)`, `web_video_make(i, from, to, lines, sound, most_bytes, f)`, `web_video_frames(frame)`, `web_frame_read`, `web_frame_write`, `web_on_progress(f)`, `web_video_stop()` | a video made anew with WebCodecs, as `ios_video_make`, its bytes in `web_data()`, with its sound (below) |
 | `web_set_video(e, bytes)` | an element `video` plays the bytes (`media-src 'self' blob:` in a strict policy) |
+| `web_video_from(e, size, f)`, `web_video_give(e, at, bytes)` | as `ios_video_from`: an element `video` plays a video of `size` bytes before all of it is there; `f(at)` asks for the bytes at `at` (also after a jump), and the program gives as many as it has from there, now or later |
+
+The sound of a video made anew: AAC, what phones record, is taken over as
+it is for the part that was chosen (with the frame before it, which the
+first one needs, left out by the edit list of the track), so that it is
+neither decoded nor made worse; other sound (Opus, FLAC, MP3) is decoded
+and made anew as AAC where the browser has `AudioEncoder` for it, in step
+with the picture (the samples that the encoder puts in front are measured
+once and left out the same way). `web_video_ready(f)` says beforehand what
+stays: `f(WEB_VIDEOS_ANY_SOUND)` (2) any sound that the browser reads,
+`f(WEB_VIDEOS)` (1) only AAC (other sound is left out), `f(0)` no video
+is made here. `sound` false leaves it out.
+
+`web_video_from` reads the file where its box `moov` is (the MP4 of
+`web_video_make` and of `ios_video_make` has it in front, and its samples
+in turns of a second of each track; a file with `moov` at its end costs
+the asks that find it), then gives the samples of the next 30 seconds to
+`MediaSource` (`ManagedMediaSource` in Safari on an iPhone) as fragments,
+a source buffer for each track, and takes away what lies 20 seconds
+behind. It keeps at most 32 MiB that came and wait for their turn; an
+answer of no bytes is asked again a second later. `f(-1)` once when the
+browser cannot play it so (no `MediaSource`, as in Safari on an iPhone
+before iOS 17.1, or a file that it cannot read): then the program may give
+the whole file to `web_set_video`.
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+
+let g_video: [u8]           // the bytes, as they came: here all of them
+let g_element: i64 = 0
+
+fn main() (r: i64) {
+    mut g_element = web_new("video")
+    web_set(g_element, "controls", "")
+    web_add(web_find("body"), g_element)
+    web_request("GET", "clip.mp4", "", make([u8], 0), |status| {
+        mut g_video = web_answer_data()
+        web_video_from(g_element, g_video.len, |at| {
+            if at < 0 {
+                web_set_video(g_element, g_video)
+            } else {
+                let end = at + 262144
+                if end > g_video.len { mut end = g_video.len }
+                web_video_give(g_element, at, g_video[at..end])
+            }
+        })
+    })
+    mut r = 0
+}
+```
 
 Tried in Chrome: 100 MB in, read in pieces of 1 MiB with the same
 SHA-256, and 100 MB out in 100 pieces as a download, the memory of the
@@ -358,8 +432,13 @@ program at most 1 MB more; a position set through DevTools, none in
 time, and the person's no; a video of a phone (turned, with its place in
 the metadata) made anew 160 lines high, upright, with a red square
 painted into each of its 45 frames and nothing of its metadata left, then
-played. Not on the web: playing a video from bytes given by range before
-all of it is there.
+played; videos with their sound made anew from 500 ms (AAC of `ffmpeg`,
+Opus, and a file of QuickTime of AVFoundation), whose click and white
+frame come together at 0.5 and 1.5 seconds as the browser itself plays
+them; a video of 50 MB given in pieces of 256 KiB, each 5 ms later, that
+plays after 1.1 MB and goes on after a jump to three quarters of it,
+having been given 17 MB, and files of QuickTime and with `moov` at their
+end given in pieces. By hand in Safari: not yet.
 
 ### Keys that are held, and scrolling
 

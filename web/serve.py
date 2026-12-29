@@ -7,7 +7,8 @@ Every answer carries the policy of a strict site and the two headers of
 cross-origin isolation, which a program in a worker of the page needs to
 wait (shared memory: lib/web_worker.al):
 
-    Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'
+    Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval';
+        require-trusted-types-for 'script'; trusted-types alang
     Cross-Origin-Opener-Policy: same-origin
     Cross-Origin-Embedder-Policy: require-corp
 
@@ -22,7 +23,8 @@ import http.server
 import os
 import sys
 
-POLICY = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'"
+POLICY = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'"
+          "; require-trusted-types-for 'script'; trusted-types alang")
 TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",

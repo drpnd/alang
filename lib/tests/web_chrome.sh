@@ -31,6 +31,8 @@ for what in "$@"; do
         mkdir -p "$WORK/page-src"
         cp lib/tests/web_page_test.html "$WORK/page-src/index.html"
         cp lib/tests/pictures/photo.jpg lib/tests/pictures/huge.png lib/tests/pictures/clip.mov \
+            lib/tests/pictures/sound.mp4 lib/tests/pictures/opus.mp4 lib/tests/pictures/sound.mov \
+            lib/tests/pictures/late.mp4 \
             lib/tests/web_page_test.css "$WORK/page-src/"
         web/alang-web.sh lib/tests/web_page_test.al "$WORK/page" --site "$WORK/page-src" > /dev/null || exit 1
         deno run -A lib/tests/web_page_check.js "$WORK/page" || STATUS=1

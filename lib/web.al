@@ -300,9 +300,19 @@ extern fn web_forward(name: string) needs(web)
 // What the browser says of the person and the page: "languages" (the
 // person's, in their order: "ja-JP en"), "region" ("JP"), "hours" ("12"
 // or "24": the clock of the person's language), "zone" (the time zone,
-// "Asia/Tokyo"), "isolated" ("1" with shared memory); "" for what it does
-// not say.
+// "Asia/Tokyo"), "isolated" ("1" with shared memory), "standalone" ("1"
+// when the page runs from the home screen or as an app of its own, "0"
+// when in a tab; "" in a worker), "evicts" ("1" in a browser that deletes
+// what a site kept after seven days of use without a visit: Safari and the
+// browsers of iOS, but for a page from the home screen; "0" elsewhere);
+// "" for what it does not say.
 extern fn web_info(name: string) (r: string) needs(web)
+
+// Take what stands behind the # of the address out of it (an invitation
+// that came there), without a new step (history.replaceState); back to a
+// step that had it takes it out again.  web_url gives the address without
+// it from then on.
+extern fn web_hash_clear() needs(web)
 
 // --- the camera ---
 
@@ -454,18 +464,27 @@ extern fn web_position_read(out: [f64]) (r: bool) needs(web)
 // As ios_video_make of lib/ios.al, with WebCodecs where the browser has
 // them (Chrome, Edge, Safari, Firefox of 2026): an H.264 video of an MP4
 // or QuickTime file made anew, upright, each frame through the program,
-// as H.264 in an MP4 with nothing else in it.  Its sound is left out on
-// the web.
+// as H.264 in an MP4 with its sound and nothing else in it.  Sound in AAC
+// (what phones record) is taken over as it is for the part that was
+// chosen; other sound (Opus, FLAC, MP3) is made anew as AAC where the
+// browser has AudioEncoder for it.
 
-// f(1) when this browser can make videos (VideoEncoder and VideoDecoder
-// of H.264), f(0) when not.
+// What web_video_ready says: videos are made here, with their sound when
+// it is AAC; and also with other sound, made anew.
+const WEB_VIDEOS = 1
+const WEB_VIDEOS_ANY_SOUND = 2
+
+// f(WEB_VIDEOS_ANY_SOUND) when this browser can make videos and keeps any
+// sound that it reads (VideoEncoder and VideoDecoder of H.264,
+// AudioDecoder, AudioEncoder of AAC), f(WEB_VIDEOS) when it keeps only
+// sound in AAC (other sound is left out), f(0) when it makes no videos.
 extern fn web_video_ready(f: i64) needs(web)
 
 // Make item i of web_pick (a video) anew: from from_ms to to_ms (0: to its
-// end), lines high (0: as it is), no larger than most_bytes (0: as it
-// comes).  f(1) with the bytes of the MP4 in web_data (in that call only,
-// a new slice that free gives back), f(0) when it could not (or
-// web_video_stop).
+// end), lines high (0: as it is), with its sound or without it, no larger
+// than most_bytes (0: as it comes).  f(1) with the bytes of the MP4 in
+// web_data (in that call only, a new slice that free gives back), f(0)
+// when it could not (or web_video_stop).
 extern fn web_video_make(i: i64, from_ms: i64, to_ms: i64, lines: i64, sound: bool, most_bytes: i64, f: i64) needs(web)
 extern fn web_video_stop() needs(web)
 
@@ -484,6 +503,19 @@ extern fn web_frame_write(rgba: [u8]) (r: bool) needs(web)
 // The element e, a "video", plays the MP4 of the bytes (an address blob:
 // of the browser: media-src 'self' blob: in a strict policy).
 extern fn web_set_video(e: i64, data: [u8]) needs(web)
+
+// As ios_video_from: the element e plays an MP4 of size bytes that the
+// program gives, before all of it is there.  f(at) asks for the bytes at
+// at, also after a jump, and the program answers with web_video_give(e,
+// at, data), as many as it has from there (none: asked again a second
+// later), now or later.  No server is asked: the file is read where its
+// box moov is (the MP4 of web_video_make and of ios_video_make has it in
+// front), and the samples of the next 30 seconds go to MediaSource
+// (ManagedMediaSource in Safari on an iPhone) in fragments; at most 32 MiB
+// that came wait for their turn.  The tracks are H.264 and AAC, or what
+// MediaSource of the browser takes.  An address blob: as web_set_video.
+extern fn web_video_from(e: i64, size: i64, f: i64) needs(web)
+extern fn web_video_give(e: i64, at: i64, data: [u8]) needs(web)
 
 // --- copying ---
 

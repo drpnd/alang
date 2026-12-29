@@ -23,7 +23,8 @@
 #
 # The page starts its program with a script of the site alone, so it works
 # under a strict policy (Content-Security-Policy: default-src 'self';
-# script-src 'self' 'wasm-unsafe-eval'):
+# script-src 'self' 'wasm-unsafe-eval'; require-trusted-types-for 'script';
+# trusted-types alang):
 #
 #   <script type="module" src="start.js" data-program="NAME.wasm"
 #           data-failed="#failed"></script>

@@ -64,7 +64,46 @@ function chooseFiles(doc, accept, most, capture) {
     });
 }
 
+// The video of an element no longer comes from the program
+// (web_video_from).
+function stopFeed(video) {
+    video.alangFrom = null;
+    if (video.alangFeed) video.alangFeed.close();
+    video.alangFeed = null;
+}
+
 const acceptOf = (what) => (what === 1 ? "image/*" : what === 2 ? "video/*" : "image/*,video/*");
+
+// The addresses of the scripts that the page starts (workers, the service
+// worker), through the policy "alang" of Trusted Types where the browser
+// has them: a page whose policy says require-trusted-types-for 'script'
+// allows it with trusted-types alang.  It makes addresses only of scripts
+// of the folder of page.js.
+let policy;
+export function scriptAddress(url) {
+    if (policy === undefined) {
+        policy = null;
+        const types = globalThis.trustedTypes;
+        if (types && types.createPolicy) {
+            const folder = new URL("./", import.meta.url);
+            try {
+                policy = types.createPolicy("alang", {
+                    createScriptURL: (text) => {
+                        const u = new URL(text, folder);
+                        if (u.origin !== folder.origin || !u.pathname.startsWith(folder.pathname) || !u.pathname.endsWith(".js")) {
+                            throw new TypeError("not a script of alang: " + text);
+                        }
+                        return u.href;
+                    },
+                });
+            } catch (e) {
+                // a policy that does not allow the name: the address as it is
+                console.error("page.js: the policy alang of Trusted Types:", e && e.message ? e.message : e);
+            }
+        }
+    }
+    return policy ? policy.createScriptURL(String(url)) : url;
+}
 
 // The shared memory between a program in a worker and its helper: the
 // bytes of one answer, in pieces of this size.
@@ -167,6 +206,26 @@ export class Page {
                 while (this.steps.length > depth) this.fireApp("back", this.steps.length - 1, this.steps.pop());
             });
         }
+    }
+
+    // What stands behind the # of the address, taken out of it without a
+    // new step; back to a step that had it takes it out again.
+    clearHash() {
+        const win = this.document.defaultView || globalThis;
+        const href = win.location ? String(win.location.href) : "";
+        const at = href.indexOf("#");
+        if (at < 0) return;
+        const hash = href.slice(at);
+        win.history.replaceState(win.history.state, "", href.slice(0, at));
+        if (!this.hashes) {
+            this.hashes = new Set();
+            win.addEventListener("popstate", () => {
+                const now = String(win.location.href);
+                const i = now.indexOf("#");
+                if (i >= 0 && this.hashes.has(now.slice(i))) win.history.replaceState(win.history.state, "", now.slice(0, i));
+            });
+        }
+        this.hashes.add(hash);
     }
 
     // A step that back takes away (history.pushState).
@@ -310,14 +369,14 @@ export class Page {
         try {
             const channel = new MessageChannel();
             if (sab) {
-                w.helper = new Worker(new URL("./worker-host.js", import.meta.url), { type: "module" });
+                w.helper = new Worker(scriptAddress(new URL("./worker-host.js", import.meta.url)), { type: "module" });
                 w.helper.postMessage({ start: true, sab, port: channel.port1 }, [channel.port1]);
                 w.helper.onerror = (e) => {
                     console.error("the helper of a worker:", e.message);
                     end(-2);
                 };
             }
-            w.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+            w.worker = new Worker(scriptAddress(new URL("./worker.js", import.meta.url)), { type: "module" });
             w.worker.postMessage({ start: true, sab, port: channel.port2, program: url.href,
                 page: globalThis.location ? String(globalThis.location.href) : "" }, [channel.port2]);
         } catch (e) {
@@ -685,6 +744,7 @@ export class Page {
                 page.watch(name);
             },
             web_forward: (name) => page.forward(name),
+            web_hash_clear: () => page.clearHash(),
             web_info: (name) => pageInfo(name),
             web_copy: (text, f) => {
                 const clipboard = globalThis.navigator && navigator.clipboard;
@@ -932,7 +992,7 @@ export class Page {
                 return true;
             },
             web_video_ready: (f) => {
-                part("video").then((v) => v.videoReady(), () => false).then((ok) => page.call(f, ok ? 1 : 0));
+                part("video").then((v) => v.videoReady(), () => 0).then((level) => page.call(f, level));
             },
             web_video_frames: (f) => { page.frameFn = f; },
             web_on_progress: (f) => { page.progressFn = f; },
@@ -967,7 +1027,8 @@ export class Page {
                 } : null;
                 const progress = (k) => { if (page.progressFn) page.call(page.progressFn, k); };
                 Promise.all([item.file.arrayBuffer(), part("video")])
-                    .then(([b, v]) => v.makeVideo(new Uint8Array(b), fromMs, toMs, lines, mostBytes, frame, progress, () => making.stopped))
+                    .then(([b, v]) => v.makeVideo(new Uint8Array(b), fromMs, toMs, lines, sound, mostBytes, frame, progress,
+                        () => making.stopped))
                     .catch((e) => {
                         console.error("web_video_make:", e);
                         return null;
@@ -984,9 +1045,28 @@ export class Page {
             },
             web_set_video: (e, data) => {
                 const video = el(e);
+                stopFeed(video);
                 if (video.alangAddress) URL.revokeObjectURL(video.alangAddress);
                 video.alangAddress = URL.createObjectURL(new Blob([data.slice()], { type: "video/mp4" }));
                 video.src = video.alangAddress;
+            },
+            web_video_from: (e, size, f) => {
+                const video = el(e);
+                stopFeed(video);
+                if (video.alangAddress) URL.revokeObjectURL(video.alangAddress);
+                video.alangAddress = null;
+                const mine = {};
+                video.alangFrom = mine;
+                part("video").then((v) => {
+                    if (video.alangFrom === mine) video.alangFeed = new v.VideoFeed(video, size, (at) => page.call(f, at));
+                }, (error) => {
+                    console.error("web_video_from:", error);
+                    if (video.alangFrom === mine) page.call(f, -1);
+                });
+            },
+            web_video_give: (e, at, data) => {
+                const feed = el(e).alangFeed;
+                if (feed) feed.give(at, data.slice());
             },
             web_worker: (name, f) => page.startWorker(name, f),
             web_post: (n, data) => {
@@ -1036,6 +1116,21 @@ export function pageInfo(name) {
         }
         case "zone": return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
         case "isolated": return globalThis.crossOriginIsolated === true ? "1" : "";
+        case "standalone": {
+            // from the home screen, or as an app of its own; "" in a worker
+            const media = globalThis.matchMedia;
+            if (!media) return "";
+            const own = ["standalone", "fullscreen", "minimal-ui", "window-controls-overlay"]
+                .some((mode) => media(`(display-mode: ${mode})`).matches);
+            return own || nav.standalone === true ? "1" : "0";
+        }
+        case "evicts": {
+            // Safari and the browsers of iOS (WebKit) delete what a site
+            // kept after seven days of use without a visit, but for a page
+            // from the home screen, which counts its own days
+            const agent = nav.userAgent || "";
+            return /AppleWebKit\//.test(agent) && !/Chrome\/|Chromium\/|Android/.test(agent) ? "1" : "0";
+        }
         default: return "";
         }
     } catch {
