@@ -308,3 +308,75 @@ def q8_dot(wq, xq, cols):
 def vec_matvec_q8(rows_q8, xq, cols):
     """dst[r] for the q8 rows (a list of (scales, bytes)) and x."""
     return [q8_dot(wq, xq, cols) for wq in rows_q8]
+
+
+# 8-bit vectors of 256 values (q8k): blocks of 256 values, each its 256
+# bytes, the 16 sums of 16 of them and its scale (dfvm_vk_x64.s).  A block
+# that holds a NaN or an infinity is not defined (None).
+
+def vec_f32_to_q8k(a):
+    """The q8k blocks of the values: a list of (scale, bytes, sums) or
+    None, one for every whole 256 values."""
+    blocks = []
+    for start in range(0, len(a) - 255, 256):
+        block = a[start:start + 256]
+        if not all(_finite(v) for v in block):
+            blocks.append(None)
+            continue
+        d = f32(max(abs(v) for v in block) / 127.0)
+        if d == 0.0:
+            data = [0] * 256
+        else:
+            data = [max(-127, min(127, round(f32(v / d)))) for v in block]
+        blocks.append((d, data, [sum(data[16 * k:16 * k + 16]) for k in range(16)]))
+    return blocks
+
+
+def f16_value(h):
+    """The value of the 16 bits h of a half float."""
+    return struct.unpack("<e", struct.pack("<H", h & 0xFFFF))[0]
+
+
+def q4k_scales(s):
+    """The 8 scales and 8 mins of the 12 bytes s of a Q4_K block."""
+    sc, mn = [], []
+    for k in range(8):
+        if k < 4:
+            sc.append(s[k] & 63)
+            mn.append(s[k + 4] & 63)
+        else:
+            sc.append((s[k + 4] & 15) | ((s[k - 4] >> 6) << 4))
+            mn.append((s[k + 4] >> 4) | ((s[k] >> 6) << 4))
+    return sc, mn
+
+
+def q4k_dot(row, xq):
+    """The dot product of a row of Q4_K blocks (bytes) with the q8k
+    blocks xq, or None when a block of x is not defined or a d or dmin is
+    an infinity or NaN."""
+    total = 0.0
+    for b, xb in enumerate(xq):
+        blk = row[144 * b:144 * b + 144]
+        if xb is None:
+            return None
+        e, xbytes, xsums = xb
+        d = f16_value(blk[0] | blk[1] << 8)
+        dm = f16_value(blk[2] | blk[3] << 8)
+        if not (_finite(d) and _finite(dm)):
+            return None
+        sc, mn = q4k_scales(blk[4:16])
+        qs = blk[16:144]
+        s = 0
+        for k in range(8):
+            q = [(qs[32 * (k // 2) + l] >> (4 * (k % 2))) & 15 for l in range(32)]
+            s += sc[k] * sum(q[l] * xbytes[32 * k + l] for l in range(32))
+        m = sum(mn[k] * (xsums[2 * k] + xsums[2 * k + 1]) for k in range(8))
+        t2 = f32(f32(d * e) * f32(float(s)))
+        t4 = f32(f32(dm * e) * f32(float(m)))
+        total = f32(total + f32(t2 - t4))
+    return total
+
+
+def vec_matvec_q4k(rows, xq):
+    """dst[r] for the rows of Q4_K blocks (bytes each) and x (q8k)."""
+    return [q4k_dot(row, xq) for row in rows]

@@ -15,6 +15,16 @@
 //            (--bf16)
 //   MF_F32   f32 values: where they lie in the file, or, for f16 and fp8
 //            weights with --bf16, a copy
+//   MF_Q4K   the Q4_K blocks of a GGUF file (safetensors.al, "Blocks")
+//            where they lie in the file, never copied: the default for
+//            them (with --bf16 they become an f32 copy).  The vector is
+//            made q8k (blocks of 256 values with one scale, and the sums
+//            of their bytes; dfvm/ASSEMBLY.md, "8-bit vectors of 256")
+//            before each product
+//
+// The Q8_0 blocks of a GGUF file become an 8-bit copy as other weights
+// do, without a rounding: a block of 32 has a scale and a byte for each
+// value there too.
 //
 // The matrices of the layers are made ready when the model is read; the
 // experts when a token first takes them, so that a model of hundreds of
@@ -26,6 +36,7 @@
 const MF_Q8 = 1
 const MF_BF16 = 2
 const MF_F32 = 3
+const MF_Q4K = 4
 
 const FP8_BLOCK = 128
 
@@ -51,6 +62,34 @@ let g_f32_bytes: i64 = 0    // the bytes of the f32 copies
 // The bytes of a q8 vector of n values.
 fn q8_size(n: i64) (r: i64) {
     mut r = (n + 31) / 32 * 4 + n
+}
+
+// The bytes of a q8k vector of n values (whole blocks of 256).
+fn q8k_size(n: i64) (r: i64) {
+    mut r = n / 256 * 304
+}
+
+// What the vector of a product with a matrix of the form becomes first:
+// 1 q8, 2 q8k, 0 nothing (floats).
+fn form_vec(form: i64) (r: i64) {
+    mut r = 0
+    if form == MF_Q8 {
+        mut r = 1
+    } else if form == MF_Q4K {
+        mut r = 2
+    }
+}
+
+// The bytes of a row of cols values of a matrix of the form.
+fn form_row(form: i64, cols: i64) (r: i64) {
+    mut r = cols * 2
+    if form == MF_F32 {
+        mut r = cols * 4
+    } else if form == MF_Q8 {
+        mut r = q8_size(cols)
+    } else if form == MF_Q4K {
+        mut r = st_span(ST_Q4_K, cols)
+    }
 }
 
 // A new matrix of rows of cols values of type ty at src: its number.
@@ -149,7 +188,10 @@ fn mat_ready(m: i64) (r: i64) {
     let rows: i64 = g_mats[m].rows
     let cols: i64 = g_mats[m].cols
     let ty: i64 = g_mats[m].ty
-    if g_q8 == 1 && g_mats[m].keep == 0 {
+    if g_q8 == 1 && ty == ST_Q4_K {
+        mut g_mats[m].w = g_mats[m].src
+        mut g_mats[m].form = MF_Q4K
+    } else if g_q8 == 1 && g_mats[m].keep == 0 {
         let bytes: i64 = rows * q8_size(cols)
         let q: i64 = __malloc(bytes + 64)
         if q <= 0 {
@@ -359,34 +401,35 @@ fn job_add(kind: i64, dst: i64, m: i64, x: i64, rows: i64, cols: i64, up: i64, u
         }
         mut upw = g_mats[up].w
     }
-    let row_bytes: i64 = cols * 2
-    if form == MF_F32 {
-        mut row_bytes = cols * 4
-    }
+    let row_bytes: i64 = form_row(form, cols)
     let xq: i64 = 0
     if nt < 1 || nt > g_bmax {
         mut r = fail("a job has too many vectors")
     }
-    if form == MF_Q8 {
-        mut row_bytes = q8_size(cols)
-        // the q8 copies of x: those of an earlier task with the same x,
-        // or new ones
+    let fv: i64 = form_vec(form)
+    if fv != 0 {
+        // the q8 (or q8k) copies of x: those of an earlier task with the
+        // same x, or new ones
         let j: i64 = 0
         while j < n {
             let tj: i64 = g_job + JOB_HEAD + j * JOB_TASK
-            if __mem_load(tj + T_KIND) <= JOB_GATED && __mem_load(tj + T_X) == x && __mem_load(tj + T_COLS) == cols && __mem_load(tj + T_XS) == xs && __mem_load(tj + T_NT) == nt && __mem_load(tj + T_XQ) != 0 {
+            if __mem_load(tj + T_KIND) <= JOB_GATED && __mem_load(tj + T_X) == x && __mem_load(tj + T_COLS) == cols && __mem_load(tj + T_XS) == xs && __mem_load(tj + T_NT) == nt && __mem_load(tj + T_XQ) != 0 && form_vec(__mem_load(tj + T_FORM)) == fv {
                 mut xq = __mem_load(tj + T_XQ)
             }
             mut j = j + 1
         }
         if xq == 0 {
-            if q8_size(cols) > g_xq_size {
+            if q8_size(cols) > g_xq_size || q8k_size(cols) > g_xq_size {
                 mut r = fail("a vector is too long for its q8 copy")
             }
             mut xq = g_xq + n * g_bmax * g_xq_size
             let b: i64 = 0
             while b < nt {
-                mut r = __vec_f32_to_q8(xq + b * g_xq_size, x + b * xs, cols)
+                if fv == 1 {
+                    mut r = __vec_f32_to_q8(xq + b * g_xq_size, x + b * xs, cols)
+                } else {
+                    mut r = __vec_f32_to_q8k(xq + b * g_xq_size, x + b * xs, cols)
+                }
                 mut b = b + 1
             }
         }
@@ -436,13 +479,12 @@ fn job_add_groups(dst: i64, m: i64, x: i64, xs: i64, groups: i64, per: i64, cols
     if g_mats[m].rows != groups * per || g_mats[m].cols != cols {
         mut r = fail("a matrix is not of the size it is used with")
     }
-    let row_bytes: i64 = cols * 2
-    if form == MF_F32 {
-        mut row_bytes = cols * 4
+    if form == MF_Q4K {
+        mut r = fail("latent attention with matrices of a GGUF file is not built")
     }
+    let row_bytes: i64 = form_row(form, cols)
     let xq: i64 = 0
     if form == MF_Q8 {
-        mut row_bytes = q8_size(cols)
         if q8_size(cols) > g_xq_size {
             mut r = fail("a vector is too long for its q8 copy")
         }
@@ -587,7 +629,22 @@ fn job_rows_copy(t: i64, i0: i64, n: i64) (r: i64) {
     let dst: i64 = __mem_load(t + T_DST)
     let qs: i64 = q8_size(cols)
     let i: i64 = i0
-    if kind == JOB_Q8 && g_mats[m].ty == ST_BF16 {
+    if kind == JOB_Q8 && g_mats[m].ty == ST_Q8_0 {
+        // a block of 32: its scale as f32, its bytes as they are
+        let nb: i64 = cols / 32
+        while i < i0 + n {
+            let src: [u8] = view([u8], __mem_load(t + T_W) + i * nb * 34, nb * 34)
+            let sc: [f32] = view([f32], dst + i * qs, nb)
+            let by: [u8] = view([u8], dst + i * qs + nb * 4, cols)
+            let j: i64 = 0
+            while j < nb {
+                mut sc[j] = g_f16[src[j * 34] + src[j * 34 + 1] * 256]
+                let e: i64 = mem_copy(by[j * 32..j * 32 + 32], src[j * 34 + 2..j * 34 + 34])
+                mut j = j + 1
+            }
+            mut i = i + 1
+        }
+    } else if kind == JOB_Q8 && g_mats[m].ty == ST_BF16 {
         while i < i0 + n {
             mut r = __vec_bf16_to_q8(dst + i * qs, __mem_load(t + T_W) + i * cols * 2, cols)
             mut i = i + 1
@@ -620,6 +677,8 @@ fn rows_mv(form: i64, dst: i64, w: i64, r0: i64, n: i64, cols: i64, x: i64, xq: 
         } else {
             mut r = __vec_matvec_q8(dst, w + r0 * qs, xq, n, cols)
         }
+    } else if form == MF_Q4K {
+        mut r = __vec_matvec_q4k(dst, w + r0 * form_row(form, cols), xq, n, cols)
     } else if form == MF_BF16 {
         if g_alang_k == 1 {
             mut r = kmatvec_bf16(view([f32], dst, n), view([bf16], w + r0 * cols * 2, n * cols), view([f32], x, cols))
@@ -720,7 +779,17 @@ fn job_rows_block(t: i64, dst: i64, ud: i64, r0: i64, n: i64) (r: i64) {
     let form: i64 = __mem_load(t + T_FORM)
     let o: [f32] = view([f32], dst, (nt - 1) * os + n)
     let u: [f32] = view([f32], ud, (nt - 1) * os + n)
-    if form == MF_Q8 {
+    if form == MF_Q4K {
+        // the vectors one after the other over the rows of the piece
+        let b: i64 = 0
+        while b < nt {
+            mut r = rows_mv(form, dst + b * os * 4, __mem_load(t + T_W), r0, n, cols, 0, xq + b * g_xq_size)
+            if __mem_load(t + T_KIND) == JOB_GATED {
+                mut r = rows_mv(form, ud + b * os * 4, __mem_load(t + T_UPW), r0, n, cols, 0, xq + b * g_xq_size)
+            }
+            mut b = b + 1
+        }
+    } else if form == MF_Q8 {
         let xs: [i8] = view([i8], xq, (nt - 1) * g_xq_size + qs)
         mut r = kmatmul_q8(o, os, view([i8], __mem_load(t + T_W) + r0 * qs, n * qs), xs, g_xq_size, nt, cols)
         if __mem_load(t + T_KIND) == JOB_GATED {
@@ -816,7 +885,11 @@ fn team_start(longest: i64) (r: i64) {
         }
     }
     mut g_job = __malloc(JOB_HEAD + JOB_TASKS * JOB_TASK + 64)
-    mut g_xq_size = (q8_size(longest) + 63) / 64 * 64
+    mut g_xq_size = q8_size(longest)
+    if q8k_size(longest) > g_xq_size {
+        mut g_xq_size = q8k_size(longest)
+    }
+    mut g_xq_size = (g_xq_size + 63) / 64 * 64
     mut g_xq = __malloc(JOB_TASKS * g_bmax * g_xq_size + 64)
     if g_job <= 0 || g_xq <= 0 {
         mut r = fail("no memory for the jobs")

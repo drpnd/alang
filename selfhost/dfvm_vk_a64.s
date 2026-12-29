@@ -931,4 +931,185 @@ vec_matvec_q8_neon:
     mov x0, #0
     ret
 
+// ------------------------------------- 8-bit vectors of 256 values (q8k)
+//
+// dfvm_vk_x64.s describes q8k vectors and the steps of vec_f32_to_q8k
+// and vec_matvec_q4k; they are the same here.
+
+// vec_f32_to_q8k(dst, src, n): x0 goes over the blocks, x1 over the
+// values, x2 counts the blocks, x11 goes over the sums of a block.
+    .section .vk.21.0, "ax"
+    .globl vec_f32_to_q8k_neon
+vec_f32_to_q8k_neon:
+    cmp x2, #0
+    b.le 9f
+    lsr x2, x2, #8
+    cbz x2, 9f
+    movz w9, #0x42FE, lsl #16          // 127.0
+    fmov s7, w9
+    movi v4.4s, #127
+    mvni v5.4s, #126                   // -127
+1:
+    // the largest magnitude of the 256 values
+    movi v29.4s, #0
+    mov x10, #8
+2:
+    LOAD32_F32
+    fabs v16.4s, v16.4s
+    fabs v17.4s, v17.4s
+    fabs v18.4s, v18.4s
+    fabs v19.4s, v19.4s
+    fabs v20.4s, v20.4s
+    fabs v21.4s, v21.4s
+    fabs v22.4s, v22.4s
+    fabs v23.4s, v23.4s
+    fmax v24.4s, v16.4s, v17.4s
+    fmax v26.4s, v18.4s, v19.4s
+    fmax v28.4s, v20.4s, v21.4s
+    fmax v30.4s, v22.4s, v23.4s
+    fmax v24.4s, v24.4s, v26.4s
+    fmax v28.4s, v28.4s, v30.4s
+    fmax v24.4s, v24.4s, v28.4s
+    fmax v29.4s, v29.4s, v24.4s
+    subs x10, x10, #1
+    b.ne 2b
+    fmaxv s24, v29.4s
+    fdiv s6, s24, s7
+    str s6, [x0, #288]
+    str wzr, [x0, #292]
+    str xzr, [x0, #296]
+    sub x1, x1, #1024
+    add x11, x0, #256
+    fcmp s6, #0.0
+    b.eq 4f
+    mov x10, #8
+3:
+    LOAD32_F32
+    Q8_BYTES32
+    stp q16, q20, [x0], #32
+    saddlv h24, v16.16b
+    saddlv h25, v20.16b
+    str h24, [x11], #2
+    str h25, [x11], #2
+    subs x10, x10, #1
+    b.ne 3b
+    // behind the sums, the scale and the 12 bytes
+    add x0, x0, #48
+    b 5f
+4:
+    // every value 0: the bytes and the sums 0
+    movi v16.16b, #0
+    mov x10, #9
+6:
+    stp q16, q16, [x0], #32
+    subs x10, x10, #1
+    b.ne 6b
+    add x0, x0, #16
+    add x1, x1, #1024
+5:
+    subs x2, x2, #1
+    b.ne 1b
+9:
+    mov x0, #0
+    ret
+
+// The parts 2 \c and 2 \c + 1 of the Q4_K block at x1 with the q8k block
+// at x10, times their scales (lanes \la and \lb of \sc), added into the
+// lanes of v0.  v31 holds 0x0F in every byte.  Every halfword of v1 and
+// v2 sums 4 products (at most 7680 in magnitude).
+.macro Q4K_PARTS c sc la lb
+    ldp q21, q22, [x1, #(16 + 32 * \c)]
+    and v23.16b, v21.16b, v31.16b
+    and v24.16b, v22.16b, v31.16b
+    ushr v25.16b, v21.16b, #4
+    ushr v26.16b, v22.16b, #4
+    ldp q27, q28, [x10, #(64 * \c)]
+    smull v1.8h, v23.8b, v27.8b
+    smlal2 v1.8h, v23.16b, v27.16b
+    smlal v1.8h, v24.8b, v28.8b
+    smlal2 v1.8h, v24.16b, v28.16b
+    saddlp v1.4s, v1.8h
+    mla v0.4s, v1.4s, \sc\().s[\la]
+    ldp q27, q28, [x10, #(64 * \c + 32)]
+    smull v2.8h, v25.8b, v27.8b
+    smlal2 v2.8h, v25.16b, v27.16b
+    smlal v2.8h, v26.8b, v28.8b
+    smlal2 v2.8h, v26.16b, v28.16b
+    saddlp v2.4s, v2.8h
+    mla v0.4s, v2.4s, \sc\().s[\lb]
+.endm
+
+// vec_matvec_q4k(dst, w, x, rows, cols): x1 goes over the blocks of the
+// rows, x10 over those of x, x9 counts the blocks of a row, x4 their
+// number; the row's sum in s7.
+    .section .vk.22.0, "ax"
+    .globl vec_matvec_q4k_neon
+vec_matvec_q4k_neon:
+    cmp x3, #0
+    b.le 9f
+    cmp x4, #0
+    csel x4, xzr, x4, lt
+    lsr x4, x4, #8
+    movi v31.16b, #0x0f
+    movi v30.16b, #0x3f
+    movi v29.16b, #0x03
+4:
+    movi v7.4s, #0
+    mov x10, x2
+    mov x9, x4
+    cbz x9, 7f
+1:
+    // the scales and mins into v16: bytes 0 to 7 the scales, 8 to 15
+    // the mins
+    ldur q16, [x1, #4]
+    and v17.16b, v16.16b, v30.16b
+    ushr v18.4s, v16.4s, #6
+    and v18.16b, v18.16b, v29.16b
+    shl v18.4s, v18.4s, #4
+    dup v19.4s, v16.s[2]
+    ushr v20.4s, v19.4s, #4
+    zip1 v19.4s, v19.4s, v20.4s
+    and v19.16b, v19.16b, v31.16b
+    orr v19.16b, v19.16b, v18.16b
+    zip1 v16.4s, v17.4s, v19.4s
+    uxtl v17.8h, v16.8b
+    uxtl v18.4s, v17.4h                // scales 0 to 3
+    uxtl2 v19.4s, v17.8h               // scales 4 to 7
+    uxtl2 v20.8h, v16.16b              // the mins
+    // S
+    movi v0.4s, #0
+    Q4K_PARTS 0, v18, 0, 1
+    Q4K_PARTS 1, v18, 2, 3
+    Q4K_PARTS 2, v19, 0, 1
+    Q4K_PARTS 3, v19, 2, 3
+    addv s1, v0.4s
+    // M: min k times the sums 2 k and 2 k + 1 of x
+    ldp q21, q22, [x10, #256]
+    addp v21.8h, v21.8h, v22.8h
+    smull v22.4s, v21.4h, v20.4h
+    smlal2 v22.4s, v21.8h, v20.8h
+    addv s2, v22.4s
+    scvtf s1, s1
+    scvtf s2, s2
+    ldr s3, [x1]
+    fcvtl v3.4s, v3.4h                 // d, dmin
+    ldr s4, [x10, #288]
+    fmul v3.2s, v3.2s, v4.s[0]         // d * e, dmin * e
+    fmul s5, s3, s1
+    mov s6, v3.s[1]
+    fmul s6, s6, s2
+    fsub s5, s5, s6
+    fadd s7, s7, s5
+    add x1, x1, #144
+    add x10, x10, #304
+    subs x9, x9, #1
+    b.ne 1b
+7:
+    str s7, [x0], #4
+    subs x3, x3, #1
+    b.ne 4b
+9:
+    mov x0, #0
+    ret
+
     .section .note.GNU-stack, "", %progbits

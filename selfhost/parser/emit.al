@@ -659,6 +659,8 @@ fn bi_init() (r: i64)
     mut r = bi(BI_VEC_F32_TO_Q8, "__vec_f32_to_q8", 3, 0)
     mut r = bi(BI_VEC_BF16_TO_Q8, "__vec_bf16_to_q8", 3, 0)
     mut r = bi(BI_VEC_MATVEC_Q8, "__vec_matvec_q8", 5, 0)
+    mut r = bi(BI_VEC_F32_TO_Q8K, "__vec_f32_to_q8k", 3, 0)
+    mut r = bi(BI_VEC_MATVEC_Q4K, "__vec_matvec_q4k", 5, 0)
     // 140: the workers of a scheduler; 141 to 144: rounding to f32, the
     // message of a failed check of a slice index, waiting for a
     // descriptor, a value from a channel if there is one

@@ -31,7 +31,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 AS="$ROOT/selfhost/dfvm_as/kernels.al"
-VK_LAST=20
+VK_LAST=22
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
@@ -102,7 +102,7 @@ routine() {
 }
 
 {
-    echo 'fn vk_text(form: i64, id: i64) (r: i64)'
+    echo 'fn vk_text(form: i64, id: i64) (r: string)'
     echo '{'
     echo '    mut r = 0'
     for form in 0 1 2; do

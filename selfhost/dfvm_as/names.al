@@ -28,6 +28,10 @@ const PLAT_MACOS = 1
 const PLAT_IOS = 2
 const PLAT_IOS_SIMULATOR = 7
 
+// The kernel routines (vk_text in kernels.al): 0 to VK_ROUTINES - 1, at
+// most 32 (the tables g_vk_use and g_vk_off).
+const VK_ROUTINES = 23
+
 // The instructions of DFVM by their numbers in the bytecode
 // (dfvm/ASSEMBLY.md, "Instructions"; mnemonic_op has their names).
 const INS_PUSH_I64 = 1
@@ -404,6 +408,8 @@ const BI_VEC_GELU_TANH_F32 = 118
 const BI_VEC_F32_TO_Q8 = 119
 const BI_VEC_BF16_TO_Q8 = 120
 const BI_VEC_MATVEC_Q8 = 121
+const BI_VEC_F32_TO_Q8K = 122   // vec_f32_to_q8k(dst, src, n): 8-bit vectors in blocks of 256
+const BI_VEC_MATVEC_Q4K = 123   // vec_matvec_q4k(dst, w, x, rows, cols): Q4_K rows times a q8k vector
 const BI_SCHED_SET_WORKERS = 140
 const BI_F32_ROUND = 141
 const BI_BOUNDS_FAIL = 142

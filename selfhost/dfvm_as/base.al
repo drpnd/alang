@@ -1465,6 +1465,8 @@ fn builtin_id_vec() (r: i64)
     if word_is("vec_f32_to_q8") == 1 { mut r = BI_VEC_F32_TO_Q8 }
     if word_is("vec_bf16_to_q8") == 1 { mut r = BI_VEC_BF16_TO_Q8 }
     if word_is("vec_matvec_q8") == 1 { mut r = BI_VEC_MATVEC_Q8 }
+    if word_is("vec_f32_to_q8k") == 1 { mut r = BI_VEC_F32_TO_Q8K }
+    if word_is("vec_matvec_q4k") == 1 { mut r = BI_VEC_MATVEC_Q4K }
     if word_is("f32_round") == 1 { mut r = BI_F32_ROUND }
     if word_is("bounds_fail") == 1 { mut r = BI_BOUNDS_FAIL }
     if word_is("io_wait") == 1 { mut r = BI_IO_WAIT }
