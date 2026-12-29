@@ -1,7 +1,7 @@
 #!/bin/bash
 # The LLM library (lib/llm): its engines, tokenizers and turns.
 #
-#   bash lib/llm/tests/run.sh [PORT]
+#   bash lib/llm/tests/run.sh [PORT] [--cuda]
 #
 # 1. gemma4_fast on the mock models of Gemma 4 E2B and E4B against the
 #    numpy reference, which also makes 8-bit weights as the kernels do
@@ -51,7 +51,10 @@
 #    weights on the bf16 files as in 3; the servers of Qwen 3.5 and Gemma
 #    4 going back on the GPU (chat_check.py --back, with --cache f32); and
 #    the models with experts or latent attention refused with a message.
-# 5. The byte-level tokenizer against the tokenizers library
+# 5. The engine on NVIDIA's GPU (--backend cuda), where there is one
+#    (Linux with NVIDIA's driver and tools/cuda's relay): see cuda_tests
+#    below.  --cuda runs these alone.
+# 6. The byte-level tokenizer against the tokenizers library
 #    (tokenizer_check.py), the turns of --chat and the server for GLM,
 #    Qwen and Llama 3 (chat_check.py; the server listens on PORT, 18471),
 #    and Gemma's tokenizer and turns
@@ -64,6 +67,7 @@
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 T="$ROOT/lib/llm/tests"
 PORT="${1:-18471}"
+[ "$PORT" = "--cuda" ] && PORT=18471
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 PASS=0
@@ -195,6 +199,114 @@ eight() {
         fail "$label, 8-bit"
     fi
 }
+
+# cuda8 LABEL: the 8-bit weights on NVIDIA's GPU, the model $M (or what
+# MODEL names): the same bytes in blocks of one and of 5, and the logits of
+# the prompt within 50% of the reference
+cuda8() {
+    local label="$1" f="$M/cu8" g="${MODEL:-$M}"
+    "$WORK/llm" "$g" --backend cuda --trace --tokens 10 --prompt "$PROMPT" > "$f.txt" 2> "$f.err" || { fail "$label - $(tail -1 "$f.err")"; return; }
+    "$WORK/llm" "$g" --backend cuda --trace --tokens 10 --prompt "$PROMPT" --batch 1 > "$f.b1" 2>> "$f.err"
+    "$WORK/llm" "$g" --backend cuda --trace --tokens 10 --prompt "$PROMPT" --batch 5 > "$f.b5" 2>> "$f.err"
+    for v in b1 b5; do
+        if ! cmp -s "$f.txt" "$f.$v"; then
+            fail "$label - other numbers with --batch ${v#b}"
+            diff "$f.txt" "$f.$v" | head -3
+            return
+        fi
+    done
+    if out=$(python3 "$T/hf_compare.py" "$M/trace.txt" "$f.txt" --rtol 0.5 --prompt 14); then
+        pass "$label - $(echo "$out" | tail -1)"
+    else
+        echo "$out" | head -5
+        fail "$label"
+    fi
+}
+
+# The engine on NVIDIA's GPU (--backend cuda), where host_has("cuda")
+# (Linux with the driver and tools/cuda's relay): its kernels against the
+# CPU's, the products bit for bit (cuda_check.al); every family it runs on
+# its tiny model in f32 files with --bf16 --cache f32 against
+# transformers to 2e-4, in blocks of 3 and 5 too, and with the cache of
+# bf16 the largest logits of the prompt to 1e-2 (the tokens after it may
+# part where two logits nearly tie: the GPU's sums and exponentials are
+# not the CPU's); the 8-bit weights on the bf16 files and
+# the blocks of GGUF files, the same bytes in blocks of 1 and 5, and the
+# logits of the prompt within 50%; Gemma 4 with a prompt of 150 tokens
+# (the windows of the caches move); the servers going back
+# (chat_check.py --back, which needs the copies of the windows); and the
+# models with experts, latent or linear attention refused.
+cuda_tests() {
+    echo "== the engine on NVIDIA's GPU (--backend cuda) against transformers"
+    make llama "$WORK/llama" || fail "llama - hf_model.py"
+    if ! "$WORK/llm" "$M" --backend cuda --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/cuda.err"; then
+        echo "SKIP: no NVIDIA GPU here ($(tail -1 "$WORK/cuda.err"))"
+        return
+    fi
+    if ( . "$ROOT/selfhost/tests/common.sh"
+         use_compiler && use_dfvm_as "$WORK" || exit 1
+         case "$COMPILER" in /*) ;; *) COMPILER="$PWD/$COMPILER" ;; esac
+         cd "$ROOT" && "$COMPILER" lib/llm/tests/cuda_check.al "$WORK/cuda_check.dfasm" \
+             && "$DFVM_AS" "$WORK/cuda_check.dfasm" "$WORK/cuda_check" --exec $TARGET_FLAGS ) > "$WORK/cc.log" 2>&1 \
+        && "$WORK/cuda_check" > "$WORK/cc.log" 2>&1; then
+        pass "the kernels of the GPU against the CPU's, bit for bit - $(tail -1 "$WORK/cc.log")"
+    else
+        tail -5 "$WORK/cc.log"
+        fail "the kernels of the GPU against the CPU's"
+    fi
+    for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-31b llama llama3 llama-biases mistral qwen2 qwen3 muse-glimmer; do
+        make "$p" "$WORK/$p" --f32 || { fail "$p - hf_model.py"; continue; }
+        exact "$p on CUDA, f32" --backend cuda
+        KV16_PROMPT=14 kv16 "$p on CUDA, f32" --backend cuda
+        case $p in
+            gemma4-e2b|gemma4-12b|mistral|qwen2|muse-glimmer)
+                exact "$p on CUDA, f32, blocks of 3" --backend cuda --batch 3
+                exact "$p on CUDA, f32, blocks of 5" --backend cuda --batch 5
+                ;;
+        esac
+        make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
+        cuda8 "$p on CUDA, 8-bit"
+    done
+    for p in muse-glimmer gemma4-e4b; do
+        types="q8_0 q4_0"
+        [ $p = muse-glimmer ] && types="f16 q8_0 q4_0 q4_k q6_k q4_k_m"
+        for t in $types; do
+            make "$p" "$WORK/$p" --gguf $t || { fail "$p, GGUF $t - hf_model.py"; continue; }
+            MODEL="$M/model.gguf" exact "$p on CUDA, GGUF $t" --backend cuda
+            MODEL="$M/model.gguf" cuda8 "$p on CUDA, GGUF $t, by the kernels of its blocks"
+        done
+    done
+    M="$WORK/gemma4-e4b-long-cuda"
+    rm -rf "$M"
+    if (cd "$WORK" && python3 "$T/hf_model.py" gemma4-e4b "$M" --f32 --seed 5 --prompt "$LONG" --tokens 10 > "$WORK/make.log" 2>&1 < /dev/null); then
+        PROMPT="$LONG" exact "gemma4-e4b on CUDA, f32, a prompt of 150 tokens" --backend cuda
+        PROMPT="$LONG" exact "gemma4-e4b on CUDA, f32, a prompt of 150 tokens in blocks of 7" --backend cuda --batch 7
+        PROMPT="$LONG" exact "gemma4-e4b on CUDA, f32, a prompt of 150 tokens a token at a time" --backend cuda --batch 1
+    else
+        fail "gemma4-e4b on CUDA, a prompt of 150 tokens - hf_model.py"
+    fi
+    sub "chat_check.py --back --backend cuda" python3 "$T/chat_check.py" "$WORK/llm" "$PORT" --back --backend cuda --cache f32
+    for p in gemma4-26b glm5 qwen3.5; do
+        make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
+        if "$WORK/llm" "$M" --backend cuda --tokens 1 --prompt "$PROMPT" > /dev/null 2> "$M/cuda.err"; then
+            fail "$p on CUDA - not refused"
+        elif grep -q -- "--backend cpu" "$M/cuda.err"; then
+            pass "$p on CUDA - refused: $(tail -1 "$M/cuda.err")"
+        else
+            fail "$p on CUDA - $(tail -1 "$M/cuda.err")"
+        fi
+    done
+}
+
+# --cuda: the engine on NVIDIA's GPU alone (6.)
+if [ "${2:-}" = "--cuda" ] || [ "${1:-}" = "--cuda" ]; then
+    LONG=$(python3 -c "print(','.join(str((i * 37 + 11) % 500) for i in range(150)))")
+    cuda_tests
+    echo ""
+    echo "Results: $PASS passed, $FAIL failed"
+    [ "$FAIL" -eq 0 ]
+    exit
+fi
 
 echo "== gemma4_fast on the mock models"
 sub "test_mock.sh" bash "$ROOT/examples/llm/gemma4/cpu/test_mock.sh"
@@ -391,6 +503,8 @@ if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/
 else
     echo "SKIP: the program has no engine on the GPU here ($(tail -1 "$WORK/gpu.err"))"
 fi
+
+cuda_tests
 
 echo "== tokenizers and turns"
 sub "tokenizer_check.py" python3 "$T/tokenizer_check.py" "$WORK/llm"

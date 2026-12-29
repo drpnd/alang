@@ -45,7 +45,9 @@ conversation that goes on (with an answer whose thoughts its template
 leaves out), each as a server that starts afresh answers it alone: the
 server goes back to where a request parts from the last one
 (lib/llm/states.al).  With --back only that, with the options that
-follow it given to every server (--backend mlx: the engine on the GPU).
+follow it given to every server (--backend mlx: the engine on the GPU);
+a family that the engine refuses (--backend cuda has no linear
+attention) is left out, with a line that says so.
 
 Needs python3 with torch, transformers and tokenizers.
 """
@@ -363,6 +365,9 @@ def main():
                 continue
             for more in ([], ["--batch", "4"]):
                 ok, why = back_case(exe, model, tok_path, port, extra + more)
+                if not ok and "--backend cpu" in why:
+                    print("SKIP: %s server %s: %s" % (family, " ".join(extra + more), why))
+                    break
                 if ok:
                     print("PASS: %s server %s: requests that part from the one before at other places, "
                           "and a conversation, answered as alone (%s)" % (family, " ".join(extra + more), why))
