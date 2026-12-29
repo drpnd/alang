@@ -53,7 +53,7 @@ dfvmd join CODE [--dir DIR]
 | `--read` | 10 | in how many seconds a request must come (1 to 3600), see "Limits" |
 | `--connections` | 128 | how many connections may be open at once (2 to 4096) |
 | `--per-address` | 16 | how many of them one address may have that have not shown the token, once half of them are open (1 to 4096) |
-| `--store` | `ALANG_STORE`, else `~/.alang/store` | the folder of the store of objects, which the programs of the daemon share with it (see "The store") |
+| `--store` | `ALANG_STORE`, else `~/.alang/store` | the folder of the store of objects of the programs that the daemon runs, where it keeps the parts of the records of its graphs too (see "The store") |
 | `--has` | | labels of this machine for the needs of nodes, words with commas: `ssd,a100` (see "Hosts that fit") |
 | `--mlx` | `mlx` next to `dfvm-as`, when it is there | the folder that `tools/mlx/build.sh --daemon DIR` made: programs whose extern fns need MLX are linked with it, and the daemon has the word `mlx` (see "Hosts that fit") |
 | `--net` | | be a node of the overlay network that `dfvmd join` has joined (see "The overlay network") |
@@ -123,11 +123,10 @@ on.
 | `GET /v1/programs/ID` | 200 when the daemon has the program, or 404 |
 | `DELETE /v1/programs/ID` | forgets it |
 | `POST /v1/programs/ID/run?arg=A&arg=B&seconds=N` with the standard input as the body | runs it, see below; 503 when `--runs` programs run; 409 `{"error":...,"lacks":"ssd","has":...}` when the program needs what this machine lacks ("Hosts that fit") |
-| `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N,"standby":[...],"direct":true,"replicas":N}` | runs its graph on several hosts, see "Graphs over several hosts" |
+| `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N,"standby":[...],"direct":true}` | runs its graph on several hosts, see "Graphs over several hosts"; 409 when an edge of references to the store would go from one daemon to another ("The store") |
 | `GET /v1/graphs/KEY/lines?from=N`, `DELETE /v1/graphs/KEY` | for a graph with a standby: goes on with its answer, and stops it; see "A graph that outlives its daemon" |
 | `GET /v1/runs` | `{"runs":[{"run":7,"program":ID,"ms":1200}]}` |
 | `DELETE /v1/runs/N` | stops the run N |
-| `HEAD`, `GET`, `PUT /v1/objects/ID`; `GET`, `PUT /v1/names/NAME`; `GET`, `PUT /v1/memo/CALL` | the objects, the names and the records of the memo table of the store, see "The store" |
 
 The ID is the SHA-256 of the text. A program is translated once; the
 daemon has it also after it was started again. Another version of the
@@ -163,10 +162,9 @@ curl -N -H "$T" -X POST "http://127.0.0.1:3386/v1/programs/ID/run?arg=5"
 Every run is a process of its own, so a crash ends that run and nothing
 else. The program gets the name `program` and the arguments, its input, an
 environment with the variables `ALANG_STORE`, the folder of the daemon's
-store of objects (a part of a graph also has the address of the daemon
-and a key, by which it asks for objects of other daemons: "The store"),
-and `ALANG_HAS`, the words of the machine (with `ALANG_FUSE_RELAY` on
-macOS, the relay of `lib/fuse.al`: "Hosts that fit"),
+store of objects on this machine ("The store"), and `ALANG_HAS`, the
+words of the machine (with `ALANG_FUSE_RELAY` on macOS, the relay of
+`lib/fuse.al`: "Hosts that fit"),
 no other open files (not the connections of other
 clients either, also when the daemon has more than 1024 descriptors), and
 the folder `DIR/files`.
@@ -365,8 +363,24 @@ shows them as `has`:
 | `fuse` | `lib/fuse.al` can mount here: on Linux `/dev/fuse` that its user may open and `fusermount3`, on FreeBSD `/dev/fuse`, on macOS the relay of `tools/fuse` |
 | `mlx` | `--mlx DIR`, or a folder `mlx` next to its `dfvm-as`, that `bash tools/mlx/build.sh --daemon DIR` made on a Mac with Apple silicon: a program whose extern fns need `mlx` is assembled for the C library and linked with MLX (`DIR/link`), and its nodes run on the GPU |
 | labels | `--has ssd,a100`: what the compiler cannot see, a disk, a card, a room |
+| `here` | the hub's own parts only: the machine that starts the graph |
 
 A page has `web` and `wasm`.
+
+**Files stay here.** Files, sockets, processes and the store stay on the
+machine that starts the graph; the processor, the GPU and the memory of
+the other hosts are what a graph over daemons is for. The compiler gives
+a node whose code opens a file, a socket or a process, mounts, or uses the
+store the need `here`, with the call that does it (`"local":"os_open in
+load_rows"` in the description), and so a source or a sink at another
+place than `stdout`. Printing is no such call: what a node on another
+host prints comes to the client. The hub refuses such a node on another
+daemon or on a page before it asks for the part:
+`{"error":"load (os_open in load_rows) stays on the machine that starts
+the graph, where files, sockets, processes and the store are, and
+http://192.0.2.7:3386 is another one","host":"disk",...}`. On a group of
+hosts it is an error of the compiler. A daemon that is asked for a part
+with `here` among its needs refuses it like any it lacks.
 
 The description of the graph has what each node needs (`"needs"`), and
 the hub sends the needs of the nodes of a part with its request. A daemon
@@ -387,7 +401,9 @@ that lacks one refuses the part before anything of it runs (409, with
 
 The programs that a daemon runs get its words in `ALANG_HAS`, so
 `host_has("ssd")` of `lib/host.al` holds in them, and on macOS
-`ALANG_FUSE_RELAY`, since their environment has no `HOME`. A graph that
+`ALANG_FUSE_RELAY`, since their environment has no `HOME`. A run, and a
+part of a graph of which this daemon is the hub, also have `here`; a part
+for the graph of another daemon has not. A graph that
 runs as one program checks its nodes against what its machine has at the
 start.
 
@@ -777,241 +793,91 @@ daemon that does not answer then is given up after `--silence` seconds.
 
 ### The store
 
-The daemon has the store of objects of its user (`lib/store.al`;
-`docs/guide/libraries.md`, "The store: objects and names"): the folder
+The store of objects (`lib/store.al`; `docs/guide/libraries.md`, "The
+store: objects and names") is a library of the programs on their
+machine, as their files are. A program that the daemon runs gets the
+folder of the daemon's user in its environment (`ALANG_STORE`):
 `~/.alang/store`, the one that `ALANG_STORE` names, or `--store DIR`.
-A program that the daemon runs gets that folder in its environment, so
-the daemon and its programs put and map the same objects.
+The daemon serves no objects, names or records of the memo table to its
+clients (those addresses answer 404), and fetches none for its
+programs.
 
-| Request | |
-|---|---|
-| `HEAD /v1/objects/ID` | 200 with `X-Object-Kind` (`blob`, `tree`) and `X-Object-Length` when the object is whole in the store of this daemon, else 404 |
-| `GET /v1/objects/ID?from=A&to=B` | a **piece**: the groups of 64 KiB that hold the bytes `A` to `B - 1` of the object (at most 64 of them, 4 MiB, from the first; without `from` and `to`, from the start), with the nodes of its hash tree that prove them against `ID`; 404 when the object is not here, 416 for a range outside it |
-| `PUT /v1/objects/ID` with a piece as the body | the piece is checked against `ID`, and its groups are in the store: 201 `{"whole":true}` when the object is whole here now, 202 `{"whole":false}` when groups are still missing, 400 when the bytes do not have that id |
-| `GET /v1/names/NAME` | `{"name":"runs/one","version":2,"kind":"blob","id":ID,"len":300000,"time":...}`, with `"type"` when the name has a type id; 404 when the store has no such name |
-| `PUT /v1/names/NAME?old=ID&id=ID&kind=K&len=N` | the name holds the object `id` (`kind` `blob` or `tree`, `len` its bytes or entries, `type=HEX` its type id) when it still held `old`: 200 `{"version":N}`; 412 when it held another object. `old=none` is "the name is not there", `id=none` takes it away |
-| `GET /v1/names/net:NAME`, `PUT /v1/names/net:NAME?version=N&id=ID&kind=K&len=N` | a name of the overlay network, which its control plane keeps ("The store in the network" below) |
-| `GET /v1/memo/CALL` | the record of the call `CALL` (64 hex digits, `memo_key` of `lib/store.al`) in the memo table of this daemon, as the text of its file; on a node of an overlay network with the signed head of that node in front. 404 when there is none |
-| `PUT /v1/memo/CALL` with a record as the body | the record is in the memo table of this daemon: 201 `{"taken":true}`; 400 for what is no record or has a signature that does not hold, 403 when the policy of the network does not name the node that signed it |
+A graph uses the store on the machine that starts it only ("Hosts that
+fit"): a node that reads or writes the store needs `here`, and so do
+`source("store:NAME")` and `sink("store:NAME")`.
 
-`kind=tree` in the query says that `ID` is the id of a tree; a tree
-comes and goes whole. They need the token, like the other requests. A
-piece is 8 bytes `alpiece1`, then four numbers of 8 bytes (the bytes of
-the whole object, the first group of the piece, one more than its last,
-the bytes of its nodes), the nodes, and the bytes of the groups; a piece
-that is the whole object has no nodes, its bytes are hashed
-(`lib/store.al`, "Objects between machines"; `lib/blake3.al` has the
-tree). Whoever gets a piece trusts nothing but the id.
-
-```sh
-curl -H "$T" -I http://127.0.0.1:3386/v1/objects/5fea5d14...3513
-curl -H "$T" "http://127.0.0.1:3386/v1/objects/5fea5d14...3513?from=0&to=65536" -o piece
-curl -H "$T" http://127.0.0.1:3386/v1/names/runs/today
-```
-
-**References between daemons.** A `Ref<T>` on an edge is five numbers,
-40 bytes, and crosses hosts like any struct of numbers; nothing else
-moves when it arrives. The object may be larger than a message may be
-(256 MiB). When a node calls `view()`, `range(a, b)` or `tree_read` and
-the object is not in the store of its machine, the library asks the
-daemon that runs the part, and the daemon fetches the groups that hold
-the bytes that are asked for:
-
-1. The part asks its daemon (`POST /v1/store/fetch` with the key of its
-   graph, which only the parts of that graph on this daemon have, in
-   their environment).
-2. The daemon asks for the object over a connection of its own
-   (below): first the daemon that the hub named for it ("Who has an
-   object"), else the one that had the last object, then the other
-   daemons of the graph one after the other. The one that has it sends
-   pieces.
-3. Each piece is checked against the id and written into the store of
-   the reading daemon: into a file of the whole length of which only
-   those groups are there (`objects/ab/cd....part`, with `.have`, a byte
-   for each group). The node then maps that file. When every group has
-   come, the file is hashed once more and is an object like any other.
-
-So a node that reads a hundredth of a blob moves a hundredth of its
-bytes, and a second read of the same part moves nothing. On one Mac (M5
-Max, two daemons): a blob of 272 MiB made, passed as a reference and a
-hundredth of it read in 0.3 s; 44 of its 4352 groups came (2.9 MB, 1.01%
-of its bytes, with 3 KB of nodes), and the whole blob as a view took 1.2
-s. The last line of the answer of the hub says what the hub fetched for
-its own parts: `"objects":{"asked":1,"bytes":2886952}`.
-
-**Who has an object.** The description of a graph says for each edge
-where a value names objects (`"refs":"8b,"` of the edge: the byte of
-every `Ref<T>`, `Ref<Tree>` and `StoreObj` in the value; the compiler
-writes it). So the hub sees every reference that passes it, and keeps a
-table for the run: which daemon has which object.
-
-- A part that sends a reference is said to have the object. A daemon
-  that has fetched a blob whole, or taken a copy (below), has it for
-  sure, and tells the hub.
-- When a value goes to a part on another daemon, the hub first tells
-  that daemon who has the objects that the value names, once for each
-  object, and that daemon asks there first. The hub's own fetches go by
-  the table.
-- Asking the other daemons in turn stays the way when the table does not
-  know an object or is wrong. The table knows about a million objects;
-  past that it begins anew. An edge that goes directly between two
-  daemons (`"direct": true`) does not pass the hub: its references are
-  found by asking in turn.
-
-**Copies of what a group makes.** The objects that a node on a group
-makes are in the store of the host that ran it, and a host of a group
-may be lost. So the result of such a node counts only when the objects
-that it names are in the stores of two daemons:
-
-```sh
-curl -N -H "$T" http://127.0.0.1:3386/v1/programs/ID/graph -d '{
-    "hosts": {"workers": ["gpu1", "gpu2"]}, "replicas": 2 }'
-```
-
-- The hub takes the copy itself, from the daemon that has the object,
-  with a tree all that the tree reaches. When the hub has the object
-  (a part of its own made it), it asks another daemon of the graph to
-  take one.
-- Until the copies are there the hub keeps the result back, and the
-  value with it. When the host is lost before, the value goes to another
-  host like all work that was not done ("Groups of hosts"), and its
-  results come once. After that the loss of one daemon loses no object:
-  whoever reads it is sent to a daemon that has it.
-- `"replicas"` in the request says on how many daemons (1 to 8; 2
-  without it). With 1 a result counts at once, as it did before there
-  were copies, and a reader gets an `Err` for an object whose host is
-  gone.
-- A host has as many values at a time as before, and one whose result
-  waits for its copies counts among them: where objects are large, the
-  copies set the pace of the group.
-- The results of nodes outside groups count at once. Their hosts are not
-  to be lost: the graph ends with them, or, with a standby, they start
-  again and make their objects again.
-
-| | |
-|---|---|
-| No other daemon can take a copy now: the graph has no other daemon, or none of them has a part that runs | the result counts with the copies that it has, and `{"host":"workers[0]","unprotected":"..."}` says so, once for the host |
-| No daemon of the graph has the object (a host passed a reference on that came from elsewhere) | the result counts; whoever reads the object gets the `Err` |
-| The daemon that is said to have the object cannot be reached | that host is gone with its objects: the value goes back to the others, and counts as lost with one host more ("one value was on 5 hosts that were lost") |
-
-The copies stay in the stores when the graph has ended, like every
-object, until the collector takes them (`dfvm-store gc`).
-
-**Work near the data.** A node on a group takes values as its hosts
-become free. When several hosts can take the next value of an edge and
-the value names objects, the hub gives it to a host whose daemon has
-them, the one that has the most of them; when none has any, the hosts
-get values by turns as before. So a second step on the group that made
-the objects reads most of them without a fetch.
-
-**Who may read.** An id alone opens nothing. The daemons of a graph
-reach each other's objects by a link that the hub makes for the run: an
-id and a secret of 32 random bytes, which every daemon gets with the
-request of its part, over the hub's encrypted connection, together with
-the addresses of the other daemons. A daemon that fetches dials the
-other one, sends `dfvm-o1`, a line end and the id, makes the encrypted
-connection of "Between daemons" with the secret of the link in the place
-of the token, and asks `GET /v1/objects/ID`. A connection that came so
-may read objects and nothing else, also no names. A node may read an
-object long after the part that made it has ended, so on a daemon that
-ran a part the link lives on: it ends when the hub tells that daemon
-that the graph is over (at its end), or, when the hub cannot, after the
-time that the graph may take (`seconds`; 7 days for a graph without a
-limit). In an overlay network the daemons also show their certificates
-on that connection, and the policy is asked ("The store in the network"
-below).
-
-**Through the hub.** For values, only the hub must reach every daemon.
-A daemon that cannot reach the one that has an object asks through the
-hub, on the connection that it has: the hub takes the pieces from its
-own store, or fetches them from the other daemons, and passes them on.
-It keeps nothing of them, and the daemon that asked checks them as it
-checks every piece. A daemon that cannot be reached is tried for
-`--read` seconds (10) first.
-
-**What is refused.** A piece whose bytes do not have the id is not
-written, whoever sent it: `the bytes do not have the id ...: a piece of
-it is refused` is the `Err` that the node gets. So a daemon or a relay
-on the way can hold bytes back and cannot change them. The connections
-are encrypted as all between daemons; a byte changed on the line ends
-the connection, and the fetch with it.
-
-**The store in a graph.** A graph reads and writes the store by itself
-(`SYNTAX.md`, "The store in a graph"): `source("store:NAME")`,
-`sink("store:NAME")`, and nodes that say `memo`. Each of them uses the
-store of the daemon that runs its node:
-
-- **`memo`.** The memo table is in the store of the daemon of the node's
-  host: a call that was done there before is not done again, also in
-  another run and for another client. A second run of the same graph on
-  the same hosts runs none of its nodes that say `memo`. The records are
-  those that `dfvm-store --store DIR memo` lists.
-- **`memo` on a group.** A node on a group, `@workers[]/render[2,
-  memo]`, runs on whichever host is free, so the hub keeps its calls, in
-  its own store, and the hosts keep none. Before the hub gives a value
-  to a host it looks the call up: when it was done before, what the node
-  sent for the value then goes on to its edges, and no host gets the
-  value. When a host has done a value, the hub keeps the record with
-  the result (with references, once their copies are there: the hub has
-  the objects then, and a record stands while it has them). A second run
-  of the same graph runs such a node on no host, whichever hosts the
-  group has then; the last line of the answer says how many values were
-  done before and how many hosts did:
-  `"memo":[{"node":"render","hits":480,"misses":0}]`. The key of a call
-  whose code computes with floats has the processor in it: the hub looks
-  a value up with the processor of every host of the group, since each of
-  them may do it, and keeps a record with that of the host that did it.
-  With `"replicas": 1` the hub takes no copy, so a record that names
-  objects stands only when the hub has them otherwise. `spawn` on a group
-  does not take `memo` yet.
-- **`source`.** The name is read in the store of the daemon where the
-  source runs.
-- **`sink`.** The sink makes its object, a blob or a tree, in the store of
-  the daemon where it runs, and the name moves there, once, when the whole
+- **References stay on one machine.** A `Ref<T>`, a `Ref<Tree>` or a
+  `StoreObj` names an object of the store of one machine. The
+  description of a graph says for each edge where a value names objects
+  (`"refs":"8b,"`, which the compiler writes), and the hub refuses a
+  graph in which such an edge goes from one daemon to another, before
+  anything runs: 409 `{"error":"the edge e goes between the hosts here
+  and mid, but its values are references to objects of the store, which
+  are in the store of one machine: send the data itself"}`. A node on
+  another host gets the data itself: a node on `here` reads the object
+  and sends its values, a slice or a message, over the edge.
+- **`memo`.** The memo table is in the store of the machine that starts
+  the graph, whichever host runs the node: a call that was done there
+  before is not done again, also in another run and for another client.
+  A node on `here` looks its calls up itself. A node on another host or
+  on a group, `@far/render[2, memo]` or `@workers[]/render[0, memo]`,
+  becomes three nodes of the graph (`lib/graph_store.al`, "Memo on another
+  host"): `render.ask` on `here` looks each value up and sends only the
+  values that were not done before to the hosts, over an edge of
+  messages (`render.ask`); `render` on its hosts runs the function and
+  sends what it gave with its processor (`render.done`); `render.keep` on
+  `here` keeps the record and sends the values on, in their order. So a
+  second run of the same graph runs such a node on no host, whichever
+  hosts the group has then. The key of a call whose code computes with
+  floats has the processor of the host that did it in it: `render.ask`
+  looks a value up with the processor of each host whose result has
+  come, and with that of its own machine, so with hosts of another
+  processor the first values of a run go to them. The part on `here`
+  counts the values that were done before and those that hosts did
+  (`--graph-stats`: `render ... memo 480 hits, 0 misses`).
+- **`source`.** The name is read in the store of the hub's machine.
+- **`sink`.** The sink makes its object, a blob or a tree, in the store
+  of the hub's machine, and the name moves there, once, when the whole
   graph has ended well. For that the part does not end with its nodes: it
   says that it waits with names (the frame `N` of `lib/graph.al`). When
-  every other part has ended with status 0, the hub tells the parts that
-  wait (the frame `W`); each swaps its names and ends, and then the graph
-  is over, with status 0. Until the hub's word no name has changed: a
-  graph that fails, is stopped (`DELETE /v1/runs/N`, the client that goes
-  away, the time) or loses its hub stops these parts as it stops every
-  part. A swap that fails ends the part with status 1, and the graph with
-  it. With sinks on several daemons each name moves by itself: the names
-  of one daemon may have moved when another daemon is lost in that last
-  moment.
+  every other part has ended with status 0, the hub tells the part (the
+  frame `W`); it swaps its names and ends, and then the graph is over,
+  with status 0. Until the hub's word no name has changed: a graph that
+  fails, is stopped (`DELETE /v1/runs/N`, the client that goes away, the
+  time) or loses its hub stops the part as it stops every part. A swap
+  that fails ends the part with status 1, and the graph with it.
 - A graph with a standby cannot have such a sink yet: the standby would
   not know of the names, so the hub stops the graph with a message when a
   part says `N`.
 
-**With a standby** ("A graph that outlives its daemon") the copies and
-the lookups of `memo` go on: that a result counts now, and that a value
-was done before or not, are events that the standby follows, so both
-daemons give out the same values. Work near the data is off in such a
-graph: the hub gives values by turns, as the standby must. After a
-takeover the new hub makes a new link for objects, and its table of who
-has what begins anew; the copies that were in the store of the old hub
-are gone with it, and the hosts that made the objects still have them.
-A daemon has the new link when it has taken its part again. A host that
-starts again on the new hub may read an object of before at once, so
-the hub waits for a daemon whose part is on its way (`--read` seconds at
-most) before it asks that daemon for an object.
+**The records of a standby.** The daemon keeps the parts of the records
+of its graphs in its store ("A graph that outlives its daemon"). A
+standby fetches them from the hub over the link of the run for objects:
+an id and a secret of 32 random bytes, which the hub makes for the run
+and gives the standby with the state. The standby dials the hub, sends
+`dfvm-o1`, a line end and the id, makes the encrypted connection of
+"Between daemons" with the secret of the link in the place of the token,
+and asks `GET /v1/objects/ID?from=A&to=B` for **pieces**: the groups of
+64 KiB that hold the bytes `A` to `B - 1` of the object (at most 64 of
+them, 4 MiB), with the nodes of its hash tree that prove them against
+the id. A piece is 8 bytes `alpiece1`, then four numbers of 8 bytes (the
+bytes of the whole object, the first group of the piece, one more than
+its last, the bytes of its nodes), the nodes, and the bytes of the
+groups (`lib/store.al`, "Objects between machines"; `lib/blake3.al` has
+the tree). A connection that came so may read objects and nothing else,
+and a piece whose bytes do not have the id is not written: the hub is
+trusted no more than any other daemon. In an overlay network both sides
+also show their certificates on that connection (`dfvm-o2`), and the
+policy says whether the hub of the graph may read objects there (the
+action `fetch`).
 
-**Versions.** The daemons of a graph are of one version. The hub of
-this version sends the daemons of its parts three frames that older
-daemons do not know (who has objects, take a copy, and the answer to
-that; `replicas.al` has their form), the answer to the request of a part
-has the header `X-Processor`, and the state that a standby gets has the
-version 2, with the results that wait for their copies, the link of the
-run for objects and the parts of the records in the store: a standby of
-another version refuses it and does not follow. In an overlay network
-the connection for objects begins with `dfvm-o2` in the place of
-`dfvm-o1`; a daemon of an older version does not take it, and a node
-does not take `dfvm-o1` for the graph of a hub of the network.
-
-Not there yet: objects for pages, a limit for the disk, the collector
-inside the daemon (`dfvm-store gc` is run by hand), `memo` for `spawn`
-on a group, a new copy when a daemon with one of two copies is lost
-later, and objects of a node that is reached through a relay.
+**Versions.** The daemons of a graph are of one version. The state that
+a standby gets has the version 3, with the link of the run for objects
+and the parts of the records in the store: a standby of another version
+refuses it and does not follow. In an overlay network the connection for
+objects begins with `dfvm-o2` in the place of `dfvm-o1`; a daemon of an
+older version does not take it, and a node does not take `dfvm-o1` for
+the graph of a hub of the network.
 
 ### The overlay network
 
@@ -1043,8 +909,7 @@ A node behind NAT starts with `--hidden` and is reached through a relay
 ("Relays" below). `dfvm-control` is built with dfvmd (`build.sh`). Its folder (`CTL`,
 `~/.dfvm-control` without `--dir`) has its key (`control.key`, readable by
 its user only), `issuer.crt` and `root.crt`, `state` (the nodes),
-`policy` and every version of it (`policy.N`), `audit.log`, and
-`store/names`, the names of the network. The root's
+`policy` and every version of it (`policy.N`), and `audit.log`. The root's
 folder has `root.key`, which never needs to be on a machine that is
 online; `root sign` makes a new control plane certificate when the old one
 is lost or ends. `--public` is the address that invites give the nodes
@@ -1059,8 +924,7 @@ is lost or ends. `--public` is the address that invites give the nodes
 | `remove NAME` | no more certificates: the node drops out when its certificate ends, and leaves the maps at once |
 | `deny NAME` | on the deny list until its certificate ends: connections to it end, and nobody takes new ones |
 | `policy [FILE]` | the policy, or a new one in force at once |
-| `audit [N]` | the last lines of the audit log: joins, changes, every program and graph that a node started on another, and every swap of a name of the network |
-| `names [NAME]` | the names of the network and what they hold; with a name, its versions |
+| `audit [N]` | the last lines of the audit log: joins, changes, and every program and graph that a node started on another |
 
 These commands reach the control plane over an encrypted connection with
 the token in `CTL/token`, on its machine; from any other machine, `--as
@@ -1103,23 +967,21 @@ chain up to the root it trusts, the deny list, and the signature; the hub
 also that the node is the one it asked for and has the role `worker`. The
 daemon that is called then asks the policy for every request: `run` for
 programs and parts, `standby`, `status` for `GET /v1` and the runs, and
-for the store `fetch` (read an object), `store` (put one), `name` (read
-or move a name) and `memo` (read or add a record of the memo table).
+`fetch` for a standby that reads the parts of the records of a hub ("The
+store").
 
 ```
 run      from role:hub group:lab   on group:gpu
 standby  from role:hub
 status   from role:admin
 fetch    from role:hub group:lab
-memo     from group:lab
 ```
 
 A line lets a node that meets every condition after `from` do the action
 on a node that meets every one after `on` (any node without `on`); a
 condition is `any`, `role:NAME`, `group:NAME` or `name:NAME`. Without a
-line for an action the defaults hold: `run`, `standby`, `status`,
-`fetch`, `store`, `name` and `memo` from `role:hub`, and `status` from
-`role:admin`. A daemon may also have
+line for an action the defaults hold: `run`, `standby`, `status` and
+`fetch` from `role:hub`, and `status` from `role:admin`. A daemon may also have
 `DIR/net/policy` of the same form, which only narrows: when it has lines
 for an action, one of them must hold as well. A request that the policy
 does not let through gets 403, and the hub's graph ends with "the policy
@@ -1130,114 +992,6 @@ or that may act on it, those that share a group with it, and the relays.
 A connection lasts as long as the certificate of the other side, or as
 long as a newer certificate of the same key in the map, and ends at once
 when the deny list has the other side.
-
-#### The store in the network
-
-**Objects.** Knowing an id gives no right: otherwise whoever guesses a
-content could learn which node has it. The daemons of a graph whose hub
-is a node of the network reach each other's objects as before, by the
-link of the run, and in addition:
-
-- The connection begins with `dfvm-o2`. After the handshake with the
-  secret of the link both sides send the hello of `dfvm-n2`: their
-  certificates, signed over the digest of this handshake. The secret
-  alone opens nothing; a node on the deny list is shut out here too.
-- The right is that of the hub of the graph, whose code the daemons run.
-  A node gives the objects of its store to the daemons of a graph when
-  the policy lets that hub `fetch` there; on the hub itself the graph is
-  its own. Without the right the daemon that asks gets 403, and the node
-  that reads gets the `Err` `no daemon of the graph gives the object
-  ...: the policy of the network does not let the hub of this graph read
-  objects there (fetch)`.
-- A daemon that takes part in such a graph with its token and is no node
-  of the network cannot show a certificate: it can give objects (a node
-  that asks it with `dfvm-o2` is not taken, and asks once more with
-  `dfvm-o1`) and cannot read those of the nodes. A standby that is a
-  node shows its certificate to the hub when it fetches the parts of a
-  record.
-
-`GET` and `PUT /v1/objects/ID` of a node on the ordinary connection of
-the network (`dfvm-n2`) ask the policy for that node: `fetch` and
-`store`.
-
-**Records of the memo table.** A record says that this code gave that
-result for this value, and a false one would spread. So a node vouches
-for the records that it gives, and the policy says whose records a node
-takes:
-
-```
-memo  from group:lab
-```
-
-- `GET /v1/memo/CALL` on a node gives the record with a signed head in
-  front: `dfvm-m1`, a line end, four bytes of length, the id of the call,
-  a digest of the text of the record (BLAKE3), the certificate of the
-  node and its issuer's, and the signatures of the node's two keys
-  (Ed25519 and ML-DSA-65) over all of it (`ov_memo_sign` of
-  `lib/overlay.al`).
-- `PUT /v1/memo/CALL` with such a body: the node takes the record when
-  the chain of the certificates holds up to its root, the signer is not
-  on the deny list, the signatures hold for this call and this text, and
-  the policy lets the signer `memo` here. A signature that does not
-  hold is 400, a signer that the policy does not name is 403, and
-  neither is taken.
-- Whoever has the token of a daemon may do everything there, as before:
-  with the token a record is also taken without a signature. Another
-  node of the network sends none without.
-
-The hub of a graph keeps and reads the calls of its nodes that say
-`memo` in its own table ("The store in a graph"); it does not ask other
-daemons for a record yet, and hands none on by itself.
-
-**Names of the network.** A name that begins with `net:` is one of the
-network: `net:models/gemma4-e4b-it`. The control plane keeps it, as the
-store of a machine keeps its names (`CTL/store/names`: a file for each
-version, with the node that set it), and decides its swaps one after the
-other: of two swaps that both saw version 4, the first one makes version
-5 and the second one does not move the name. Each swap is a line of the
-audit log, also one that lost:
-
-```
-1798457741 laptop: moved net:models/demo to version 2 (tree b2b2...b2b2)
-1798457741 gpu1: did not move net:models/demo: it is at version 2 (tree b2b2...b2b2) of laptop
-1798457760 gpu1: may not move net:models/demo
-```
-
-A node asks the control plane over the connection that it keeps to it.
-Every node may read a name; a swap needs `name` in the policy. The
-daemon gives the names to a client with its token and to the programs
-that it runs as parts of graphs:
-
-| Request | |
-|---|---|
-| `GET /v1/names/net:NAME` | what the name holds, as for a name of the store of the daemon, with `"by"`, the node that set it; `"kind":"none"` for a name that was taken away, 404 for one that was never set |
-| `PUT /v1/names/net:NAME?version=N&id=ID&kind=K&len=N` | the swap: the name holds the object from now on when it is still at version `N` (or `old=ID`, `old=none`, by what it holds); `id=none` takes it away. 200 `{"version":N}`, 412 when the name has moved since, 403 when the policy does not let this node move names |
-
-In a program, `name_get("net:models/demo")` and `name_swap` of
-`lib/store.al` ask the daemon, and so do `source("store:net:NAME")` and
-`sink("store:net:NAME")` of a graph. A part of a graph has the address of
-its daemon and a key in its environment; any other program says where
-its daemon is:
-
-```sh
-export ALANG_STORE_DAEMON=127.0.0.1:3386 ALANG_STORE_KEY=$(cat ~/.dfvmd/token)
-dfvm-store name net:models/demo models/demo     # the network's name holds what the local one holds
-dfvm-store name net:models/demo                 # blob 5fea5d14...3513 300000
-```
-
-A name holds an id, not the object: the objects are in the stores of
-the nodes, and whoever reads them needs `fetch` as for any object. A
-part asks as the node of its daemon, so a sink for a name of the network
-runs on a node that may move names: the hub, with the defaults.
-
-While the control plane is away, a read gives what the name held when
-this node read it last (`DIR/net/names`), with `"stale":true`, and 503
-for a name that the node never read; a swap is not made (503), and
-`name_swap` waits and asks again every second, for an hour at most. A
-control plane that is started again has its nodes, their certificates
-and the names as they were. A control plane of an older version does not
-answer a request for a name: the node says after 10 seconds that it is
-away.
 
 #### Relays
 
@@ -1288,11 +1042,6 @@ yet:
 - The deny list comes from the control plane alone: the number of a
   node's list is in its hello, but nodes do not pass newer lists on to
   each other yet.
-- The hub of a graph does not ask other nodes for records of the memo
-  table and does not hand its own on: the two requests are there, and
-  nothing in the daemon sends them yet. The versions of a name of the
-  network are read on the control plane (`dfvm-control names NAME`), not
-  through a node.
 
 ### How it works
 
@@ -1309,17 +1058,15 @@ the same machine is connected by a socket pair, another daemon by an
 encrypted connection (`lib/secure.al`) with an HTTP request that both use as
 a plain one after its first answer, a page by a WebSocket (`lib/ws.al`).
 `direct.al` has the links of edges between two daemons (`DLink`).
-`store.al` has the store: the requests for objects and names, the link
-of a graph for objects, and the fetch of an object for a part (`OStore`,
-`OFetch`; a coroutine of its own for every fetch, `obj_fetcher`).
-`replicas.al` has the hub's table of who has which object (`OHold`), the
-word to a daemon about it, the copies of what a group makes
-(`obj_copier`) and the results that wait for them; `memo.al` has the
-calls of nodes on groups that say `memo` (`HMemo`).
+`store.al` has the folder of the store for the programs, the link of a
+graph for objects, and the fetch of a part of a record by a standby
+(`OStore`, `OFetch`; a coroutine of its own for every fetch,
+`obj_fetcher`). `needs.al` has what this machine has, and what the hub
+refuses: a node that needs here on another daemon, and references to the
+store between daemons (`hub_fit`, `hub_refs`).
 `net.al` makes the daemon a node of an overlay network: `join`, the
 connection to the control plane (`ovd_link`), the hellos of other nodes,
-the policy, and the requests for names of the network (`NameAsk`;
-`dfvm/control/control.al` is the control plane).
+and the policy (`dfvm/control/control.al` is the control plane).
 `link.al` says and hears the signs of life. With a standby, `standby.al`
 makes every frame from a part, every loss and the end an event with a
 number, which the standby gets and does the same steps with; `again.al`

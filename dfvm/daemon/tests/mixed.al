@@ -13,15 +13,15 @@ coro rows(out: chan<i64>, n: i64) {
 }
 
 // The system and the processor of this host, whether it knows its user,
-// and its working folder (fcntl F_GETPATH on macOS, getcwd elsewhere).
+// and the limit of its descriptors (getrlimit, whose number and resource
+// differ from system to system).  No file and no folder: those stay on
+// the machine that starts the graph.
 fn where() {
-    let cwd = __malloc(1024)
-    let folder = proc_cwd(cwd) == 1 && __byte_load(cwd, 0) == '/'
     let sys = host_system()
     let cpu = host_processor()
     let user = __os_getuid() >= 0
-    println(format("{sys} {cpu} user {user} folder {folder}"))
-    __release(cwd, 1024)
+    let files = proc_fd_top() >= 1024
+    println(format("{sys} {cpu} user {user} files {files}"))
 }
 
 fn on_linux(x: i64) (r: i64) needs(linux) {

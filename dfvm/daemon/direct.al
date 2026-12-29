@@ -370,16 +370,12 @@ fn direct_from_hub(g: *Graph, w: *Writer, p: i64, n: i64) (r: i64) {
     let b: *Buf = 0
     let l: *DLink = 0
     mut r = 0
-    if g.ndlinks == 0 && g.ostore == 0 {
+    if g.ndlinks == 0 {
         mut r = writer_add(w, p, n)
     } else {
         // frame by frame: some are not for the part
-        if g.ndlinks > 0 {
-            mut l = g.dlinks
-            mut b = &l.rest
-        } else {
-            mut b = &g.ostore.rest
-        }
+        mut l = g.dlinks
+        mut b = &l.rest
         mut r = buf_bytes(b, p, n)
         let at: i64 = 0
         let go: i64 = 1
@@ -405,17 +401,7 @@ fn direct_hub_frame(g: *Graph, w: *Writer, f: i64, n: i64) (r: i64) {
     let e: i64 = (__mem_load(f) >> 48) & 65535
     let role: i64 = direct_role(g, e)
     mut r = 0
-    if kind == 'j' {
-        // a piece of an object that this daemon asked the hub for
-        // (store.al)
-        mut r = obj_relay_in(g, f, n)
-    } else if kind == 'h' {
-        // who has objects that values name (replicas.al)
-        mut r = hint_in(g, f, n)
-    } else if kind == 'p' {
-        // the hub asks this daemon to take a copy of an object
-        mut r = copy_asked(g, f, n)
-    } else if role != 0 && (kind == 'B' || kind == 'C' || kind == 'D' || kind == 'E' || kind == 'K') {
+    if role != 0 && (kind == 'B' || kind == 'C' || kind == 'D' || kind == 'E' || kind == 'K') {
         // the hub's part of an edge that goes directly
         mut r = 0
     } else {

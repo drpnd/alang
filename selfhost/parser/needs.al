@@ -394,14 +394,17 @@ fn nd_begin() (r: i64)
 // it opens, reads or changes a file, a directory, a socket or a process,
 // or mounts.  Those that say what this run is (its number, its user, its
 // limits, its use of the processor), the bytes of chance, a pair of
-// sockets in the process, and waits for a descriptor (which came from
-// one of the others) are not among them.
+// sockets in the process, signals, and waits for a descriptor (which came
+// from one of the others) are not among them.
 fn nd_local_name(name: string) (r: i64)
 {
     mut r = rp_io_name(name)
     if my_str_eq(name, "__os_getpid") + my_str_eq(name, "__os_getuid") + my_str_eq(name, "__os_getgid") + my_str_eq(name, "__os_getrlimit") > 0 { mut r = 0 }
     if my_str_eq(name, "__os_rusage") + my_str_eq(name, "__os_proc_usage") + my_str_eq(name, "__os_entropy") + my_str_eq(name, "__mem_peak") > 0 { mut r = 0 }
     if my_str_eq(name, "__os_sigmask") + my_str_eq(name, "__os_setitimer") + my_str_eq(name, "__socket_pair") > 0 { mut r = 0 }
+    // a signal names a process by its number: one that the node started
+    // (which counts), or its own, which it may stop as it may end
+    if my_str_eq(name, "__os_kill") == 1 { mut r = 0 }
     if my_str_eq(name, "__poll") + my_str_eq(name, "__io_wait") + my_str_eq(name, "__io_wait_until") + my_str_eq(name, "__fcntl_set_nonblock") > 0 { mut r = 0 }
 }
 

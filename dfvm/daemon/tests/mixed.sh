@@ -107,8 +107,8 @@ if os_ == 'Linux' and here['system'] == 'macos':
     said = {l['host'].split('+')[-1]: l['out'] for l in out if 'user' in l['out']}
     check('mixed: the graph ends well', end.get('status') == 0, end)
     check('mixed: the values', sorted(v for l in out for v in l['out'].split() if v.isdigit() and 'user' not in l['out']) == want, out)
-    check('mixed: on_linux runs on Linux', said.get('lin', '').startswith(f'linux {cpu} user true folder true'), said)
-    check('mixed: on_mac runs on macOS', said.get('mac', '').startswith('macos aarch64 user true folder true'), said)
+    check('mixed: on_linux runs on Linux', said.get('lin', '').startswith(f'linux {cpu} user true files true'), said)
+    check('mixed: on_mac runs on macOS', said.get('mac', '').startswith('macos aarch64 user true files true'), said)
     if here['processor'] != 'x86-64' and x86_far:
         lost = [l for l in lines if 'lost' in l]
         check('mixed: the Mac is left out of the group', [l['host'] for l in lost] == ['both[0]'] and 'on_x86 needs x86_64, which this daemon lacks' in lost[0]['lost'], lost)

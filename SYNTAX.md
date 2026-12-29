@@ -440,7 +440,8 @@ They are marked `(* planned *)`, and the compiler rejects them.
             needword ( "|" needword )*
 
     needword =                          (* macos linux freebsd web aarch64
-                                           x86_64 wasm fuse mlx, or a label *)
+                                           x86_64 wasm fuse mlx here, or a
+                                           label *)
             identifier | string
 
     (* FUNCTION / COROUTINE *)
@@ -1805,12 +1806,6 @@ with a message; an object without a type is taken as it is. The place of
 a source or a sink of the store is written as a string in the graph: that
 is how the compiler knows that the program needs the store.
 
-A name that begins with `net:`, `source("store:net:models/demo")` and
-`sink("store:net:runs/today")`, is a name of the overlay network of the
-daemon that runs the node, which the control plane of that network keeps
-(`dfvm/daemon/DAEMON.md`, "The store in the network"). The objects are
-in the store of the daemon as with every name.
-
 **`NAME[memo]`**: a call of the node, its code and the value that it
 read, that was done before is not done again: the memo table of the store
 has what the node sent for that value, and gives it back. The key of a
@@ -1829,9 +1824,9 @@ give the same result, and names the rule that a node breaks:
   coroutine may keep what it has from one value to the next, and so do
   `reduce`, `scan`, the parts with two edges and the windows; a node with
   `state` does. `spawn` does not take `memo` yet, and `fail:` does not go
-  with it (a node that says `memo` stops the graph when it fails). On a
-  group of hosts, `@workers[]/render[2, memo]`, the daemon that runs the
-  graph keeps the calls (below).
+  with it (a node that says `memo` stops the graph when it fails). On
+  another host or a group of hosts, `@workers[]/render[2, memo]`, the
+  machine that starts the graph keeps the calls (below).
 - Its code, with the functions that it calls, uses no clock and no chance
   (as a graph that repeats), opens, reads and changes no file, socket or
   process, changes no global and reads none that the program changes
@@ -1881,23 +1876,32 @@ never change, or calls the host for a pure computation (the bridge of
   `dfvm-store memo` lists the records (the call, the program and the
   function, when, how long it took, the result, by whom), `dfvm-store
   memo --drop TEXT` takes those of a function away.
-- The table is in the store of the machine that runs the node
-  (`~/.alang/store`, `ALANG_STORE`). In a graph over daemons that is the
-  store of the daemon of the node's host, and the name of a sink is in the
-  store of the daemon where the sink runs; the name moves when the hub
-  says that every other part of the graph has ended well
-  (`dfvm/daemon/DAEMON.md`, "The store in a graph").
-- A node on a group of hosts, `@workers[]/render[2, memo]`, runs on
-  whichever host is free, so no host keeps its calls: the daemon that
-  runs the graph does, in its own store. It looks each value up before
-  it gives it to a host, and a value that was done before goes to no
-  host: what the node sent for it then goes on. A second run of the same
-  graph runs such a node on no host, whichever hosts the group has then.
-  A program that its user starts runs every node itself and keeps the
-  calls as on one host.
+- The table is in the store of the machine that starts the graph
+  (`~/.alang/store`, `ALANG_STORE`), and so are the names of sources and
+  sinks of the store, which run there; the name of a sink moves when the
+  hub says that every other part of the graph has ended well
+  (`dfvm/daemon/DAEMON.md`, "The store").
+- A node on another host or on a group of hosts, `@far/render[memo]` or
+  `@workers[]/render[2, memo]`, runs its function there, but the calls
+  are kept on the machine that starts the graph: the graph has three
+  nodes for it (`lib/graph_store.al`, "Memo on another host").
+  `render.ask` there looks each value up, and only a value that was not
+  done before goes to the hosts, as a message on the edge `render.ask`;
+  `render` sends what it gave back on `render.done`, with the processor
+  of its host; `render.keep` keeps the record and sends the values on, in
+  their order. A second run of the same graph runs such a node on no
+  host. With floats the key has the processor of the host that did the
+  call, so the first values of a run on hosts of another processor than
+  this machine's go to them. `by F` does not go with `memo` on another
+  host yet. A program that its user starts has the three nodes too, and
+  runs them all itself.
 - A page has no store, and a program with the store is not assembled for
   the web (`lib/store.al` asks the kernel for files): a graph that has a
   page among its hosts cannot use these three yet.
+- A reference, `Ref<T>`, `Ref<Tree>` or `StoreObj`, names an object of the
+  store of one machine: a daemon refuses a graph in which an edge of them
+  goes from one host to another. A node on another host gets the data
+  itself, a slice or a message that a node here read from the store.
 
 #### A graph for every value (spawn)
 
@@ -1989,11 +1993,26 @@ brackets:
 - The words: the systems `macos`, `linux`, `freebsd` and `web` (a page),
   the processors `aarch64`, `x86_64` and `wasm`, `fuse` (file systems in
   user space can be mounted, `lib/fuse.al`) and `mlx` (the program has the
-  functions of MLX, `lib/mlx.al`: a Mac with Apple silicon). A label in
+  functions of MLX, `lib/mlx.al`: a Mac with Apple silicon), and `here`,
+  the machine that starts the graph (below). A label in
   quotes, `"ssd"`, is a word that a daemon gets from its user
   (`dfvmd --has ssd`), of small letters, digits and `. _ -`. `A | B` is one
   of them, a comma between two needs says both: `needs(linux | freebsd,
   "ssd")`. Another word, a word in quotes and `needs()` are errors.
+- Files, sockets, processes and the store stay on the machine that starts
+  the graph; the processor, the GPU and the memory of other hosts are what
+  a graph over daemons is for. A node whose code, with the functions that
+  it calls (also those of a library that say `repeatable`), opens, reads
+  or changes a file, a directory, a socket or a process, mounts, or uses
+  the store (`lib/store.al`) needs `here`, and so does a source or a sink
+  of the library at another place than `stdout`. Printing, the clock,
+  chance, signals and what `lib/host.al` asks of the machine do not count.
+  The description says why: `"local":"os_open in load_rows"`, the call of
+  the program that leads to it. Such a node on a group of hosts is an
+  error (`files, sockets, processes and the store stay on the machine that
+  starts the graph, and a node on a group of hosts runs on others (os_open
+  in load_rows): load`), and a daemon refuses one on another host. A
+  function says `needs(here)` for what the compiler cannot see.
 - A node needs what its brackets say and what its code needs, with the
   functions that it calls (a closure, a function of `map(F)` and the
   handlers of a route too, and for `spawn` of a graph the nodes of that
@@ -2021,8 +2040,9 @@ The function of the graph tells `lib/graph.al` what each node needs
 each part against what its machine has before anything of it runs: a host
 outside groups that lacks one ends the graph at its start, with the node
 and what it needs; on a group the host is left out and the others do the
-work (`dfvm/daemon/DAEMON.md`, "Hosts that fit"). Started as a program, a
-graph checks every node here at its start:
+work (`dfvm/daemon/DAEMON.md`, "Hosts that fit"). Only the hub's own
+parts have `here`. Started as a program, a graph checks every node here at
+its start:
 
     graph main: twice needs linux, which this machine lacks (it has macos,aarch64,fuse)
 

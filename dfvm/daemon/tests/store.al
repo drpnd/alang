@@ -1,16 +1,17 @@
-// The graph of store_check.py: a blob that is larger than a message may
-// be (256 MiB) goes from the host src to the host dst as a reference, 48
-// bytes, and dst reads a part of it, which its daemon fetches from the
-// daemon of src (DAEMON.md, "The store").  Its arguments are
+// The graph of store_check.py: the store is of the machine that starts the
+// graph (DAEMON.md, "The store").  produce puts a blob into the store and
+// sends a reference to it; pass on the host mid passes the reference on,
+// and consume reads a part of the blob.  Its arguments are
 //
 //   0  the MiB of the blob
-//   1  how much of it dst reads, in thousandths, from its middle on;
+//   1  how much of it consume reads, in thousandths, from its middle on;
 //      1000: the whole blob as a view; 0: nothing
 //   2  a second number that changes the bytes of the blob
 //
-// src prints "made ID"; dst prints "has false" (the blob is not on its
-// machine), then "read N fine" for N bytes that are what src made, "read
-// N wrong", or "refused: WHY".
+// produce prints "made ID"; consume prints "has 1" (the blob is on its
+// machine), then "read N fine" for N bytes that are what produce made,
+// "read N wrong", or "refused: WHY".  With mid on another daemon the
+// graph does not start: a reference names an object of one machine.
 
 import "lib/graph.al"
 import "lib/store.al"
@@ -41,6 +42,10 @@ coro produce(out: chan<Big>, mib: i64, salt: i64) {
         }
     }
     free(xs)
+}
+
+fn pass(b: Big) (r: Big) {
+    mut r = b
 }
 
 coro consume(from: chan<Big>, part: i64) {
@@ -79,6 +84,8 @@ coro consume(from: chan<Big>, part: i64) {
 
 graph main {
     e = chan<Big>(1)
-    @src/produce(graph_num(0, 1), graph_num(2, 0)) |> e
-    e |> @dst/consume(graph_num(1, 10))
+    f = chan<Big>(1)
+    produce(graph_num(0, 1), graph_num(2, 0)) |> e
+    e |> @mid/pass |> f
+    f |> consume(graph_num(1, 10))
 }

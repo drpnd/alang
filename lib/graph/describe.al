@@ -313,9 +313,9 @@ fn graph_edge(name: string, type: string, size: i64, box: i64, at: i64) (r: i64)
 // The values of the edge e name objects of the store (lib/store.al) at
 // the bytes that refs spells: "0b,48o," is the byte and b for a Ref<T> of
 // a blob, t for a Ref<Tree>, o for a StoreObj.  The compiler writes this
-// call for an edge of such a type.  A daemon that passes the values from
-// host to host reads it in the description: it notes which host has the
-// objects, and keeps copies of those that a group of hosts makes
+// call for an edge of such a type.  A daemon that runs the graph reads it
+// in the description: such an edge does not go from one daemon to
+// another, since the objects are in the store of one machine
 // (dfvm/daemon/DAEMON.md, "The store").
 fn graph_edge_refs(e: i64, refs: string) (r: i64) {
     let edge = graph_e(e)

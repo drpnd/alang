@@ -72,8 +72,7 @@ graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
 language models on the CPU and, with `--backend mlx`, on Apple's GPU
 through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format, the
 daemon `dfvmd` in `dfvm/daemon/`, the control plane `dfvm-control` in
-`dfvm/control/`, which also keeps the names of its network (`net:NAME`
-in `lib/store.al`), and `dfvm-store`, the store from the shell, in
+`dfvm/control/`, and `dfvm-store`, the store from the shell, in
 `dfvm/store/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/` (their map is
 `examples/README.md`: `lang/`, small programs of the language by topic;

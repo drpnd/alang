@@ -29,13 +29,11 @@
 //                                   has a standby (standby.al)
 //   GET    /v1/runs                 what runs now
 //   DELETE /v1/runs/N               stop a run
-//   HEAD, GET, PUT /v1/objects/ID   an object of the store, in pieces that
-//                                   are checked against its id (store.al)
-//   GET, PUT /v1/names/NAME         a name of the store, and its swap
 //
-// The daemon has the store of objects of its user (--store, lib/store.al)
-// and gives its folder to the programs it runs; a part of a graph asks
-// it for the objects of the other daemons of the graph (store.al).
+// The programs that the daemon runs have the store of objects of its user
+// (--store, lib/store.al) on this machine, as they have its files; the
+// daemon keeps the parts of the records of its graphs there, which a
+// standby fetches (store.al).
 //
 // Every request needs the token in the file DIR/token; a connection from
 // another daemon is encrypted with it (link.al).  A program can do
@@ -70,8 +68,6 @@ import "dfvm/daemon/direct.al"
 import "dfvm/daemon/net.al"
 import "dfvm/daemon/relay.al"
 import "dfvm/daemon/store.al"
-import "dfvm/daemon/replicas.al"
-import "dfvm/daemon/memo.al"
 import "dfvm/daemon/needs.al"
 import "dfvm/daemon/checkpoint.al"
 
@@ -1054,8 +1050,6 @@ const DO_FOLLOW = 6         // this daemon is to follow a graph of another
 const DO_COME_BACK = 7      // the client of a graph comes back
 const DO_LINK = 8           // the link of an edge between two daemons
 const DO_ATTACH = 9         // a node keeps a connection to this relay
-const DO_FETCH = 10         // a part asks for an object of another daemon
-const DO_NAME = 11          // a name of the overlay network is asked for
 
 // Answer the request of c: DO_NOTHING when the answer is ready, else what
 // serve is to do (DO_...), with the id of the program in the 64 bytes at
@@ -1114,12 +1108,6 @@ fn request(c: *Http, id: i64) (r: i64) {
         if ol.dead == 1 || obj_request(c, 1) == 0 {
             mut e = refuse(c, 403, "a connection for the objects of a graph reads objects only, while the graph runs")
         }
-    } else if same(p, "/v1/store/fetch") == 1 && post == 1 {
-        // a part of a graph, with the key of its graph
-        mut r = DO_FETCH
-    } else if net_name_at(p) == 1 && (get == 1 || http_method_is(c, "PUT") == 1) {
-        // a name of the overlay network, which its control plane keeps
-        mut r = DO_NAME
     } else if what == AT_LINES && get == 1 {
         mut r = DO_COME_BACK
     } else if what == AT_GRAPH_KEY && del == 1 && p.len == 43 {
@@ -1149,9 +1137,6 @@ fn request(c: *Http, id: i64) (r: i64) {
         mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
     } else if ovd_refuses(c, what) == 1 {
         // a node of the network that the policy does not let do it
-        mut r = DO_NOTHING
-    } else if what == AT_NONE && obj_request(c, 0) == 1 {
-        // an object or a name of the store (store.al)
         mut r = DO_NOTHING
     } else if what == AT_NONE {
         mut e = refuse(c, 404, "no such address")
@@ -1522,28 +1507,6 @@ coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
                 mut e = link_reads(l, 0)
                 mut e = relay_attach_drop(a)
                 mut go = 0
-            }
-            if todo == DO_FETCH {
-                // a part asks for an object that another daemon of its
-                // graph has (store.al): the answer when it is here
-                let f: *OFetch = obj_fetch_start(c)
-                if f != 0 {
-                    while f.done == 0 {
-                        mut e = __chan_recv_b(f.wake)
-                    }
-                    mut e = obj_fetch_answer(c, f)
-                }
-            }
-            if todo == DO_NAME {
-                // a name of the overlay network (store.al): the answer
-                // when the control plane has given its own
-                let na: *NameAsk = net_name_start(c)
-                if na != 0 {
-                    while na.done == 0 {
-                        mut e = __chan_recv_b(na.wake)
-                    }
-                    mut e = net_name_answer(c, na)
-                }
             }
             if todo == DO_LINK {
                 // the link of an edge between two daemons (direct.al): it

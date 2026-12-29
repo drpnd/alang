@@ -16,7 +16,7 @@ Contents: [A graph for several hosts](#a-graph-for-several-hosts) ·
 [Groups and lost hosts](#groups-and-lost-hosts) ·
 [A copy for every value on a group](#a-copy-for-every-value-on-a-group) ·
 [A graph that outlives its daemon](#a-graph-that-outlives-its-daemon) ·
-[Large data: references to objects](#large-data-references-to-objects) ·
+[The store stays here](#the-store-stays-here) ·
 [Speed](#speed) · [Limits](#limits)
 
 ## A graph for several hosts
@@ -196,7 +196,7 @@ machine, so a node runs on either. What runs only where the host has
 something says so with `needs(...)`, behind the results of a function or
 in the brackets of a node:
 
-<!-- check: run env="ALANG_HAS=ssd" -->
+<!-- check: run env="ALANG_HAS=a100" -->
 ```alang
 import "lib/host.al"
 
@@ -204,8 +204,8 @@ coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n { chan_send(out, i) }
 }
 
-// a disk that only some machines have: a label of dfvmd --has
-fn save(x: i64) (r: i64) needs("ssd") { mut r = x }
+// a card that only some machines have: a label of dfvmd --has
+fn infer(x: i64) (r: i64) needs("a100") { mut r = x }
 
 fn shade(x: i64) (r: i64) {
     mut r = x * 2
@@ -216,7 +216,7 @@ fn shade(x: i64) (r: i64) {
 fn show(x: i64) { println(x) }
 
 graph main {
-    numbers(3) |> @disk/save |> @workers[]/shade |> show
+    numbers(3) |> @gpu/infer |> @workers[]/shade |> show
 }
 ```
 
@@ -227,9 +227,20 @@ graph main {
 ```
 
 - The words are the systems `macos`, `linux`, `freebsd` and `web`, the
-  processors `aarch64` and `x86_64`, `fuse` and `mlx`, and labels in
-  quotes, which the user of a daemon gives it: `dfvmd --has ssd`. `A | B`
-  is one of them: `needs(linux | freebsd)`.
+  processors `aarch64` and `x86_64`, `fuse` and `mlx`, `here` (the
+  machine that starts the graph), and labels in quotes, which the user of
+  a daemon gives it: `dfvmd --has a100`. `A | B` is one of them:
+  `needs(linux | freebsd)`.
+- **Files stay here.** Files, sockets, processes and the store stay on
+  the machine that starts the graph; what other hosts are for is their
+  processors, GPUs and memory. A node whose code opens a file, a socket
+  or a process, mounts, or uses the store needs `here`, and so does a
+  source or a sink at another place than `stdout`: on a group it is an
+  error at compile time, and on another host the hub refuses the graph
+  at its start, with the call that does it: `load (os_open in load_rows)
+  stays on the machine that starts the graph, ...`. Printing is not such
+  a call: what a node prints comes to the client. A node on another host
+  gets its data over its edges from a node here that reads it.
 - The compiler follows the calls of a node: a node that calls a function
   of `lib/mlx.al` (they say `needs(mlx)`) needs `mlx`, one that calls
   `lib/web.al` needs `web`, a page. A call inside `if host_has("mlx")`
@@ -243,8 +254,8 @@ graph main {
   start, with the node and what it needs; on a group the host is left out
   and the others do the work.
 - Run as a program, the graph checks its nodes here at the start: without
-  `ALANG_HAS=ssd` the sample above ends with `graph main: save needs ssd,
-  which this machine lacks`.
+  `ALANG_HAS=a100` the sample above ends with `graph main: infer needs
+  a100, which this machine lacks`.
 
 For MLX on a daemon, `bash tools/mlx/build.sh --daemon ~/.alang/bin/mlx`
 on a Mac with Apple silicon makes the folder that `dfvmd` (next to it)
@@ -394,156 +405,74 @@ the hub: only nodes without `@HOST`, or on `"here"`, may read or write
 them, and the other hosts compute. A page, a standby and `"direct"` do not
 go with checkpoints. `DAEMON.md`, "Checkpoints", has the details.
 
-## Large data: references to objects
+## The store stays here
 
-A message has at most 256 MiB, and every value between hosts passes the
-hub. Data that is large, or that a node reads only a part of, travels as
-a **reference** instead: the node that makes it puts it into the store
-of its machine ([libraries](libraries.md#the-store-objects-and-names)),
-and sends a `Ref<T>`, the id and the length, five numbers. Nothing else
-moves when the reference arrives. When a node on another host calls
-`view()` or `range(a, b)`, its daemon fetches the bytes from the daemon
-that has them, straight from the one to the other, checks them against
-the id, and the node maps them.
+The store of objects ([libraries](libraries.md#the-store-objects-and-names))
+is a library of the program on its machine, as its files are. A graph
+over daemons uses it on the machine that starts the graph: its sources
+and sinks of the store, and the records of `memo`, are there, and the
+other hosts compute.
 
 <!-- check: run env="ALANG_STORE=tmp/guide-store" -->
 ```alang
-import "lib/store.al"
-
-struct Tile { row: i64, pixels: Ref<f32> }      // six numbers on the edge
-
 coro rows(out: chan<i64>, n: i64) {
     for i in 0..n {
         if chan_send(out, i) != 1 { break }
     }
 }
 
-coro render(from: chan<i64>, to: chan<Tile>) {
-    for row in from {
-        let px: [f32] = make([f32], 65536)
-        for i in 0..px.len {
-            mut px[i] = row * 1000 + i % 7
-        }
-        match store_put(px) {                   // into the store of this host
-            Ok(r) => {
-                let e: i64 = chan_send(to, Tile { row: row, pixels: r })
-            },
-            Err(why) => {
-                let e: i64 = graph_fail(why)
-            }
-        }
-        free(px)
+// on the hosts of the group: computation only
+fn shade(row: i64) (r: f64) {
+    let s: f64 = 0.0
+    for i in 0..65536 {
+        mut s = s + f64(row * 1000 + i % 7)
     }
+    mut r = s
 }
 
-coro brightness(from: chan<Tile>) {
-    let total: f64 = 0.0
-    for t in from {
-        // 16 of the 65536 floats: the daemon fetches the group that has them
-        match t.pixels.range(0, 16) {
-            Ok(px) => {
-                for v in px { mut total = total + v }
-                t.pixels.done()
-            },
-            Err(why) => println(why)
-        }
-    }
-    println(total)
-}
+fn show(s: f64) { println(s) }
 
 graph main {
-    jobs = chan<i64>(8)
-    tiles = chan<Tile>(8)
-    rows(graph_num(0, 4)) |> jobs
-    jobs |> @workers/render |> tiles
-    tiles |> brightness
+    rows(graph_num(0, 4)) |> @workers[]/shade[0, memo] |> show
 }
 ```
 
 ```output
-96172.0
+196603.0
+65732603.0
+131268603.0
+196804603.0
 ```
 
-Run as one program, as here, every node has the same store, and the
-range is a map of a file that is there. On daemons, `render` runs on the
-host `workers` and puts each row of 256 KiB into the store of that
-machine; `brightness` on the hub gets 48 bytes for each tile, and for
-each `range(0, 16)` its daemon fetches one group of 64 KiB, the unit in
-which objects travel and are checked. `view()` fetches the whole object;
-after that it is an object of the reading machine too.
+Run as one program, as here, every node runs in it. On daemons, with
+`"hosts": {"workers": ["gpu1", "gpu2"]}`, `shade` runs on the hosts of the
+group, and the machine that starts the graph keeps its calls:
 
-- **What a node gets.** `range` and `view` give an `Err` when no daemon
-  of the graph has the object, when none can be reached, or when the
-  bytes that came do not have the id (`the bytes do not have the id ...:
-  a piece of it is refused`): no other bytes are ever given under a
-  reference. `r.has()` says whether the whole object is on this machine,
-  without a fetch.
-- **Small reads move little.** Bytes travel in groups of 64 KiB with
-  the nodes of the hash tree that prove them, at most 4 MiB a request. A
-  node that read a hundredth of a blob of 272 MiB moved 1.01% of its
-  bytes (two daemons on one M5 Max, 0.3 s with making the blob), and a
-  second read of the same part moves nothing: the groups stay in the
-  store of the reading daemon.
-- **The call waits.** A node that reads an object of another machine
-  waits for the daemon, and holds its thread meanwhile: the other nodes
-  of that part wait with it unless the part has more threads.
-- **Who must reach whom.** The hub notes which daemon has which object
-  as the references pass it, and tells the reading daemon whom to ask.
-  The reading daemon dials that one, at the address that the hub has for
-  it, with a secret that the hub made for this run; when it cannot reach
-  it, the bytes come through the hub, which only passes them on. The daemons need a store
-  folder each (`dfvmd --store DIR`, else `~/.alang/store`); two daemons
-  of one user on one machine share a store, and then nothing is fetched.
-- **How long an object stays.** A reference does not keep its object:
-  the collector (`dfvm-store gc`, run by hand) takes what no name, no
-  pin and no memo record that is in use holds and is older than an hour.
-  Give what must stay a name (`name_swap`, or a sink of the store) or a
-  pin.
-- **When a host of a group is lost.** The objects that a node on a
-  group makes (`@workers[]/render`) are in the store of the host that ran
-  it. Its result counts only when a second daemon has them: the hub takes
-  a copy first, and holds the result and the value back until then. A
-  host that is lost before did not do the value, and another host does it
-  again; after that the loss of one host loses no object. `"replicas": N`
-  in the request says on how many daemons (2 without it; 1 is no copy:
-  faster with large objects, and a reader gets an `Err` when the host is
-  gone).
-- **Work near the data.** When several hosts of a group can take a
-  value that names objects, the one whose daemon has them gets it.
-- **In an overlay network** the daemons of a graph show their
-  certificates before they read each other's objects, and the policy of
-  the network says whose graphs may read them (`fetch`, the hubs' without
-  a line; [install](install.md#dfvmd-an-overlay-network-with-certificates)).
-- A page cannot read objects yet (`DAEMON.md`, "The store", has what is
-  not there yet).
-
-**Results that stay, and work that is not done twice.** A graph over
-daemons uses the store as a graph on one machine does
-([libraries](libraries.md#the-store-in-a-graph-sources-sinks-and-memo)),
-each node with the store of the daemon that runs it:
-
-```
-rows(480) |> @left/render[4, ordered, memo] |> @right/brightness |> @right/sink("store:runs/brightness")
-```
-
-- `render` says `memo`: the memo table of the daemon of `left` keeps what
-  each call gave, so a second run of the graph, by any client, renders
-  nothing there, and a run with more rows renders the new ones.
-- The sink makes one blob of the values in the store of the daemon of
-  `right`, and the name `runs/brightness` moves there when the whole
-  graph has ended well: the part of `right` waits for the hub's word,
-  which comes when every other part has ended with status 0. A graph that
-  fails, is stopped or loses its hub changes no name.
-- On a group, `@workers[]/render[0, memo]`, the hub keeps the calls, in
-  its own store: it looks each value up before it gives it to a host, so
-  a second run renders nothing on any host, whichever hosts the group
-  has then. The last line of the answer counts them:
-  `"memo":[{"node":"render","hits":480,"misses":0}]`.
-- A graph with a standby cannot have a sink of the store yet.
-- A name that begins with `net:`, `@right/sink("store:net:runs/brightness")`,
-  is one of the overlay network of the daemons: its control plane keeps
-  it, so every node reads the same, and the sink runs on a node that may
-  move names (the hub, without a line `name` in the policy).
+- **`memo` on other hosts.** The graph has three nodes for `shade`:
+  `shade.ask` on the hub's machine looks each row up in its store, and
+  only a row that was not done before goes to a host; `shade` there sends
+  what it gave back, with its processor; `shade.keep` keeps the record
+  and sends the values on in their order. So a second run of the graph,
+  by any client, shades nothing on any host, whichever hosts the group has
+  then, and a run with more rows shades only the new ones. With floats a
+  record has the processor of the host that did the call in it: the first
+  values of a run on hosts of another processor than the hub's go to them.
+- **Sinks of the store** run on the hub's machine:
+  `rows(480) |> @workers[]/shade[0, memo] |> sink("store:runs/shades")`
+  makes one blob of the values in the store there, and the name
+  `runs/shades` moves when the whole graph has ended well. A graph that
+  fails, is stopped or loses its hub changes no name. A graph with a
+  standby cannot have a sink of the store yet.
+- **References stay on one machine.** A `Ref<T>` names an object of the
+  store of one machine, so the hub refuses a graph in which an edge of
+  references goes from one daemon to another, before anything runs
+  (409, `the edge tiles goes between the hosts here and workers, but its
+  values are references to objects of the store, ...: send the data
+  itself`). A node here reads the object and sends what the other host
+  needs, numbers or a message, over the edge.
+- The daemons have a store folder each (`dfvmd --store DIR`, else
+  `~/.alang/store`) for the programs that they run as a whole, and for
+  the records of their graphs that a standby fetches.
 
 ## Speed
 
@@ -570,8 +499,8 @@ at about 310 MB/s between two daemons of one M5 Max.
 ## Limits
 
 - 32 hosts, 1024 nodes and edges, 4096 copies of a node, 256 MiB for a
-  message (a reference to an object of any size is 40 bytes:
-  [above](#large-data-references-to-objects)).
+  message. Files, sockets, processes and the store stay on the machine
+  that starts the graph ([above](#the-store-stays-here)).
 - A run that outlives its client (a graph with a standby waits `--wait`
   seconds for it), input while a program runs, and calls
   of `export fn`s on a daemon are not there yet.

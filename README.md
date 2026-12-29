@@ -270,17 +270,11 @@ maps an object read-only, and a name moves from one object to another
 only by compare-and-swap. `dfvm-store` is the store from the shell; with
 `--link` it takes a model of 16 GB in without a second copy, and
 `lib/llm` runs it by its name
-([the guide](docs/guide/libraries.md#the-store-objects-and-names)). In a
-graph over daemons a reference crosses hosts as 40 bytes, and the bytes
-move from daemon to daemon when a node reads them, only the part it
-reads, checked against the id. What a group of hosts makes has a copy
-on a second daemon before its result counts, so a host that is lost
-loses no data
-([references to objects](docs/guide/distributed.md#large-data-references-to-objects)).
-In an overlay network of daemons the policy says who may read objects,
-a node signs the records of its memo table, and a name that begins with
-`net:` is one of the whole network, kept by its control plane
-([the store in the network](docs/guide/install.md#dfvmd-an-overlay-network-with-certificates)).
+([the guide](docs/guide/libraries.md#the-store-objects-and-names)). The
+store is a library of the program on its machine, as files are: a graph
+over daemons uses it, and its files and sockets, on the machine that
+starts the graph, and sends the other hosts data to compute
+([the store stays here](docs/guide/distributed.md#the-store-stays-here)).
 
 ```bash
 dfvm-store put results/ --name runs/today      # a folder as a tree
@@ -290,8 +284,8 @@ gemma4_fast store:models/gemma4-e4b-it --chat
 ```
 
 A graph uses the store by itself. A node that says `memo` does not do a
-call again that it did before, in this run or an earlier one (on a group
-of hosts the daemon that runs the graph keeps the calls, so no host does
+call again that it did before, in this run or an earlier one (on other
+hosts the machine that starts the graph keeps the calls, so no host does
 one twice), and a sink gives the results of a run a name that moves in
 one step when the graph has ended well
 ([the store in a graph](docs/guide/libraries.md#the-store-in-a-graph-sources-sinks-and-memo);

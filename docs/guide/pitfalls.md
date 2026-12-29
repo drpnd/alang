@@ -224,6 +224,13 @@ each is an error with its line:
   value can start again elsewhere. A copy that sends for ever (a server
   of a connection) never gets its results out there: put it on one host,
   `@left/spawn serve`.
+- A node on another host that opens a file, a socket or a process, or uses
+  the store, also through a library, does not start: files and the store
+  stay on the machine that starts the graph
+  ([distributed](distributed.md#the-store-stays-here)). The message names
+  the call (`load (os_open in load_rows) stays on the machine that starts
+  the graph`): read there, and send the other host the data, numbers or a
+  message, not a `Ref<T>`.
 - A loop of edges waits for ever from the start unless one of its edges
   starts with a value: `chan<i64>(1, first: [0])`, or `delay(0)` on the
   chain ([loops](concurrency.md#loops-edges-that-start-with-values)).

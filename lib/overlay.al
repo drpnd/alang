@@ -64,10 +64,10 @@ const OV_SIDE_CONNECTS = 1
 const OV_SIDE_ANSWERS = 2
 
 // What holds for an action that the policy of the network has no line
-// for.  fetch, store, name and memo are those of the store of objects
-// (dfvm/daemon/DAEMON.md, "The store"): read an object, put one, read or
-// move a name, read or add a record of the memo table.
-const OV_DEFAULT_POLICY = "run from role:hub\nstandby from role:hub\nstatus from role:hub\nstatus from role:admin\nfetch from role:hub\nstore from role:hub\nname from role:hub\nmemo from role:hub\n"
+// for.  fetch is the standby's: it reads the parts of the records of the
+// hub of a graph (dfvm/daemon/DAEMON.md, "A graph that outlives its
+// daemon").
+const OV_DEFAULT_POLICY = "run from role:hub\nstandby from role:hub\nstatus from role:hub\nstatus from role:admin\nfetch from role:hub\n"
 
 // Why the last check failed.
 let g_ov_why: string = ""
@@ -588,140 +588,6 @@ fn ov_hello_fields(raw: [u8], f: *OvHelloFields) (r: bool) {
     mut r = !bad && at == raw.len && f.sig_ml.len > 0 && f.body > 0
 }
 
-// === Records of the memo table ===
-//
-// A node vouches for a record of its memo table (lib/store.al) with the
-// keys of its certificate.  The signed head of a record: "dfvm-m1\n",
-// four bytes of length (the higher first), then the fields 1 (the id of
-// the call, 32 bytes), 2 (a digest of the text of the record, 32 bytes,
-// which the caller computes), 3 (the certificate of the node), 4 (its
-// issuer's), and the two signatures of the node's keys over all before
-// them.  The text of the record stands behind the head.
-
-struct OvMemoFields {
-    key: [u8],
-    digest: [u8],
-    node: [u8],
-    issuer: [u8],
-    body: i64,          // where the signatures begin
-    sig_ed: [u8],
-    sig_ml: [u8]
-}
-
-// The head by which this node vouches for the record of the call key with
-// the digest, at the end of out: 1, or 0 when there is no memory or no
-// random bytes.
-fn ov_memo_sign(me: *OvSelf, key: [u8], digest: [u8], out: *Buf) (r: i64) {
-    let start: i64 = out.len
-    mut r = buf_str(out, "dfvm-m1\n")
-    mut r = r & buf_str(out, "....")
-    mut r = r & cert_field(out, 1, key)
-    mut r = r & cert_field(out, 2, digest)
-    mut r = r & cert_field(out, 3, buf_view(me.node_raw))
-    mut r = r & cert_field(out, 4, buf_view(me.issuer_raw))
-    if r == 1 {
-        // the length, with the two signatures to come, is signed as well
-        let e: i64 = ov_put_u32(out, start + 8, out.len - start - 12 + 3 + CERT_SIG_ED_LEN + 3 + CERT_SIG_ML_LEN)
-        let m: *Buf = cert_buf(out.len - start)
-        mut e = buf_add(m, view([u8], out.ptr + start, out.len - start))
-        mut r = cert_sign_fields(out, buf_view(m), "dfvm-n2/memo", me.key)
-        cert_buf_free(m)
-    }
-    if r == 0 {
-        mut out.len = start
-    }
-}
-
-// How long the signed head at the start of b is: 0 when it is not whole,
-// -1 when it is none.
-fn ov_memo_len(b: [u8]) (r: i64) {
-    mut r = 0
-    let k: i64 = b.len
-    if k > 8 { mut k = 8 }
-    if !cert_same(b[0..k], cert_lit("dfvm-m1\n")[0..k]) {
-        mut r = -1
-    } else if b.len >= 12 {
-        let n: i64 = (b[8] << 24) | (b[9] << 16) | (b[10] << 8) | b[11]
-        if n > OV_HELLO_MAX {
-            mut r = -1
-        } else if b.len >= 12 + n {
-            mut r = 12 + n
-        }
-    }
-}
-
-fn ov_memo_fields(raw: [u8], f: *OvMemoFields) (r: bool) {
-    let at: i64 = 12
-    let last: i64 = 0
-    let bad: bool = ov_memo_len(raw) != raw.len
-    mut f.body = 0
-    mut f.sig_ml = raw[0..0]
-    mut f.key = raw[0..0]
-    mut f.digest = raw[0..0]
-    while at < raw.len && !bad {
-        let (tag, len, start) = cert_next(raw, at, last)
-        if tag < 0 {
-            mut bad = true
-        } else {
-            let v: [u8] = raw[start..start + len]
-            if tag == 1 && len == 32 {
-                mut f.key = v
-            } else if tag == 2 && len == 32 {
-                mut f.digest = v
-            } else if tag == 3 {
-                mut f.node = v
-            } else if tag == 4 {
-                mut f.issuer = v
-            } else if tag == CT_SIG_ED && len == CERT_SIG_ED_LEN {
-                mut f.body = at
-                mut f.sig_ed = v
-            } else if tag == CT_SIG_ML && len == CERT_SIG_ML_LEN {
-                mut f.sig_ml = v
-            } else {
-                mut bad = true
-            }
-            mut last = tag
-            mut at = start + len
-        }
-    }
-    mut r = !bad && at == raw.len && f.sig_ml.len > 0 && f.body > 0 && f.key.len == 32 && f.digest.len == 32
-}
-
-// The signed head h of a record: true when a node of the network that is
-// not denied vouches with it for the record of the call key whose text
-// has the digest, with its certificates in p; else g_ov_why.
-fn ov_memo_check(me: *OvSelf, h: [u8], key: [u8], digest: [u8], now: i64, p: *OvPeer) (r: bool) {
-    mut *p = OvPeer { deny_seq: 0 }
-    mut p.raw = cert_buf(h.len)
-    let e: i64 = buf_add(p.raw, h)
-    mut p.node = make(Cert)
-    mut p.issuer = make(Cert)
-    let raw: [u8] = buf_view(p.raw)
-    let f: *OvMemoFields = make(OvMemoFields)
-    if !ov_memo_fields(raw, f) {
-        mut r = ov_why("a signed record that is not right")
-    } else if !cert_same(f.key, key) || !cert_same(f.digest, digest) {
-        mut r = ov_why("the signature is of another record")
-    } else if !cert_parse(f.node, p.node) || !cert_parse(f.issuer, p.issuer) {
-        mut r = ov_why(g_cert_why)
-    } else if !cert_check(p.node, p.issuer, me.root, me.network, now) {
-        mut r = ov_why(g_cert_why)
-    } else if ov_denied(me, p.node, now) || ov_denied(me, p.issuer, now) {
-        mut r = ov_why("a node on the deny list")
-    } else {
-        mut r = cert_sigs_hold(raw[0..f.body], "dfvm-n2/memo", f.sig_ed, f.sig_ml, p.node.ed, p.node.ml)
-        if !r { mut r = ov_why("the record is not signed by the key of its certificate") }
-    }
-    mut p.until = p.node.not_after
-    free(f)
-}
-
-// === Messages ===
-//
-// After the hellos, the two sides of a connection to the control plane
-// send messages: the length of the rest (4 bytes, the higher first), a
-// type (1 byte), and fields, each a tag (1 byte), a length (4 bytes) and
-// the bytes.
 
 const OV_MSG_MAX = 4194304
 
@@ -741,22 +607,7 @@ const OM_DOC = 17           // the control plane: 1 a document
 const OM_PENDING = 18       // the control plane: 1 why the node waits
 const OM_ERROR = 19         // the control plane: 1 why not
 const OM_ANSWER = 20        // the control plane: 1 the answer, for an admin
-const OM_NAME = 7           // a node: a name of the network (net:NAME of
-                            // lib/store.al): 1 the number of the request,
-                            // 2 the name, 3 "get" or "swap", and for a
-                            // swap 4 what the name must still hold ("vN":
-                            // its version N; an id in hex; "none":
-                            // nothing) and 5 what it gets (the lines "id
-                            // HEX", "kind K", "len N", "type HEX", or
-                            // "none")
-const OM_NAMED = 21         // the control plane: 1 the number of the
-                            // request, 2 "ok", "moved" (a swap: the name
-                            // held something else), "none" (the name was
-                            // never set), "refused" (the policy) or
-                            // "error", 3 what the name holds now, as
-                            // store_name_text of lib/store.al writes it
-                            // (the lines of a version, with "version N"
-                            // and "by NODE"), or why not
+// (7 and 21 were the names of the network, which are no more)
 
 // A message of the type at the end of b: where it begins, for ov_msg_end.
 fn ov_msg_begin(b: *Buf, kind: i64) (start: i64) {

@@ -95,7 +95,7 @@ try:
     far = hub.load(plain)
     g = Graph(hub, far, body=json.dumps({'hosts': {'left': left.place}, 'seconds': 20, 'checkpoint': 'far'}).encode()).all()
     text = json.dumps(g.lines)
-    check('far file', g.end.get('status') != 0 and 'its files and connections stay on the host of the hub' in text, g.lines[-3:])
+    check('far file', g.end.get('status') != 0 and 'stays on the machine that starts the graph' in text, g.lines[-3:])
     check('far file: no checkpoint', not os.path.exists(ck('far')))
 finally:
     if sys.exc_info()[0]:

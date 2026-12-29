@@ -1,6 +1,6 @@
 // A graph whose daemon keeps checkpoints, with a sink of a file on another
-// host (checkpoint_check.py): its part stops the graph at its start, since
-// files and connections stay on the machine of the hub.
+// host (checkpoint_check.py): the hub refuses it at its start, since files
+// and connections stay on the machine that starts the graph.
 import "lib/graph.al"
 
 struct Pos { next: i64 }

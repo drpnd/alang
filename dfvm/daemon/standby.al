@@ -69,14 +69,6 @@ let g_stand_wait: i64 = 2000000000  // before the standbys are called again
 //   H   the standby, a text
 //   Z   the last line was sent
 //   Q   the client has got all: forget the graph
-//   C   a result of the part that waited for the copies of its objects
-//       (replicas.al): count is the number of its value; then the edge
-//       and how it went, 8 bytes each: 1 it counts, 2 it is lost with
-//       its host
-//   M   the first value of an edge that a node with memo reads was
-//       looked up (memo.al): count is the edge; without a payload it was
-//       not done before, else the payload is what the node sent for it
-//       then
 //
 // and from the standby:
 //
@@ -86,8 +78,7 @@ let g_stand_wait: i64 = 2000000000  // before the standbys are called again
 // Something happens to the graph g: an event of the kind for the part p (or
 // 0) with a number and a text.  1 when event_end has to look at what the
 // steps did, 0 when they belong to the steps of another event.  A graph
-// without a standby has its events too: nobody hears of them, but after
-// the steps of each the hub looks at what waits (hub_after).
+// without a standby has its events too: nobody hears of them.
 fn event_begin(g: *Graph, kind: i64, p: *Part, n: i64, s: [u8]) (r: i64) {
     mut r = 0
     if g.in_event == 0 {
@@ -108,35 +99,11 @@ fn event_begin(g: *Graph, kind: i64, p: *Part, n: i64, s: [u8]) (r: i64) {
     }
 }
 
-// After the steps of an event of the hub: the results that wait for the
-// copies of their objects (replicas.al), and the values of nodes that say
-// memo (memo.al), are looked at.  What comes of that are events of their
-// own.
-fn hub_after(g: *Graph) (r: i64) {
-    mut r = 0
-    if g.after_busy == 0 && g.follows == 0 && g.only_part == 0 {
-        mut g.after_busy = 1
-        while (g.pend_due == 1 || g.memo_due == 1) && g.state == 1 && g.in_event == 0 {
-            if g.pend_due == 1 {
-                mut g.pend_due = 0
-                mut r = pend_look(g)
-            }
-            if g.memo_due == 1 && g.state == 1 {
-                mut g.memo_due = 0
-                mut r = memo_look(g)
-            }
-        }
-        mut g.after_busy = 0
-    }
-    mut r = 0
-}
-
 fn event_end(g: *Graph, top: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
     if top == 1 && g.standby == 0 {
         mut g.in_event = 0
-        mut r = hub_after(g)
     }
     if top == 1 && g.standby == 1 {
         mut r = again_trim(g)
@@ -167,7 +134,6 @@ fn event_end(g: *Graph, top: i64) (r: i64) {
             mut r = client_feed(g)
         }
         mut r = lines_trim(g)
-        mut r = hub_after(g)
     }
     mut r = 0
 }
@@ -1231,21 +1197,9 @@ fn stand_event(f: *Follow, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
         if i < g.nparts {
             mut p = hub_part(g, i)
         }
-        if p == 0 && (kind == 'F' || kind == 'L' || kind == 'B' || kind == 'J' || kind == 'W' || kind == 'C') {
+        if p == 0 && (kind == 'F' || kind == 'L' || kind == 'B' || kind == 'J' || kind == 'W') {
             mut r = 0
             mut kind = 0
-        }
-        if kind == 'C' {
-            // a result that waited counts, or is lost (replicas.al)
-            if s.len != 16 {
-                mut r = 0
-            } else if pend_event(g, p, n, __mem_load(s.ptr), __mem_load(s.ptr + 8)) == 0 {
-                mut r = 0
-            }
-        }
-        if kind == 'M' {
-            // a value was looked up for a node that says memo (memo.al)
-            mut e = memo_event(g, n, s)
         }
         if kind == 'F' { mut e = hub_frame(p, s.ptr, s.len) }
         if kind == 'L' { mut e = part_lost(p, s.ptr, n) }
@@ -1325,9 +1279,8 @@ fn stand_take(g: *Graph) (r: i64) {
     mut g.lines_at_event = g.lines_may
     mut r = say_graph(g)
     mut r = say("runs here now\n")
-    // the link of the run for objects is this daemon's from now on, and
-    // its table of who has which object begins anew (store.al,
-    // replicas.al)
+    // the link of the run for objects is this daemon's from now on
+    // (store.al)
     if g.ostore != 0 {
         // (the link of the daemon that ran it, by which the parts of
         // its records came: what still fetches with it ends by itself)
@@ -1520,7 +1473,7 @@ fn stand_put(g: *Graph, b: *Buf) (r: i64) {
     let i: i64 = 0
     let e: i64 = 0
     // the version of all this
-    mut r = put_word(b, 2)
+    mut r = put_word(b, 3)
     mut r = put_bytes(b, view([u8], i64(&g.key), 32))
     mut r = put_word(b, g.seconds)
     mut r = put_word(b, __clock_ns() - g.started)
@@ -1531,7 +1484,6 @@ fn stand_put(g: *Graph, b: *Buf) (r: i64) {
     mut r = put_word(b, g.time_over)
     mut r = put_word(b, g.last_line)
     mut r = put_word(b, g.taken_over)
-    mut r = put_word(b, g.replicas)
     // the link of the run for objects: the standby fetches the parts of
     // the records with it (again.al, "The record in the store")
     mut r = obj_put_link(g, b)
@@ -1617,16 +1569,9 @@ fn put_cell(b: *Buf, cell: *Cell) (r: i64) {
     mut r = put_words(b, i64(cell), 7)
     mut r = put_word(b, cell.work_no)
     // the values that are in work there: the number, the word in front
-    // of the value and the value; then its results when they wait for
-    // their copies (replicas.al), the count and the payload of the frame V
+    // of the value and the value
     while m != 0 {
-        let pend: i64 = __mem_load(m + WK_PEND)
         mut r = put_bytes(b, view([u8], m + WK_NO, msg_len(m) - (WK_NO - 16)))
-        if pend == 0 {
-            mut r = put_word(b, 0)
-        } else {
-            mut r = put_bytes(b, view([u8], pend + 16, msg_len(pend)))
-        }
         mut m = __mem_load(m + WK_NEXT)
     }
     mut r = put_word(b, 0)
@@ -1656,17 +1601,8 @@ fn get_cell(cell: *Cell, p: *Part) (r: i64) {
         } else {
             let m: msg = msg_new(s.len + (WK_NO - 16))
             __mem_store(m + WK_NEXT, 0)
-            __mem_store(m + WK_PEND, 0)
             __mem_store(m + WK_TIME, __clock_ns())
             mut r = msg_move(m + WK_NO, s.ptr, s.len)
-            // its results, when they wait for their copies
-            let w: [u8] = get_bytes()
-            if w.len >= 16 {
-                let pend: msg = msg_new(w.len)
-                mut r = msg_move(pend + 16, w.ptr, w.len)
-                __mem_store(m + WK_PEND, pend)
-                mut p.npend = p.npend + 1
-            }
             if cell.work == 0 {
                 mut cell.work = i64(m)
             } else {
@@ -1716,7 +1652,7 @@ fn stand_get(f: *Follow, s: [u8]) (r: *Graph) {
     mut g_get_bad = 0
     // (another version: a daemon of another time, which does not take
     // the same steps)
-    if get_word() != 2 {
+    if get_word() != 3 {
         mut ok = 0
     }
     let key: [u8] = get_bytes()
@@ -1738,7 +1674,6 @@ fn stand_get(f: *Follow, s: [u8]) (r: *Graph) {
     mut g.time_over = get_word()
     mut g.last_line = get_word()
     mut g.taken_over = get_word()
-    mut g.replicas = get_word()
     let link_id: [u8] = get_bytes()
     let link_key: [u8] = get_bytes()
     let link_port: i64 = get_word()

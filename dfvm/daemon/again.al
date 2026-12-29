@@ -794,11 +794,6 @@ fn again_values(g: *Graph, p: *Part, e: i64, s: [u8], count: i64) (r: i64) {
                     } else {
                         mut v = again_known(g, p, k, h)
                         mut r = hub_values(g, e, i, s[at..at + size], 1)
-                        if x.nrefs > 0 {
-                            // its daemon is said to have the objects
-                            // that the value names (replicas.al)
-                            mut v = hold_note(g, e, hold_store(g, p), s[at..at + size], 1, 0)
-                        }
                     }
                 }
                 mut at = at + size

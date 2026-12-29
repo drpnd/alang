@@ -1790,9 +1790,9 @@ A change of the program computes them again.
   global and reads none that the program changes, and `F` is no closure
   over values of the graph. A coroutine, a part that keeps something
   (`reduce`, `scan`, a window), a node with `state` or `fail:` and
-  `spawn` do not take it. Each refusal names its rule. On a group of
-  hosts the daemon that runs the graph keeps the calls
-  ([distributed](distributed.md#large-data-references-to-objects)).
+  `spawn` do not take it. Each refusal names its rule. On another host
+  or a group of hosts the machine that starts the graph keeps the calls
+  ([distributed](distributed.md#the-store-stays-here)).
 - It pays for a function that takes milliseconds: a call that is
   remembered costs a hash of the value and a small file read (about 20
   microseconds on an M5 Max), a new one a small file written (about 0.1
