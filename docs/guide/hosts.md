@@ -243,6 +243,8 @@ the same headers.
 | `sys_random(buf)`, `time_now_ns()` | random bytes of the browser, the time of day (`lib/sys.al`, `lib/time.al`, as everywhere) |
 | `web_passkey_create(options, f)`, `web_passkey_get(options, autofill, f)`, `web_passkey_cancel()`, `web_passkey_ready(f)` | passkeys ([below](#passkeys-on-a-page)) |
 | `web_key_make(name, f)`, `web_key_mac(name, data, f)`, `web_key_drop(name, f)` | keys of HMAC-SHA-256 that the browser keeps and no script can read ([below](#keys-that-the-browser-keeps)) |
+| `web_camera(e, facing, f)`, `web_camera_read`, `web_pick(what, most, f)`, `web_picture_open`, `web_jpeg`, `web_set_picture` | the camera, pictures picked, opened and written anew ([below](#the-camera-and-pictures-on-a-page)) |
+| `web_on_app(name, f)`, `web_forward(name)`, `web_info(name)`, `web_copy(text, f)` | the life of the page, the person's language and clock, the clipboard ([below](#the-life-of-a-page-the-persons-language-the-clipboard)) |
 | `web_worker(name, f)`, `web_post(w, bytes)`, `web_worker_status(w)`, `web_worker_stop(w)`, `web_isolated()`; `web_message()` in `f` | a program in a worker of the page, which may wait ([below](#a-program-in-a-worker)) |
 
 `web_data()`, `web_message()` and `web_answer_data()` give a new slice
@@ -282,6 +284,80 @@ with `web_after` or `web_frame`. `examples/web/` has whole apps:
 `bash examples/web/build.sh OUT` builds the game of Life, and `--app
 notes` a list of notes that the server `examples/net/notes_server.al`
 keeps and serves (`web_request`, `web_ws`, `web_url`).
+
+### The life of a page, the person's language, the clipboard
+
+`web_on_app(name, f)` gives a page its events, as `ios_on_app` gives an
+app its own; each comes once:
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+
+fn main() (r: i64) {
+    web_on_app("background", |x| println("not seen: keep what must stay now"))
+    web_on_app("active", |x| println("seen again"))
+    web_on_app("leave", |kept| println("left: close the connections"))
+    web_on_app("network", |kind| println(format("network {kind}")))
+    web_on_app("back", |left| {
+        let step = web_answer()
+        println(format("back from {step}, {left} left"))
+    })
+    // a screen over the page: back takes it away instead of leaving
+    web_forward("chat")
+    mut r = 0
+}
+```
+
+| event | when, and what `f` gets |
+|---|---|
+| `active`, `background` | the page is seen again, or not any more (another tab or app, the screen off): `f(0)`. A browser may stop the timers and connections of a page that is not seen, and end it without a word |
+| `leave` | the page is left (closed, reloaded, another page in the tab): `f(1)` when the browser keeps it to come back to (the back-forward cache), else `f(0)` |
+| `network` | at once and at each change: `f(kind)`, 0 none, 1 Wi-Fi, 2 cellular, 3 wired, 4 another or one the browser does not name |
+| `back` | back over a step of `web_forward(name)`: `f(steps left)`, the name of the step in `web_answer()` |
+
+`web_info(name)`: `languages` (`"ja-JP en"`, the person's order),
+`region` (`"JP"`), `hours` (`"12"` or `"24"`), `zone`
+(`"Asia/Tokyo"`), `isolated` (`"1"` with shared memory). A program in a
+worker has it too. `time_zone_minutes(s)` of `lib/time.al` gives the
+browser's minutes ahead of UTC there ([libraries](libraries.md#the-time-of-a-place)).
+
+`web_copy(text, f)` puts the text on the clipboard: `f(1)`, or `f(0)`
+when the browser refuses (most allow it only in the handler of a click or
+a key, on https or on the machine itself).
+
+Tried in Chrome (`lib/tests/web_page_check.js`): the time in Berlin and
+Tokyo on both sides of the changes of 2026 with the zone of the tab set,
+the languages and clock of `de-DE`, `ja-JP` and `en-US`, each event of a
+page once (hidden and seen, offline and back, two steps back, the page
+left), and a click that copies.
+
+### The camera and pictures on a page
+
+As on an iPhone ([pictures](#the-camera-and-pictures)): the camera in an
+element `video`, and pictures that the person picks, opened, written
+anew and shown.
+
+| | |
+|---|---|
+| `web_camera(e, facing, f)` | the camera in the `video` element `e` (`facing`: `"environment"`, `"user"`, `""`): `f(1)`, `f(0)` with the reason in `web_answer()` (`NotAllowedError`, `NotFoundError`) |
+| `web_camera_read(e, w, h, rgba)`, `web_camera_stop(e)` | its picture now at `w` by `h`, RGBA (a program reads a QR code from it); the camera stops |
+| `web_pick(what, most, f)`, `web_take(what, f)` | files that the person chooses (in the handler of a click); one from the camera where the browser has one for it (a phone): `f(n)` |
+| `web_picked(i, p)` | item `i` into a `WebPicked`: `kind` (1 picture, 2 video, 3 another file), `width`, `height`, `bytes`, `ms` |
+| `web_picture_open(i, most, f)`, `web_picture_read(bytes, most, f)`, `web_picture_size()`, `web_picture_rgba(out)` | opened upright, no side longer than `most`, the size read from the first bytes and refused above 100,000,000 points or a side of 32768 |
+| `web_jpeg(rgba, w, h, quality, f)` | a JPEG with nothing but the picture: `f(1)`, its bytes in `web_data()` |
+| `web_set_picture(e, bytes)` | an `img` shows the picture |
+
+`web_set_picture` gives the browser the bytes as an address `blob:`, so a
+strict policy allows it for pictures:
+`Content-Security-Policy: default-src 'self'; script-src 'self'
+'wasm-unsafe-eval'; img-src 'self' blob:`. Nothing else here needs more
+than the strict policy. The camera works on https and on the machine
+itself. Tried in Chrome (`lib/tests/web_page_check.js`, with Chrome's own
+camera): the picture of the camera ten times a second; the photograph of
+the iPhone's test upright and written anew with nothing but the picture;
+the PNG of 100,000 by 100,000 points refused; 300 pictures in a list; a
+file picked through the browser's dialog.
 
 ### Passkeys on a page
 
@@ -709,6 +785,9 @@ open Counter.xcodeproj
 | `toggle`, `slider`, `stepper`, `picker`, `progress` | a value: 0 or 1, a range, - and +, a choice (`ios_set_options`), a bar or a spinner |
 | `canvas` | a picture (below) |
 | `divider`, `spacer` | a line; room that pushes views apart |
+| `talk`, `bar` | a conversation, and a row above the keyboard ([below](#a-conversation)) |
+| `tabs`, `date`, `split` | screens beside each other; a day or a time; two columns where there is room |
+| `scanner` | the camera, which reads QR codes ([below](#the-camera-and-pictures)) |
 
 - `ios_set_text`, `ios_set_value`, `ios_set_range`, `ios_set_step`,
   `ios_set_options("A\nB\nC")`, `ios_set_enabled`; `ios_text` and
@@ -738,6 +817,211 @@ open Counter.xcodeproj
   `ios_resolve(name)`: the addresses of a DNS name from the system's
   resolver, one line of text each, for an app (which has no
   `/etc/resolv.conf` for `lib/dns.al`).
+
+### A conversation
+
+The views of a conversation: a talk, which begins at its end and keeps
+its place, and a bar at the bottom with a field that grows:
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+
+let g_talk: i64 = 0
+let g_field: i64 = 0
+
+fn say(text: string) {
+    let v = ios_new("text")
+    ios_set_text(v, text)
+    ios_style(v, "padding", "8")
+    ios_style(v, "corner", "12")
+    ios_style(v, "background", "#e8f0ff/#1c2a40")   // light / dark
+    ios_style(v, "select", "1")
+    ios_acts(v, "Reply\nCopy\nDelete")
+    ios_on(v, "act", |m| {
+        if ios_value(m) == 2 { ios_remove(m) }
+    })
+    ios_add(g_talk, v)
+}
+
+fn main() (r: i64) {
+    let root = ios_root()
+    ios_style(root, "padding", "0")
+    mut g_talk = ios_new("talk")
+    ios_style(g_talk, "align", "leading")
+    ios_add(root, g_talk)
+    for i in 0..100 { say(format("message {i}")) }
+    ios_on(g_talk, "top", |t| {
+        // older messages, above what is seen: the place stays
+        let old = ios_new("text")
+        ios_set_text(old, "an older one")
+        ios_insert(g_talk, old, ios_child(g_talk, 0))
+    })
+    let bar = ios_new("bar")
+    mut g_field = ios_new("field")
+    ios_style(g_field, "lines", "1 6")
+    ios_set_label(g_field, "Message")
+    let send = ios_new("button")
+    ios_set_text(send, "Send")
+    ios_on(send, "tap", |b| {
+        say(ios_text(g_field))
+        ios_set_text(g_field, "")
+    })
+    ios_add(bar, g_field)
+    ios_add(bar, send)
+    ios_add(root, bar)
+    mut r = 0
+}
+```
+
+- `talk`: a column in a scroll that begins at its end, draws only the
+  views in sight (ten thousand are fine), keeps its place while views are
+  put before (`ios_insert(talk, v, before)`) or after what is seen, and
+  follows the end while the end is in sight. `top` and `end` come when the
+  person scrolls near one of them; `ios_scroll_to(talk, v)` shows `v`.
+- `bar`: a row at the bottom of the screen it is in (the root, or a screen
+  of `ios_push`), above the keyboard. A `field` with the style `lines` =
+  `"1 6"` grows from one line to six as the person writes, then scrolls;
+  return is a new line in it, so a button sends.
+- `ios_acts(v, "Reply\nCopy")`: acts on any view, shown on a long press,
+  on a swipe of a row of a list, and offered by VoiceOver; `act` comes
+  with the number in `ios_value(v)`.
+- A style that takes a color takes two, for light and for dark mode:
+  `"#ffffff/#101416"`. `select` = `"1"`: a text that the person can select
+  and copy.
+- `tabs`: screens beside each other, each child a screen whose styles
+  `tab`, `symbol` and `badge` make its tab; the value is the screen in
+  front. `ios_sheet(v, title)`: a screen that comes from below (`close`
+  when it goes; `ios_pop()` takes it away).
+- A list with a handler of `pull` is pulled down to be loaded anew;
+  `date` is a day or a time (its value: seconds since 1970; the style
+  `date`: `date`, `time` or `both`); `split` shows its two views side by
+  side where there is room (an iPad, a large iPhone turned), else the
+  first, or the second when its value is 1.
+
+Tried in the simulator (`lib/tests/ios_talk.al`): ten thousand messages
+of one to forty lines begin at the last; fifty put above and one below
+keep the end in sight, and keep the place when the person had scrolled to
+the middle. Scrolling on an iPhone and VoiceOver were not tried here.
+
+### The camera and pictures
+
+A picture leaves the device only after it was opened and written anew,
+so that none of the camera's notes on place, time and device go along;
+in between, the program cuts it and covers parts of it on its points,
+the same alang on the iPhone and in a browser:
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+
+fn main() (r: i64) {
+    let choose = ios_new("button")
+    ios_set_text(choose, "Choose a picture")
+    ios_on(choose, "tap", |b| {
+        ios_pick(1, 1, |n| {
+            if n == 0 { return }
+            // upright, no side longer than 2048
+            ios_picture_open(0, 2048, |ok| {
+                if ok == 0 { return }
+                let (w, h) = ios_picture_size()
+                let rgba: [u8] = make([u8], w * h * 4)
+                let got = ios_picture_rgba(rgba)
+                // ... cover a part of it here, on rgba ...
+                ios_jpeg(rgba, w, h, 85, |made| {
+                    let jpeg: [u8] = ios_answer_data()      // nothing in it but the picture
+                    println(jpeg.len)
+                })
+            })
+        })
+    })
+    ios_add(ios_root(), choose)
+    mut r = 0
+}
+```
+
+| | |
+|---|---|
+| `ios_new("scanner")` | the camera's picture, which reads QR codes: `found` with the text in `ios_text(v)`; `denied` with 1 in `ios_value(v)` when the person said no, 2 without a camera. The camera stops when the view goes |
+| `ios_pick(what, most, f)` | the system's picker (no right to the library is needed): pictures (1), videos (2) or both (3), at most `most`; `f(n)` |
+| `ios_camera(what, f)` | a picture or a video from the camera alone: `f(1)`, `f(0)` given up, `f(-1)` no camera |
+| `ios_picked(i, p)` | item `i` into an `IosPicked`: `kind` (1 picture, 2 video), `width`, `height` (as shown), `bytes`, `ms` |
+| `ios_picture_open(i, most, f)`, `ios_picture_read(bytes, most, f)` | opened by the system (JPEG, HEIC, PNG, WebP) on a thread, upright, no side longer than `most`; the size is read first, and more than 100,000,000 points or a side above 32768 is refused before the points are unpacked |
+| `ios_picture_size()`, `ios_picture_rgba(out)` | its width and height; its points, RGBA |
+| `ios_jpeg(rgba, w, h, quality, f)` | a JPEG with no segment but those a picture needs (no Exif, JFIF, XMP, ICC or comment): `f(1)`, its bytes in `ios_answer_data()` |
+| `ios_set_picture(v, bytes)` | a view `image` shows the picture (style `fill` = `"1"` fills it), opened on a thread |
+
+The app's Info.plist has `NSCameraUsageDescription` for the scanner and
+the camera (iOS ends an app that asks without it; `--plist`, as
+`lib/tests/ios_test.plist`). Tried in the simulator: a photograph that
+lies on its side, with the place, the time and the device in its Exif and
+a comment, opens upright and comes out of `ios_jpeg` with the markers of
+SOI, DQT, SOF, DHT, SOS and EOI alone; a PNG of 69 bytes that says it has
+100,000 by 100,000 points is refused; a list of 300 pictures from bytes;
+the scanner says `denied` 2 there (no camera). Reading a code with the
+camera of an iPhone, and the pickers with a person, need a device.
+
+### Secrets, the person, and files out of backups
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+import "lib/os.al"
+import "lib/sys.al"
+
+fn main() (r: i64) {
+    let key: [u8] = make([u8], 32)
+    let out: [u8] = make([u8], 32)
+    let n = ios_secret("store", "", out)
+    if n == IOS_NONE {
+        let made = sys_random(key)
+        let kept = ios_secret_set("store", key, "")
+    } else if n == IOS_NOT_NOW {
+        println("the device was not unlocked since it started")
+    }
+    // the files of the store: in no backup, and closed until the first
+    // unlock
+    let support = ios_folder("support")
+    let dir = format("{support}/store")
+    let e = os_mkdir_mode(dir, 448)
+    let out_of_backups = ios_keep_here(dir)
+    mut r = 0
+}
+```
+
+- `ios_secret_set(name, bytes, group)`, `ios_secret(name, group, out)`,
+  `ios_secret_drop(name, group)`: a few bytes in the Keychain that this
+  device alone opens, after its first unlock (in no backup, on no other
+  device). `ios_secret` gives the length, or `IOS_NONE` (-1, there is
+  none), `IOS_NOT_NOW` (-2, before the first unlock), `IOS_CANNOT` (-3).
+  `group` is `""` for the app's own, or a keychain access group of the
+  entitlements (`keychain-access-groups`, `"TEAMID.org.example.shared"`)
+  that an extension of the app reads too. From any thread, and in an
+  extension. The app is signed with an application identifier: Xcode does
+  it; `alang-app.sh` for the simulator with `--entitlements` (as
+  `lib/tests/ios_test.entitlements`), without which the Keychain answers
+  `IOS_CANNOT`.
+- `ios_confirm(reason, f)`: Face ID, Touch ID or the code of the device:
+  `f(1)` it is the person, `f(0)` no, `f(-1)` the device has no code. The
+  Info.plist has `NSFaceIDUsageDescription` (`--plist`).
+- `ios_keep_here(path)`: the file or folder is in no backup and protected
+  until the first unlock; what is made in the folder later is too.
+
+Tried in the simulator: a secret kept, changed, read on a thread, there
+after the app started anew, read by a program linked as an extension with
+the same keychain group, gone after `ios_secret_drop`; the attribute of a
+folder read back (the simulator has no protection of files). Each answer
+of `ios_confirm` needs a device.
+
+### The person's language, time and clipboard
+
+`ios_info` also says what the person set: `languages` (`"ja-JP en-US"`,
+in their order), `region` (`"JP"`), `hours` (`"12"` or `"24"`) and `zone`
+(`"Asia/Tokyo"`); `time_zone_minutes(s)` of `lib/time.al` gives the
+minutes ahead of UTC ([libraries](libraries.md#the-time-of-a-place)),
+the same as Foundation in the simulator in Berlin, on both sides of its
+summer time. `ios_copy(text, seconds)` puts a text on the clipboard of
+this device only, gone after that many seconds (0: it stays).
 
 ### Requests and WebSocket
 

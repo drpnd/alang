@@ -71,6 +71,10 @@ extern fn web_message() (r: [u8]) needs(web)
 // The address of the page that started the worker.
 extern fn web_url() (r: string) needs(web)
 
+// What the browser says of the person: "languages", "region", "hours",
+// "zone", "isolated", as web_info of lib/web.al.
+extern fn web_info(name: string) (r: string) needs(web)
+
 // Whether the worker has shared memory, and so can wait.
 extern fn web_isolated() (r: bool) needs(web)
 

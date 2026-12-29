@@ -31,6 +31,19 @@ public struct AlangScreen: View {
                 AlangHost.closed(id)
             }
         }
+        .sheet(item: $nav.sheet) { sheet in
+            NavigationStack {
+                if let v = AlangHost.views[sheet.id] {
+                    AlangViewBody(view: v)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .navigationTitle(sheet.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                }
+            }
+        }
+        .onChange(of: nav.sheet?.id) { old, new in
+            if let old, old != new { AlangHost.closed(old) }
+        }
         .alert(
             nav.alert?.title ?? "",
             // the buttons take the alert away themselves
@@ -117,6 +130,14 @@ struct AlangViewBody: View {
         }
     }
 
+    /// The style "lines" of a field: "1 6", the fewest and the most.
+    var lines: (Int, Int)? {
+        guard let text = view.styles["lines"] else { return nil }
+        let n = text.split(separator: " ").compactMap { Int($0) }
+        guard n.count == 2, n[0] >= 1, n[1] >= n[0] else { return nil }
+        return (n[0], n[1])
+    }
+
     /// In a list a control has the look of a row.
     var inList: Bool {
         view.parent?.kind == "list" || view.parent?.kind == "section"
@@ -144,9 +165,45 @@ struct AlangViewBody: View {
     @ViewBuilder var content: some View {
         switch view.kind {
         case "column":
-            VStack(alignment: align, spacing: spacing) {
+            if view.children.contains(where: { $0.kind == "bar" }) {
+                // a bar stays at the bottom of the screen, above the keyboard
+                VStack(alignment: align, spacing: spacing) {
+                    ForEach(view.children.filter { $0.kind != "bar" }) { AlangViewBody(view: $0) }
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    ForEach(view.children.filter { $0.kind == "bar" }) { AlangViewBody(view: $0) }
+                }
+            } else {
+                VStack(alignment: align, spacing: spacing) {
+                    ForEach(view.children) { AlangViewBody(view: $0) }
+                }
+            }
+        case "bar":
+            HStack(alignment: .bottom, spacing: view.styles["spacing"] == nil ? 8 : spacing) {
                 ForEach(view.children) { AlangViewBody(view: $0) }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+        case "talk":
+            AlangTalk(view: view, spacing: view.styles["spacing"] == nil ? 8 : spacing, align: align)
+        case "tabs":
+            AlangTabs(view: view)
+        case "split":
+            AlangSplit(view: view)
+        case "date":
+            DatePicker(
+                view.text,
+                selection: Binding(
+                    get: { Date(timeIntervalSince1970: view.value) },
+                    set: {
+                        view.value = $0.timeIntervalSince1970
+                        AlangHost.fire(view, "change")
+                    }),
+                displayedComponents: view.styles["date"] == "date"
+                    ? [.date] : view.styles["date"] == "time" ? [.hourAndMinute] : [.date, .hourAndMinute])
         case "row":
             HStack(spacing: spacing) {
                 ForEach(view.children) { AlangViewBody(view: $0) }
@@ -162,10 +219,19 @@ struct AlangViewBody: View {
             list
         case "text":
             Text(view.text).multilineTextAlignment(textAlign)
+                .alangIf(view.styles["select"] == "1") { $0.textSelection(.enabled) }
         case "title":
             Text(view.text).font(.largeTitle.bold()).multilineTextAlignment(textAlign)
         case "image":
-            Image(systemName: view.text.isEmpty ? "questionmark" : view.text)
+            if let picture = view.picture {
+                Image(decorative: picture, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: view.styles["fill"] == "1" ? .fill : .fit)
+            } else {
+                Image(systemName: view.text.isEmpty ? "questionmark" : view.text)
+            }
+        case "scanner":
+            AlangScanner(view: view)
         case "button":
             if inList {
                 Button(view.text) { AlangHost.fire(view, "tap") }
@@ -174,10 +240,19 @@ struct AlangViewBody: View {
                     .buttonStyle(.bordered)
             }
         case "field":
-            TextField(view.label, text: text)
-                .onSubmit { AlangHost.fire(view, "submit") }
-                .textFieldStyle(.roundedBorder)
-                .alangContent(view.styles["content"])
+            if let (low, high) = lines {
+                // a field that grows between two numbers of lines, then
+                // scrolls; return is a new line
+                TextField(view.label, text: text, axis: .vertical)
+                    .lineLimit(low...high)
+                    .textFieldStyle(.roundedBorder)
+                    .alangContent(view.styles["content"])
+            } else {
+                TextField(view.label, text: text)
+                    .onSubmit { AlangHost.fire(view, "submit") }
+                    .textFieldStyle(.roundedBorder)
+                    .alangContent(view.styles["content"])
+            }
         case "secure":
             SecureField(view.label, text: text)
                 .onSubmit { AlangHost.fire(view, "submit") }
@@ -228,6 +303,9 @@ struct AlangViewBody: View {
     @ViewBuilder var list: some View {
         let l = List {
             AlangRows(view: view, list: view)
+        }
+        .alangIf(view.handlers["pull"] != nil) {
+            $0.refreshable { await MainActor.run { AlangHost.fire(view, "pull") } }
         }
         switch view.styles["list"] {
         case "plain": l.listStyle(.plain)
@@ -302,6 +380,127 @@ struct AlangCommon: ViewModifier {
             .alangIf(!view.label.isEmpty && view.kind != "field" && view.kind != "secure") {
                 $0.accessibilityLabel(Text(view.label))
             }
+            .alangIf(!view.acts.isEmpty) {
+                $0.contextMenu { acts }
+                    .accessibilityActions { acts }
+            }
+            .alangIf(!view.acts.isEmpty && (view.parent?.kind == "list" || view.parent?.kind == "section")) {
+                $0.swipeActions(edge: .trailing, allowsFullSwipe: false) { acts }
+            }
+    }
+
+    /// The acts of ios_acts, each a button whose number is the value.
+    @ViewBuilder var acts: some View {
+        ForEach(Array(view.acts.enumerated()), id: \.offset) { i, name in
+            Button(name) {
+                view.value = Double(i)
+                AlangHost.fire(view, "act")
+            }
+        }
+    }
+}
+
+/// A conversation: a column in a scroll that begins at its end, draws
+/// only the children in view, keeps its place while children come before
+/// or after what is seen, follows the end while it is there, and says
+/// "top" and "end" when one comes near them.
+struct AlangTalk: View {
+    @ObservedObject var view: AlangView
+    let spacing: CGFloat
+    let align: HorizontalAlignment
+    @State private var position = ScrollPosition(idType: Int64.self)
+    @State private var near = [false, true]
+    @State private var nearEnd = true
+    @State private var lastSeen = true
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: align, spacing: spacing) {
+                ForEach(view.children) { AlangViewBody(view: $0).id($0.id) }
+            }
+            .scrollTargetLayout()
+            .padding(.vertical, 8)
+        }
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: [Bool].self) { g in
+            let top = g.contentOffset.y + g.contentInsets.top
+            let bottom = g.contentSize.height - (g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom)
+            return [top < 600, bottom < 600, bottom < 60]
+        } action: { _, new in
+            nearEnd = new[2]
+            view.atEnd = nearEnd || lastSeen
+            if new[0] && !near[0] { AlangHost.fire(view, "top") }
+            if new[1] && !near[1] { AlangHost.fire(view, "end") }
+            near = [new[0], new[1]]
+        }
+        .onScrollTargetVisibilityChange(idType: Int64.self, threshold: 0.2) { ids in
+            view.seen = ids
+            // the sizes of what is not drawn are guesses, so the end is in
+            // view when the last child is
+            lastSeen = ids.last != nil && ids.last == view.children.last?.id
+            view.atEnd = nearEnd || lastSeen
+        }
+        .onChange(of: view.children.count) { _, _ in
+            // children came, above or below, while the end was in view: it
+            // stays in view
+            if view.atEnd, let last = view.children.last?.id {
+                position.scrollTo(id: last, anchor: .bottom)
+            }
+        }
+        .onChange(of: view.scrollTarget.1) { _, _ in
+            let id = view.scrollTarget.0
+            if view.children.contains(where: { $0.id == id }) {
+                withAnimation { position.scrollTo(id: id, anchor: .center) }
+            }
+        }
+    }
+}
+
+/// Screens beside each other, each with a symbol, a text and a number
+/// (the styles "symbol", "tab" and "badge" of each child).
+struct AlangTabs: View {
+    @ObservedObject var view: AlangView
+
+    var body: some View {
+        TabView(
+            selection: Binding(
+                get: { Int(view.value) },
+                set: {
+                    view.value = Double($0)
+                    AlangHost.fire(view, "change")
+                })
+        ) {
+            ForEach(Array(view.children.enumerated()), id: \.element.id) { i, c in
+                AlangViewBody(view: c)
+                    .tabItem {
+                        Label(c.styles["tab"] ?? c.text, systemImage: c.styles["symbol"] ?? "circle")
+                    }
+                    .badge(Int(c.styles["badge"] ?? "") ?? 0)
+                    .tag(i)
+            }
+        }
+    }
+}
+
+/// Two columns where there is room (a wide screen: an iPad, a large iPhone
+/// turned), else the first one, or the second when the value is 1.
+struct AlangSplit: View {
+    @ObservedObject var view: AlangView
+    @Environment(\.horizontalSizeClass) private var size
+
+    var body: some View {
+        let c = view.children
+        if size == .regular && c.count >= 2 {
+            HStack(spacing: 0) {
+                AlangViewBody(view: c[0]).frame(width: 340).frame(maxHeight: .infinity, alignment: .top)
+                Divider()
+                AlangViewBody(view: c[1]).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+        } else if !c.isEmpty {
+            AlangViewBody(view: c[view.value >= 1 && c.count > 1 ? 1 : 0])
+        }
     }
 }
 

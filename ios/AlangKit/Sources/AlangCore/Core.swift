@@ -36,7 +36,9 @@ public enum Alang {
             forName: AlangHost.uikit("DidFinishLaunching"), object: nil, queue: nil
         ) { _ in AlangHost.launched = true }
         let run = {
-            let status = alang_main(0, nil)
+            // the arguments of the process, behind which its environment
+            // lies (os_args, os_env of lib/os.al)
+            let status = alang_main(CommandLine.argc, CommandLine.unsafeArgv)
             if status != 0 {
                 NSLog("alang: main gave %d", status)
             }
@@ -291,6 +293,16 @@ public func ios_info(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
     case "system": s = ProcessInfo.processInfo.operatingSystemVersionString
     case "memory": s = String(AlangHost.footprint())
     case "available": s = String(os_proc_available_memory())
+    case "languages":
+        // the person's languages, in their order ("ja-JP en-US")
+        s = Locale.preferredLanguages.joined(separator: " ")
+    case "region": s = Locale.current.region?.identifier ?? ""
+    case "hours":
+        // the clock of the person's settings: "a" in the pattern of an
+        // hour is a clock of 12 hours
+        let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+        s = pattern.contains("a") || pattern.contains("h") || pattern.contains("K") ? "12" : "24"
+    case "zone": s = TimeZone.current.identifier
     default: break
     }
     return AlangHost.give(s)

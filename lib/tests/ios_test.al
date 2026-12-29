@@ -17,6 +17,8 @@
 import "lib/ios.al"
 import "lib/str.al"
 import "lib/passkey.al"
+import "lib/time.al"
+import "lib/os.al"
 
 // the hooks of ios_test.swift
 extern fn test_describe(v: i64) (r: string)
@@ -563,8 +565,337 @@ fn test_ws(base: string)
     check("... and has a number too", none > ws)
 }
 
+// --- for the apps: secrets, conversations, the place, copying ---
+
+extern fn test_color_dark(text: string) (r: string)
+extern fn test_pasteboard() (r: string)
+extern fn test_backup(path: string) (r: string)
+extern fn test_zone_minutes(s: i64) (m: i64)
+
+let g_thread_secret: i64 = 0
+
+fn secret_thread(x: i64)
+{
+    let out: [u8] = make([u8], 8)
+    let n = ios_secret("alang.test", "", out)
+    let r = 0
+    if n == 3 && out[0] == 'n' && out[2] == 'w' { mut r = 1 } else { mut r = 2 }
+    __atomic_store(g_thread_secret, r)
+}
+
+fn test_secrets()
+{
+    let e = ios_secret_drop("alang.test", "")
+    let out: [u8] = make([u8], 16)
+    check("no secret yet", ios_secret("alang.test", "", out) == IOS_NONE)
+    check("a secret is kept", ios_secret_set("alang.test", str_bytes("old secret"), ""))
+    check("and read", ios_secret("alang.test", "", out) == 10 && out[0] == 'o' && out[9] == 't')
+    check("a new value of it", ios_secret_set("alang.test", str_bytes("new"), ""))
+    let small: [u8] = make([u8], 2)
+    check("a room too small says the length", ios_secret("alang.test", "", small) == 3 && small[0] == 'n')
+    check("the new value", ios_secret("alang.test", "", out) == 3 && out[2] == 'w')
+    // from a thread of its own
+    mut g_thread_secret = __malloc(8)
+    __mem_store(g_thread_secret, 0)
+    check("a thread for the secret", ios_thread(secret_thread, 0))
+    mut g_waiting = g_waiting + 1
+    ios_after(500, |t| {
+        check("a secret read on a thread", __atomic_load(g_thread_secret) == 1)
+        check("drop", ios_secret_drop("alang.test", ""))
+        check("gone after drop", ios_secret("alang.test", "", out) == IOS_NONE)
+        check("drop of nothing", ios_secret_drop("alang.test", ""))
+        done()
+    })
+    // for the extension (ios_secret_ext.al), and for the next start of the
+    // app (ALANG_TEST_AGAIN=1), which run_ios_tests.sh runs after this one
+    check("a secret of the group", ios_secret_set("alang.shared", str_bytes("from the app"), "ALANGTEST1.org.alang.shared"))
+    check("a secret for the next start", ios_secret_set("alang.stays", str_bytes("still here"), ""))
+    // a folder out of backups
+    let dir = __str_cat(ios_folder("support"), "/store")
+    let made = __os_mkdir(dir, 448)
+    check("a folder kept here", ios_keep_here(dir))
+    let attr = test_backup(dir)
+    check("it is in no backup", str_starts(attr, "1 "))
+    // the simulator has no protection of files: "none" there
+    check("and protected until the first unlock", str_eq(attr, "1 NSFileProtectionCompleteUntilFirstUserAuthentication")
+        || str_eq(attr, "1 none"))
+    check("nothing there: false", !ios_keep_here(__str_cat(dir, "/none")))
+    // ios_confirm asks the person, so only when the test is told to
+    // (ALANG_TEST_CONFIRM=1): the simulator shows its question of the code
+    if str_eq(test_env("ALANG_TEST_CONFIRM"), "1") {
+        mut g_waiting = g_waiting + 1
+        ios_confirm("a test", |r| {
+            println(__str_cat("note: ios_confirm gave ", __str_fmt_int(r)))
+            done()
+        })
+    }
+}
+
+fn test_talk()
+{
+    let talk = ios_new("talk")
+    let a = ios_new("text")
+    ios_set_text(a, "a")
+    let b = ios_new("text")
+    ios_set_text(b, "b")
+    let c = ios_new("text")
+    ios_set_text(c, "c")
+    ios_add(talk, b)
+    ios_insert(talk, a, b)
+    ios_insert(talk, c, 0)
+    same("insert before and at the end", test_describe(talk), "talk\n  text \"a\"\n  text \"b\"\n  text \"c\"")
+    ios_insert(talk, c, a)
+    same("insert moves a view", test_describe(talk), "talk\n  text \"c\"\n  text \"a\"\n  text \"b\"")
+    ios_acts(b, "Reply\nCopy\nDelete")
+    ios_on(b, "act", |v| {
+        check("an act with its number", ios_value(v) == 2)
+    })
+    same("acts", test_describe(b), "text \"b\" on=act acts=Reply|Copy|Delete")
+    ios_set_value(b, 2)
+    test_event(b, "act", 0, 0, 0)
+    ios_acts(b, "")
+    same("no acts", test_describe(b), "text \"b\" value=2 on=act")
+    ios_scroll_to(talk, a)
+    let bar = ios_new("bar")
+    let field = ios_new("field")
+    ios_style(field, "lines", "1 6")
+    ios_add(bar, field)
+    same("a bar with a field of lines", test_describe(bar), "bar\n  field lines=1 6")
+    let text = ios_new("text")
+    ios_style(text, "select", "1")
+    ios_style(text, "color", "#ffffff/#101416")
+    same("two colors: light", test_color("#ffffff/#101416"), "255 255 255 1")
+    same("two colors: dark", test_color_dark("#ffffff/#101416"), "16 20 22 1")
+    same("rgb with / is one color", test_color("rgb(0 0 255 / 50%)"), "0 0 255 0.5")
+    same("a pair that is not one", test_color("#ffffff/nothing"), "none")
+    let tabs = ios_new("tabs")
+    let chats = ios_new("column")
+    ios_style(chats, "tab", "Chats")
+    ios_style(chats, "symbol", "message")
+    ios_style(chats, "badge", "3")
+    ios_add(tabs, chats)
+    let date = ios_new("date")
+    ios_set_value(date, 1767225600.0)
+    ios_style(date, "date", "date")
+    check("a day", ios_value(date) == 1767225600.0)
+    // a sheet: shown, then taken away with "close"
+    let sheet = ios_new("column")
+    ios_sheet(sheet, "New")
+    check("a sheet", str_find(test_describe(0), "sheet \"New\"", 0) >= 0)
+    mut g_waiting = g_waiting + 1
+    ios_on(sheet, "close", |v| {
+        check("the sheet is gone", str_find(test_describe(0), "sheet", 0) < 0)
+        done()
+    })
+    ios_after(300, |t| ios_pop())
+}
+
+fn test_place()
+{
+    let langs = ios_info("languages")
+    check("languages", str_len(langs) >= 2)
+    let hours = ios_info("hours")
+    check("hours", str_eq(hours, "12") || str_eq(hours, "24"))
+    check("a zone", str_len(ios_info("zone")) > 0)
+    println(__str_cat(__str_cat("note: zone ", ios_info("zone")), __str_cat(", languages ", langs)))
+    // lib/time.al and Foundation agree, on both sides of the changes of
+    // summer time of 2026 in Europe and in the United States
+    let bad = 0
+    let moments: [i64] = make([i64], 8)
+    mut moments[0] = time_days(2026, 3, 29) * 86400 + 3600
+    mut moments[1] = time_days(2026, 10, 25) * 86400 + 3600
+    mut moments[2] = time_days(2026, 3, 8) * 86400 + 7 * 3600
+    mut moments[3] = time_days(2026, 11, 1) * 86400 + 6 * 3600
+    mut moments[4] = time_days(2026, 4, 5) * 86400 - 16 * 3600
+    mut moments[5] = time_days(2026, 10, 4) * 86400 - 16 * 3600
+    mut moments[6] = time_days(2000, 1, 1) * 86400
+    mut moments[7] = time_now_s()
+    for i in 0..8 {
+        for d in 0..2 {
+            let s = moments[i] - d
+            if time_zone_minutes(s) != test_zone_minutes(s) { mut bad = bad + 1 }
+        }
+    }
+    check("time_zone_minutes as Foundation says", bad == 0)
+    let s = time_now_s()
+    println(__str_cat("note: the time here ", time_text(s + 60 * time_zone_minutes(s))))
+    // copying: there, and gone after the time
+    ios_copy("an invitation", 2)
+    same("copied", test_pasteboard(), "an invitation")
+    mut g_waiting = g_waiting + 1
+    ios_after(3500, |t| {
+        same("gone after 2 seconds", test_pasteboard(), "")
+        done()
+    })
+}
+
+// --- pictures (request 40) ---
+
+// The markers of the segments of a JPEG ("d8 db c0 c4 da d9"), or "".
+fn jpeg_markers(b: [u8]) (s: string)
+{
+    mut s = ""
+    if b.len < 4 || b[0] != 255 || b[1] != 216 { return }
+    let i = 0
+    let go = true
+    while go && i + 1 < b.len {
+        if b[i] != 255 {
+            mut go = false
+        } else {
+            let m = b[i + 1]
+            mut s = format("{s}{m:02x} ")
+            if m == 216 {
+                mut i = i + 2
+            } else if m == 217 || m == 218 || i + 3 >= b.len {
+                // the scan and what follows it are no segments
+                mut go = false
+            } else {
+                mut i = i + 2 + (b[i + 2] << 8 | b[i + 3])
+            }
+        }
+    }
+}
+
+// Whether a JPEG has nothing but what a picture needs: no APPn (Exif,
+// JFIF, XMP, ICC) and no comment.
+fn jpeg_plain(b: [u8]) (yes: bool)
+{
+    let s = jpeg_markers(b)
+    mut yes = str_len(s) > 0
+    let i = 0
+    while i + 1 < str_len(s) {
+        let a = __byte_load(s, i)
+        let c = __byte_load(s, i + 1)
+        if a == 'e' || (a == 'f' && c == 'e') { mut yes = false }
+        mut i = i + 3
+    }
+}
+
+// "w h top bottom" of the picture that is open: its size, and whether the
+// point in the middle near the top is red and the one near the bottom
+// blue (the test photograph, upright).
+fn picture_check(w: i64, h: i64, rgba: [u8]) (s: string)
+{
+    let top = "?"
+    let bottom = "?"
+    if rgba.len == w * h * 4 && h > 4 {
+        let t = ((2 * w) + w / 2) * 4
+        let b = (((h - 3) * w) + w / 2) * 4
+        if rgba[t] > 150 && rgba[t + 2] < 100 { mut top = "red" }
+        if rgba[t + 2] > 150 && rgba[t] < 100 { mut top = "blue" }
+        if rgba[b] > 150 && rgba[b + 2] < 100 { mut bottom = "red" }
+        if rgba[b + 2] > 150 && rgba[b] < 100 { mut bottom = "blue" }
+    }
+    mut s = format("{w} {h} {top} {bottom}")
+}
+
+// --- the camera and pictures (requests 39, 40) ---
+
+extern fn test_pick_data(data: [u8])
+extern fn test_pictures(v: i64) (n: i64)
+
+let g_photo: [u8]
+
+fn test_pictures_all()
+{
+    // the scanner: the simulator has no camera (run_ios_tests.sh lets the
+    // app use one, so that nobody is asked)
+    let scanner = ios_new("scanner")
+    mut g_waiting = g_waiting + 1
+    ios_on(scanner, "denied", |v| {
+        check("the scanner: no camera in the simulator", ios_value(v) == 2)
+        ios_remove(v)
+        done()
+    })
+    ios_on(scanner, "found", |v| check("nothing found without a camera", false))
+    ios_add(ios_root(), scanner)
+    mut g_waiting = g_waiting + 1
+    ios_camera(1, |n| {
+        check("ios_camera: no camera", n == -1)
+        done()
+    })
+    let folder = test_env("ALANG_TEST_PICTURES")
+    if str_len(folder) == 0 {
+        println("note: no ALANG_TEST_PICTURES, the pictures are left out")
+        return
+    }
+    mut g_photo = os_read_file(format("{folder}/photo.jpg"))
+    check("the photograph", g_photo.len > 500)
+    let original = jpeg_markers(g_photo)
+    check("the photograph has Exif and a comment", str_find(original, "e1 ", 0) >= 0 && str_find(original, "fe ", 0) >= 0)
+    mut g_waiting = g_waiting + 1
+    ios_picture_read(g_photo, 0, |ok| {
+        check("opened", ok == 1)
+        let (w, h) = ios_picture_size()
+        let rgba: [u8] = make([u8], w * h * 4)
+        check("its points", ios_picture_rgba(rgba))
+        same("upright: 20 by 40, red at the top", picture_check(w, h, rgba), "20 40 red blue")
+        ios_jpeg(rgba, w, h, 80, |made| {
+            check("a JPEG", made == 1)
+            let j: [u8] = ios_answer_data()
+            let markers = jpeg_markers(j)
+            check("nothing in it but the picture", jpeg_plain(j))
+            if !jpeg_plain(j) { println(__str_cat("  markers: ", markers)) }
+            ios_picture_read(j, 0, |again| {
+                let (w2, h2) = ios_picture_size()
+                let rgba2: [u8] = make([u8], w2 * h2 * 4)
+                let got = ios_picture_rgba(rgba2)
+                same("it opens again, upright", picture_check(w2, h2, rgba2), "20 40 red blue")
+                pictures_more(folder)
+            })
+        })
+    })
+}
+
+fn pictures_more(folder: string)
+{
+    ios_picture_read(g_photo, 10, |ok| {
+        let (w, h) = ios_picture_size()
+        check("smaller: no side above 10", ok == 1 && w == 5 && h == 10)
+        let huge = os_read_file(format("{folder}/huge.png"))
+        ios_picture_read(huge, 0, |ok2| {
+            check("a PNG that says 100,000 by 100,000 points is refused", ok2 == 0 && huge.len < 200)
+            // what the picker gives: the same photograph
+            test_pick_data(g_photo)
+            let p = make(IosPicked)
+            check("picked", ios_picked(0, p))
+            check("picked: a picture, as it is shown", p.kind == 1 && p.width == 20 && p.height == 40 && p.bytes == g_photo.len)
+            check("no second item", !ios_picked(1, p))
+            ios_picture_open(0, 0, |ok3| {
+                let (w3, h3) = ios_picture_size()
+                check("item 0 opened", ok3 == 1 && w3 == 20 && h3 == 40)
+                // three hundred pictures in a list
+                let list = ios_new("list")
+                for i in 0..300 {
+                    let v = ios_new("image")
+                    ios_set_picture(v, g_photo)
+                    ios_add(list, v)
+                }
+                ios_after(3000, |t| {
+                    check("300 pictures from bytes in a list", test_pictures(list) == 300)
+                    done()
+                })
+            })
+        })
+    })
+}
+
+// The second start of the app: the secret of the first one is there.
+fn again()
+{
+    let out: [u8] = make([u8], 16)
+    let n = ios_secret("alang.stays", "", out)
+    check("the secret is there after a new start", n == 10 && out[0] == 's' && out[9] == 'e')
+    check("and goes", ios_secret_drop("alang.stays", "") && ios_secret("alang.stays", "", out) == IOS_NONE)
+    finish()
+}
+
 fn main() (r: i64)
 {
+    if str_eq(test_env("ALANG_TEST_AGAIN"), "1") {
+        again()
+        return
+    }
     let server: string = test_env("ALANG_TEST_SERVER")
     if str_len(server) > 0 {
         test_requests(server)
@@ -580,6 +911,10 @@ fn main() (r: i64)
     test_time()
     test_data()
     test_passkey()
+    test_secrets()
+    test_talk()
+    test_place()
+    test_pictures_all()
     // a test that never ends fails
     ios_after(10000, |t| {
         println("FAIL: still waiting after 10 seconds")

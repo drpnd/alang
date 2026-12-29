@@ -41,6 +41,7 @@ private func describe(_ v: AlangView, _ depth: Int, _ out: inout [String]) {
     if v.image != nil { line += " pixels" }
     if !v.drawing.isEmpty { line += " drawing=\(v.drawing.count)" }
     if !v.handlers.isEmpty { line += " on=" + v.handlers.keys.sorted().joined(separator: ",") }
+    if !v.acts.isEmpty { line += " acts=" + v.acts.joined(separator: "|") }
     out.append(line)
     for c in v.children { describe(c, depth + 1, &out) }
 }
@@ -55,6 +56,7 @@ public func test_describe(_ v: Int64) -> UnsafePointer<CChar>? {
         if !nav.title.isEmpty { out.append("title \"\(nav.title)\"") }
         for id in nav.path { out.append("push \"\(nav.titles[id] ?? "")\"") }
         if let a = nav.alert { out.append("alert \"\(a.title)\" \"\(a.message)\"") }
+        if let sh = nav.sheet { out.append("sheet \"\(sh.title)\"") }
     }
     if let view = AlangHost.view(v) { describe(view, 0, &out) }
     return AlangHost.give(out.joined(separator: "\n"))
@@ -85,6 +87,60 @@ public func test_color(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
 public func test_font(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
     let f = AlangFont(AlangHost.string(text))
     return AlangHost.give("\(number(Double(f.size))) \(f.bold ? "bold" : "regular") \(f.italic ? "italic" : "upright") \(f.design)")
+}
+
+/// The color as dark mode shows it: "r g b a".
+@_cdecl("test_color_dark")
+public func test_color_dark(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    guard let c = AlangColor(AlangHost.string(text)) else { return AlangHost.give("none") }
+    let dark = UIColor(c.color).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    dark.getRed(&r, green: &g, blue: &b, alpha: &a)
+    let byte = { (x: CGFloat) in String(Int((x * 255).rounded())) }
+    return AlangHost.give("\(byte(r)) \(byte(g)) \(byte(b)) \(number(Double(a)))")
+}
+
+/// The text on the clipboard, "" for none.
+@_cdecl("test_pasteboard")
+public func test_pasteboard() -> UnsafePointer<CChar>? {
+    AlangHost.give(UIPasteboard.general.string ?? "")
+}
+
+/// "excluded PROTECTION" of the file or folder at path.
+@_cdecl("test_backup")
+public func test_backup(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    let p = AlangHost.string(path)
+    let url = URL(fileURLWithPath: p)
+    let excluded = (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup ?? false
+    let attributes = (try? FileManager.default.attributesOfItem(atPath: p)) ?? [:]
+    let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ?? "none"
+    return AlangHost.give("\(excluded ? 1 : 0) \(protection)")
+}
+
+/// The minutes ahead of UTC at s, as Foundation says (TimeZone.current).
+@_cdecl("test_zone_minutes")
+public func test_zone_minutes(_ s: Int64) -> Int64 {
+    Int64(TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: Double(s))) / 60)
+}
+
+/// "first last count end" of the views that the talk v shows.
+@_cdecl("test_seen")
+public func test_seen(_ v: Int64) -> UnsafePointer<CChar>? {
+    guard let view = AlangHost.view(v) else { return AlangHost.give("none") }
+    return AlangHost.give("\(view.seen.first ?? 0) \(view.seen.last ?? 0) \(view.seen.count) \(view.atEnd ? 1 : 0)")
+}
+
+/// What the picker would give: one picture of these bytes.
+@_cdecl("test_pick_data")
+public func test_pick_data(_ data: UnsafePointer<UInt8>?, _ count: Int64) {
+    let bytes = data.map { Data(bytes: $0, count: Int(max(count, 0))) } ?? Data()
+    AlangHost.picked = [alangPictureItem(bytes)]
+}
+
+/// How many views in v show a picture.
+@_cdecl("test_pictures")
+public func test_pictures(_ v: Int64) -> Int64 {
+    Int64(AlangHost.view(v)?.children.filter { $0.picture != nil }.count ?? 0)
 }
 
 @_cdecl("test_env")

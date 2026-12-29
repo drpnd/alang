@@ -9,6 +9,7 @@
 
 import BackgroundTasks
 import Foundation
+import LocalAuthentication
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -47,6 +48,19 @@ public final class AlangView: ObservableObject, Identifiable {
     @Published var drawing: [AlangDraw] = []
     @Published var width = 0
     @Published var height = 0
+    /// The acts of ios_acts: a long press, a swipe in a list, VoiceOver.
+    @Published var acts: [String] = []
+    /// A picture of ios_set_picture, and how many were given (the last
+    /// one wins when they are opened at once).
+    @Published var picture: CGImage?
+    var pictureCount = 0
+    /// ios_scroll_to: the child to show, and a count that changes with
+    /// each call (the same child twice scrolls twice).
+    @Published var scrollTarget: (Int64, Int) = (0, 0)
+    /// The children that a "talk" shows now, from the top (what the
+    /// scroll view says), and whether its end is in view.
+    var seen: [Int64] = []
+    var atEnd = true
     var handlers: [String: Int64] = [:]
     weak var parent: AlangView?
 
@@ -72,11 +86,19 @@ struct AlangAlert {
     let f: Int64
 }
 
-/// The screens above the first one (ios_push), its title and the alert.
+/// A screen that comes from below (ios_sheet).
+struct AlangSheet: Identifiable {
+    let id: Int64
+    let title: String
+}
+
+/// The screens above the first one (ios_push), its title, the sheet and
+/// the alert.
 final class AlangNav: ObservableObject {
     @Published var path: [Int64] = []
     @Published var title = ""
     @Published var alert: AlangAlert?
+    @Published var sheet: AlangSheet?
     var titles: [Int64: String] = [:]
 }
 
@@ -174,6 +196,36 @@ public func ios_add(_ parent: Int64, _ child: Int64) {
     p.children.append(c)
 }
 
+@_cdecl("ios_insert")
+public func ios_insert(_ parent: Int64, _ child: Int64, _ before: Int64) {
+    guard child != 0, let p = AlangHost.view(parent), let c = AlangHost.view(child), c !== p else { return }
+    var up: AlangView? = p
+    while let u = up {
+        if u === c { return }
+        up = u.parent
+    }
+    AlangHost.detach(c)
+    c.parent = p
+    if before != 0, let i = p.children.firstIndex(where: { $0.id == before }) {
+        p.children.insert(c, at: i)
+    } else {
+        p.children.append(c)
+    }
+}
+
+@_cdecl("ios_scroll_to")
+public func ios_scroll_to(_ v: Int64, _ child: Int64) {
+    guard let view = AlangHost.view(v) else { return }
+    view.scrollTarget = (child, view.scrollTarget.1 + 1)
+}
+
+@_cdecl("ios_acts")
+public func ios_acts(_ v: Int64, _ lines: UnsafePointer<CChar>?) {
+    let text = AlangHost.string(lines)
+    AlangHost.view(v)?.acts =
+        text.isEmpty ? [] : text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+}
+
 @_cdecl("ios_remove")
 public func ios_remove(_ v: Int64) {
     guard v != 0, let view = AlangHost.views[v] else { return }
@@ -181,6 +233,9 @@ public func ios_remove(_ v: Int64) {
     AlangHost.forget(view)
     if let i = AlangHost.nav.path.firstIndex(of: v) {
         AlangHost.nav.path.removeSubrange(i...)
+    }
+    if AlangHost.nav.sheet?.id == v {
+        AlangHost.nav.sheet = nil
     }
 }
 
@@ -277,9 +332,18 @@ public func ios_push(_ v: Int64, _ title: UnsafePointer<CChar>?) {
 
 @_cdecl("ios_pop")
 public func ios_pop() {
-    if !AlangHost.nav.path.isEmpty {
+    if AlangHost.nav.sheet != nil {
+        AlangHost.nav.sheet = nil
+    } else if !AlangHost.nav.path.isEmpty {
         AlangHost.nav.path.removeLast()
     }
+}
+
+@_cdecl("ios_sheet")
+public func ios_sheet(_ v: Int64, _ title: UnsafePointer<CChar>?) {
+    guard v != 0, let view = AlangHost.views[v], AlangHost.nav.sheet == nil else { return }
+    AlangHost.detach(view)
+    AlangHost.nav.sheet = AlangSheet(id: v, title: AlangHost.string(title))
 }
 
 @_cdecl("ios_alert")
@@ -394,6 +458,34 @@ public func ios_pixels(_ v: Int64, _ rgba: UnsafePointer<UInt8>?, _ count: Int64
         bytesPerRow: view.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+}
+
+// --- the person who holds the device ---
+
+@_cdecl("ios_confirm")
+public func ios_confirm(_ reason: UnsafePointer<CChar>?, _ f: Int64) {
+    let context = LAContext()
+    let why = AlangHost.string(reason)
+    var error: NSError?
+    // Face ID or Touch ID, else the code of the device
+    guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+        let none = (error as? LAError)?.code == .passcodeNotSet
+        AlangHost.onMain { ios_call(f, none ? -1 : 0) }
+        return
+    }
+    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: why.isEmpty ? " " : why) { ok, failure in
+        let none = (failure as? LAError)?.code == .passcodeNotSet
+        AlangHost.onMain { ios_call(f, ok ? 1 : none ? -1 : 0) }
+    }
+}
+
+// --- copying ---
+
+@_cdecl("ios_copy")
+public func ios_copy(_ text: UnsafePointer<CChar>?, _ seconds: Int64) {
+    var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+    if seconds > 0 { options[.expirationDate] = Date(timeIntervalSinceNow: Double(seconds)) }
+    UIPasteboard.general.setItems([["public.utf8-plain-text": AlangHost.string(text)]], options: options)
 }
 
 // --- the app: remote notifications, background tasks, notifications ---

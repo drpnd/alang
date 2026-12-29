@@ -206,7 +206,9 @@ if [ -n "$DEVICE" ]; then
     # deno its requests and its WebSocket go to the server of
     # lib/tests/net_serve.js on this machine, which the simulator reaches
     # at 127.0.0.1 (the app is built with --local for that)
-    if "$ROOT/ios/alang-app.sh" --name AlangTest --id org.alang.test --local "$ROOT/lib/tests/ios_test.al" \
+    if "$ROOT/ios/alang-app.sh" --name AlangTest --id org.alang.test --local \
+            --plist "$ROOT/lib/tests/ios_test.plist" \
+            --entitlements "$ROOT/lib/tests/ios_test.entitlements" "$ROOT/lib/tests/ios_test.al" \
             "$TMPDIR/app" "$ROOT/ios/app/AlangApp.swift" "$ROOT/lib/tests/ios_test.swift" \
             > "$TMPDIR/test.log" 2>&1 \
         && xcrun simctl install "$DEVICE" "$TMPDIR/app/AlangTest.app" >> "$TMPDIR/test.log" 2>&1; then
@@ -223,12 +225,53 @@ if [ -n "$DEVICE" ]; then
         else
             echo "note: no deno - the requests and the WebSocket of lib/ios.al are left out"
         fi
-        run_limited 60 "$TMPDIR/test.out" \
+        # in Berlin: lib/time.al and Foundation on both sides of its summer
+        # time; the camera allowed, so that nobody is asked (the simulator
+        # has none); the pictures of lib/tests/pictures
+        xcrun simctl privacy "$DEVICE" grant camera org.alang.test > /dev/null 2>&1
+        SIMCTL_CHILD_TZ=Europe/Berlin SIMCTL_CHILD_ALANG_TEST_PICTURES="$ROOT/lib/tests/pictures" \
+            run_limited 60 "$TMPDIR/test.out" \
             xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
         unset SIMCTL_CHILD_ALANG_TEST_SERVER
         if [ -n "$server_pid" ]; then
             kill "$server_pid" 2> /dev/null
             wait "$server_pid" 2> /dev/null
+        fi
+        # the secret that the app kept: there after a new start of the app,
+        # and read by a program linked as an extension of it is, with the
+        # keychain group that they share (ios_secret_ext.al)
+        SIMCTL_CHILD_ALANG_TEST_AGAIN=1 run_limited 30 "$TMPDIR/again.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
+        if grep -q "2 of 2 checks passed" "$TMPDIR/again.out"; then
+            pass "a secret of the Keychain stays when the app starts anew"
+        else
+            fail "a secret of the Keychain stays when the app starts anew"
+            grep -v "^objc\[" "$TMPDIR/again.out" | tr -d '\r' | head -10
+        fi
+        if "$ROOT/ios/alang-object.sh" --target=ios-simulator "$ROOT/lib/tests/ios_secret_ext.al" \
+                "$TMPDIR/secret_ext.o" > "$TMPDIR/secret.log" 2>&1 \
+            && derq query -f xml -i "$ROOT/lib/tests/ios_secret_ext.entitlements" -o "$TMPDIR/secret.der" --raw \
+            && xcrun -sdk iphonesimulator swiftc -target arm64-apple-ios18.0-simulator -sdk "$SIM_SDK" \
+                -swift-version 5 -parse-as-library -O -module-name SecretHost -package-name AlangKit \
+                -import-objc-header "$ROOT/ios/AlangKit/Sources/CAlang/include/alang.h" \
+                "$ROOT"/ios/AlangKit/Sources/AlangCore/*.swift "$ROOT/lib/tests/ios_secret_host.swift" \
+                "$TMPDIR/secret_ext.o" -o "$TMPDIR/secret_host" \
+                -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements \
+                -Xlinker "$ROOT/lib/tests/ios_secret_ext.entitlements" \
+                -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$TMPDIR/secret.der" \
+                >> "$TMPDIR/secret.log" 2>&1 \
+            && codesign -s - -f "$TMPDIR/secret_host" >> "$TMPDIR/secret.log" 2>&1; then
+            run_limited 20 "$TMPDIR/secret.out" xcrun simctl spawn "$DEVICE" "$TMPDIR/secret_host"
+            if grep -qx "extension read: from the app" "$TMPDIR/secret.out" \
+                && grep -qx "extension dropped it: 1" "$TMPDIR/secret.out"; then
+                pass "the extension reads the secret of the app's keychain group, and drops it"
+            else
+                fail "the extension reads the secret of the app's keychain group, and drops it"
+                head -10 "$TMPDIR/secret.out"
+            fi
+        else
+            fail "the program of the extension's secret does not build"
+            cat "$TMPDIR/secret.log"
         fi
         xcrun simctl uninstall "$DEVICE" org.alang.test > /dev/null 2>&1
         result="$(grep -E "checks passed" "$TMPDIR/test.out" | tr -d '\r')"
@@ -244,6 +287,27 @@ if [ -n "$DEVICE" ]; then
     else
         fail "lib/tests/ios_test.al: the app does not build"
         cat "$TMPDIR/test.log"
+    fi
+    # the view of a conversation on the screen: ten thousand messages, the
+    # end and the place kept while messages come above and below
+    if "$ROOT/ios/alang-app.sh" --name TalkTest --id org.alang.talktest "$ROOT/lib/tests/ios_talk.al" \
+            "$TMPDIR/talk" "$ROOT/ios/app/AlangApp.swift" "$ROOT/lib/tests/ios_test.swift" \
+            > "$TMPDIR/talk.log" 2>&1 \
+        && xcrun simctl install "$DEVICE" "$TMPDIR/talk/TalkTest.app" >> "$TMPDIR/talk.log" 2>&1; then
+        run_limited 90 "$TMPDIR/talk.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.talktest
+        xcrun simctl uninstall "$DEVICE" org.alang.talktest > /dev/null 2>&1
+        result="$(grep -E "checks passed" "$TMPDIR/talk.out" | tr -d '\r')"
+        if [ -n "$result" ] && [ "${result%% of *}" = "$(echo "$result" | sed 's/.* of \([0-9]*\) .*/\1/')" ] \
+            && ! grep -q "^FAIL" "$TMPDIR/talk.out"; then
+            pass "the view of a conversation in the simulator: $result"
+        else
+            fail "the view of a conversation in the simulator"
+            grep -v "^objc\[" "$TMPDIR/talk.out" | tr -d '\r' | head -20
+        fi
+    else
+        fail "lib/tests/ios_talk.al: the app does not build"
+        cat "$TMPDIR/talk.log"
     fi
 fi
 

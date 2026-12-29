@@ -1,7 +1,9 @@
 #!/bin/bash
 # Tests of the libraries in lib/: lib/json.al against Python's json module
 # (json_check.py), the addresses and access lists of lib/net.al against
-# Python's ipaddress module (net_check.py), lib/sha256.al against hashlib
+# Python's ipaddress module (net_check.py), the time of a place of
+# lib/time.al against Python's zoneinfo, in twelve zones and rules of
+# POSIX (time_check.py), lib/sha256.al against hashlib
 # and hmac (sha256_check.py), lib/sha512.al and lib/ed25519.al against
 # hashlib, hmac, RFC 8032 and a second implementation (ed25519_check.py),
 # lib/p256.al against RFC 6979 and a second implementation (p256_check.py),
@@ -138,7 +140,7 @@ esac
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-TESTS="collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_order graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
+TESTS="collections json net time sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_order graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
 WEB_TESTS="web_ws web_request"
 if [ $# -gt 0 ]; then
     for t in "$@"; do
@@ -256,7 +258,7 @@ for t in $TESTS; do
                 fails=$((fails + 1))
             fi
             if wasm "$t"; then check_web "$t"; fi ;;
-        sha256|ed25519|p256|mldsa|cert|aes|pubkey|hpack|blake2b|blake3|argon2|totp|bls12381|bbs|ristretto255|zkp|cbor)
+        time|sha256|ed25519|p256|mldsa|cert|aes|pubkey|hpack|blake2b|blake3|argon2|totp|bls12381|bbs|ristretto255|zkp|cbor)
             check "$t" "$WORK/${t}_test"
             # and as WebAssembly
             if wasm "$t"; then check_web "$t"; fi ;;

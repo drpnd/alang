@@ -7152,6 +7152,20 @@ fn main() (r: i64) {
 no values
 42 0.30000000000000004
 truefalse' exact
+# A parameter of a closure without a type is a word: format writes it as
+# println does, a whole number (it once wrote nothing).
+compile_and_run "format_closure_parameter" 'fn apply(f: i64, x: i64) {
+    let r = __call_fn(f, x)
+}
+fn main() (r: i64) {
+    apply(|kind| println(format("kind {kind}")), 7)
+    apply(|kind| {
+        let k = kind
+        println(format("k {k:03}"))
+    }, 8)
+    mut r = 0
+}' 'kind 7
+k 008' exact
 compile_and_run "format_whole_numbers" 'fn main() (r: i64) {
     let n = 42
     let m = -42

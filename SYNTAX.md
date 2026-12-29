@@ -877,7 +877,9 @@ one brace.
 
 A value is written as `println` writes it: a whole number in decimal, a
 `bool` as `true` or `false`, a float with the fewest digits that give it
-back, a string as its text. Other values are an error, as for `println`.
+back, a string as its text; a value whose type is not said (a parameter of
+a closure without one, `|kind| format("{kind}")`) is a word, written as a
+whole number. Other values are an error, as for `println`.
 The spec is that of Rust, `[[fill]align][+][#][0][width][.precision][type]`:
 
 | | |

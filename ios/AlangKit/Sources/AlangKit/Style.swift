@@ -7,7 +7,8 @@ import UIKit
 /// A color of a program: "#204060", "#2468" (with opacity), "#204060cc",
 /// "rgb(32 64 96)", "rgb(32, 64, 96, 0.5)", "rgb(32 64 96 / 50%)", a name
 /// of CSS ("red", "navy", "transparent", ...), or one of iOS that follows
-/// dark mode: "primary", "secondary", "accent", "background".
+/// dark mode: "primary", "secondary", "accent", "background"; or two of
+/// them, for light and for dark: "#ffffff/#101416".
 struct AlangColor {
     let color: Color
     /// The opacity, 0 to 1.
@@ -15,6 +16,22 @@ struct AlangColor {
 
     init?(_ text: String) {
         let s = text.trimmingCharacters(in: .whitespaces).lowercased()
+        // two colors, for light and for dark: "#ffffff/#101416" (a / outside
+        // the parentheses of rgb(...))
+        var depth = 0
+        var slash: String.Index?
+        for i in s.indices {
+            if s[i] == "(" { depth += 1 }
+            if s[i] == ")" { depth -= 1 }
+            if s[i] == "/" && depth == 0 { slash = i }
+        }
+        if let slash {
+            guard let light = AlangColor(String(s[..<slash])), let dark = AlangColor(String(s[s.index(after: slash)...]))
+            else { return nil }
+            let l = UIColor(light.color), d = UIColor(dark.color)
+            self.init(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? d : l }))
+            return
+        }
         if s.hasPrefix("#") {
             let digits = Array(s.dropFirst())
             guard digits.allSatisfy(\.isHexDigit) else { return nil }

@@ -233,6 +233,137 @@ extern fn web_ws_waiting(ws: i64) (r: i64) needs(web)
 extern fn web_ws_close(ws: i64) needs(web)
 extern fn web_message() (r: [u8]) needs(web)
 
+// --- the life of the page ---
+
+// Call f whenever the event name comes to the page, as ios_on_app of
+// lib/ios.al:
+//   "active"      the page is seen again (another tab, another app, the
+//                 screen on): f(0)
+//   "background"  it is not seen any more: f(0).  The browser may stop
+//                 its timers and connections soon after, and may end it
+//                 without another word: keep what must stay now
+//   "leave"       the page is being left (closed, reloaded, another page
+//                 opened in the tab): f(1) when the browser keeps it to
+//                 come back to it (the back-forward cache), f(0) when not.
+//                 Close what the page holds open here
+//   "network"     at once, and when the way to the network changes:
+//                 f(kind), 0 none, 1 Wi-Fi, 2 cellular, 3 wired, 4
+//                 another or one the browser does not name
+//   "back"        the person went back over a step of web_forward:
+//                 f(the steps that are left), with the name of the step
+//                 that went in web_answer (in that call)
+// Each event comes once.  f = 0 takes the handler away.
+extern fn web_on_app(name: string, f: i64) needs(web)
+
+// A step that back (the button of the browser, the gesture of a phone)
+// takes away, instead of leaving the page: for a screen that the program
+// opens over another.  The event "back" says when it went.
+extern fn web_forward(name: string) needs(web)
+
+// What the browser says of the person and the page: "languages" (the
+// person's, in their order: "ja-JP en"), "region" ("JP"), "hours" ("12"
+// or "24": the clock of the person's language), "zone" (the time zone,
+// "Asia/Tokyo"), "isolated" ("1" with shared memory); "" for what it does
+// not say.
+extern fn web_info(name: string) (r: string) needs(web)
+
+// --- the camera ---
+
+// The camera in the element e, a "video": facing is "environment" (the
+// back), "user" (the front) or "" (any).  The browser asks the person
+// first.  f(1) when it runs; f(0) with the reason in web_answer
+// ("NotAllowedError: ..." when the person said no, "NotFoundError: ..."
+// when there is no camera).  Only on https or on the machine itself.
+extern fn web_camera(e: i64, facing: string, f: i64) needs(web)
+
+// Its picture now, at width by height points, as RGBA into rgba (width *
+// height * 4 bytes): true, false before the first picture came.  A
+// program reads a QR code from these points itself.
+extern fn web_camera_read(e: i64, width: i64, height: i64, rgba: [u8]) (r: bool) needs(web)
+
+// The camera stops.
+extern fn web_camera_stop(e: i64) needs(web)
+
+// --- pictures and videos ---
+//
+// As those of lib/ios.al: a picture leaves the device only after it was
+// opened and written anew with web_jpeg.
+
+// The files that the person chooses: pictures (what 1), videos (2) or both
+// (3), at most most (0: any number).  f(n): how many, 0 when the person
+// gave up.  Only in the handler of a click or a key.
+extern fn web_pick(what: i64, most: i64, f: i64) needs(web)
+
+// One from the camera where the browser has one for it (a phone); the
+// files elsewhere: f(1), f(0).
+extern fn web_take(what: i64, f: i64) needs(web)
+
+// What web_pick or web_take gave, item i (from 0).
+struct WebPicked {
+    kind: i64,          // 1 a picture, 2 a video, 3 another file
+    width: i64,         // of a picture, before it is turned upright
+    height: i64,
+    bytes: i64,         // the size of its file
+    ms: i64             // the length of a video (from its box mvhd)
+}
+
+extern fn web_picked_info(i: i64, out: [i64]) (r: bool) needs(web)
+
+// Item i into out: true, or false when there is none.
+fn web_picked(i: i64, out: *WebPicked) (r: bool)
+{
+    let info: [i64] = make([i64], 5)
+    mut r = web_picked_info(i, info)
+    if r {
+        mut out.kind = info[0]
+        mut out.width = info[1]
+        mut out.height = info[2]
+        mut out.bytes = info[3]
+        mut out.ms = info[4]
+    }
+    free(info)
+}
+
+// Open the picture of item i, or of bytes that came from somebody (JPEG,
+// PNG, WebP, GIF; HEIC where the browser reads it): upright, no side
+// longer than most (0: as it is).  The size is read from its first bytes,
+// and a picture of more than 100,000,000 points or a side above 32768 is
+// refused before its points are unpacked.  f(1): it is open; f(0).
+extern fn web_picture_open(i: i64, most: i64, f: i64) needs(web)
+extern fn web_picture_read(data: [u8], most: i64, f: i64) needs(web)
+
+extern fn web_picture_width() (r: i64) needs(web)
+extern fn web_picture_height() (r: i64) needs(web)
+
+// The size of the picture that is open.
+fn web_picture_size() (w: i64, h: i64)
+{
+    mut w = web_picture_width()
+    mut h = web_picture_height()
+    return
+}
+
+// Its points as RGBA into out (width * height * 4 bytes): true, false
+// when the size is not that.
+extern fn web_picture_rgba(out: [u8]) (r: bool) needs(web)
+
+// The points as a JPEG with nothing in the file but the picture (no Exif,
+// no place, no time, no device), quality 1 to 100: f(1) with its bytes in
+// web_data (in that call only, a new slice that free gives back), f(0).
+extern fn web_jpeg(rgba: [u8], width: i64, height: i64, quality: i64, f: i64) needs(web)
+
+// Show the picture of the bytes in the element e, an "img".  It is given
+// to the browser as an address blob:, which a strict policy allows with
+// img-src 'self' blob: (docs/guide/hosts.md).
+extern fn web_set_picture(e: i64, data: [u8]) needs(web)
+
+// --- copying ---
+
+// The text onto the clipboard: f(1), or f(0) when the browser does not
+// allow it (most browsers allow it only in the handler of a click or a
+// key, and only on https or on the machine itself).
+extern fn web_copy(text: string, f: i64) needs(web)
+
 // --- a program in a worker, which may wait ---
 //
 // A page may never wait; a program in a worker of the page may.  It is a

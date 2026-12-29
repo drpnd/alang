@@ -1036,7 +1036,12 @@ fn fm_value(f: i64, s: string, a: i64, b: i64, line: i64) (r: i64)
             mut fname = "__fmt_i"
         } else if g_ck_tmpl == 1 && (ty_kind(t) == TYK_PARAM || ty_kind(t) == TYK_APP) {
             mut w = ck_tp_op(line, t, GK_EQ, "format", "Display")
-        } else if ty_is_any(t) == 0 {
+        } else if ty_is_any(t) == 1 {
+            // a value whose type is not said (a parameter of a closure
+            // without one) is a word, which format writes as println
+            // does: a whole number
+            mut fname = "__fmt_i"
+        } else {
             mut w = error_at(line, str_join("format writes numbers, bool and strings, and this is ", ty_name(t)), 0)
         }
         if fname != 0 && g_compile_errors == errs {

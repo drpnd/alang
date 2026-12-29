@@ -8,7 +8,7 @@
 #   NAME.wasm       SOURCE.al as a WebAssembly module (NAME is the name of
 #                   the file without .al), and one for every --worker:
 #                   a program in a worker of the page (lib/web_worker.al)
-#   alang.js, page.js, start.js, keys.js
+#   alang.js, page.js, start.js, keys.js, media.js
 #                   the files of web/ that start a program in a page; with
 #                   --worker also worker.js and worker-host.js
 #   what is in DIR  (--site): the page, style sheet, manifest and icons of
@@ -83,7 +83,7 @@ build() {
 }
 
 build "$SOURCE"
-JS=(alang.js page.js start.js keys.js)
+JS=(alang.js page.js start.js keys.js media.js)
 for w in ${WORKERS[@]+"${WORKERS[@]}"}; do
     build "$w"
 done

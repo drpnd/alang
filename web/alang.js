@@ -295,6 +295,66 @@ export class MemoryFiles {
     }
 }
 
+// The rules of the browser's time zone as a TZif file (RFC 8536, version
+// 2, times of 8 bytes, no rule behind them): the program reads it as
+// /etc/localtime (time_zone_minutes of lib/time.al), as it reads the file
+// of the system elsewhere.  The changes are found from Date, week by week
+// from 1970 to 2100 and then to the second.
+let zoneFile = null;
+export function zoneRules() {
+    if (zoneFile) return zoneFile;
+    const ahead = (s) => -new Date(s * 1000).getTimezoneOffset() * 60;
+    const changes = [];
+    const WEEK = 7 * 86400;
+    let at = 0;
+    let off = ahead(0);
+    const first = off;
+    for (const end = 4102444800; at < end; at += WEEK) {
+        const next = ahead(at + WEEK);
+        if (next === off) continue;
+        let lo = at, hi = at + WEEK;
+        while (hi - lo > 1) {
+            const mid = Math.floor((lo + hi) / 2);
+            if (ahead(mid) === off) lo = mid;
+            else hi = mid;
+        }
+        changes.push([hi, next]);
+        off = next;
+    }
+    const offsets = [first];
+    for (const [, o] of changes) if (!offsets.includes(o)) offsets.push(o);
+    const n = changes.length, types = offsets.length;
+    // version 1 without data but one type (as the format wants), then
+    // version 2 with the changes
+    const v1 = 44 + 6 + 4;
+    const all = new Uint8Array(v1 + 44 + n * 9 + types * 6 + 4 + 2);
+    const v = new DataView(all.buffer);
+    const header = (p, times, typeCount) => {
+        all.set([84, 90, 105, 102, 50], p);         // "TZif2"
+        v.setUint32(p + 32, times);
+        v.setUint32(p + 36, typeCount);
+        v.setUint32(p + 40, 4);
+    };
+    header(0, 0, 1);
+    header(v1, n, types);
+    let p = v1 + 44;
+    for (const [t] of changes) {
+        v.setBigInt64(p, BigInt(t));
+        p += 8;
+    }
+    for (const [, o] of changes) all[p++] = offsets.indexOf(o);
+    for (const o of offsets) {
+        v.setInt32(p, o);
+        all[p + 4] = o === first ? 0 : 1;
+        p += 6;
+    }
+    all.set([76, 84, 0, 0], p);         // "LT": the one name of the types
+    p += 4;
+    all.set([10, 10], p);               // an empty rule behind them
+    zoneFile = all;
+    return zoneFile;
+}
+
 const ARRAYS = {
     i8: Int8Array, u8: Uint8Array, i16: Int16Array, u16: Uint16Array, bf16: Uint16Array,
     i32: Int32Array, u32: Uint32Array, i64: BigInt64Array, u64: BigUint64Array,
@@ -332,6 +392,8 @@ export class App {
         this.out = [null, { text: "", decoder: new TextDecoder() }, { text: "", decoder: new TextDecoder() }];
         this.input = typeof options.stdin === "string" ? this.encoder.encode(options.stdin) : options.stdin;
         this.inputAt = 0;
+        this.zones = new Map();
+        this.nextZone = 1 << 30;
         this.declarations = WebAssembly.Module.customSections(module, "alang")
             .flatMap((s) => this.decoder.decode(s).split("\n"))
             .filter((l) => l !== "").map(declaration);
@@ -481,7 +543,8 @@ export class App {
         let argv = 0;
         if (this.instance.exports["alang.alloc"]) {
             const words = all.map((a) => BigInt(this.newString(a)));
-            argv = this.alloc((words.length + 1) * 8);
+            // the arguments, 0, and an empty environment (os_env)
+            argv = this.alloc((words.length + 2) * 8);
             new BigInt64Array(this.memory.buffer, argv, words.length).set(words);
         }
         const status = this.enter(() => main(all.length, argv));
@@ -520,10 +583,33 @@ export class App {
         }
     }
 
+    // /etc/localtime: the rules of the browser's time zone, open at fd
+    // (from 1 << 30 on, apart from the files).
+    zone() {
+        const fd = this.nextZone++;
+        this.zones.set(fd, { bytes: zoneRules(), at: 0 });
+        return fd;
+    }
+    zoneRead(fd, into) {
+        const z = this.zones.get(fd);
+        const n = Math.max(0, Math.min(into.length, z.bytes.length - z.at));
+        into.set(z.bytes.subarray(z.at, z.at + n));
+        z.at += n;
+        return n;
+    }
+    zoneSeek(fd, offset, from) {
+        const z = this.zones.get(fd);
+        const at = offset + (from === 1 ? z.at : from === 2 ? z.bytes.length : 0);
+        if (at < 0) return EINVAL;
+        z.at = at;
+        return at;
+    }
+
     system() {
         const files = this.files;
         return {
             os_read: (fd, p, n) => {
+                if (this.zones.has(fd)) return this.zoneRead(fd, this.bytes(p, n));
                 if (fd !== 0) return files.read(fd, this.bytes(p, n));
                 const bytes = (this.input || new Uint8Array(0)).subarray(this.inputAt, this.inputAt + (n >>> 0));
                 this.bytes(p, bytes.length).set(bytes);
@@ -535,11 +621,16 @@ export class App {
                 if (fd === 0 && this.options.link) return this.options.link(this.bytes(p, n).slice());
                 return files.write(fd, this.bytes(p, n));
             },
-            os_open: (path, access) => files.open(this.string(path), access),
+            os_open: (path, access) => {
+                const name = this.string(path);
+                if (name === "/etc/localtime" && access === 0) return this.zone();
+                return files.open(name, access);
+            },
             os_create: (path, mode) => files.create(this.string(path), mode),
-            os_close: (fd) => files.close(fd),
+            os_close: (fd) => (this.zones.delete(fd) ? 0 : files.close(fd)),
             os_unlink: (path) => files.unlink(this.string(path)),
-            os_seek: (fd, offset, from) => BigInt(files.seek(fd, Number(offset), from)),
+            os_seek: (fd, offset, from) => BigInt(this.zones.has(fd) ? this.zoneSeek(fd, Number(offset), from)
+                : files.seek(fd, Number(offset), from)),
             os_exit: (status) => { throw new Exit(status & 255); },
             clock_ns: () => BigInt(Math.round(performance.now() * 1e6)),
             // the time of day: seconds since 1970 at p, nanoseconds at p + 8

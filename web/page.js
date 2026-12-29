@@ -9,6 +9,7 @@
 
 import { load } from "./alang.js";
 import { keyDrop, keyMac, keyMake } from "./keys.js";
+import { acceptOf, chooseFiles, jpegOf, openPicture, pictureHead, pointsOf } from "./media.js";
 
 // The shared memory between a program in a worker and its helper: the
 // bytes of one answer, in pieces of this size.
@@ -34,8 +35,81 @@ export class Page {
         this.database = null;           // a promise of the IndexedDB "alang"
         this.passkey = null;            // the AbortController of the passkey request that waits
         this.prf = null;                // the bytes of prf of the passkey being handled
+        this.picked = [];               // what web_pick and web_take gave
+        this.picture = null;            // the ImageBitmap that web_picture_open gave
         this.workers = new Map();       // number -> { worker, helper, status }
         this.nextWorker = 1;
+        this.apps = new Map();          // name -> the handler of web_on_app
+        this.watched = new Set();       // the events of the page that are watched
+        this.steps = [];                // the names of web_forward, the last on top
+    }
+
+    // Call the handler of web_on_app(name, f) with x, when there is one.
+    fireApp(name, x, answer = "") {
+        const f = this.apps.get(name);
+        if (!f) return;
+        this.answer = answer;
+        try {
+            this.call(f, x);
+        } finally {
+            this.answer = "";
+        }
+    }
+
+    // The kind of the way to the network: 0 none, 1 Wi-Fi, 2 cellular, 3
+    // wired, 4 another (or one that the browser does not name), as
+    // ios_network.
+    networkKind() {
+        if (globalThis.navigator && navigator.onLine === false) return 0;
+        const type = globalThis.navigator && navigator.connection && navigator.connection.type;
+        return { wifi: 1, cellular: 2, ethernet: 3 }[type] ?? 4;
+    }
+
+    // Start what makes the event name.
+    watch(name) {
+        if (this.watched.has(name)) return;
+        this.watched.add(name);
+        const doc = this.document;
+        const win = globalThis;
+        if (name === "active" || name === "background") {
+            if (this.watched.has("active") && this.watched.has("background")) return;
+            doc.addEventListener("visibilitychange", () => {
+                this.fireApp(doc.visibilityState === "visible" ? "active" : "background", 0);
+            });
+            // one listener for both
+            this.watched.add("active");
+            this.watched.add("background");
+        } else if (name === "leave") {
+            win.addEventListener("pagehide", (e) => this.fireApp("leave", e.persisted ? 1 : 0));
+        } else if (name === "network") {
+            // once for each change, which a browser may tell twice
+            // (offline, and a change of navigator.connection)
+            let last = -1;
+            const changed = () => {
+                const kind = this.networkKind();
+                if (kind === last) return;
+                last = kind;
+                this.fireApp("network", kind);
+            };
+            win.addEventListener("online", changed);
+            win.addEventListener("offline", changed);
+            if (globalThis.navigator && navigator.connection && navigator.connection.addEventListener) {
+                navigator.connection.addEventListener("change", changed);
+            }
+            setTimeout(changed, 0);
+        } else if (name === "back") {
+            win.addEventListener("popstate", (e) => {
+                const depth = e.state && e.state.alang ? e.state.alang : 0;
+                // each step that back took away, the last first
+                while (this.steps.length > depth) this.fireApp("back", this.steps.length - 1, this.steps.pop());
+            });
+        }
+    }
+
+    // A step that back takes away (history.pushState).
+    forward(name) {
+        this.steps.push(name);
+        globalThis.history.pushState({ alang: this.steps.length }, "");
     }
 
     number(element) {
@@ -470,6 +544,123 @@ export class Page {
                         page.call(f, there ? 1 | (platform ? 2 : 0) | (autofill ? 4 : 0) : 0);
                     });
             },
+            web_on_app: (name, f) => {
+                if (f === 0) {
+                    page.apps.delete(name);
+                    return;
+                }
+                page.apps.set(name, f);
+                page.watch(name);
+            },
+            web_forward: (name) => page.forward(name),
+            web_info: (name) => pageInfo(name),
+            web_copy: (text, f) => {
+                const clipboard = globalThis.navigator && navigator.clipboard;
+                (clipboard && clipboard.writeText ? clipboard.writeText(text) : Promise.reject(new Error("no clipboard")))
+                    .then(() => 1, () => 0)
+                    .then((ok) => page.call(f, ok));
+            },
+            web_camera: (e, facing, f) => {
+                const video = el(e);
+                const media = globalThis.navigator && navigator.mediaDevices;
+                const fail = (error) => {
+                    page.answer = (error && error.name ? error.name + ": " : "") + (error && error.message ? error.message : String(error));
+                    try {
+                        page.call(f, 0);
+                    } finally {
+                        page.answer = "";
+                    }
+                };
+                if (!media || !media.getUserMedia) {
+                    setTimeout(() => fail(new DOMException("this browser has no camera here (a page that is not https)", "NotSupportedError")), 0);
+                    return;
+                }
+                media.getUserMedia({ video: facing ? { facingMode: facing } : true, audio: false })
+                    .then(async (stream) => {
+                        video.muted = true;
+                        video.playsInline = true;
+                        video.srcObject = stream;
+                        await video.play();
+                        page.call(f, 1);
+                    }, fail);
+            },
+            web_camera_read: (e, width, height, rgba) => {
+                const video = el(e);
+                if (!video.srcObject || video.readyState < 2 || width <= 0 || height <= 0
+                    || rgba.length !== width * height * 4) return false;
+                rgba.set(pointsOf(video, width, height));
+                return true;
+            },
+            web_camera_stop: (e) => {
+                const video = el(e);
+                if (video.srcObject) {
+                    for (const track of video.srcObject.getTracks()) track.stop();
+                    video.srcObject = null;
+                }
+            },
+            web_pick: (what, most, f) => {
+                chooseFiles(page.document, acceptOf(what), most, false).then((items) => {
+                    page.picked = items;
+                    page.call(f, items.length);
+                });
+            },
+            web_take: (what, f) => {
+                chooseFiles(page.document, acceptOf(what), 1, true).then((items) => {
+                    page.picked = items;
+                    page.call(f, items.length);
+                });
+            },
+            web_picked_info: (i, out) => {
+                const item = page.picked[i];
+                if (!item || out.length < 5) return false;
+                out.set([item.kind, item.width, item.height, item.bytes, item.ms].map(BigInt));
+                return true;
+            },
+            web_picture_open: (i, most, f) => {
+                const item = page.picked[i];
+                (item ? item.file.arrayBuffer().then((b) => openPicture(new Uint8Array(b), most)) : Promise.resolve(null))
+                    .catch(() => null)
+                    .then((bitmap) => {
+                        if (page.picture) page.picture.close();
+                        page.picture = bitmap;
+                        page.call(f, bitmap ? 1 : 0);
+                    });
+            },
+            web_picture_read: (data, most, f) => {
+                openPicture(data.slice(), most).catch(() => null).then((bitmap) => {
+                    if (page.picture) page.picture.close();
+                    page.picture = bitmap;
+                    page.call(f, bitmap ? 1 : 0);
+                });
+            },
+            web_picture_width: () => (page.picture ? page.picture.width : 0),
+            web_picture_height: () => (page.picture ? page.picture.height : 0),
+            web_picture_rgba: (out) => {
+                const p = page.picture;
+                if (!p || out.length !== p.width * p.height * 4) return false;
+                out.set(pointsOf(p, p.width, p.height));
+                return true;
+            },
+            web_jpeg: (rgba, width, height, quality, f) => {
+                const ok = width > 0 && height > 0 && rgba.length === width * height * 4;
+                (ok ? jpegOf(rgba.slice(), width, height, quality) : Promise.resolve(null))
+                    .catch(() => null)
+                    .then((bytes) => {
+                        page.data = bytes;
+                        try {
+                            page.call(f, bytes ? 1 : 0);
+                        } finally {
+                            page.data = null;
+                        }
+                    });
+            },
+            web_set_picture: (e, data) => {
+                const img = el(e);
+                const head = pictureHead(data.subarray(0, 1 << 16));
+                if (img.alangAddress) URL.revokeObjectURL(img.alangAddress);
+                img.alangAddress = URL.createObjectURL(new Blob([data.slice()], { type: head ? head.type : "image/jpeg" }));
+                img.src = img.alangAddress;
+            },
             web_worker: (name, f) => page.startWorker(name, f),
             web_post: (n, data) => {
                 const w = page.workers.get(n);
@@ -496,6 +687,32 @@ export class Page {
                     .then((yes) => page.call(f, yes ? 1 : 0));
             },
         };
+    }
+}
+
+// What the browser says of the person and the page (web_info): the
+// languages in the person's order, the region, the hours of a clock, the
+// time zone, and whether the page has shared memory.
+export function pageInfo(name) {
+    const nav = globalThis.navigator || {};
+    try {
+        switch (name) {
+        case "languages":
+            return (nav.languages && nav.languages.length ? nav.languages : [nav.language || ""]).join(" ");
+        case "region": {
+            const locale = new Intl.Locale(nav.language || "en");
+            return (locale.maximize ? locale.maximize() : locale).region || "";
+        }
+        case "hours": {
+            const cycle = new Intl.DateTimeFormat(nav.language || undefined, { hour: "numeric" }).resolvedOptions().hourCycle;
+            return cycle === "h11" || cycle === "h12" ? "12" : "24";
+        }
+        case "zone": return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+        case "isolated": return globalThis.crossOriginIsolated === true ? "1" : "";
+        default: return "";
+        }
+    } catch {
+        return "";
     }
 }
 

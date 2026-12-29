@@ -148,6 +148,7 @@ whether a result is no error.
 | `str_from(bytes)`, `str_part(s, a, b)` | new strings, which `str_free(s)` gives back, as those of `str_cat`, `str_of_int` and `format` |
 | `str_bytes(s)`, `str_starts(s, t)`, `str_ends(s, t)`, `str_find(s, t, from)` | the bytes as a `[u8]` without a copy; tests and search |
 | `time_clock_ns()`, `time_now_ns()`, `time_now_s()` | a clock that never goes back; the time of day (UTC) |
+| `time_zone_minutes(s)`, `time_text(s)`, `time_civil(days)`, `time_days(y, m, d)`, `time_weekday(days)` | the minutes that the device's place is ahead of UTC at the moment `s`, with summer time ([below](#the-time-of-a-place)); `"YYYY-MM-DD hh:mm:ss"`; the date of a day since 1970 and back; its day of the week (0 Sunday) |
 | `sys_os()`, `sys_cpu()`, `sys_cpus()` | `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`; `SysAarch64`, `SysX86_64`, `SysWasm`; processors (the libraries compare the builtins with the constants of `lib/target.al` instead: `__target_os() == TARGET_LINUX`) |
 | `sys_random(buf)`, `sys_random_u64()`, `sys_mem_peak()` | random bytes of the kernel (true when it gave them), the most memory held |
 
@@ -180,6 +181,46 @@ one
 two
 false
 ```
+
+### The time of a place
+
+`time_zone_minutes(s)` gives the minutes that the place of the device is
+ahead of UTC at the moment `s` (seconds since 1970): 540 in Tokyo, 60 or
+120 in Berlin, -300 or -240 in New York. The time there is
+`s + 60 * time_zone_minutes(s)`:
+
+<!-- check: run env="TZ=Europe/Berlin" -->
+```alang
+import "lib/time.al"
+
+fn main() {
+    // Berlin goes to summer time at 01:00 UTC on 2026-03-29
+    let change = time_days(2026, 3, 29) * 86400 + 3600
+    for s in [change - 1, change] {
+        let m = time_zone_minutes(s)
+        let here = time_text(s + 60 * m)
+        println(format("{m} {here}"))
+    }
+}
+```
+
+```output
+60 2026-03-29 01:59:59
+120 2026-03-29 03:00:00
+```
+
+The rules are those of the system: on macOS, iOS, Linux and FreeBSD the
+file of the time zone database that `/etc/localtime` is (TZif, RFC 8536),
+or the variable `TZ` of the environment when it is set, the name of a
+zone (`Europe/Berlin`, read from `/usr/share/zoneinfo`) or a rule of POSIX
+(`CET-1CEST,M3.5.0,M10.5.0/3`); in a browser those of the browser
+(`web/alang.js` gives the program a file `/etc/localtime` made from
+`Date`, from 1970 on). Without any of them the place is UTC. Offsets of
+local mean time before about 1920, which have seconds, are cut to whole
+minutes. `lib/tests/time_check.py` compares it with Python's `zoneinfo` in
+twelve zones from 1900 to 2100, at every change from 1970 to 2037 and the
+second before, and with rules of POSIX; as WebAssembly, with what `Date`
+of deno says.
 
 ## Buffers and text
 
@@ -3661,8 +3702,10 @@ Write these yourself, or ask for them in the repository:
 - parsing numbers from text (a loop over the digits, see `atoi` in
   `lib/tests/http_test.al`); the text of numbers is `format`
   ([language](language.md#formatting));
-- dates (`time_now_ns()` of `lib/time.al` is the time since 1970, with no
-  calendar on it; `smtp_date` of `lib/smtp.al` and `mime_date` of
-  `lib/mime.al` write the dates of mail). The files of a folder are there:
+- the names of months and days in a language, and the calendars other
+  than the Gregorian one (`time_civil`, `time_zone_minutes` and
+  `time_text` of `lib/time.al` give the Gregorian date and time of the
+  place; `smtp_date` of `lib/smtp.al` and `mime_date` of `lib/mime.al`
+  write the dates of mail). The files of a folder are there:
   `os_dir_open` of `lib/os.al`, and environment variables: `os_env(name)`
   ([build and run](build-and-run.md#arguments-input-output-and-status)).

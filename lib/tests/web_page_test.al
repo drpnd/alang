@@ -9,9 +9,25 @@
 //            on #again signs in twice more: #prf3 and #prf4
 //   key      makes the key "k" (#made: what f got) and the code of "abc"
 //            with it (#mac: "n=32 HEX")
+//   zone     #zone: the minutes ahead of UTC and the time of the place
+//            for the second before and after the changes of Berlin in
+//            2026; #info: web_info of languages, region, hours, zone
+//   life     #events: the events of web_on_app as they come ("active",
+//            "background", "network 0", "back 1 photo", ...); #forward
+//            makes two steps, "chat" and "photo"; "leave" is kept with
+//            web_save and shown in #left by the next page
+//   copy     a click on #copy copies "an invitation" (#copied: what f got)
+//   camera   the camera in #cam, read 64 by 48 every 100 ms for two
+//            seconds: #camera "READS CHANGES"
+//   pictures photo.jpg (turned, with the place in its Exif) opened
+//            (#original: its markers; #upright "w h top bottom"), written
+//            anew (#jpeg "plain MARKERS") and opened again (#again);
+//            smaller (#small), huge.png refused (#huge), 300 pictures in
+//            #list, and #pick picks files (#picked)
 
 import "lib/web.al"
 import "lib/str.al"
+import "lib/time.al"
 
 let g_salt: string = "c2FsdHNhbHRzYWx0c2FsdHNhbHRzYWx0c2FsdHNhbHQ"
 let g_cred: string = ""
@@ -127,6 +143,234 @@ fn key()
     })
 }
 
+// --- zone, life and copy ---
+
+fn zone()
+{
+    let spring = time_days(2026, 3, 29) * 86400 + 3600
+    let autumn = time_days(2026, 10, 25) * 86400 + 3600
+    let text = ""
+    let moments: [i64] = make([i64], 4)
+    mut moments[0] = spring - 1
+    mut moments[1] = spring
+    mut moments[2] = autumn - 1
+    mut moments[3] = autumn
+    for i in 0..4 {
+        let s = moments[i]
+        let m = time_zone_minutes(s)
+        let local = time_text(s + 60 * m)
+        mut text = format("{text}{m} {local}; ")
+    }
+    show("#zone", text)
+    let langs = web_info("languages")
+    let region = web_info("region")
+    let hours = web_info("hours")
+    let z = web_info("zone")
+    show("#info", format("{langs}|{region}|{hours}|{z}"))
+}
+
+let g_events: string = ""
+
+fn event(text: string)
+{
+    mut g_events = format("{g_events}{text},")
+    show("#events", g_events)
+}
+
+fn life()
+{
+    show("#left", web_load("left"))
+    let ok = web_save("left", "")
+    web_on_app("active", |x| event("active"))
+    web_on_app("background", |x| event("background"))
+    web_on_app("network", |kind| event(format("network {kind}")))
+    web_on_app("back", |left| {
+        let name = web_answer()
+        event(format("back {left} {name}"))
+    })
+    web_on_app("leave", |kept| {
+        let saved = web_save("left", format("left {kept}"))
+    })
+    web_on(web_find("#forward"), "click", |e| {
+        web_forward("chat")
+        web_forward("photo")
+        event("forward")
+    })
+}
+
+fn copy()
+{
+    web_on(web_find("#copy"), "click", |e| {
+        web_copy("an invitation", |ok| show("#copied", str_of_int(ok)))
+    })
+    show("#state", "ready")
+}
+
+// --- pictures (request 40) ---
+
+// The markers of the segments of a JPEG ("d8 db c0 c4 da d9"), or "".
+fn jpeg_markers(b: [u8]) (s: string)
+{
+    mut s = ""
+    if b.len < 4 || b[0] != 255 || b[1] != 216 { return }
+    let i = 0
+    let go = true
+    while go && i + 1 < b.len {
+        if b[i] != 255 {
+            mut go = false
+        } else {
+            let m = b[i + 1]
+            mut s = format("{s}{m:02x} ")
+            if m == 216 {
+                mut i = i + 2
+            } else if m == 217 || m == 218 || i + 3 >= b.len {
+                // the scan and what follows it are no segments
+                mut go = false
+            } else {
+                mut i = i + 2 + (b[i + 2] << 8 | b[i + 3])
+            }
+        }
+    }
+}
+
+// Whether a JPEG has nothing but what a picture needs: no APPn (Exif,
+// JFIF, XMP, ICC) and no comment.
+fn jpeg_plain(b: [u8]) (yes: bool)
+{
+    let s = jpeg_markers(b)
+    mut yes = str_len(s) > 0
+    let i = 0
+    while i + 1 < str_len(s) {
+        let a = __byte_load(s, i)
+        let c = __byte_load(s, i + 1)
+        if a == 'e' || (a == 'f' && c == 'e') { mut yes = false }
+        mut i = i + 3
+    }
+}
+
+// "w h top bottom" of the picture that is open: its size, and whether the
+// point in the middle near the top is red and the one near the bottom
+// blue (the test photograph, upright).
+fn picture_check(w: i64, h: i64, rgba: [u8]) (s: string)
+{
+    let top = "?"
+    let bottom = "?"
+    if rgba.len == w * h * 4 && h > 4 {
+        let t = ((2 * w) + w / 2) * 4
+        let b = (((h - 3) * w) + w / 2) * 4
+        if rgba[t] > 150 && rgba[t + 2] < 100 { mut top = "red" }
+        if rgba[t + 2] > 150 && rgba[t] < 100 { mut top = "blue" }
+        if rgba[b] > 150 && rgba[b + 2] < 100 { mut bottom = "red" }
+        if rgba[b + 2] > 150 && rgba[b] < 100 { mut bottom = "blue" }
+    }
+    mut s = format("{w} {h} {top} {bottom}")
+}
+
+// --- the camera (request 39) ---
+
+let g_cam: i64 = 0
+let g_reads: i64 = 0
+let g_changes: i64 = 0
+let g_last_sum: i64 = -1
+
+fn camera()
+{
+    mut g_cam = web_find("#cam")
+    web_camera(g_cam, "", |ok| {
+        if ok != 1 {
+            let why = web_answer()
+            show("#camera", format("failed {why}"))
+            return
+        }
+        let rgba: [u8] = make([u8], 64 * 48 * 4)
+        let t0 = time_clock_ns()
+        let every = web_every(100, |t| {
+            if web_camera_read(g_cam, 64, 48, rgba) {
+                mut g_reads = g_reads + 1
+                let sum = 0
+                for i in 0..rgba.len { mut sum = sum + rgba[i] * (i % 7 + 1) }
+                if sum != g_last_sum && g_last_sum >= 0 { mut g_changes = g_changes + 1 }
+                mut g_last_sum = sum
+            }
+        })
+        let later = web_after(2000, |t| {
+            web_stop(every)
+            web_camera_stop(g_cam)
+            show("#camera", format("{g_reads} {g_changes}"))
+        })
+    })
+}
+
+// --- pictures (request 40) ---
+
+let g_photo: [u8]
+
+fn pictures()
+{
+    web_fetch("photo.jpg", |status| {
+        let d: [u8] = web_answer_data()
+        mut g_photo = d
+        let before = jpeg_markers(d)
+        show("#original", before)
+        web_picture_read(d, 0, |ok| {
+            if ok != 1 {
+                show("#upright", "not opened")
+                return
+            }
+            let (w, h) = web_picture_size()
+            let rgba: [u8] = make([u8], w * h * 4)
+            let got = web_picture_rgba(rgba)
+            show("#upright", picture_check(w, h, rgba))
+            web_jpeg(rgba, w, h, 80, |made| {
+                let j: [u8] = web_data()
+                let markers = jpeg_markers(j)
+                let plain = "with notes"
+                if jpeg_plain(j) { mut plain = "plain" }
+                show("#jpeg", format("{plain} {markers}"))
+                // the new JPEG opens again, upright as it is
+                web_picture_read(j, 0, |again| {
+                    let (w2, h2) = web_picture_size()
+                    let rgba2: [u8] = make([u8], w2 * h2 * 4)
+                    let got2 = web_picture_rgba(rgba2)
+                    show("#again", picture_check(w2, h2, rgba2))
+                    pictures_more()
+                })
+            })
+        })
+    })
+}
+
+fn pictures_more()
+{
+    // smaller, no side longer than 10
+    web_picture_read(g_photo, 10, |ok| {
+        let (w, h) = web_picture_size()
+        show("#small", format("{ok} {w} {h}"))
+        web_fetch("huge.png", |status| {
+            let d: [u8] = web_answer_data()
+            web_picture_read(d, 0, |ok2| {
+                show("#huge", format("{ok2}"))
+                // three hundred pictures in a list
+                let list = web_find("#list")
+                for i in 0..300 {
+                    let img = web_new("img")
+                    web_set(img, "alt", format("picture {i}"))
+                    web_set_picture(img, g_photo)
+                    web_add(list, img)
+                }
+                show("#state", "ready")
+            })
+        })
+    })
+    web_on(web_find("#pick"), "click", |e| {
+        web_pick(1, 2, |n| {
+            let p = make(WebPicked)
+            let found = web_picked(0, p)
+            show("#picked", format("{n} {p.kind} {p.width} {p.height} {p.bytes}"))
+        })
+    })
+}
+
 fn main() (r: i64)
 {
     let mode = param("mode")
@@ -134,6 +378,16 @@ fn main() (r: i64)
         prf()
     } else if str_eq(mode, "key") {
         key()
+    } else if str_eq(mode, "zone") {
+        zone()
+    } else if str_eq(mode, "life") {
+        life()
+    } else if str_eq(mode, "copy") {
+        copy()
+    } else if str_eq(mode, "camera") {
+        camera()
+    } else if str_eq(mode, "pictures") {
+        pictures()
     } else {
         show("#state", format("no such mode: {mode}"))
     }

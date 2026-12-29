@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The entitlements of the test app ios_test.al in the simulator, which
+     checks no team: the keychain of the app (ios_secret), and a group of
+     the keychain that it would share with an extension. -->
+<plist version="1.0">
+<dict>
+	<key>application-identifier</key>
+	<string>ALANGTEST1.org.alang.test</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>ALANGTEST1.org.alang.test</string>
+		<string>ALANGTEST1.org.alang.shared</string>
+	</array>
+</dict>
+</plist>

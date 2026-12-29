@@ -329,6 +329,8 @@ fn os_env(name: string) (value: string) {
     let n = __str_len(name)
     let p = args.ptr + (args.len + 1) * 8
     mut value = 0
+    // a host that gives main no arguments gives no environment either
+    if args.ptr == 0 { return }
     while __mem_load(p) != 0 && value == 0 {
         let s: string = __mem_load(p)
         let same = true

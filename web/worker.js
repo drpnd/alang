@@ -15,6 +15,7 @@
 // crashed (the reason is on the console).
 
 import { Errors, load } from "./alang.js";
+import { pageInfo } from "./page.js";
 
 const { ENOSYS } = Errors;
 const AT = 64;
@@ -100,6 +101,7 @@ const host = {
     },
     web_message: () => message || new Uint8Array(0),
     web_url: () => pageAddress,
+    web_info: (name) => pageInfo(name),
     web_isolated: () => sab !== null,
 
     web_dial: (url, ms) => r("dial", url, ms),

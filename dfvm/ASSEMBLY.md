@@ -2447,7 +2447,11 @@ Both are arm64 only, and there is `--object` only: Apple's tools link the
 object file into an app, with the app's Swift or Objective-C. iOS has no
 `main` of its own for a program to own, so the entry point is the
 function of C `int alang_main(int argc, char **argv)`, which the app
-calls; it runs `main` and returns its result. Nothing ends the app when
+calls; it runs `main` and returns its result. AlangKit gives it the
+arguments of the process (`CommandLine.argc`, `CommandLine.unsafeArgv`),
+behind which the environment lies, so `os_args` and `os_env` work in an
+app; a host that gives `alang_main(0, NULL)` gives no environment, and
+`os_env` gives 0 there. Nothing ends the app when
 `main` returns: the program stays, and the app calls its exported
 functions later. `ios/AlangKit` is a Swift package that does all this for
 SwiftUI, with the controls of iOS (lists, fields, switches, pickers,

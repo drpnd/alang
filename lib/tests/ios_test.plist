@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The keys of the test app ios_test.al: why it would use the camera
+     and Face ID (iOS ends an app that asks without them). -->
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>The test of lib/ios.al reads QR codes and takes pictures.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>The test of lib/ios.al asks who holds the device.</string>
+</dict>
+</plist>

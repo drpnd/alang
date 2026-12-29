@@ -53,7 +53,8 @@ extern fn ios_root() (r: i64)
 //                     heading
 //   "text", "title"   a line of text, plain or large
 //   "image"           a symbol of SF Symbols, named by its text
-//                     ("star.fill")
+//                     ("star.fill"), or a picture of ios_set_picture (the
+//                     style "fill" = "1" fills the view, cut at its sides)
 //   "button"          a button with a text
 //   "field"           a field the user writes a line of text into
 //   "secure"          a field for a password: it shows dots
@@ -69,10 +70,49 @@ extern fn ios_root() (r: i64)
 //   "canvas"          a picture (ios_canvas, the drawing functions)
 //   "divider"         a line between views
 //   "spacer"          room that pushes the others apart
+//   "talk"            a conversation: a column in a scroll that begins at
+//                     its end, draws only the views in sight (ten thousand
+//                     are fine), keeps its place while views are put before
+//                     or after what is seen, and follows the end while the
+//                     end is in sight; the events "top" and "end" come when
+//                     the person scrolls near one of them (load what is
+//                     older at "top"); ios_scroll_to shows one of them
+//   "bar"             a row at the bottom of the screen that it is in (the
+//                     root, a screen of ios_push), which stays above the
+//                     keyboard: the field and the button of a conversation
+//   "tabs"            screens beside each other, a tab for each at the
+//                     bottom: each view in it is a screen, and its styles
+//                     "tab" (the text), "symbol" (of SF Symbols) and "badge"
+//                     (a number, "" or "0" for none) make its tab; the value
+//                     is the number of the screen in front, "change" when
+//                     the person chooses another
+//   "date"            a day, or a time, chosen: its value is seconds since
+//                     1970 (UTC); the style "date" is "date", "time" or
+//                     "both" (the default)
+//   "scanner"         the picture of the camera, which reads QR codes:
+//                     "found" with the text in ios_text(v), "denied" with 1
+//                     in ios_value(v) when the person said no, 2 when the
+//                     device has no camera; the camera stops when the view
+//                     goes.  The app's Info.plist has NSCameraUsageDescription
+//   "split"           two columns where there is room (an iPad, a large
+//                     iPhone turned): its first view and its second; where
+//                     there is not, the first, or the second when its value
+//                     is 1
 // ios_add puts it into parent as the last one; a view that is in the
-// screen already moves there.
+// screen already moves there.  ios_insert puts it in front of the view
+// before (0: as the last one).
 extern fn ios_new(kind: string) (r: i64)
 extern fn ios_add(parent: i64, v: i64)
+extern fn ios_insert(parent: i64, v: i64, before: i64)
+
+// Scroll the talk v until its view child is in sight (in the middle).
+extern fn ios_scroll_to(v: i64, child: i64)
+
+// The acts of v, one a line ("Reply\nCopy\nDelete"): a long press on v
+// shows them, a swipe shows them on a row of a list, and VoiceOver offers
+// them.  The event "act" of v comes with the number of the act (from 0) in
+// ios_value(v).  "" takes them away.
+extern fn ios_acts(v: i64, lines: string)
 
 // Take v, and everything in it, out of the screen; its number is free
 // then.  ios_clear takes out what is in v.
@@ -130,6 +170,14 @@ extern fn ios_set_label(v: i64, text: string)
 //                           for the keyboard and autofill: "username",
 //                           "email", "password", "newpassword", "code"
 //                           (a one-time code), "url", "phone"
+//   "lines"                 of a field: "1 6", a field that grows from one
+//                           line to six as the person writes, then
+//                           scrolls; return is a new line in it (no
+//                           "submit": a button sends)
+//   "select"                of a text: "1", the person can select and copy
+//                           it
+// A style that takes a color takes two as well, for light and for dark
+// mode: "#ffffff/#101416".
 extern fn ios_style(v: i64, name: string, value: string)
 
 // --- screens ---
@@ -142,6 +190,11 @@ extern fn ios_set_title(title: string)
 // screen goes, by either way, v gets the event "close".
 extern fn ios_push(v: i64, title: string)
 extern fn ios_pop()
+
+// Show v as a screen that comes from below (a sheet), with a title; the
+// person pulls it down, or ios_pop takes it away, and v gets "close".  One
+// at a time.
+extern fn ios_sheet(v: i64, title: string)
 
 // A message with a button OK.  With a function f there is also Cancel,
 // and f(1) is called for OK and f(0) for Cancel.
@@ -156,7 +209,10 @@ extern fn ios_alert(title: string, message: string, f: i64)
 //                 picker
 //   "submit"      a field when the user presses return
 //   "touchdown", "touchmove", "touchup"   a canvas
-//   "close"       a screen of ios_push that goes away
+//   "close"       a screen of ios_push or ios_sheet that goes away
+//   "top", "end"  a talk scrolled near its top or its end
+//   "act"         an act of ios_acts: its number in ios_value(v)
+//   "pull"        a list pulled down to be loaded anew
 // and f(row) for "delete" of a list: the user swiped row away.  The row
 // stays until the program removes it.
 extern fn ios_on(v: i64, name: string, f: i64)
@@ -348,7 +404,10 @@ extern fn ios_network() (r: i64)
 // (the version of iOS), "memory" (the bytes that iOS counts against the
 // limit of the process, its footprint), "available" (the bytes it may
 // still take before iOS ends it; 0 where iOS has no limit, as in the
-// simulator).
+// simulator).  And what the person set: "languages" (theirs, in their
+// order: "ja-JP en-US"), "region" ("JP"), "hours" ("12" or "24", the
+// clock of their settings), "zone" (the time zone, "Asia/Tokyo"; the
+// minutes ahead of UTC are time_zone_minutes of lib/time.al).
 extern fn ios_info(name: string) (r: string)
 
 // The path of a folder of the app: "documents", "library", "support"
@@ -364,6 +423,130 @@ fn ios_thread(f: i64, x: i64) (r: bool)
 {
     mut r = __thread_spawn(f, x) == 1
 }
+
+// --- secrets, the person, and files out of backups ---
+//
+// A secret is a few bytes in the Keychain (a generic password of the
+// service "alang"), which this device alone opens, and only after its
+// first unlock since it was started: it is in no backup and goes to no
+// other device.  group is "" for the app's own, or a keychain access
+// group of the app's entitlements (keychain-access-groups,
+// "TEAMID.org.example.shared"), which an extension of the app with the
+// same group reads too.  They may be called from any thread, and in an
+// extension (--extension).
+
+// What ios_secret gives besides the length of a secret.
+const IOS_NONE = -1             // there is no secret of the name
+const IOS_NOT_NOW = -2          // not before the first unlock of the device
+const IOS_CANNOT = -3           // another error (an app not signed for the group)
+
+// Keep the bytes as the secret name: true when they are kept.
+extern fn ios_secret_set(name: string, data: [u8], group: string) (r: bool)
+
+// The secret name into out: its length (the bytes that fit are in out; a
+// length above out.len says how much room it needs), IOS_NONE, IOS_NOT_NOW
+// or IOS_CANNOT.
+extern fn ios_secret(name: string, group: string, out: [u8]) (n: i64)
+
+// The secret name is gone: true, also when there was none.
+extern fn ios_secret_drop(name: string, group: string) (r: bool)
+
+// Ask the person who holds the device who they are: Face ID, Touch ID or
+// the code of the device.  f(1) it is them, f(0) no or given up, f(-1) the
+// device has no code set (so nothing to ask).  The app's Info.plist has
+// NSFaceIDUsageDescription, the reason that iOS shows for Face ID; reason
+// is what it shows for Touch ID and the code.  Only in an app.
+extern fn ios_confirm(reason: string, f: i64)
+
+// The file or folder at path is in no backup of the device (iCloud, or a
+// computer), and protected until the first unlock after the device
+// started: what is made in a folder later is protected so too.  true when
+// both are set.
+extern fn ios_keep_here(path: string) (r: bool)
+
+// --- pictures and videos ---
+//
+// A picture leaves the device only after it was opened and written anew
+// with ios_jpeg, so that none of the camera's notes on place, time and
+// device go along: the program cuts it and covers parts of it on its
+// points in between.  Only in an app.
+
+// Show the system's picker of pictures (what 1), videos (2) or both (3),
+// at most most of them (0: any number): it hands over what the person
+// chose and needs no right to the library.  f(n): how many were chosen,
+// 0 when the person gave up.
+extern fn ios_pick(what: i64, most: i64, f: i64)
+
+// A picture (what 1) or a video (2; 3 either) from the camera alone, with
+// no way to the library: f(1), f(0) when the person gave up, f(-1) when
+// the device has no camera (the simulator) or the person said no.  The
+// app's Info.plist has NSCameraUsageDescription.
+extern fn ios_camera(what: i64, f: i64)
+
+// What ios_pick or ios_camera gave, item i (from 0).
+struct IosPicked {
+    kind: i64,          // 1 a picture, 2 a video
+    width: i64,         // points, as it is to be shown
+    height: i64,
+    bytes: i64,         // the size of its file
+    ms: i64             // the length of a video
+}
+
+extern fn ios_picked_info(i: i64, out: [i64]) (r: bool)
+
+// Item i into out: true, or false when there is none.
+fn ios_picked(i: i64, out: *IosPicked) (r: bool)
+{
+    let info: [i64] = make([i64], 5)
+    mut r = ios_picked_info(i, info)
+    if r {
+        mut out.kind = info[0]
+        mut out.width = info[1]
+        mut out.height = info[2]
+        mut out.bytes = info[3]
+        mut out.ms = info[4]
+    }
+    free(info)
+}
+
+// Open the picture of item i, or of bytes that came from somebody (JPEG,
+// HEIC, PNG, WebP), by the system on a thread of its own: upright, no
+// side longer than most (0: as it is).  Its width and height are read
+// first, and a picture of more than 100,000,000 points or a side above
+// 32768 is refused before its points are unpacked.  f(1): it is open
+// (ios_picture_size, ios_picture_rgba); f(0): it is none, or too large.
+extern fn ios_picture_open(i: i64, most: i64, f: i64)
+extern fn ios_picture_read(data: [u8], most: i64, f: i64)
+
+extern fn ios_picture_width() (r: i64)
+extern fn ios_picture_height() (r: i64)
+
+// The size of the picture that is open.
+fn ios_picture_size() (w: i64, h: i64)
+{
+    mut w = ios_picture_width()
+    mut h = ios_picture_height()
+    return
+}
+
+// Its points, 4 bytes each (red, green, blue, opacity), row by row, into
+// out of width * height * 4 bytes: true, false when the size is not that.
+extern fn ios_picture_rgba(out: [u8]) (r: bool)
+
+// The points as a JPEG with nothing in the file but the picture (no Exif,
+// no place, no time, no device, no profile), quality 1 to 100: f(1) with
+// its bytes in ios_answer_data (the host's, in that call only), f(0).
+extern fn ios_jpeg(rgba: [u8], width: i64, height: i64, quality: i64, f: i64)
+
+// Show the picture of the bytes (a JPEG, ...) in the view v, of the kind
+// "image": opened on a thread of its own, as large as a screen shows it.
+extern fn ios_set_picture(v: i64, data: [u8])
+
+// --- copying ---
+
+// The text onto the clipboard, for this device only (not to the person's
+// other devices), and gone after seconds (0: it stays).  Only in an app.
+extern fn ios_copy(text: string, seconds: i64)
 
 // --- remote notifications, background tasks and notifications ---
 //
