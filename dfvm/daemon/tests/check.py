@@ -197,8 +197,12 @@ try:
     out, _, end, _ = d.run(sha, 'flood', '64')
     check('flood', len(out) == 64 << 20 and end['status'] == 0, (len(out), end))
     out, _, _, _ = d.run(sha, 'setting')
-    # one variable in its environment: ALANG_STORE, the store of the daemon
-    check('setting', out.decode() == f'1\n0\n1\n2\n{os.path.realpath(home)}/files\n', out)
+    # its environment: ALANG_STORE, the store of the daemon, ALANG_HAS, what
+    # the machine has, and on macOS with FUSE ALANG_FUSE_RELAY (needs.al)
+    about = json.loads(d.ask('GET', '/v1')[2])
+    nvars = 3 if about['system'] == 'macos' and 'fuse' in about['has'] else 2
+    setting = f'{nvars}\n0\n1\n2\n{os.path.realpath(home)}/files\n'
+    check('setting', out.decode() == setting, out)
     t0 = time.time()
     out, _, end, _ = d.run(sha, 'child')
     check('child', int(out) > 0 and wait_for(lambda: not processes()) and time.time() - t0 < 5, (out, end, processes()))
@@ -421,7 +425,7 @@ try:
         # its answer comes after all of them are taken
         st, _, _ = answer(d.open('GET', '/v1'))
         out, _, _, _ = d.run(sha, 'setting')
-        check('descriptors_above_1023', st == 200 and out.decode() == f'1\n0\n1\n2\n{os.path.realpath(home)}/files\n', out[:300])
+        check('descriptors_above_1023', st == 200 and out.decode() == setting, out[:300])
         for s in many:
             s.close()
         d.stop()
