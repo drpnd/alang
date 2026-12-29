@@ -448,6 +448,15 @@ fn wa_host_init() (r: i64)
     mut r = wa_host_own(171, "os_sync", 1, 5, 0, 0, 5)
     mut r = wa_host_own(172, "os_truncate", 2, 5, 7, 0, 5)
     mut r = wa_host_own(173, "os_rusage", 1, 6, 0, 0, 5)
+    // the files and directories that a worker of a page keeps
+    // (web/worker.js), and those of MemoryFiles
+    mut r = wa_host_own(BI_OS_MKDIR, "os_mkdir", 2, 6, 5, 0, 5)
+    mut r = wa_host_own(BI_OS_RENAME, "os_rename", 2, 6, 6, 0, 5)
+    mut r = wa_host_own(BI_OS_RMDIR, "os_rmdir", 1, 6, 0, 0, 5)
+    mut r = wa_host_own(BI_OS_CREATE_NEW, "os_create_new", 2, 6, 5, 0, 5)
+    mut r = wa_host_own(BI_OS_FLOCK, "os_flock", 2, 5, 5, 0, 5)
+    __byte_store(g_wh_types, g_wh_types_n + 3, 6)
+    mut r = wa_host_own(BI_OS_READDIR, "os_readdir", 4, 5, 6, 5, 5)
     mut g_wh_own = g_wh_n
 }
 
@@ -851,12 +860,6 @@ fn wa_os_builtin() (r: i64)
         if g_a == BI_OS_DUP2 { mut want = 2 }
         if g_a == BI_OS_GETPID { mut want = 0 }
         if g_a == BI_OS_PROC_USAGE { mut want = 2 }
-        if g_a == BI_OS_MKDIR { mut want = 2 }
-        if g_a == BI_OS_RENAME { mut want = 2 }
-        if g_a == BI_OS_RMDIR { mut want = 1 }
-        if g_a == BI_OS_READDIR { mut want = 4 }
-        if g_a == BI_OS_CREATE_NEW { mut want = 2 }
-        if g_a == BI_OS_FLOCK { mut want = 2 }
         if g_a == BI_OS_GETUID { mut want = 0 }
         if g_a == BI_OS_GETGID { mut want = 0 }
         if g_a == BI_OS_SETSID { mut want = 0 }

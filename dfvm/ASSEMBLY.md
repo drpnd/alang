@@ -2356,7 +2356,7 @@ have is an error only where the program can reach it.
 
 | | |
 |---|---|
-| Imports from `"alang"` | `os_read(file, address, bytes)`, `os_write`, `os_open(path, access)`, `os_create(path, mode)`, `os_close(file)`, `os_unlink(path)`, `os_seek(file, offset, from)`, `os_exit(status)`, `clock_ns()`, `os_time(address)`, `os_entropy(address, bytes)`, `os_sync(file)`, `os_truncate(file, bytes)` and `os_rusage(address)`, each when the program uses it. They work like the builtins of these names; the offsets, the size of `os_truncate` and the clock are `i64`, everything else `i32`. Printing is `os_write`. `web/alang.js` has them: `os_time` from `performance.timeOrigin` and `performance.now()`, `os_entropy` from `crypto.getRandomValues`, `os_sync` and `os_truncate` from the object of the files (0 and `-38` when it has no `sync` or `truncate`), `os_rusage` with only the size of the memory of the module at +32. |
+| Imports from `"alang"` | `os_read(file, address, bytes)`, `os_write`, `os_open(path, access)`, `os_create(path, mode)`, `os_close(file)`, `os_unlink(path)`, `os_seek(file, offset, from)`, `os_exit(status)`, `clock_ns()`, `os_time(address)`, `os_entropy(address, bytes)`, `os_sync(file)`, `os_truncate(file, bytes)`, `os_rusage(address)`, `os_mkdir(path, mode)`, `os_rename(path, new path)`, `os_rmdir(path)`, `os_readdir(file, address, bytes, address)`, `os_create_new(path, mode)` and `os_flock(file, how)`, each when the program uses it. They work like the builtins of these names; the offsets, the size of `os_truncate` and the clock are `i64`, everything else `i32`. Printing is `os_write`. `web/alang.js` has them: `os_time` from `performance.timeOrigin` and `performance.now()`, `os_entropy` from `crypto.getRandomValues`, `os_rusage` with only the size of the memory of the module at +32, the files and directories from the object of the files (`MemoryFiles` in memory, or the files of the browser in a worker of the page, `web/worker.js`; `-38` for a function that the object does not have). `os_readdir` writes the entries as `getdents64` of Linux does, which `lib/os.al` reads on the web. |
 | Imports from `"host"` | the functions of the `.extern` lines that the program uses |
 | Exports | `memory`; `main(argc, argv) -> status`, all `i32`, when there is a function `main` (a file with `.export` lines needs none); the functions of the `.export` lines; and `alang.alloc(bytes)` and `alang.release(address, bytes)`, both `i64`, when a function between the program and the host has a string or a slice or `main` takes `argv` |
 | Section `alang` | the `.extern` and `.export` lines of the module as text, one a line, with `extern` and `export` in place of `.extern @` and `.export @`; `web/alang.js` reads the types there |
@@ -2391,16 +2391,22 @@ ranges keeps for the next `os_alloc`.
   calls has sent a value. The atomic builtins
   work. `thread_wait` for a word that nobody can change any more stops
   the program.
-- Sockets, `os_poll`, `os_set_nonblock`, `os_mprotect`, the
-  processes (`os_fork`, `os_exec`, `os_wait`, `os_dup2`) and the
-  directories (`os_mkdir`, `os_rename`, `os_rmdir`, `os_readdir`,
-  `os_create_new`, `os_flock`) fail with -38.
-  `os_map_file` reads the file into new memory of `os_alloc`.
+- Sockets, `os_poll`, `os_set_nonblock`, `os_mprotect` and the
+  processes (`os_fork`, `os_exec`, `os_wait`, `os_dup2`) fail with -38.
+  The files and directories are those of the host (`os_mkdir`,
+  `os_rename`, `os_rmdir`, `os_readdir`, `os_create_new` and `os_flock`
+  too): in memory on a page, where a lock that another descriptor holds
+  is `-11` since nothing may wait; the files of the browser that stay, in
+  a worker of the page (`lib/web_worker.al`). The error numbers are those
+  of Linux. `os_map_file` reads the file into new memory of `os_alloc`.
 - `syscall` and the vector kernels (101 to 125) are errors. A `.kernel`
   is a function of WebAssembly whose vectors are two locals of type
   `v128` each (see "Kernel functions").
-- Nothing may wait for an event inside a call from the host: a program
-  gives the host a function to call instead.
+- Nothing may wait for an event inside a call from the host on a page: a
+  program gives the host a function to call instead. A program in a
+  worker of the page may wait (`web/worker.js`): a second worker,
+  `web/worker-host.js`, does what it waits for and answers through
+  shared memory, on which the first one waits (`Atomics.wait`).
 - A division by zero, -2^63 divided by -1, an address outside the memory
   and the end of a function without `ret` stop the program with an
   exception of WebAssembly.

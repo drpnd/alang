@@ -148,30 +148,82 @@ fn main() (r: i64) {
 }
 ```
 
-`index.html` next to `app.wasm`, `alang.js` and `page.js` (copied from
-`$ALANG_HOME/web/`):
+The page names its program and holds no script of its own
+(`web/start.js` reads `data-program` from its element):
 
 ```html
 <!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Counter</title></head>
 <body>
-<script type="module">
-  import { start } from "./page.js";
-  start("app.wasm").catch((e) => { document.body.textContent = "The program did not start: " + e.message; });
-</script>
+<p id="failed" hidden>This page needs a browser with WebAssembly.</p>
+<script type="module" src="start.js" data-program="counter.wasm" data-failed="#failed"></script>
 </body>
 </html>
 ```
 
 ```bash
-parser counter.al counter.dfasm && dfvm-as counter.dfasm site/app.wasm --exec --target=web
-cp "$ALANG_HOME"/web/alang.js "$ALANG_HOME"/web/page.js site/
-python3 -m http.server -d site 8000      # then open http://localhost:8000
+mkdir -p site-src && cp index.html site-src/      # the page above, a style sheet, icons, ...
+"$ALANG_HOME"/web/alang-web.sh counter.al site --site site-src
+python3 "$ALANG_HOME"/web/serve.py site 8000      # then open http://localhost:8000
 ```
 
-A page must come from a web server (`file://` cannot load modules).
-Checked for this guide in a browser: three clicks show 3.
+`alang-web.sh SOURCE.al OUT` compiles the program into `OUT/NAME.wasm`
+(the name of the source), copies the files of `web/` that a page needs
+(`alang.js`, `page.js`, `start.js`, `keys.js`; with `--worker` also those
+of a worker), the folder of `--site` as it is (or one file as
+`index.html` with `--page`), and writes `files.json`. A page must come
+from a web server (`file://` cannot load modules). Checked for this guide
+in a browser: three clicks show 3.
+
+### A page without a script of its own
+
+A page whose server sends a strict policy runs no script that is written
+in the page, and loads scripts and modules only from its own site:
+
+```text
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'
+```
+
+`web/start.js` starts the program under that policy:
+`<script type="module" src="start.js" data-program="app.wasm">`, with
+`data-args` for the arguments of `main` (separated by spaces) and
+`data-failed`, the selector of an element that it shows (it takes away
+`hidden`) when the program cannot be started; the reason goes to the
+console. The policy also refuses a `style` element and `style=""`
+attributes in the page (a style sheet of the site, `<link
+rel="stylesheet" href="app.css">`, is allowed; `web_style` of a program
+sets styles through the DOM, which the policy allows), `data:` and
+`blob:` addresses, and connections to other sites: a WebSocket to the
+page's own host is allowed (`'self'` covers `ws:` and `wss:` there).
+
+`files.json`, which `alang-web.sh` writes, lists every file of the site
+with its size and SHA-256, sorted by path:
+
+```json
+{
+ "files": [
+  {
+   "path": "alang.js",
+   "size": 20481,
+   "sha256": "9a0c..."
+  }
+ ]
+}
+```
+
+so that whoever wants to know what runs in the browser has one list to
+compare with what the browser loaded. Two builds of the same sources
+with the same tools give the same list. Only the browser's own question
+for `favicon.ico` is not in it, unless the site has one.
+
+`web/serve.py OUT [PORT]` serves a folder to try it: the policy above,
+the two headers that a program in a worker needs to wait (below; leave
+them out with `--no-isolation`), `nosniff`, the types of `.wasm`, `.js`,
+`.webmanifest`. It listens on 127.0.0.1 (`--host` for another address);
+browsers give passkeys, workers that wait and the files of the browser
+only to https pages and to the machine itself. A server of your own sends
+the same headers.
 
 | `lib/web.al` | |
 |---|---|
@@ -190,6 +242,8 @@ Checked for this guide in a browser: three clicks show 3.
 | `web_ws(url, opened, got, closed)`, `web_ws_send(ws, bytes)`, `web_ws_waiting(ws)`, `web_ws_close(ws)`; `web_message()` in `got` | a WebSocket (`wss://...`): messages of bytes both ways |
 | `sys_random(buf)`, `time_now_ns()` | random bytes of the browser, the time of day (`lib/sys.al`, `lib/time.al`, as everywhere) |
 | `web_passkey_create(options, f)`, `web_passkey_get(options, autofill, f)`, `web_passkey_cancel()`, `web_passkey_ready(f)` | passkeys ([below](#passkeys-on-a-page)) |
+| `web_key_make(name, f)`, `web_key_mac(name, data, f)`, `web_key_drop(name, f)` | keys of HMAC-SHA-256 that the browser keeps and no script can read ([below](#keys-that-the-browser-keeps)) |
+| `web_worker(name, f)`, `web_post(w, bytes)`, `web_worker_status(w)`, `web_worker_stop(w)`, `web_isolated()`; `web_message()` in `f` | a program in a worker of the page, which may wait ([below](#a-program-in-a-worker)) |
 
 `web_data()`, `web_message()` and `web_answer_data()` give a new slice
 each time; `free` gives it back. The handlers of `web_ws` get the number of the connection:
@@ -265,6 +319,7 @@ fn main() (r: i64) {
 | `web_passkey_create(options, f)` | a new passkey with the options of `passkey_register_options`: `f(1)` with the answer in `web_answer()`, for `passkey_register`; `f(0)` with what went wrong (`"NotAllowedError: ..."`, `"InvalidStateError: ..."` when the authenticator has a passkey of the user already) |
 | `web_passkey_get(options, autofill, f)` | sign in with the options of `passkey_login_options`, the answer for `passkey_login_read`. With `autofill` the browser asks nothing now and offers the passkeys of the site in the autofill of a field whose `autocomplete` is `"username webauthn"`; `f` comes when the user picks one |
 | `web_passkey_cancel()` | ends the request that waits (one waits at a time: a new one ends it too); its `f` gets 0 and `"AbortError: ..."` |
+| `web_passkey_prf(out)` | in `f`: the 32 bytes of the extension `prf` ([below](#passkeys-on-a-page)), 0 when there are none |
 | `web_passkey_ready(f)` | `f(bits)`: 0 no passkeys (no WebAuthn, or a page that is not https); 1, plus 2 a platform authenticator that verifies the user, plus 4 autofill |
 
 Browsers take passkeys on `https://` pages, and on `http://localhost`
@@ -273,6 +328,202 @@ opened as `http://localhost:8080`, not `127.0.0.1`).
 `examples/passkey/` is a whole app: `build.sh` builds the server, the
 page and the iOS app, and its test signs in in Chrome with the virtual
 authenticator of DevTools.
+
+**Bytes from a passkey (prf).** A passkey can give 32 bytes that only
+it gives, for a salt that the program chooses (the extension `prf` of
+WebAuthn Level 3): the same passkey and the same salt give the same bytes
+on every device that has the passkey. Ask for them in the options, as
+base64url, and read them in `f`:
+
+```text
+"extensions": {"prf": {"eval": {"first": "SALT IN BASE64URL"}}}
+```
+
+`web_passkey_prf(out)` puts the 32 bytes of `first` into `out` (and the
+32 of `eval.second`, when the options have one and `out` has room for
+64); it gives how many, 0 when there are none (an authenticator or a
+browser without prf, a passkey made without `"prf": {}` in the
+extensions of its options). The answer's JSON has them as well
+(`clientExtensionResults.prf.results.first`, base64url), which is for a
+server; a program that keeps them on the device uses `web_passkey_prf`
+and gives them to nobody. `web/page.js` turns the base64url of `eval`
+and `evalByCredential` into bytes itself where the browser has no
+`parseRequestOptionsFromJSON`, and the bytes of the results back into
+base64url where it has no `toJSON`. Tried in Chrome with its virtual
+authenticator: the same passkey and salt gave the same 32 bytes four
+times, twice with the browser's JSON functions and twice with page.js's
+(`lib/tests/web_page_check.js`).
+
+### Keys that the browser keeps
+
+A key of HMAC-SHA-256 that the browser makes and keeps for the site
+(WebCrypto, not extractable, in the IndexedDB `alang-keys`): a script of
+the site can make codes with it but never read it, so a copy of the
+site's data alone opens nothing that needs the key too. With the 32
+bytes of a passkey above, two halves together:
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    web_key_make("files", |made| {
+        // 1: made now; 0: it was there
+        web_key_mac("files", str_bytes("the key of the store"), |n| {
+            if n == 32 {
+                let code: [u8] = web_data()
+                println(code.len)
+                free(code)
+            }
+        })
+    })
+    mut r = 0
+}
+```
+
+| | |
+|---|---|
+| `web_key_make(name, f)` | makes the key: `f(1)`; `f(0)` when there is one of that name (never replaced); `f(-5)` when the browser cannot |
+| `web_key_mac(name, data, f)` | `f(32)` with the 32 bytes of HMAC-SHA-256 in `web_data()`; `f(0)` when there is no such key |
+| `web_key_drop(name, f)` | `f(1)` when the key is gone, `f(0)` when there was none |
+
+A program in a worker has the same three as calls that wait
+(`web_key_mac(name, data, out)` gives 32 and the bytes in `out`), so that
+the page never sees the code ([below](#a-program-in-a-worker)). Tried in
+Chrome: a key made before a reload gives the same code after it, and
+`crypto.subtle.exportKey` refuses it (`InvalidAccessError`). The person
+can remove it with the data of the site, as everything a browser keeps.
+
+## A program in a worker
+
+A page may never wait. A program in a worker of the page may: it waits
+for a message of the page, for a connection, for the files of the browser.
+It is a program of its own, a `.wasm` of the same site that imports
+`lib/web_worker.al` (in place of `lib/web.al`) and `lib/os.al`, and that
+the page starts with `web_worker`:
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+import "lib/str.al"
+
+fn heard(w: i64) {
+    if web_worker_status(w) != -1 {
+        println("the worker has ended")
+        return
+    }
+    let m: [u8] = web_message()
+    web_set_text(web_find("#said"), str_from(m))
+    free(m)
+}
+
+fn main() (r: i64) {
+    let w = web_worker("store.wasm", heard)
+    let sent = web_post(w, str_bytes("count"))
+    mut r = 0
+}
+```
+
+<!-- check: web -->
+```alang
+import "lib/web_worker.al"
+import "lib/os.al"
+import "lib/str.al"
+
+// store.wasm: counts in a file that stays, one more for every message
+fn main() (r: i64) {
+    let e = os_mkdir("store")
+    while web_wait(-1) == WEB_PAGE {
+        let m: [u8] = web_message()
+        free(m)
+        let n = 0
+        let fd = os_open("store/count")
+        if fd >= 0 {
+            let buf: [u8] = make([u8], 20)
+            let k = os_read(fd, buf)
+            for i in 0..k { mut n = n * 10 + buf[i] - '0' }
+            free(buf)
+            mut e = os_close(fd)
+        }
+        let text = str_of_int(n + 1)
+        // a new version, whole, then over the old one
+        let out = os_create("store/count.new")
+        mut e = os_write(out, str_bytes(text))
+        mut e = os_sync(out)
+        mut e = os_close(out)
+        mut e = os_rename("store/count.new", "store/count")
+        let sent = web_post(0, str_bytes(text))
+    }
+    mut r = 0
+}
+```
+
+```bash
+"$ALANG_HOME"/web/alang-web.sh page.al site --worker store.al --site site-src
+python3 "$ALANG_HOME"/web/serve.py site
+```
+
+`web_worker(name, f)` starts the program at the address `name` (of the
+same site; 0 when it cannot); `f(w)` gets every message that it posts
+(`web_message()`), and once more when it has ended, when
+`web_worker_status(w)` gives its status (-1 while it runs, -2 when it
+crashed, 137 after `web_worker_stop`). `web_post(w, bytes)` sends to it.
+
+| `lib/web_worker.al` | |
+|---|---|
+| `web_post(0, bytes)` | to the page |
+| `web_wait(ms)` | waits at most `ms` (-1: no end, 0: only look): `WEB_PAGE` (1) for a message of the page (`web_message()`), the number of a connection that has something to read or has ended, `WEB_TIME_OVER` (0), `-38` without shared memory |
+| `web_dial(url, ms)` | a connection (a WebSocket, `wss://...`): its number, 2 or more; `-111` refused, `-110` not within the time |
+| `web_send(c, bytes)`, `web_recv(c, buf, ms)`, `web_close(c)` | one message out; the next message in, as much as fits into `buf` (the rest with the next call), 0 at the end, `-11` (`WEB_AGAIN`, `os_again`) when the time is over |
+| `web_key_make(name)`, `web_key_mac(name, data, out)`, `web_key_drop(name)` | keys of HMAC-SHA-256 that the browser keeps and no script can read ([above](#keys-that-the-browser-keeps)) |
+| `os_open`, `os_create`, `os_create_new`, `os_read`, `os_write`, `os_seek_to`, `os_truncate`, `os_sync`, `os_rename`, `os_remove`, `os_mkdir`, `os_rmdir`, `os_dir_open`, `os_lock` (`lib/os.al`) | the files of the browser for the site (the origin private file system), which stay when the page is closed |
+
+The files are those of the site in this browser, the same in every tab;
+another browser, or another profile, has others, and the person can clear
+them with the data of the site (`web_persist` asks the browser not to do
+so by itself when space runs short). `os_lock` holds against the workers
+of the other tabs of the site as well (a lock of the Web Locks API), and
+ends with the descriptor, `OS_UNLOCK`, or the tab. A file that a worker
+of another tab has open to read or write cannot be opened to read or
+write here (`-16`, `EBUSY`); open alone, to take a lock, works.
+
+**What a rename promises.** `os_rename(from, to)` notes first what it
+does (in the file `.alang-rename` at the top, which the program never
+sees in a directory), moves the file, and takes the note away. A page
+that is closed, a tab whose process is killed, a browser that ends, in
+the middle of a rename: the next worker of the site finishes the rename
+before it answers anything else. So the file at `to` is the old one or
+the new one, each whole, never neither. Whole means as the program wrote
+it before the rename: write, `os_sync`, close, then rename, as above. Tried
+in Chrome: a worker that wrote, synced and renamed a file 2,218 times
+while its tab was crashed or closed at random moments 20 times; after
+each, the file was one of the versions, whole (`lib/tests/web_worker.sh`).
+A machine that loses its power is a matter of the browser and the disk.
+
+**Shared memory.** Waiting needs it, and a browser gives it only to a
+page that is cross-origin isolated: its server sends these two headers
+(with the page and with every script and module):
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+`web_isolated()` says whether the page has it. Without them the program
+in the worker still runs and `web_post(0, ...)` still reaches the page,
+but every function of `lib/web_worker.al` that waits answers `-38` at
+once, every file too, and `web_post(w, ...)` of the page gives false: so
+a program can tell "this browser cannot" from a failure. With them, a
+page loads nothing from another site that does not allow it
+(`Cross-Origin-Resource-Policy`), and a window that it opens is no longer
+its `opener`.
+
+Two workers run the program: `web/worker.js` runs it, and
+`web/worker-host.js` does what it waits for (the files, the locks, the
+WebSockets, the keys) and answers through shared memory, on which the
+first one waits (`Atomics.wait`). The worker's own `alang.js` reads the
+module; `alang-web.sh --worker` copies both.
 
 ## Your own JavaScript functions
 

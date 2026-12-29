@@ -19,8 +19,9 @@
 #     the same files, byte for byte, as they do as machine code
 # and the values between alang and JavaScript keep their types
 # (web_host_test.js).  run_dfvm_tests.sh runs its programs as modules too.
-# lib/tests/web_test.sh makes the test of lib/web.al, which needs a
-# browser.
+# lib/tests/web_test.sh makes the test of lib/web.al for a browser by hand;
+# lib/tests/web_chrome.sh runs the pages of lib/web.al and lib/web_worker.al
+# in Chrome, at the end (WEB_CHROME=0 leaves it out).
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMPDIR="$(mktemp -d)"
@@ -204,31 +205,49 @@ fi
 
 echo "--- Directories ---"
 
-# The web has no directories: os_mkdir, os_rename, os_rmdir, os_readdir,
-# os_create_new and os_flock fail with -38 as well.
+# Directories, renames, new files and locks: the same as machine code, in
+# a folder of the machine (web_run.js), and in memory (web_host_test.js).
 cat > "$TMPDIR/directories.al" <<'EOF'
-fn main() (r: i64) {
-    let a: i64 = __malloc(64)
-    println(__os_mkdir("d", 493))
-    println(__os_rename("a", "b"))
-    println(__os_rmdir("d"))
-    println(__os_readdir(3, a, 64, a))
-    println(__os_create_new("f", 420))
-    println(__os_flock(3, 2))
+import "lib/os.al"
+import "lib/str.al"
+
+fn main(args: [string]) (r: i64) {
+    let top = args[1]
+    let d = format("{top}/d")
+    let f = format("{d}/f")
+    let g = format("{d}/g")
+    println(os_mkdir(top))
+    println(os_mkdir(d))
+    println(os_mkdir(d))
+    let fd = os_create_new(f)
+    println(fd >= 0)
+    println(os_write(fd, str_bytes("one")))
+    println(os_lock(fd, OS_LOCK_ALONE))
+    println(os_lock(fd, OS_UNLOCK))
+    println(os_close(fd))
+    println(os_create_new(f))
+    let e = os_write_file(g, str_bytes("two"))
+    println(os_rename(g, f))
+    println(os_open(g))
+    let back = os_read_file(f)
+    println(str_from(back))
+    let dir = os_dir_open(d)
+    while os_dir_next(dir) {
+        print(str_from(dir.name))
+        println(dir.kind)
+    }
+    os_dir_close(dir)
+    println(os_rmdir(d) < 0)
+    println(os_remove(f))
+    println(os_rmdir(d))
+    println(os_rmdir(top))
     mut r = 0
 }
 EOF
-if compile_asm "$TMPDIR/directories.al" "$TMPDIR/directories.dfasm" "$TMPDIR/directories.log" \
-    && make_module directories "$TMPDIR/directories.dfasm"; then
-    got=$(limit 60 deno run -A "$ROOT/selfhost/tests/web_run.js" "$TMPDIR/directories.wasm" \
-        < /dev/null 2>&1 | tr '\n' ' ')
-    if [ "$got" = "-38 -38 -38 -38 -38 -38 " ]; then
-        pass "directories"
-    else
-        fail "directories - $got"
-    fi
+if compile_asm "$TMPDIR/directories.al" "$TMPDIR/directories.dfasm" "$TMPDIR/directories.log"; then
+    same_test directories "$TMPDIR/directories.dfasm" "$TMPDIR/dirs"
 else
-    fail "directories - $(cat "$TMPDIR/directories.log" "$TMPDIR/directories.weblog" 2> /dev/null)"
+    fail "directories - $(cat "$TMPDIR/directories.log")"
 fi
 
 echo "--- Errors ---"
@@ -393,6 +412,23 @@ if make_module compiler "$TMPDIR/compiler.dfasm" && make_module assembler "$TMPD
         "$TMPDIR/compiler.dfasm" OUT --exec --target=linux --x86-64
 else
     fail "modules of the compiler and the assembler - $(cat "$TMPDIR/compiler.weblog" "$TMPDIR/assembler.weblog")"
+fi
+
+echo "--- Pages and workers in Chrome ---"
+
+# lib/web.al on a page, a program in a worker of a page and a page without
+# a script of its own, in Chrome under a strict policy (lib/tests/
+# web_chrome.sh; without Chrome they say so and pass).  WEB_CHROME=0 leaves
+# them out.
+if [ "${WEB_CHROME:-1}" != "0" ]; then
+    ALANG_COMPILER="$COMPILER" DFVM_AS="$DFVM_AS" bash lib/tests/web_chrome.sh > "$TMPDIR/chrome.log" 2>&1
+    rc=$?
+    summary="$(grep -E "checks passed|no Chrome" "$TMPDIR/chrome.log" | tr '\n' ';' | sed 's/;$//')"
+    if [ $rc -eq 0 ]; then
+        pass "pages in Chrome ($summary)"
+    else
+        fail "pages in Chrome - $(grep FAIL "$TMPDIR/chrome.log" | head -5)"
+    fi
 fi
 
 echo ""

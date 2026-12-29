@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>lib/web.al in Chrome</title>
+</head>
+<body>
+<h1>lib/web.al in Chrome</h1>
+<p>State: <span id="state">running</span></p>
+<p>Passkey: <span id="cred"></span></p>
+<p>prf: <span id="prf1"></span> <span id="json1"></span> / <span id="prf2"></span> <span id="json2"></span>
+/ <span id="prf3"></span> <span id="json3"></span> / <span id="prf4"></span> <span id="json4"></span></p>
+<button id="again">Again</button>
+<p>Key: <span id="made"></span> <span id="mac"></span></p>
+<p id="failed" hidden>The program could not be started.</p>
+<script type="module" src="start.js" data-program="web_page_test.wasm" data-failed="#failed"></script>
+</body>
+</html>

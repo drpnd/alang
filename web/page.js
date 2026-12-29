@@ -8,6 +8,11 @@
 // The functions here are the `extern fn`s of lib/web.al.
 
 import { load } from "./alang.js";
+import { keyDrop, keyMac, keyMake } from "./keys.js";
+
+// The shared memory between a program in a worker and its helper: the
+// bytes of one answer, in pieces of this size.
+const WORKER_ROOM = 64 + (1 << 20);
 
 export class Page {
     constructor(document) {
@@ -28,6 +33,9 @@ export class Page {
         this.data = null;               // the bytes that web_kept found
         this.database = null;           // a promise of the IndexedDB "alang"
         this.passkey = null;            // the AbortController of the passkey request that waits
+        this.prf = null;                // the bytes of prf of the passkey being handled
+        this.workers = new Map();       // number -> { worker, helper, status }
+        this.nextWorker = 1;
     }
 
     number(element) {
@@ -110,13 +118,15 @@ export class Page {
         if (this.passkey) this.passkey.abort();
         const abort = new AbortController();
         this.passkey = abort;
-        const done = (ok, text) => {
+        const done = (ok, text, prf = null) => {
             if (this.passkey === abort) this.passkey = null;
             this.answer = text;
+            this.prf = prf;
             try {
                 this.call(f, ok);
             } finally {
                 this.answer = "";
+                this.prf = null;
             }
         };
         Promise.resolve().then(() => {
@@ -131,10 +141,71 @@ export class Page {
             return create ? navigator.credentials.create(request) : navigator.credentials.get(request);
         }).then((credential) => {
             if (!credential) throw new DOMException("no passkey", "NotAllowedError");
-            done(1, JSON.stringify(passkeyJSON(credential)));
+            done(1, JSON.stringify(passkeyJSON(credential)), passkeyPrf(credential));
         }, (error) => {
             done(0, (error && error.name ? error.name + ": " : "") + (error && error.message ? error.message : String(error)));
         });
+    }
+
+    // A program in a worker that may wait (web/worker.js), with its helper
+    // (web/worker-host.js) and the shared memory between them, when the page
+    // may have it.  f(w) is called for every message that it posts, and
+    // once when it ends.
+    startWorker(name, f) {
+        let url;
+        try {
+            url = new URL(name, this.document.baseURI);
+        } catch {
+            return 0;
+        }
+        if (globalThis.location && url.origin !== globalThis.location.origin) return 0;
+        const n = this.nextWorker++;
+        const isolated = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === "function";
+        const sab = isolated ? new SharedArrayBuffer(WORKER_ROOM) : null;
+        const w = { worker: null, helper: null, status: -1 };
+        const end = (status) => {
+            if (w.status !== -1) return;
+            w.status = status;
+            if (w.helper) w.helper.terminate();
+            w.worker.terminate();
+            this.call(f, n);
+        };
+        try {
+            const channel = new MessageChannel();
+            if (sab) {
+                w.helper = new Worker(new URL("./worker-host.js", import.meta.url), { type: "module" });
+                w.helper.postMessage({ start: true, sab, port: channel.port1 }, [channel.port1]);
+                w.helper.onerror = (e) => {
+                    console.error("the helper of a worker:", e.message);
+                    end(-2);
+                };
+            }
+            w.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+            w.worker.postMessage({ start: true, sab, port: channel.port2, program: url.href,
+                page: globalThis.location ? String(globalThis.location.href) : "" }, [channel.port2]);
+        } catch (e) {
+            console.error("web_worker:", e.message);
+            if (w.helper) w.helper.terminate();
+            return 0;
+        }
+        w.worker.onmessage = ({ data }) => {
+            if (data.message) {
+                this.message = data.message;
+                try {
+                    this.call(f, n);
+                } finally {
+                    this.message = null;
+                }
+            } else if ("end" in data) {
+                end(Number(data.end));
+            }
+        };
+        w.worker.onerror = (e) => {
+            console.error("a worker:", e.message);
+            end(-2);
+        };
+        this.workers.set(n, w);
+        return n;
     }
 
     time() { return Math.round(performance.now()); }
@@ -364,6 +435,32 @@ export class Page {
             web_passkey_create: (options, f) => page.passkeyRequest(true, options, false, f),
             web_passkey_get: (options, autofill, f) => page.passkeyRequest(false, options, autofill, f),
             web_passkey_cancel: () => { if (page.passkey) page.passkey.abort(); },
+            web_passkey_prf: (out) => {
+                const prf = page.prf;
+                if (!prf || out.length < prf.first.length) return 0;
+                out.set(prf.first);
+                if (prf.second && out.length >= prf.first.length + prf.second.length) {
+                    out.set(prf.second, prf.first.length);
+                    return prf.first.length + prf.second.length;
+                }
+                return prf.first.length;
+            },
+            web_key_make: (name, f) => {
+                keyMake(name).then((r) => r, () => -5).then((r) => page.call(f, r));
+            },
+            web_key_mac: (name, data, f) => {
+                keyMac(name, data.slice()).then((mac) => mac, () => undefined).then((mac) => {
+                    page.data = mac || null;
+                    try {
+                        page.call(f, mac ? 32 : mac === null ? 0 : -5);
+                    } finally {
+                        page.data = null;
+                    }
+                });
+            },
+            web_key_drop: (name, f) => {
+                keyDrop(name).then((r) => r, () => -5).then((r) => page.call(f, r));
+            },
             web_passkey_ready: (f) => {
                 const PKC = globalThis.PublicKeyCredential;
                 const ask = (fn) => (PKC && PKC[fn] ? PKC[fn]().then((yes) => yes, () => false) : Promise.resolve(false));
@@ -373,6 +470,25 @@ export class Page {
                         page.call(f, there ? 1 | (platform ? 2 : 0) | (autofill ? 4 : 0) : 0);
                     });
             },
+            web_worker: (name, f) => page.startWorker(name, f),
+            web_post: (n, data) => {
+                const w = page.workers.get(n);
+                if (!w || w.status !== -1) return false;
+                if (w.helper) w.helper.postMessage({ message: data.slice() });
+                return w.helper !== null;
+            },
+            web_worker_status: (n) => {
+                const w = page.workers.get(n);
+                return w ? w.status : -3;
+            },
+            web_worker_stop: (n) => {
+                const w = page.workers.get(n);
+                if (!w || w.status !== -1) return;
+                w.status = 137;
+                if (w.helper) w.helper.terminate();
+                w.worker.terminate();
+            },
+            web_isolated: () => globalThis.crossOriginIsolated === true,
             web_persist: (f) => {
                 const storage = globalThis.navigator && navigator.storage;
                 (storage && storage.persist ? storage.persist() : Promise.resolve(false))
@@ -403,17 +519,65 @@ function toB64u(buffer) {
 
 const passkeyList = (list) => (list || []).map((c) => ({ ...c, id: fromB64u(c.id) }));
 
+// The values of the extension prf (WebAuthn Level 3, "prf"): eval.first,
+// eval.second and those of evalByCredential, from base64url to bytes.
+function prfValues(values) {
+    const out = { first: fromB64u(values.first) };
+    if (values.second !== undefined) out.second = fromB64u(values.second);
+    return out;
+}
+
+function passkeyExtensions(extensions) {
+    if (!extensions || !extensions.prf) return extensions;
+    const prf = { ...extensions.prf };
+    if (prf.eval) prf.eval = prfValues(prf.eval);
+    if (prf.evalByCredential) {
+        prf.evalByCredential = Object.fromEntries(Object.entries(prf.evalByCredential).map(([id, v]) => [id, prfValues(v)]));
+    }
+    return { ...extensions, prf };
+}
+
 function passkeyCreation(o) {
-    return {
+    const out = {
         ...o,
         challenge: fromB64u(o.challenge),
         user: { ...o.user, id: fromB64u(o.user.id) },
         excludeCredentials: passkeyList(o.excludeCredentials),
     };
+    if (o.extensions) out.extensions = passkeyExtensions(o.extensions);
+    return out;
 }
 
 function passkeyRequestOptions(o) {
-    return { ...o, challenge: fromB64u(o.challenge), allowCredentials: passkeyList(o.allowCredentials) };
+    const out = { ...o, challenge: fromB64u(o.challenge), allowCredentials: passkeyList(o.allowCredentials) };
+    if (o.extensions) out.extensions = passkeyExtensions(o.extensions);
+    return out;
+}
+
+// The bytes of prf that a credential gives: { first, second } or null.
+function passkeyPrf(c) {
+    let results;
+    try {
+        results = c.getClientExtensionResults().prf;
+    } catch {
+        return null;
+    }
+    const r = results && results.results;
+    if (!r || !r.first) return null;
+    return { first: new Uint8Array(r.first), second: r.second ? new Uint8Array(r.second) : null };
+}
+
+// The results of the extensions as JSON: the bytes of prf as base64url.
+function extensionsJSON(results) {
+    const out = { ...results };
+    if (results.prf) {
+        out.prf = { ...results.prf };
+        if (results.prf.results) {
+            out.prf.results = { first: toB64u(results.prf.results.first) };
+            if (results.prf.results.second) out.prf.results.second = toB64u(results.prf.results.second);
+        }
+    }
+    return out;
 }
 
 // RegistrationResponseJSON or AuthenticationResponseJSON of a credential.
@@ -441,7 +605,7 @@ function passkeyJSON(c) {
         type: c.type,
         authenticatorAttachment: c.authenticatorAttachment ?? undefined,
         response,
-        clientExtensionResults: typeof c.getClientExtensionResults === "function" ? c.getClientExtensionResults() : {},
+        clientExtensionResults: typeof c.getClientExtensionResults === "function" ? extensionsJSON(c.getClientExtensionResults()) : {},
     };
 }
 

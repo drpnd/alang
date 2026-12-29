@@ -106,6 +106,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 | File | |
 |---|---|
 | `web.al` | the page of a web app (`web/page.js`) |
+| `web_worker.al` | a program in a worker of the page, which may wait: messages, connections, files that stay, locks, keys (`web/worker.js`) |
 | `ios.al` | the screen of an iOS app (`ios/AlangKit`) |
 | `mlx.al` | arrays on Apple's GPU with MLX (`tools/mlx`) |
 | `fuse.al` | file systems in user space (on macOS with `tools/fuse`) |

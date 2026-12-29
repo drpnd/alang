@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>lib/web_worker.al test</title>
+</head>
+<body>
+<h1>lib/web_worker.al test</h1>
+<p>Shared memory: <span id="isolated">?</span>, ticks: <span id="ticks">0</span>,
+state: <span id="state">running</span></p>
+<p>Last: <span id="last"></span></p>
+<input id="field">
+<ul id="said"></ul>
+<p id="failed" hidden>The program could not be started.</p>
+<script type="module" src="start.js" data-program="web_worker_page.wasm" data-failed="#failed"></script>
+</body>
+</html>

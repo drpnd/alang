@@ -123,6 +123,33 @@ same("close", [files.close(fd), files.close(fd), files.read(fd, buffer), files.w
 fd = files.create("c", 420);
 same("create", [files.write(fd, new Uint8Array(100000)), files.get("c").length, files.names()], [100000, 100000, ["a.txt", "c"]]);
 same("unlink", [files.unlink("c"), files.unlink("c")], [0, -2]);
+same("a path is plain", [files.open("/a.txt", 0) > 0, files.open("./x/../a.txt", 0) > 0], [true, true]);
+
+// directories, renames, new files and locks of MemoryFiles
+const dirs = new MemoryFiles({ "d/x": "1", "d/y": "22" });
+same("mkdir", [dirs.mkdir("e", 493), dirs.mkdir("e", 493), dirs.mkdir("d", 493), dirs.mkdir("f/g", 493)], [0, -17, -17, -2]);
+same("create_new", [dirs.create_new("d/x", 420), dirs.create_new("e", 420), dirs.create_new("d/z", 420) > 0], [-17, -17, true]);
+same("rename over a file", [dirs.rename("d/y", "d/x"), dirs.text("d/x"), dirs.get("d/y")], [0, "22", undefined]);
+same("rename of nothing", [dirs.rename("d/none", "d/q"), dirs.rename("d/x", "e")], [-2, -21]);
+same("rename of a folder", [dirs.rename("d", "e"), dirs.text("e/x"), dirs.isDir("d"), dirs.rename("e", "e/in")],
+    [0, "22", false, -22]);
+same("rmdir", [dirs.rmdir("e"), dirs.unlink("e"), dirs.rmdir("e/x"), dirs.mkdir("h", 493), dirs.rmdir("h"), dirs.rmdir("h")],
+    [-39, -21, -20, 0, 0, -2]);
+const room = new Uint8Array(64);
+fd = dirs.open("e", 0);
+const listed = [];
+for (let n = dirs.readdir(fd, room); n > 0; n = dirs.readdir(fd, room)) {
+    for (let at = 0; at < n; at += room[at + 16] | (room[at + 17] << 8)) {
+        let end = at + 19;
+        while (room[end] !== 0) end++;
+        listed.push(new TextDecoder().decode(room.subarray(at + 19, end)) + "/" + room[at + 18]);
+    }
+}
+same("readdir", [listed.join(" "), dirs.open("e", 1), dirs.readdir(fd, new Uint8Array(8))], ["x/8 z/8", -21, 0]);
+const l1 = dirs.open("e/x", 0), l2 = dirs.open("e/x", 0);
+same("flock", [dirs.flock(l1, 6), dirs.flock(l2, 6), dirs.flock(l2, 5), dirs.flock(l1, 8), dirs.flock(l2, 6)],
+    [0, -11, -11, 0, 0]);
+same("a lock ends with close", [dirs.close(l2), dirs.flock(l1, 6)], [0, 0]);
 same("the classes", [typeof App, new Exit(3).status], ["function", 3]);
 
 console.log(`${checks - failed} of ${checks} checks passed`);

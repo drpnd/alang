@@ -178,11 +178,44 @@ extern fn web_passkey_create(options: string, f: i64) needs(web)
 extern fn web_passkey_get(options: string, autofill: bool, f: i64) needs(web)
 extern fn web_passkey_cancel() needs(web)
 
+// Inside f of web_passkey_create or web_passkey_get: the bytes that the
+// extension prf gave (WebAuthn Level 3), when the options asked for it
+// ("extensions": {"prf": {"eval": {"first": "BASE64URL"}}}): its 32 bytes
+// of first go into out, and those of second behind them when out has room
+// for both; how many (32 or 64), 0 when there are none (an authenticator
+// or browser without prf, or out shorter than 32).  The same passkey with
+// the same eval.first gives the same 32 bytes each time, so they can be
+// half of a key that opens files: no script sees them unless the program
+// gives them away.  web_answer has them too, as base64url in the JSON
+// (clientExtensionResults.prf.results).
+extern fn web_passkey_prf(out: [u8]) (n: i64) needs(web)
+
 // What the browser has: f(bits), 0 when it has no passkeys (no WebAuthn,
 // or a page that is not https); else 1, plus 2 when this device has an
 // authenticator that verifies the user (Touch ID, Windows Hello), plus 4
 // when it offers passkeys in autofill.
 extern fn web_passkey_ready(f: i64) needs(web)
+
+// --- keys that the browser keeps ---
+//
+// A key of HMAC-SHA-256 that the browser makes and keeps for the site
+// (WebCrypto, not extractable, kept in its IndexedDB "alang-keys"): a
+// script of the site can make codes with it but never read it, so a copy
+// of the site's data alone gives nothing that needs the key.  A program in
+// a worker has the same functions as calls that wait (lib/web_worker.al),
+// so that the page never sees the codes.
+
+// Make the key of the name: f(1), f(0) when there is one of that name (it
+// is never replaced), f(-5) when the browser cannot.
+extern fn web_key_make(name: string, f: i64) needs(web)
+
+// HMAC-SHA-256 with the key of the name over data: f(32) with the 32
+// bytes in web_data (in that call only), f(0) when there is no such key,
+// f(-5) when the browser cannot.
+extern fn web_key_mac(name: string, data: [u8], f: i64) needs(web)
+
+// The key of the name is gone: f(1), f(0) when there was none.
+extern fn web_key_drop(name: string, f: i64) needs(web)
 
 // --- WebSocket ---
 
@@ -199,6 +232,38 @@ extern fn web_ws_send(ws: i64, data: [u8]) (r: bool) needs(web)
 extern fn web_ws_waiting(ws: i64) (r: i64) needs(web)
 extern fn web_ws_close(ws: i64) needs(web)
 extern fn web_message() (r: [u8]) needs(web)
+
+// --- a program in a worker, which may wait ---
+//
+// A page may never wait; a program in a worker of the page may.  It is a
+// program of its own (a .wasm of the same site, made with dfvm-as
+// --target=web) that imports lib/web_worker.al: it waits there for the
+// messages of the page and of connections, and keeps files of the
+// browser that stay.  Waiting needs shared memory, which a browser gives
+// only to a page whose server sends the two headers of cross-origin
+// isolation (web_isolated; docs/guide/hosts.md, "A program in a worker").
+
+// Start the program at the address name in a worker: its number, or 0
+// when it cannot be started (another site, no workers).  f(w) is called
+// for every message that the program posts, whose bytes web_message gives
+// in that call (a new slice that free gives back), and once more when it
+// has ended (web_worker_status is not -1 then).
+extern fn web_worker(name: string, f: i64) (w: i64) needs(web)
+
+// Send the bytes to the program in the worker w, which web_wait gives
+// them to: true, or false when it has ended or cannot wait.
+extern fn web_post(w: i64, data: [u8]) (r: bool) needs(web)
+
+// -1 while the program runs; its exit status when it has ended (137 after
+// web_worker_stop), -2 when it crashed (the reason is on the console).
+extern fn web_worker_status(w: i64) (r: i64) needs(web)
+
+// End the program in the worker now.
+extern fn web_worker_stop(w: i64) needs(web)
+
+// Whether the page has shared memory (crossOriginIsolated), which a
+// program in a worker needs to wait.
+extern fn web_isolated() (r: bool) needs(web)
 
 // --- the way back ---
 

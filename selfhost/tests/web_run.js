@@ -3,15 +3,19 @@
 //
 //   deno run -A selfhost/tests/web_run.js APP.wasm [ARGUMENT...]
 
-import { load } from "../../web/alang.js";
+import { dirents, load } from "../../web/alang.js";
 
-const ERRORS = [["NotFound", -2], ["PermissionDenied", -13], ["IsADirectory", -21]];
+const ERRORS = [["NotFound", -2], ["PermissionDenied", -13], ["IsADirectory", -21], ["AlreadyExists", -17],
+    ["NotADirectory", -20]];
+// the codes of the system that an error of deno carries
+const CODES = { ENOENT: -2, EACCES: -13, EEXIST: -17, EXDEV: -18, ENOTDIR: -20, EISDIR: -21, ENOTEMPTY: -39 };
 
 function attempt(f) {
     try {
         return f();
     } catch (e) {
-        for (const [name, n] of ERRORS) if (e instanceof Deno.errors[name]) return n;
+        if (e && CODES[e.code]) return CODES[e.code];
+        for (const [name, n] of ERRORS) if (Deno.errors[name] && e instanceof Deno.errors[name]) return n;
         return -5;
     }
 }
@@ -64,7 +68,57 @@ class RealFiles {
         const file = this.files.get(fd);
         return file ? attempt(() => (file.truncateSync(size), 0)) : -9;
     }
+    create_new(name, mode) {
+        return attempt(() => this.add(Deno.openSync(name, { write: true, createNew: true, mode })));
+    }
+    mkdir(name, mode) { return attempt(() => (Deno.mkdirSync(name, { mode }), 0)); }
+    rmdir(name) {
+        return attempt(() => {
+            if (!Deno.statSync(name).isDirectory) return -20;
+            Deno.removeSync(name);
+            return 0;
+        });
+    }
+    rename(from, to) { return attempt(() => (Deno.renameSync(from, to), 0)); }
+    flock(fd, how) {
+        const file = this.files.get(fd);
+        if (!file) return -9;
+        return attempt(() => {
+            if (how & 8) {
+                file.unlockSync();
+                return 0;
+            }
+            // deno has no lock that does not wait: a second holder waits
+            file.lockSync((how & 2) !== 0);
+            return 0;
+        });
+    }
 }
+
+// A directory open to read its entries: the descriptors of RealFiles take
+// it as a file with a list.
+RealFiles.prototype.openFile = RealFiles.prototype.open;
+RealFiles.prototype.open = function (name, access) {
+    try {
+        if (access === 0 && Deno.statSync(name).isDirectory) {
+            const list = [...Deno.readDirSync(name)].map((e) => [e.name, e.isDirectory ? 4 : e.isSymlink ? 10 : 8])
+                .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+            return this.add({ list, at: 0, close() {} });
+        }
+    } catch {
+        // as a file
+    }
+    return this.openFile(name, access);
+};
+RealFiles.prototype.readdir = function (fd, into) {
+    const dir = this.files.get(fd);
+    if (!dir) return -9;
+    if (!dir.list) return -20;
+    const [n, at] = dirents(dir.list, dir.at, into);
+    if (n === 0 && at < dir.list.length) return -22;
+    dir.at = at;
+    return n;
+};
 
 const encoder = new TextEncoder();
 function print(text, fd) {

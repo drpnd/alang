@@ -24,15 +24,65 @@ export class Exit extends Error {
     }
 }
 
-const EBADF = -9, EINVAL = -22, ENOENT = -2, ENOSYS = -38;
+// The error numbers of Linux, which the web uses too: what a system call
+// that fails gives, negative.
+export const Errors = {
+    ENOENT: -2, EBADF: -9, EAGAIN: -11, EACCES: -13, EBUSY: -16, EEXIST: -17, ENOTDIR: -20,
+    EISDIR: -21, EINVAL: -22, ENOSPC: -28, EPIPE: -32, ENOSYS: -38, ENOTEMPTY: -39,
+    ETIMEDOUT: -110, ECONNREFUSED: -111, EIO: -5,
+};
+const { EBADF, EINVAL, ENOENT, ENOSYS, EEXIST, EISDIR, ENOTDIR, ENOTEMPTY, EAGAIN } = Errors;
+
+// A path as the files of the web name it: its names between the slashes,
+// without "." and with ".." taken back ("/a/./b/../c" is "a/c"); "" is
+// the top.
+export function plainPath(name) {
+    const parts = [];
+    for (const part of String(name).split("/")) {
+        if (part === "" || part === ".") continue;
+        if (part === "..") parts.pop();
+        else parts.push(part);
+    }
+    return parts.join("/");
+}
+
+// The entries of a directory as getdents64 of Linux writes them (struct
+// linux_dirent64, which os_dir_next of lib/os.al reads on the web): the
+// number of the file, where the next one starts, the length of the entry
+// at +16, its kind at +18 (4 a directory, 8 a file), its name at +19 ended
+// by a zero byte, each entry rounded up to 8 bytes.  list is [[name,
+// kind]], from index at on; returns [bytes written, the next index].
+export function dirents(list, at, into) {
+    const encoder = new TextEncoder();
+    const view = new DataView(into.buffer, into.byteOffset, into.byteLength);
+    let n = 0;
+    while (at < list.length) {
+        const [name, kind] = list[at];
+        const bytes = encoder.encode(name);
+        const size = (19 + bytes.length + 1 + 7) & ~7;
+        if (n + size > into.length) break;
+        into.fill(0, n, n + size);
+        view.setBigUint64(n, BigInt(at + 1), true);
+        view.setBigInt64(n + 8, BigInt(at + 1), true);
+        view.setUint16(n + 16, size, true);
+        into[n + 18] = kind;
+        into.set(bytes, n + 19);
+        n += size;
+        at++;
+    }
+    return [n, at];
+}
 
 // Files in memory, for a page, which has no others.  Another object with
 // the same functions can take its place (the option fs).  Each function
 // returns what the system call of that name returns: a negative error
-// number when it fails.
+// number when it fails.  Directories are there when a file is in them, or
+// when mkdir made them.
 export class MemoryFiles {
     constructor(files = {}) {
         this.files = new Map();
+        this.dirs = new Set();
+        this.locks = new Map();     // name -> { alone: fd or 0, shared: Set of fds }
         this.open_ = new Map();
         this.next = 3;
         for (const [name, data] of Object.entries(files)) this.set(name, data);
@@ -40,10 +90,10 @@ export class MemoryFiles {
     // The contents of a file: text or bytes to set, bytes to get.
     set(name, data) {
         const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-        this.files.set(name, { bytes, size: bytes.length });
+        this.files.set(plainPath(name), { bytes, size: bytes.length });
     }
     get(name) {
-        const file = this.files.get(name);
+        const file = this.files.get(plainPath(name));
         return file && file.bytes.slice(0, file.size);
     }
     text(name) {
@@ -52,25 +102,150 @@ export class MemoryFiles {
     }
     names() { return [...this.files.keys()]; }
 
-    add(file) {
+    // A directory: the top, one that mkdir made, or one with a file in it.
+    isDir(path) {
+        if (path === "" || this.dirs.has(path)) return true;
+        const prefix = path + "/";
+        for (const name of this.files.keys()) if (name.startsWith(prefix)) return true;
+        for (const name of this.dirs) if (name.startsWith(prefix)) return true;
+        return false;
+    }
+    // The names and kinds of what is in the directory path.
+    entries(path) {
+        const prefix = path === "" ? "" : path + "/";
+        const found = new Map();
+        const look = (name, kind) => {
+            if (!name.startsWith(prefix) || name === path) return;
+            const rest = name.slice(prefix.length);
+            const slash = rest.indexOf("/");
+            if (slash < 0) found.set(rest, kind);
+            else found.set(rest.slice(0, slash), 4);
+        };
+        for (const name of this.files.keys()) look(name, 8);
+        for (const name of this.dirs) look(name, 4);
+        return [...found.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    }
+
+    add(file, path) {
         const fd = this.next++;
-        this.open_.set(fd, { file, at: 0 });
+        this.open_.set(fd, { file, path, at: 0 });
         return fd;
     }
     open(name, access) {
-        const file = this.files.get(name);
-        return file ? this.add(file) : ENOENT;
+        const path = plainPath(name);
+        const file = this.files.get(path);
+        if (file) return this.add(file, path);
+        if (this.isDir(path)) return access === 0 ? this.add(null, path) : EISDIR;
+        return ENOENT;
     }
     create(name, mode) {
+        const path = plainPath(name);
+        if (this.isDir(path)) return EISDIR;
         const file = { bytes: new Uint8Array(0), size: 0 };
-        this.files.set(name, file);
-        return this.add(file);
+        this.files.set(path, file);
+        return this.add(file, path);
     }
-    close(fd) { return this.open_.delete(fd) ? 0 : EBADF; }
-    unlink(name) { return this.files.delete(name) ? 0 : ENOENT; }
+    // A new file, or EEXIST when there is one (or a directory) of the name.
+    create_new(name, mode) {
+        const path = plainPath(name);
+        if (this.files.has(path) || this.isDir(path)) return EEXIST;
+        return this.create(path, mode);
+    }
+    close(fd) {
+        if (!this.open_.has(fd)) return EBADF;
+        this.flock(fd, 8);
+        this.open_.delete(fd);
+        return 0;
+    }
+    unlink(name) {
+        const path = plainPath(name);
+        if (!this.files.has(path) && this.isDir(path)) return EISDIR;
+        return this.files.delete(path) ? 0 : ENOENT;
+    }
+    mkdir(name, mode) {
+        const path = plainPath(name);
+        if (this.files.has(path) || this.isDir(path)) return EEXIST;
+        const slash = path.lastIndexOf("/");
+        if (slash > 0 && !this.isDir(path.slice(0, slash))) return ENOENT;
+        this.dirs.add(path);
+        return 0;
+    }
+    rmdir(name) {
+        const path = plainPath(name);
+        if (this.files.has(path)) return ENOTDIR;
+        if (!this.isDir(path) || path === "") return ENOENT;
+        if (this.entries(path).length > 0) return ENOTEMPTY;
+        this.dirs.delete(path);
+        return 0;
+    }
+    // The file or directory from is at to now; a file at to is replaced.
+    rename(from, to) {
+        const a = plainPath(from), b = plainPath(to);
+        if (this.files.has(a)) {
+            if (this.isDir(b) && !this.files.has(b)) return EISDIR;
+            if (a !== b) {
+                this.files.set(b, this.files.get(a));
+                this.files.delete(a);
+            }
+            return 0;
+        }
+        if (!this.isDir(a) || a === "") return ENOENT;
+        if (this.files.has(b)) return ENOTDIR;
+        if (b === a || b.startsWith(a + "/")) return a === b ? 0 : EINVAL;
+        if (this.isDir(b) && this.entries(b).length > 0) return ENOTEMPTY;
+        this.dirs.delete(b);
+        const move = (name) => b + name.slice(a.length);
+        for (const name of [...this.files.keys()]) {
+            if (name.startsWith(a + "/")) {
+                this.files.set(move(name), this.files.get(name));
+                this.files.delete(name);
+            }
+        }
+        for (const name of [...this.dirs]) {
+            if (name === a || name.startsWith(a + "/")) {
+                this.dirs.delete(name);
+                this.dirs.add(move(name));
+            }
+        }
+        return 0;
+    }
+    // The next entries of the open directory fd, as getdents64 gives them.
+    readdir(fd, into) {
+        const f = this.open_.get(fd);
+        if (!f) return EBADF;
+        if (f.file) return ENOTDIR;
+        if (!f.list) f.list = this.entries(f.path);
+        const [n, at] = dirents(f.list, f.at, into);
+        if (n === 0 && at < f.list.length) return EINVAL;
+        f.at = at;
+        return n;
+    }
+    // flock: 1 shared, 2 alone, 8 none, with 4 for "do not wait".  A page
+    // cannot wait, so a lock that another descriptor holds is EAGAIN.
+    flock(fd, how) {
+        const f = this.open_.get(fd);
+        if (!f) return EBADF;
+        let lock = this.locks.get(f.path);
+        if (!lock) {
+            lock = { alone: 0, shared: new Set() };
+            this.locks.set(f.path, lock);
+        }
+        if (lock.alone === fd) lock.alone = 0;
+        lock.shared.delete(fd);
+        if (how & 8) return 0;
+        if (how & 2) {
+            if (lock.alone !== 0 || lock.shared.size > 0) return EAGAIN;
+            lock.alone = fd;
+        } else {
+            if (lock.alone !== 0) return EAGAIN;
+            lock.shared.add(fd);
+        }
+        return 0;
+    }
     read(fd, into) {
         const f = this.open_.get(fd);
         if (!f) return EBADF;
+        if (!f.file) return EISDIR;
         const n = Math.max(0, Math.min(into.length, f.file.size - f.at));
         into.set(f.file.bytes.subarray(f.at, f.at + n));
         f.at += n;
@@ -79,6 +254,7 @@ export class MemoryFiles {
     write(fd, from) {
         const f = this.open_.get(fd);
         if (!f) return EBADF;
+        if (!f.file) return EISDIR;
         const end = f.at + from.length;
         if (end > f.file.bytes.length) {
             const bytes = new Uint8Array(Math.max(end, f.file.bytes.length * 2));
@@ -93,6 +269,7 @@ export class MemoryFiles {
     seek(fd, offset, from) {
         const f = this.open_.get(fd);
         if (!f) return EBADF;
+        if (!f.file) return EISDIR;
         const at = offset + (from === 1 ? f.at : from === 2 ? f.file.size : 0);
         if (at < 0) return EINVAL;
         f.at = at;
@@ -104,6 +281,7 @@ export class MemoryFiles {
     truncate(fd, size) {
         const f = this.open_.get(fd);
         if (!f) return EBADF;
+        if (!f.file) return EISDIR;
         if (size < 0) return EINVAL;
         if (size > f.file.bytes.length) {
             const bytes = new Uint8Array(size);
@@ -385,6 +563,13 @@ export class App {
             os_truncate: (fd, size) => (files.truncate ? files.truncate(fd, Number(size)) : ENOSYS),
             // what the program has used: only the most memory it has held,
             // the size of the memory of the module, at p + 32
+            os_create_new: (path, mode) => (files.create_new ? files.create_new(this.string(path), mode) : ENOSYS),
+            os_mkdir: (path, mode) => (files.mkdir ? files.mkdir(this.string(path), mode) : ENOSYS),
+            os_rmdir: (path) => (files.rmdir ? files.rmdir(this.string(path)) : ENOSYS),
+            os_rename: (from, to) => (files.rename ? files.rename(this.string(from), this.string(to)) : ENOSYS),
+            os_flock: (fd, how) => (files.flock ? files.flock(fd, how) : ENOSYS),
+            // the entries as getdents64 of Linux writes them (dirents)
+            os_readdir: (fd, p, n, place) => (files.readdir ? files.readdir(fd, this.bytes(p, n)) : ENOSYS),
             os_rusage: (p) => {
                 this.bytes(p, 144).fill(0);
                 new DataView(this.memory.buffer).setBigInt64((p >>> 0) + 32, BigInt(this.memory.buffer.byteLength), true);
