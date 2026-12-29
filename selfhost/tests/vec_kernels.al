@@ -14,7 +14,8 @@
 //        also the first source (2: the source is b; for 21, 0: the rows
 //        of w and the vector b made q8 by kernels 20 and 19, 1: the bytes
 //        from w and from a taken as q8 data); 22: the q8k vector of a; 23:
-//        the bytes of w as rows of Q4_K blocks times b made q8k
+//        the bytes of w as rows of Q4_K blocks times b made q8k; 24: of
+//        Q6_K blocks the same; 25: of Q4_0 blocks times b made q8
 // OUT    for a kernel with a result its 8 bytes; for the others the
 //        destination with 8 guard words of 4 bytes on each side (for 19
 //        and 20 the q8 vector, 4 nb + n bytes, in whole words)
@@ -193,6 +194,34 @@ fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same
     if kind == 21 { mut r = run_q8(dst, a, b, w, n, sbits, same) }
     if kind == 22 { mut r = __vec_f32_to_q8k(dst, a, n) }
     if kind == 23 { mut r = run_q4k(dst, b, w, n, sbits) }
+    if kind == 24 { mut r = run_q6k(dst, b, w, n, sbits) }
+    if kind == 25 { mut r = run_q40(dst, b, w, n, sbits) }
+}
+
+// Kernel 24: rows times cols of the Q6_K rows at w and b made q8k.
+fn run_q6k(dst: i64, b: i64, w: i64, rows: i64, cols: i64) (r: i64)
+{
+    if Q8MEM == 0 {
+        mut Q8MEM = __os_alloc(65536)
+    }
+    mut r = 0
+    if cols > 0 {
+        mut r = __vec_f32_to_q8k(Q8MEM + 1, b, cols)
+    }
+    mut r = __vec_matvec_q6k(dst, w, Q8MEM + 1, rows, cols)
+}
+
+// Kernel 25: rows times cols of the Q4_0 rows at w and b made q8.
+fn run_q40(dst: i64, b: i64, w: i64, rows: i64, cols: i64) (r: i64)
+{
+    if Q8MEM == 0 {
+        mut Q8MEM = __os_alloc(65536)
+    }
+    mut r = 0
+    if cols > 0 {
+        mut r = __vec_f32_to_q8(Q8MEM + 1, b, cols)
+    }
+    mut r = __vec_matvec_q4_0(dst, w, Q8MEM + 1, rows, cols)
 }
 
 // Kernel 23: rows times cols of the Q4_K rows at w and b made q8k.

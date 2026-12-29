@@ -1112,4 +1112,220 @@ vec_matvec_q4k_neon:
     mov x0, #0
     ret
 
+// vec_matvec_q6k(dst, w, x, rows, cols) and vec_matvec_q4_0(dst, w, x,
+// rows, cols): dfvm_vk_x64.s gives their steps; they are the same here.
+
+// One part of 16 values of a Q6_K block, in v26 (bytes), times the 16
+// bytes of x at x10 + \xoff, times its scale (lane \la of \sc), added
+// into the lanes of v0.  Every halfword of v1 sums 2 products (at most
+// 16002 in magnitude).
+.macro Q6K_PART sc la xoff
+    ldr q28, [x10, #\xoff]
+    smull v1.8h, v26.8b, v28.8b
+    smlal2 v1.8h, v26.16b, v28.16b
+    saddlp v1.4s, v1.8h
+    mla v0.4s, v1.4s, \sc\().s[\la]
+.endm
+
+// The 16 bytes \p of half \h: the parts 8 h + p, + 2, + 4 and + 6, whose
+// scales are lanes \la and \lb of \s0 and of \s1; v31 holds 0x0F and v30
+// 0x30 in every byte.
+.macro Q6K_QUARTER h p s0 s1 la lb
+    ldr q23, [x1, #(64 * \h + 16 * \p)]
+    ldr q24, [x1, #(64 * \h + 32 + 16 * \p)]
+    ldr q25, [x1, #(128 + 32 * \h + 16 * \p)]
+    and v26.16b, v23.16b, v31.16b
+    shl v27.16b, v25.16b, #4
+    and v27.16b, v27.16b, v30.16b
+    orr v26.16b, v26.16b, v27.16b
+    Q6K_PART \s0, \la, (128 * \h + 16 * \p)
+    and v26.16b, v24.16b, v31.16b
+    shl v27.16b, v25.16b, #2
+    and v27.16b, v27.16b, v30.16b
+    orr v26.16b, v26.16b, v27.16b
+    Q6K_PART \s0, \lb, (128 * \h + 32 + 16 * \p)
+    ushr v26.16b, v23.16b, #4
+    and v27.16b, v25.16b, v30.16b
+    orr v26.16b, v26.16b, v27.16b
+    Q6K_PART \s1, \la, (128 * \h + 64 + 16 * \p)
+    ushr v26.16b, v24.16b, #4
+    ushr v27.16b, v25.16b, #2
+    and v27.16b, v27.16b, v30.16b
+    orr v26.16b, v26.16b, v27.16b
+    Q6K_PART \s1, \lb, (128 * \h + 96 + 16 * \p)
+.endm
+
+// x1 goes over the blocks of the rows, x10 over those of x, x9 counts the
+// blocks of a row, x4 their number; the row's sum in s7.
+    .section .vk.23.0, "ax"
+    .globl vec_matvec_q6k_neon
+vec_matvec_q6k_neon:
+    cmp x3, #0
+    b.le 9f
+    cmp x4, #0
+    csel x4, xzr, x4, lt
+    lsr x4, x4, #8
+    movi v31.16b, #0x0f
+    movi v30.16b, #0x30
+4:
+    movi v7.4s, #0
+    mov x10, x2
+    mov x9, x4
+    cbz x9, 7f
+1:
+    // the 16 scales: as halfwords in v17 and v18, as words in v19 to v22
+    ldr q16, [x1, #192]
+    sxtl v17.8h, v16.8b
+    sxtl2 v18.8h, v16.16b
+    sxtl v19.4s, v17.4h
+    sxtl2 v20.4s, v17.8h
+    sxtl v21.4s, v18.4h
+    sxtl2 v22.4s, v18.8h
+    movi v0.4s, #0
+    Q6K_QUARTER 0, 0, v19, v20, 0, 2
+    Q6K_QUARTER 0, 1, v19, v20, 1, 3
+    Q6K_QUARTER 1, 0, v21, v22, 0, 2
+    Q6K_QUARTER 1, 1, v21, v22, 1, 3
+    addv s1, v0.4s
+    // less 32 times scale k times s[k]
+    ldp q23, q24, [x10, #256]
+    smull v25.4s, v23.4h, v17.4h
+    smlal2 v25.4s, v23.8h, v17.8h
+    smlal v25.4s, v24.4h, v18.4h
+    smlal2 v25.4s, v24.8h, v18.8h
+    addv s2, v25.4s
+    fmov w11, s1
+    fmov w12, s2
+    sub w11, w11, w12, lsl #5
+    scvtf s1, w11
+    ldr h3, [x1, #208]
+    fcvt s3, h3
+    ldr s4, [x10, #288]
+    fmul s3, s3, s4
+    fmul s3, s3, s1
+    fadd s7, s7, s3
+    add x1, x1, #210
+    add x10, x10, #304
+    subs x9, x9, #1
+    b.ne 1b
+7:
+    str s7, [x0], #4
+    subs x3, x3, #1
+    b.ne 4b
+9:
+    mov x0, #0
+    ret
+
+// The 4 sums of products of the Q4_0 block \k from x1 on and its 32 bytes
+// of x (from x12 on) into v\d; v31 holds 0x0F and v30 8 in every byte.
+// Every halfword of v29 sums 4 products (at most 4096 in magnitude).
+.macro Q40_BLOCK d k
+    ldur q24, [x1, #(18 * \k + 2)]
+    and v25.16b, v24.16b, v31.16b
+    ushr v26.16b, v24.16b, #4
+    sub v25.16b, v25.16b, v30.16b
+    sub v26.16b, v26.16b, v30.16b
+    ldp q27, q28, [x12, #(32 * \k)]
+    smull v29.8h, v25.8b, v27.8b
+    smlal2 v29.8h, v25.16b, v27.16b
+    smlal v29.8h, v26.8b, v28.8b
+    smlal2 v29.8h, v26.16b, v28.16b
+    saddlp v\d\().4s, v29.8h
+.endm
+
+// d of block \k (f16) into halfword \k of v24
+.macro Q40_D k
+    ldr h25, [x1, #(18 * \k)]
+    ins v24.h[\k], v25.h[0]
+.endm
+
+// x1 goes over the blocks of the rows, x11 over the scales of x, x12 over
+// its bytes, x13 counts; x9 holds the bytes of x.
+    .section .vk.24.0, "ax"
+    .globl vec_matvec_q4_0_neon
+vec_matvec_q4_0_neon:
+    cmp x3, #0
+    b.le 9f
+    cmp x4, #0
+    csel x4, xzr, x4, lt
+    lsr x4, x4, #5
+    add x9, x2, x4, lsl #2
+    movi v31.16b, #0x0f
+    movi v30.16b, #8
+4:
+    movi v0.4s, #0
+    movi v1.4s, #0
+    mov x11, x2
+    mov x12, x9
+    lsr x13, x4, #3
+    cbz x13, 2f
+1:
+    Q40_BLOCK 16, 0
+    Q40_BLOCK 17, 1
+    Q40_BLOCK 18, 2
+    Q40_BLOCK 19, 3
+    Q40_BLOCK 20, 4
+    Q40_BLOCK 21, 5
+    Q40_BLOCK 22, 6
+    Q40_BLOCK 23, 7
+    addp v16.4s, v16.4s, v17.4s
+    addp v18.4s, v18.4s, v19.4s
+    addp v20.4s, v20.4s, v21.4s
+    addp v22.4s, v22.4s, v23.4s
+    addp v16.4s, v16.4s, v18.4s
+    addp v20.4s, v20.4s, v22.4s
+    scvtf v16.4s, v16.4s
+    scvtf v20.4s, v20.4s
+    Q40_D 0
+    Q40_D 1
+    Q40_D 2
+    Q40_D 3
+    Q40_D 4
+    Q40_D 5
+    Q40_D 6
+    Q40_D 7
+    fcvtl v25.4s, v24.4h
+    fcvtl2 v26.4s, v24.8h
+    ldp q27, q28, [x11], #32
+    fmul v25.4s, v25.4s, v27.4s
+    fmul v26.4s, v26.4s, v28.4s
+    fmul v16.4s, v16.4s, v25.4s
+    fmul v20.4s, v20.4s, v26.4s
+    fadd v0.4s, v0.4s, v16.4s
+    fadd v1.4s, v1.4s, v20.4s
+    add x1, x1, #144
+    add x12, x12, #256
+    subs x13, x13, #1
+    b.ne 1b
+2:
+    // fold the 8 partial sums: j gets j + 4, then j + 2, then j + 1
+    fadd v0.4s, v0.4s, v1.4s
+    ext v1.16b, v0.16b, v0.16b, #8
+    fadd v0.4s, v0.4s, v1.4s
+    faddp s0, v0.2s
+    // the blocks that are left, one by one
+    and x13, x4, #7
+    cbz x13, 5f
+3:
+    Q40_BLOCK 16, 0
+    addv s16, v16.4s
+    scvtf s16, s16
+    ldr h24, [x1]
+    fcvt s24, h24
+    ldr s25, [x11], #4
+    fmul s24, s24, s25
+    fmul s16, s16, s24
+    fadd s0, s0, s16
+    add x1, x1, #18
+    add x12, x12, #32
+    subs x13, x13, #1
+    b.ne 3b
+5:
+    str s0, [x0], #4
+    subs x3, x3, #1
+    b.ne 4b
+9:
+    mov x0, #0
+    ret
+
     .section .note.GNU-stack, "", %progbits

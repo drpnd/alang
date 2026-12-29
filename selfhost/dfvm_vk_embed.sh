@@ -31,7 +31,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 AS="$ROOT/selfhost/dfvm_as/kernels.al"
-VK_LAST=22
+VK_LAST=24
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 

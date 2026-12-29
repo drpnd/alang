@@ -380,3 +380,58 @@ def q4k_dot(row, xq):
 def vec_matvec_q4k(rows, xq):
     """dst[r] for the rows of Q4_K blocks (bytes each) and x (q8k)."""
     return [q4k_dot(row, xq) for row in rows]
+
+
+def q6k_dot(row, xq):
+    """The dot product of a row of Q6_K blocks (bytes) with the q8k
+    blocks xq, or None (as q4k_dot)."""
+    total = 0.0
+    for b, xb in enumerate(xq):
+        blk = row[210 * b:210 * b + 210]
+        if xb is None:
+            return None
+        e, xbytes, xsums = xb
+        d = f16_value(blk[208] | blk[209] << 8)
+        if not _finite(d):
+            return None
+        sc = [v - 256 if v >= 128 else v for v in blk[192:208]]
+        q = [0] * 256
+        for h in range(2):
+            for l in range(32):
+                hb = blk[128 + 32 * h + l]
+                a, c = blk[64 * h + l], blk[64 * h + 32 + l]
+                q[128 * h + l] = (a & 15) | ((hb & 3) << 4)
+                q[128 * h + 32 + l] = (c & 15) | (((hb >> 2) & 3) << 4)
+                q[128 * h + 64 + l] = (a >> 4) | (((hb >> 4) & 3) << 4)
+                q[128 * h + 96 + l] = (c >> 4) | (((hb >> 6) & 3) << 4)
+        s = 0
+        for k in range(16):
+            s += sc[k] * (sum(q[16 * k + l] * xbytes[16 * k + l] for l in range(16)) - 32 * xsums[k])
+        total = f32(total + f32(f32(d * e) * f32(float(s))))
+    return total
+
+
+def vec_matvec_q6k(rows, xq):
+    """dst[r] for the rows of Q6_K blocks (bytes each) and x (q8k)."""
+    return [q6k_dot(row, xq) for row in rows]
+
+
+def q40_dot(row, xq, cols):
+    """The dot product of a row of Q4_0 blocks (bytes) with the q8 vector
+    xq (the steps of q8_dot), or None (as q8_dot, or a d that is an
+    infinity or NaN)."""
+    nb = cols // 32
+    scales, data = [], []
+    for j in range(nb):
+        blk = row[18 * j:18 * j + 18]
+        d = f16_value(blk[0] | blk[1] << 8)
+        if not _finite(d):
+            return None
+        scales.append(d)
+        data.extend([(v & 15) - 8 for v in blk[2:18]] + [(v >> 4) - 8 for v in blk[2:18]])
+    return q8_dot((scales, data), xq, cols)
+
+
+def vec_matvec_q4_0(rows, xq, cols):
+    """dst[r] for the rows of Q4_0 blocks (bytes each) and x (q8)."""
+    return [q40_dot(row, xq, cols) for row in rows]

@@ -39,7 +39,7 @@ SETS = 5
 KINDS = {"dot": 1, "sumsq": 2, "dotbf": 3, "sum": 4, "max": 5, "argmax": 6,
          "add": 7, "sub": 8, "mul": 9, "scale": 10, "axpy": 11, "sqrt": 12,
          "bf2f": 13, "fill": 14, "exp": 15, "tanh": 16, "gelu": 17,
-         "matvec": 18, "f2q8": 19, "bf2q8": 20, "mvq8": 21, "f2q8k": 22, "mvq4k": 23}
+         "matvec": 18, "f2q8": 19, "bf2q8": 20, "mvq8": 21, "f2q8k": 22, "mvq4k": 23, "mvq6k": 24, "mvq40": 25}
 SCALARS = [0.1, -3.5, 1e-3, 1.0, 0.0, 1e39, 3.0000000001]
 # every length up to 70 covers each count of elements left over after the
 # blocks of 32, 8 and 4; the others sit around the block sizes
@@ -59,6 +59,13 @@ Q8_MATRICES = [(1, 0), (0, 5), (-1, 3), (2, -5), (3, 1), (5, 31), (4, 32),
 # whole blocks of 256 values
 Q4K_MATRICES = [(1, 0), (0, 256), (-1, 256), (1, 256), (3, 256), (2, 512), (4, 1280), (2, 2560),
                 (3, 4096)]
+# Q6_K rows the same way (210 bytes for 256 values); Q4_0 rows (18 bytes
+# for 32 values) times b made q8: every count of whole blocks left over
+# after the groups of 8
+Q6K_MATRICES = [(1, 0), (0, 256), (-1, 256), (1, 256), (3, 256), (2, 512), (4, 1280), (2, 2560),
+                (2, 3584)]
+Q40_MATRICES = [(1, 0), (0, 32), (-1, 32), (1, 32), (3, 64), (2, 96), (2, 224), (2, 256), (3, 288),
+                (1, 480), (2, 512), (4, 800), (3, 1024), (2, 2560), (1, 4096)]
 
 
 def make_data(number):
@@ -156,6 +163,10 @@ def all_cases():
             out.append(("f2q8k", off, n, 0.0, 0))
         for rows, cols in Q4K_MATRICES:
             out.append(("mvq4k", off, rows, cols, 0))
+        for rows, cols in Q6K_MATRICES:
+            out.append(("mvq6k", off, rows, cols, 0))
+        for rows, cols in Q40_MATRICES:
+            out.append(("mvq40", off, rows, cols, 0))
     return out
 
 
@@ -212,7 +223,7 @@ def write_files(work):
         f.write(struct.pack("<4q", N, len(cases), out_size(cases), 0))
         for name, off, n, s, same in cases:
             bits = struct.unpack("<q", struct.pack("<d", s))[0]
-            if name in ("matvec", "mvq8", "mvq4k"):
+            if name in ("matvec", "mvq8", "mvq4k", "mvq6k", "mvq40"):
                 bits = s
             f.write(struct.pack("<5q", KINDS[name], off, n, bits, same))
     for number in range(SETS):
@@ -290,6 +301,18 @@ def expected(case, a, b, w):
         size = max(cols, 0) // 256 * 144
         rows = [wbytes[2 * off + r * size:2 * off + (r + 1) * size] for r in range(nn)]
         return ref.vec_matvec_q4k(rows, ref.vec_f32_to_q8k(b[off:off + max(cols, 0)]))
+    if name == "mvq6k":
+        cols = s
+        wbytes = struct.pack(f"<{len(w)}H", *w)
+        size = max(cols, 0) // 256 * 210
+        rows = [wbytes[2 * off + r * size:2 * off + (r + 1) * size] for r in range(nn)]
+        return ref.vec_matvec_q6k(rows, ref.vec_f32_to_q8k(b[off:off + max(cols, 0)]))
+    if name == "mvq40":
+        cols = s
+        wbytes = struct.pack(f"<{len(w)}H", *w)
+        size = max(cols, 0) // 32 * 18
+        rows = [wbytes[2 * off + r * size:2 * off + (r + 1) * size] for r in range(nn)]
+        return ref.vec_matvec_q4_0(rows, ref.vec_f32_to_q8(b[off:off + max(cols, 0)]), max(cols, 0))
     raise ValueError(name)
 
 

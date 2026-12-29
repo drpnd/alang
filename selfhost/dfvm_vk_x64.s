@@ -2197,6 +2197,544 @@ vec_matvec_q4k_sse2:
     xor eax, eax
     ret
 
+# vec_matvec_q6k(dst, w, x, rows, cols): dst[r] is the dot product of row
+# r of w, cols values as Q6_K blocks of llama.cpp (cols / 256 blocks of
+# 210 bytes), with the q8k vector x.  A Q6_K block: 128 bytes ql of the
+# low 4 bits of the values, 64 bytes qh of their high 2 bits, 16 scales
+# (signed bytes) and d (f16).  Value v of half h (v < 128) is, with l = v
+# mod 32 and i = v / 32, the low 4 bits of ql[64 h + l + 32 (i mod 2)]
+# (the low half of the byte for i < 2, the high half for i >= 2) and
+# above them bits 2 i and 2 i + 1 of qh[32 h + l], less 32; part k of a
+# block is its values 16 k to 16 k + 15.  For every block, in rising
+# order, with the block of x of the same values (bytes b, sums s, scale
+# e):
+#
+# 1. S = the sum over the parts k of scale k times (the sum of q * b over
+#    the part, q the value plus 32, less 32 times s[k]): a whole number,
+#    exact.
+# 2. term = (d * e) * S: d as f32 (exact), S made f32, each product one
+#    f32 rounding.
+# 3. sum = sum + term, from 0.
+#
+# Registers as in vec_matvec_q4k.
+
+# the values of half \h of the block (the offsets of its bytes) times the
+# bytes of x into \a: lane k of the low half the sum of part 8 \h + 2 k,
+# of the high half of part 8 \h + 2 k + 1; ymm15 holds 0x0F, ymm13 0x30
+# in every byte, ymm14 1 in every word; uses ymm2 to ymm8
+.macro Q6K_HALF_AVX h a
+    vmovdqu ymm2, [rsi + 64 * \h]
+    vmovdqu ymm3, [rsi + 64 * \h + 32]
+    vmovdqu ymm4, [rsi + 128 + 32 * \h]
+    vpand ymm5, ymm2, ymm15
+    vpsllw ymm6, ymm4, 4
+    vpand ymm6, ymm6, ymm13
+    vpor ymm5, ymm5, ymm6
+    vpmaddubsw ymm5, ymm5, [r10 + 128 * \h]
+    vpmaddwd ymm5, ymm5, ymm14
+    vpand ymm6, ymm3, ymm15
+    vpsllw ymm7, ymm4, 2
+    vpand ymm7, ymm7, ymm13
+    vpor ymm6, ymm6, ymm7
+    vpmaddubsw ymm6, ymm6, [r10 + 128 * \h + 32]
+    vpmaddwd ymm6, ymm6, ymm14
+    vphaddd ymm5, ymm5, ymm6
+    vpsrlw ymm6, ymm2, 4
+    vpand ymm6, ymm6, ymm15
+    vpand ymm7, ymm4, ymm13
+    vpor ymm6, ymm6, ymm7
+    vpmaddubsw ymm6, ymm6, [r10 + 128 * \h + 64]
+    vpmaddwd ymm6, ymm6, ymm14
+    vpsrlw ymm7, ymm3, 4
+    vpand ymm7, ymm7, ymm15
+    vpsrlw ymm8, ymm4, 2
+    vpand ymm8, ymm8, ymm13
+    vpor ymm7, ymm7, ymm8
+    vpmaddubsw ymm7, ymm7, [r10 + 128 * \h + 96]
+    vpmaddwd ymm7, ymm7, ymm14
+    vphaddd ymm6, ymm6, ymm7
+    vphaddd \a, ymm5, ymm6
+.endm
+
+    .section .vk.23.2, "ax"
+    .globl vec_matvec_q6k_avx2
+vec_matvec_q6k_avx2:
+    test rcx, rcx
+    jle 9f
+    test r8, r8
+    jg 2f
+    xor r8d, r8d
+2:
+    shr r8, 8
+    mov eax, 0x0F0F0F0F
+    vmovd xmm15, eax
+    vpbroadcastd ymm15, xmm15
+    vpcmpeqw ymm14, ymm14, ymm14
+    vpsrlw ymm14, ymm14, 15
+    mov eax, 0x30303030
+    vmovd xmm13, eax
+    vpbroadcastd ymm13, xmm13
+    # the order of the parts in the lanes of Q6K_HALF_AVX: 0 2 4 6 1 3 5 7
+    mov rax, 0x0705030106040200
+    vmovq xmm12, rax
+    mov rax, 0x0F0D0B090E0C0A08
+    vpinsrq xmm12, xmm12, rax, 1
+4:
+    vxorps xmm0, xmm0, xmm0
+    mov r10, rdx
+    mov r9, r8
+    test r9, r9
+    jz 7f
+1:
+    Q6K_HALF_AVX 0, ymm9
+    Q6K_HALF_AVX 1, ymm10
+    vmovdqu xmm2, [rsi + 192]
+    vpshufb xmm3, xmm2, xmm12
+    vpmovsxbd ymm4, xmm3
+    vpsrldq xmm3, xmm3, 8
+    vpmovsxbd ymm5, xmm3
+    vpmulld ymm9, ymm9, ymm4
+    vpmulld ymm10, ymm10, ymm5
+    vpaddd ymm9, ymm9, ymm10
+    # less 32 times scale k times s[k]
+    vpmovsxbw ymm2, xmm2
+    vpmaddwd ymm2, ymm2, [r10 + 256]
+    vpslld ymm2, ymm2, 5
+    vpsubd ymm9, ymm9, ymm2
+    vextracti128 xmm2, ymm9, 1
+    vpaddd xmm9, xmm9, xmm2
+    vphaddd xmm9, xmm9, xmm9
+    vphaddd xmm9, xmm9, xmm9
+    vcvtdq2ps xmm9, xmm9
+    vpinsrw xmm2, xmm2, word ptr [rsi + 208], 0
+    vcvtph2ps xmm2, xmm2
+    vmulss xmm2, xmm2, dword ptr [r10 + 288]
+    vmulss xmm2, xmm2, xmm9
+    vaddss xmm0, xmm0, xmm2
+    add rsi, 210
+    add r10, 304
+    dec r9
+    jnz 1b
+7:
+    vmovss [rdi], xmm0
+    add rdi, 4
+    dec rcx
+    jnz 4b
+9:
+    vzeroupper
+    xor eax, eax
+    ret
+
+# SSE2: part \k of the block, its 16 values in \q (bytes, changed), times
+# the scale in every word of xmm7, times the bytes of x, into the lanes
+# of xmm1; xmm14 holds 0; uses xmm9 to xmm11
+.macro Q6K_PART_SSE q k
+    movdqa xmm9, \q
+    punpcklbw xmm9, xmm14
+    punpckhbw \q, xmm14
+    pmullw xmm9, xmm7
+    pmullw \q, xmm7
+    movdqu xmm10, [r10 + 16 * \k]
+    movdqa xmm11, xmm10
+    punpcklbw xmm11, xmm11
+    psraw xmm11, 8
+    punpckhbw xmm10, xmm10
+    psraw xmm10, 8
+    pmaddwd xmm9, xmm11
+    pmaddwd \q, xmm10
+    paddd xmm1, xmm9
+    paddd xmm1, \q
+.endm
+
+# scale \k (a word of xmm2 for k < 8, of xmm3 for the others) into every
+# word of xmm7
+.macro Q6K_SCALE_SSE k
+    .if \k < 4
+    pshuflw xmm7, xmm2, (\k * 0x55)
+    punpcklqdq xmm7, xmm7
+    .elseif \k < 8
+    pshufhw xmm7, xmm2, ((\k - 4) * 0x55)
+    punpckhqdq xmm7, xmm7
+    .elseif \k < 12
+    pshuflw xmm7, xmm3, ((\k - 8) * 0x55)
+    punpcklqdq xmm7, xmm7
+    .else
+    pshufhw xmm7, xmm3, ((\k - 12) * 0x55)
+    punpckhqdq xmm7, xmm7
+    .endif
+.endm
+
+# the 16 bytes \p of half \h (p 0 or 1): the four parts 8 h + p, + 2, + 4
+# and + 6; xmm15 holds 0x0F, xmm13 0x30 in every byte
+.macro Q6K_QUARTER_SSE h p
+    movdqu xmm4, [rsi + 64 * \h + 16 * \p]
+    movdqu xmm5, [rsi + 64 * \h + 32 + 16 * \p]
+    movdqu xmm6, [rsi + 128 + 32 * \h + 16 * \p]
+    movdqa xmm8, xmm4
+    pand xmm8, xmm15
+    movdqa xmm12, xmm6
+    psllw xmm12, 4
+    pand xmm12, xmm13
+    por xmm8, xmm12
+    Q6K_SCALE_SSE (8 * \h + \p)
+    Q6K_PART_SSE xmm8, (8 * \h + \p)
+    movdqa xmm8, xmm5
+    pand xmm8, xmm15
+    movdqa xmm12, xmm6
+    psllw xmm12, 2
+    pand xmm12, xmm13
+    por xmm8, xmm12
+    Q6K_SCALE_SSE (8 * \h + 2 + \p)
+    Q6K_PART_SSE xmm8, (8 * \h + 2 + \p)
+    movdqa xmm8, xmm4
+    psrlw xmm8, 4
+    pand xmm8, xmm15
+    movdqa xmm12, xmm6
+    pand xmm12, xmm13
+    por xmm8, xmm12
+    Q6K_SCALE_SSE (8 * \h + 4 + \p)
+    Q6K_PART_SSE xmm8, (8 * \h + 4 + \p)
+    movdqa xmm8, xmm5
+    psrlw xmm8, 4
+    pand xmm8, xmm15
+    movdqa xmm12, xmm6
+    psrlw xmm12, 2
+    pand xmm12, xmm13
+    por xmm8, xmm12
+    Q6K_SCALE_SSE (8 * \h + 6 + \p)
+    Q6K_PART_SSE xmm8, (8 * \h + 6 + \p)
+.endm
+
+    .section .vk.23.1, "ax"
+    .globl vec_matvec_q6k_sse2
+vec_matvec_q6k_sse2:
+    test rcx, rcx
+    jle 9f
+    test r8, r8
+    jg 2f
+    xor r8d, r8d
+2:
+    shr r8, 8
+    CONST4_SSE xmm15, 0x0F0F0F0F
+    pxor xmm14, xmm14
+4:
+    xorps xmm0, xmm0
+    mov r10, rdx
+    mov r9, r8
+    test r9, r9
+    jz 7f
+1:
+    CONST4_SSE xmm13, 0x30303030
+    # the 16 scales as words: 0 .. 7 in xmm2, 8 .. 15 in xmm3
+    movdqu xmm3, [rsi + 192]
+    movdqa xmm2, xmm3
+    punpcklbw xmm2, xmm2
+    psraw xmm2, 8
+    punpckhbw xmm3, xmm3
+    psraw xmm3, 8
+    pxor xmm1, xmm1
+    Q6K_QUARTER_SSE 0, 0
+    Q6K_QUARTER_SSE 0, 1
+    Q6K_QUARTER_SSE 1, 0
+    Q6K_QUARTER_SSE 1, 1
+    # less 32 times scale k times s[k]
+    movdqu xmm4, [r10 + 256]
+    pmaddwd xmm4, xmm2
+    movdqu xmm5, [r10 + 272]
+    pmaddwd xmm5, xmm3
+    paddd xmm4, xmm5
+    pslld xmm4, 5
+    psubd xmm1, xmm4
+    HSUM_SSE xmm1, xmm2
+    cvtdq2ps xmm1, xmm1
+    movzx eax, word ptr [rsi + 208]
+    movd xmm2, eax
+    F16_SSE xmm3, xmm2
+    mulss xmm3, dword ptr [r10 + 288]
+    mulss xmm3, xmm1
+    addss xmm0, xmm3
+    add rsi, 210
+    add r10, 304
+    dec r9
+    jnz 1b
+7:
+    movss [rdi], xmm0
+    add rdi, 4
+    dec rcx
+    jnz 4b
+9:
+    xor eax, eax
+    ret
+
+# vec_matvec_q4_0(dst, w, x, rows, cols): dst[r] is the dot product of
+# row r of w, cols values (a multiple of 32) as Q4_0 blocks of llama.cpp
+# (cols / 32 blocks of 18 bytes: d (f16) and 16 bytes; value j of a block
+# is d * ((byte j mod 16 & 15) - 8), the low half of the byte for j < 16
+# and the high half for the others), with the q8 vector x of cols values
+# (vec_f32_to_q8): the steps and the order of vec_matvec_q8, with d (as
+# f32, exact) for the scale of the row's block and the values less 8 for
+# its bytes.
+#
+# Registers: rsi goes over the blocks of the rows, rax (AVX2) or r9 (SSE2,
+# whose constants are made in eax) over the scales of x and r11 over its
+# bytes, r9 (AVX2) holds the bytes of x, r10 counts.
+
+# the 8 sums of products of block \k from rsi on into \d; ymm15 holds
+# 0x0F and ymm14 8 in every byte, ymm13 1 in every word; uses ymm9, ymm10
+.macro Q40_BLOCK_AVX d k
+    vmovdqu xmm9, [rsi + 18 * \k + 2]
+    vpsrlw xmm10, xmm9, 4
+    vpand xmm9, xmm9, xmm15
+    vpand xmm10, xmm10, xmm15
+    vinserti128 ymm9, ymm9, xmm10, 1
+    vpsubb ymm9, ymm9, ymm14
+    vmovdqu ymm10, [r11 + 32 * \k]
+    vpsignb ymm10, ymm10, ymm9
+    vpabsb ymm9, ymm9
+    vpmaddubsw ymm9, ymm9, ymm10
+    vpmaddwd \d, ymm9, ymm13
+.endm
+
+    .section .vk.24.2, "ax"
+    .globl vec_matvec_q4_0_avx2
+vec_matvec_q4_0_avx2:
+    test rcx, rcx
+    jle 9f
+    test r8, r8
+    jg 2f
+    xor r8d, r8d
+2:
+    shr r8, 5
+    lea r9, [rdx + r8 * 4]
+    mov eax, 0x0F0F0F0F
+    vmovd xmm15, eax
+    vpbroadcastd ymm15, xmm15
+    mov eax, 0x08080808
+    vmovd xmm14, eax
+    vpbroadcastd ymm14, xmm14
+    vpcmpeqw ymm13, ymm13, ymm13
+    vpsrlw ymm13, ymm13, 15
+4:
+    vxorps xmm0, xmm0, xmm0
+    mov rax, rdx
+    mov r11, r9
+    mov r10, r8
+    shr r10, 3
+    jz 2f
+3:
+    Q40_BLOCK_AVX ymm1, 0
+    Q40_BLOCK_AVX ymm2, 1
+    Q40_BLOCK_AVX ymm3, 2
+    Q40_BLOCK_AVX ymm4, 3
+    Q40_BLOCK_AVX ymm5, 4
+    Q40_BLOCK_AVX ymm6, 5
+    Q40_BLOCK_AVX ymm7, 6
+    Q40_BLOCK_AVX ymm8, 7
+    vphaddd ymm1, ymm1, ymm2
+    vphaddd ymm3, ymm3, ymm4
+    vphaddd ymm1, ymm1, ymm3
+    vphaddd ymm5, ymm5, ymm6
+    vphaddd ymm7, ymm7, ymm8
+    vphaddd ymm5, ymm5, ymm7
+    vperm2i128 ymm2, ymm1, ymm5, 0x20
+    vperm2i128 ymm3, ymm1, ymm5, 0x31
+    vpaddd ymm2, ymm2, ymm3
+    vcvtdq2ps ymm2, ymm2
+    # the d of the 8 blocks
+    vpxor xmm3, xmm3, xmm3
+    vpinsrw xmm3, xmm3, word ptr [rsi], 0
+    vpinsrw xmm3, xmm3, word ptr [rsi + 18], 1
+    vpinsrw xmm3, xmm3, word ptr [rsi + 36], 2
+    vpinsrw xmm3, xmm3, word ptr [rsi + 54], 3
+    vpinsrw xmm3, xmm3, word ptr [rsi + 72], 4
+    vpinsrw xmm3, xmm3, word ptr [rsi + 90], 5
+    vpinsrw xmm3, xmm3, word ptr [rsi + 108], 6
+    vpinsrw xmm3, xmm3, word ptr [rsi + 126], 7
+    vcvtph2ps ymm3, xmm3
+    vmulps ymm3, ymm3, [rax]
+    vmulps ymm2, ymm2, ymm3
+    vaddps ymm0, ymm0, ymm2
+    add rsi, 144
+    add rax, 32
+    add r11, 256
+    dec r10
+    jnz 3b
+2:
+    vextractf128 xmm1, ymm0, 1
+    vaddps xmm0, xmm0, xmm1
+    vmovhlps xmm1, xmm1, xmm0
+    vaddps xmm0, xmm0, xmm1
+    vpshufd xmm1, xmm0, 0x55
+    vaddss xmm0, xmm0, xmm1
+    # the blocks that are left, one by one
+    mov r10, r8
+    and r10, 7
+    jz 5f
+6:
+    Q40_BLOCK_AVX ymm1, 0
+    vextracti128 xmm2, ymm1, 1
+    vpaddd xmm1, xmm1, xmm2
+    vpshufd xmm2, xmm1, 0x4E
+    vpaddd xmm1, xmm1, xmm2
+    vpshufd xmm2, xmm1, 0xB1
+    vpaddd xmm1, xmm1, xmm2
+    vcvtdq2ps xmm1, xmm1
+    vpinsrw xmm2, xmm2, word ptr [rsi], 0
+    vcvtph2ps xmm2, xmm2
+    vmulss xmm2, xmm2, dword ptr [rax]
+    vmulss xmm1, xmm1, xmm2
+    vaddss xmm0, xmm0, xmm1
+    add rsi, 18
+    add rax, 4
+    add r11, 32
+    dec r10
+    jnz 6b
+5:
+    vmovss [rdi], xmm0
+    add rdi, 4
+    dec rcx
+    jnz 4b
+9:
+    vzeroupper
+    xor eax, eax
+    ret
+
+# SSE2: the 4 sums of products of block \k from rsi on into \d (whole
+# numbers whose sum is the block's); xmm15 holds 0x0F in every byte, xmm14
+# 0, xmm13 8 in every word; uses xmm9 to xmm12
+.macro Q40_BLOCK_SSE d k
+    movdqu xmm9, [rsi + 18 * \k + 2]
+    movdqa xmm10, xmm9
+    psrlw xmm10, 4
+    pand xmm9, xmm15
+    pand xmm10, xmm15
+    # the values 0 .. 15 as words, less 8
+    movdqa \d, xmm9
+    punpcklbw \d, xmm14
+    punpckhbw xmm9, xmm14
+    psubw \d, xmm13
+    psubw xmm9, xmm13
+    movdqu xmm11, [r11 + 32 * \k]
+    movdqa xmm12, xmm11
+    punpcklbw xmm12, xmm12
+    psraw xmm12, 8
+    punpckhbw xmm11, xmm11
+    psraw xmm11, 8
+    pmaddwd \d, xmm12
+    pmaddwd xmm9, xmm11
+    paddd \d, xmm9
+    movdqa xmm9, xmm10
+    punpcklbw xmm9, xmm14
+    punpckhbw xmm10, xmm14
+    psubw xmm9, xmm13
+    psubw xmm10, xmm13
+    movdqu xmm11, [r11 + 32 * \k + 16]
+    movdqa xmm12, xmm11
+    punpcklbw xmm12, xmm12
+    psraw xmm12, 8
+    punpckhbw xmm11, xmm11
+    psraw xmm11, 8
+    pmaddwd xmm9, xmm12
+    pmaddwd xmm10, xmm11
+    paddd \d, xmm9
+    paddd \d, xmm10
+.endm
+
+# the d of 4 blocks from rsi + 18 \k as f32 into \d; uses eax, xmm9 to
+# xmm13 (xmm13 is 8 in every word again behind it)
+.macro Q40_D4_SSE d k
+    pxor xmm8, xmm8
+    pinsrw xmm8, word ptr [rsi + 18 * \k], 0
+    pinsrw xmm8, word ptr [rsi + 18 * \k + 18], 2
+    pinsrw xmm8, word ptr [rsi + 18 * \k + 36], 4
+    pinsrw xmm8, word ptr [rsi + 18 * \k + 54], 6
+    F16_SSE \d, xmm8
+    CONST4_SSE xmm13, 0x00080008
+.endm
+
+    .section .vk.24.1, "ax"
+    .globl vec_matvec_q4_0_sse2
+vec_matvec_q4_0_sse2:
+    test rcx, rcx
+    jle 9f
+    test r8, r8
+    jg 2f
+    xor r8d, r8d
+2:
+    shr r8, 5
+    CONST4_SSE xmm15, 0x0F0F0F0F
+    pxor xmm14, xmm14
+    CONST4_SSE xmm13, 0x00080008
+4:
+    xorps xmm0, xmm0
+    xorps xmm1, xmm1
+    mov r9, rdx
+    lea r11, [rdx + r8 * 4]
+    mov r10, r8
+    shr r10, 3
+    jz 2f
+3:
+    Q40_BLOCK_SSE xmm2, 0
+    Q40_BLOCK_SSE xmm3, 1
+    Q40_BLOCK_SSE xmm4, 2
+    Q40_BLOCK_SSE xmm5, 3
+    Q8_TRANSPOSE_ADD xmm2, xmm3, xmm4, xmm5
+    cvtdq2ps xmm2, xmm2
+    Q40_D4_SSE xmm6, 0
+    movups xmm7, [r9]
+    mulps xmm6, xmm7
+    mulps xmm2, xmm6
+    addps xmm0, xmm2
+    Q40_BLOCK_SSE xmm2, 4
+    Q40_BLOCK_SSE xmm3, 5
+    Q40_BLOCK_SSE xmm4, 6
+    Q40_BLOCK_SSE xmm5, 7
+    Q8_TRANSPOSE_ADD xmm2, xmm3, xmm4, xmm5
+    cvtdq2ps xmm2, xmm2
+    Q40_D4_SSE xmm6, 4
+    movups xmm7, [r9 + 16]
+    mulps xmm6, xmm7
+    mulps xmm2, xmm6
+    addps xmm1, xmm2
+    add rsi, 144
+    add r9, 32
+    add r11, 256
+    dec r10
+    jnz 3b
+2:
+    addps xmm0, xmm1
+    movhlps xmm1, xmm0
+    addps xmm0, xmm1
+    pshufd xmm1, xmm0, 0x55
+    addss xmm0, xmm1
+    mov r10, r8
+    and r10, 7
+    jz 5f
+6:
+    Q40_BLOCK_SSE xmm2, 0
+    HSUM_SSE xmm2, xmm3
+    cvtdq2ps xmm2, xmm2
+    movzx eax, word ptr [rsi]
+    movd xmm3, eax
+    F16_SSE xmm4, xmm3
+    CONST4_SSE xmm13, 0x00080008
+    mulss xmm4, dword ptr [r9]
+    mulss xmm2, xmm4
+    addss xmm0, xmm2
+    add rsi, 18
+    add r9, 4
+    add r11, 32
+    dec r10
+    jnz 6b
+5:
+    movss [rdi], xmm0
+    add rdi, 4
+    dec rcx
+    jnz 4b
+9:
+    xor eax, eax
+    ret
+
 # --------------------------------------------------- processor check
 #
 # Routine 13: 2 in eax when the processor has AVX2 and F16C (the half
