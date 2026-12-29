@@ -427,7 +427,8 @@ if [ "${WEB_CHROME:-1}" != "0" ]; then
     if [ $rc -eq 0 ]; then
         pass "pages in Chrome ($summary)"
     else
-        fail "pages in Chrome - $(grep FAIL "$TMPDIR/chrome.log" | head -5)"
+        # each FAIL with the lines after it (the stack of an exception)
+        fail "pages in Chrome - $(grep -A6 FAIL "$TMPDIR/chrome.log" | head -24)"
     fi
 fi
 
