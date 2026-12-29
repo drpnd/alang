@@ -1109,7 +1109,9 @@ fn graph_run() (r: i64) {
         __sched_set_workers(g_gr_q, w)
         // a part waits for its daemon as well; alone, a graph in which
         // every node waits has come to its end
-        if g_gr_part == 0 && g_gr_keep == 0 { __mem_store(g_gr_q + 88, 1) }
+        // (with checkpoints graph_ckpointer looks for that, and holds the
+        // sources at times, whose wait is no end)
+        if g_gr_part == 0 && g_gr_keep == 0 && g_gr_ckw == 0 { __mem_store(g_gr_q + 88, 1) }
         mut r = graph_live_start()
         mut i = __sched_run(g_gr_q)
         mut r = graph_live_stop()

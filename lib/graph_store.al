@@ -289,9 +289,22 @@ coro graph_store_source(io: *GraphStoreIo) {
     let s: i64 = 0
     let o: StoreObj
     let open: bool = true
-    match graph_store_open(io) {
-        Ok(got) => { mut o = got },
-        Err(e) => { mut s = graph_store_fail(p, e) },
+    if p.ckon == 1 && p.keep != 0 {
+        // from a checkpoint (lib/graph/checkpoint.al): the object that the
+        // name held then, on from the value that was not sent
+        let was: *StoreObj = p.keep
+        mut o = *was
+    } else {
+        match graph_store_open(io) {
+            Ok(got) => { mut o = got },
+            Err(e) => { mut s = graph_store_fail(p, e) },
+        }
+        // what a checkpoint keeps: the object, and in p.ckpos the number
+        // of the next value
+        let keep: *StoreObj = __malloc(__size_of(StoreObj))
+        if keep == 0 { mut s = graph_fail("not enough memory") }
+        mut *keep = o
+        mut p.keep = i64(keep)
     }
     if io.form == 0 {
         let at: i64 = 0
@@ -300,14 +313,19 @@ coro graph_store_source(io: *GraphStoreIo) {
             Err(e) => { mut s = graph_store_fail(p, e) },
         }
         let n: i64 = o.len / io.bytes
-        let i: i64 = 0
+        let i: i64 = p.ckpos
         while i < n && open {
+            // a checkpoint holds the sources here
+            if g_gr_ckw != 0 {
+                while __atomic_load(g_gr_ckw) != 0 { mut s = __chan_wait_recv(__mem_load(g_gr_ckw + 8)) }
+            }
             let v: i64 = graph_store_word(io, at + i * io.bytes)
             if __chan_send_b(to, v) != 1 {
                 mut s = graph_drop_out(p, v)
                 mut open = false
             }
             mut i = i + 1
+            mut p.ckpos = i
         }
         if o.len > 0 { store_unmap(o) }
     } else {
@@ -317,8 +335,11 @@ coro graph_store_source(io: *GraphStoreIo) {
             Err(e) => { mut s = graph_store_fail(p, e) },
         }
         let n: i64 = t.count()
-        let i: i64 = 0
+        let i: i64 = p.ckpos
         while i < n && open {
+            if g_gr_ckw != 0 {
+                while __atomic_load(g_gr_ckw) != 0 { mut s = __chan_wait_recv(__mem_load(g_gr_ckw + 8)) }
+            }
             let v: i64 = 0
             match graph_store_entry(io, t, i) {
                 Ok(w) => { mut v = w },
@@ -329,6 +350,7 @@ coro graph_store_source(io: *GraphStoreIo) {
                 mut open = false
             }
             mut i = i + 1
+            mut p.ckpos = i
         }
         t.free()
     }

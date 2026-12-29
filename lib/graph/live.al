@@ -548,6 +548,7 @@ fn graph_stats() (r: i64) {
         mut r = buf_num(b, (graph_share(k, 0, 1) + 5) / 10)
         mut r = buf_str(b, "% of the time while others wait\n")
     }
+    if g_gr_ckw != 0 { mut r = graph_ck_stats(b) }
     mut r = graph_write(2, buf_ptr(b), buf_len(b))
     mut r = buf_free(b)
 }
