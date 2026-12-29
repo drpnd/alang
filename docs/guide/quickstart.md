@@ -742,6 +742,23 @@ curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/jso
     -d '{"model": "gemma", "messages": [{"role": "user", "content": "Hello!"}]}'
 ```
 
+A whole file goes into one message between `"""` marks, and
+`--max-pos 131072` gives the model room for all of Gemma 4's context:
+
+```bash
+{ echo '"""'; cat "$ALANG_HOME/docs/guide/install.md"
+  echo 'Which command updates the tools after a git pull? Answer in one plain sentence.'
+  echo '"""'; } | /tmp/llm $M --chat --backend mlx --max-pos 131072
+```
+
+```text
+> Run `bash docs/guide/install.sh` again.
+```
+
+On an M5 Max the GPU reads the 11,800 tokens or so of that page in 9 s
+and then writes 40 tokens a second; a prompt of 131,000 tokens takes
+165 s.
+
 - On the terminal the chat reads with the keys of a shell: the arrows,
   Ctrl-A, Ctrl-E, Ctrl-W, Up and Ctrl-R for the messages before. Enter
   sends the message; Alt-Enter, Ctrl-J or a `\` at the end of the line
@@ -762,7 +779,7 @@ curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/jso
 - A conversation has room for 4096 positions; `--max-pos 131072` gives
   Gemma 4 all of its context. The cache of keys and values is bf16 and
   E4B's takes 2 GiB at that length, beside the 4.9 GiB of its 8-bit
-  weights.
+  weights (`--cache f32` keeps it f32, twice the memory).
 - A Qwen 3.5 model thinks before it answers; `--think off` has it answer
   at once.
 - A program in alang asks the server, or any other model, with
@@ -797,11 +814,11 @@ memory, the options and the tests; `examples/llm/gemma4/` has
 | run a mail server: SMTP and IMAP over Maildirs, the users in LDAP | [serving mailboxes](libraries.md#serving-mailboxes-imap), [mailboxes on the disk](libraries.md#mailboxes-on-the-disk-mbox-maildir-mh), [LDAP](libraries.md#directories-ldap), [examples/mail](../../examples/mail/README.md) |
 | ask a language model, give it tools, put it in front of people | [agents and bots](libraries.md#agents-and-bots), [examples/agent](../../examples/agent/README.md) |
 | let a model read a mailbox, summarize the mail and keep the list of what it asks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
-| run a language model on the CPU or Apple's GPU (Gemma 4, GLM, DeepSeek, Llama, Qwen, Qwen 3.5) | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
+| run a language model on the CPU or Apple's GPU (Gemma 4, GLM, DeepSeek, Llama, Qwen, Qwen 3.5), with Gemma 4's 128K positions of context | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
 | compute with arrays on Apple's GPU, write kernels of Metal | [MLX and Metal](libraries.md#apples-gpu-mlx-and-metal), [examples/mlx](../../examples/mlx/README.md) |
 | answer for a tree of files that the kernel mounts | [file systems in user space](libraries.md#file-systems-in-user-space-fuse), [examples/fuse](../../examples/fuse/README.md) |
-| keep data as objects named by their hash, remember the calls of a graph (`memo`), hand large data between machines | [the store](libraries.md#the-store-objects-and-names), [the store in a graph](libraries.md#the-store-in-a-graph-sources-sinks-and-memo), [examples/store](../../examples/store/README.md), [references to objects](distributed.md#large-data-references-to-objects) |
-| run graphs over several machines with `dfvmd`, in a network of daemons with certificates | [install](install.md#dfvmd-first-start), [an overlay network](install.md#dfvmd-an-overlay-network-with-certificates), [distributed graphs](distributed.md) |
+| keep data as objects named by their hash, remember the calls of a graph (`memo`, also on a group of hosts), hand large data between machines and keep it when a host is lost | [the store](libraries.md#the-store-objects-and-names), [the store in a graph](libraries.md#the-store-in-a-graph-sources-sinks-and-memo), [examples/store](../../examples/store/README.md), [references to objects](distributed.md#large-data-references-to-objects) |
+| run graphs over several machines with `dfvmd`, in a network of daemons with certificates and names of the store that all of them share | [install](install.md#dfvmd-first-start), [an overlay network](install.md#dfvmd-an-overlay-network-with-certificates), [distributed graphs](distributed.md) |
 | find a crash, time a program, see where the time goes, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [where the time goes](debugging.md#where-the-time-goes), [testing](debugging.md#testing-a-program) |
 
 These pages are also built as HTML, with a menu and a search:

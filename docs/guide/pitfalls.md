@@ -279,6 +279,10 @@ each is an error with its line:
   compiler ... was built from other sources`): a word of the guide that
   the compiler refuses is then likely newer than the compiler
   ([install](install.md#updating)).
+- A running `dfvmd` stays the version it was started as, and the daemons
+  of one graph must be of one version: after an update, start every
+  daemon of your graphs again, the standby and the relays too
+  ([install](install.md#updating)).
 - macOS checks each new executable at its first start (0.1 to 0.2 s);
   time the second run.
 

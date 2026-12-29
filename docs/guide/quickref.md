@@ -19,7 +19,9 @@ dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
   ([install](install.md)). It also installs `dfvmd` (the daemon that runs
   graphs over several machines), `dfvm-control` (the control plane of an
   overlay network of daemons), `dfvm-store` (the store of objects named
-  by their hash) and `alang-verify` (contracts proved with Z3).
+  by their hash) and `alang-verify` (contracts proved with Z3). A running
+  `dfvmd` keeps its version: start every daemon of a graph again after an
+  update, since the daemons of one graph must be of one version.
 - An import looks next to the importing file, then in the folder the
   compiler runs in, then in `$ALANG_HOME` (`import "lib/json.al"` works
   anywhere once `~/.alang/env.sh` is sourced).
@@ -158,7 +160,7 @@ one argument
 | select | `select { v <- a => ..., out <- x => ..., after(100) => ..., _ => ... }`: the first arm in order that can go; `after(MS)` when none could for MS ms, `_` when none can at once (no wait); a coroutine waits on all channels without a processor, `main` and functions wait on the thread; a closed channel lets no arm go, and with every channel closed and no `after` or `_` the select runs no arm |
 | scheduler | `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, 0)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coro; `io_wait_read_for(fd, ms)` / `_write_for` (0: the time passed), `io_wait_read_until(fd, t)` |
 | threads | `par_for(n, f, ctx)` with `f(start, end, ctx)`, `atomic_add(p, v)`, ...; a scheduler with workers (`sched_workers`) runs coroutines on threads |
-| graphs | `graph main { e = chan<i64>(8)  a(n) \|> e \|> b[4] \|> c }` (with `lib/graph.al`, which the compiler adds), a coroutine that yields its edges: `coro c(from: chan<i64>) (a: stream<i64>, b: stream<Point>) { for v in from { yield a <- v } }`, ports in the signature: `coro c(from: stream<i64>, k: i64) (a: stream<i64>)`, `graph g(from: stream<i64>) (to: stream<i64>) { ... }`, ports by name: `x \|> c \|> (b: e2, a: e1)`; an edge that starts with values: `back = chan<i64>(1, first: [0])`, `back \|> delay(0) \|> acc`; a global that two nodes share and one changes is an error (`graph_threads(1)` allows it); `PROGRAM --graph-stats` prints where the time goes, `@host/node`, `@group[]/node`; edges of any type (`chan<Point>`, `chan<string>`, `chan<[i64]>`), between hosts numbers, `bool`, `msg` and structs of numbers; a graph as a node: `graph part(from: chan<i64>, to: chan<i64>, k: i64) { from \|> b(k) \|> to }`, `a(n) \|> part(3) \|> c`; a new coroutine or graph for every value: `conns(port) \|> spawn serve[64](k) \|> jobs` (`serve` gets the edges it writes, `k`, then the value), on the hosts of a group `nums \|> @workers[]/spawn steps[8] \|> counts`; a graph whose parameters are all values is a function too, `let e: i64 = total(10, at)` runs it; parts of the library: `source("stdin")`, `sink("stdout")`, `map(F)`, `filter(F)`, `reduce(F, FIRST)`, `scan(F, FIRST)`, `delay(V)`, `broadcast`, `merge`, `concat`, `split(F)`, `route(F)`, `zip(F)`, `combine_latest(F)`, `join(KA, KB, N, F)`, `window(N)` (slices to `free`), `ticks(MS)`, `window_ms(MS)`, `timeout(MS, V)`, `debounce(MS)`; sources `"udp:PORT"`, `"listen:PORT"` (descriptors for `spawn`), lines on an edge of `string`; a `route` of the program as a node; an edge that drops when full: `chan<T>(8, full: drop_oldest)`, `drop_new`, `latest`; options in the brackets: `f[4, ordered]`, `f[8, by key]`, `f[fail: skip]`, `fail: restart(3, 1000)`, `fail: errors` (an edge of strings), `f[4, by key, state]` (the last parameter `st: *S`, a struct that the library keeps for each copy and gives back after a failure); `f[4, ordered, memo]` (a function of one value whose calls the store remembers: a call that was done is not done again; no clock, file or changing global in it), `sink("store:NAME")` and `source("store:NAME")` (the values as a blob, references as a tree of the store; the name moves when the graph has ended well); a function that gives `Result<T, E>` writes two edges, `parse \|> (good, bad)`; `graph_eval(stage(3), [1, 2])` in a test; `PROGRAM --graph-record=FILE` / `--graph-replay=FILE`, `--graph-tap` |
+| graphs | `graph main { e = chan<i64>(8)  a(n) \|> e \|> b[4] \|> c }` (with `lib/graph.al`, which the compiler adds), a coroutine that yields its edges: `coro c(from: chan<i64>) (a: stream<i64>, b: stream<Point>) { for v in from { yield a <- v } }`, ports in the signature: `coro c(from: stream<i64>, k: i64) (a: stream<i64>)`, `graph g(from: stream<i64>) (to: stream<i64>) { ... }`, ports by name: `x \|> c \|> (b: e2, a: e1)`; an edge that starts with values: `back = chan<i64>(1, first: [0])`, `back \|> delay(0) \|> acc`; a global that two nodes share and one changes is an error (`graph_threads(1)` allows it); `PROGRAM --graph-stats` prints where the time goes, `@host/node`, `@group[]/node`; edges of any type (`chan<Point>`, `chan<string>`, `chan<[i64]>`), between hosts numbers, `bool`, `msg` and structs of numbers; a graph as a node: `graph part(from: chan<i64>, to: chan<i64>, k: i64) { from \|> b(k) \|> to }`, `a(n) \|> part(3) \|> c`; a new coroutine or graph for every value: `conns(port) \|> spawn serve[64](k) \|> jobs` (`serve` gets the edges it writes, `k`, then the value), on the hosts of a group `nums \|> @workers[]/spawn steps[8] \|> counts`; a graph whose parameters are all values is a function too, `let e: i64 = total(10, at)` runs it; parts of the library: `source("stdin")`, `sink("stdout")`, `map(F)`, `filter(F)`, `reduce(F, FIRST)`, `scan(F, FIRST)`, `delay(V)`, `broadcast`, `merge`, `concat`, `split(F)`, `route(F)`, `zip(F)`, `combine_latest(F)`, `join(KA, KB, N, F)`, `window(N)` (slices to `free`), `ticks(MS)`, `window_ms(MS)`, `timeout(MS, V)`, `debounce(MS)`; sources `"udp:PORT"`, `"listen:PORT"` (descriptors for `spawn`), lines on an edge of `string`; a `route` of the program as a node; an edge that drops when full: `chan<T>(8, full: drop_oldest)`, `drop_new`, `latest`; options in the brackets: `f[4, ordered]`, `f[8, by key]`, `f[fail: skip]`, `fail: restart(3, 1000)`, `fail: errors` (an edge of strings), `f[4, by key, state]` (the last parameter `st: *S`, a struct that the library keeps for each copy and gives back after a failure); `f[4, ordered, memo]` (a function of one value whose calls the store remembers: a call that was done is not done again; no clock, file or changing global in it; on a group, `@workers[]/f[0, memo]`, the hub keeps the calls), `sink("store:NAME")` and `source("store:NAME")` (the values as a blob, references as a tree of the store; the name moves when the graph has ended well); a function that gives `Result<T, E>` writes two edges, `parse \|> (good, bad)`; `graph_eval(stage(3), [1, 2])` in a test; `PROGRAM --graph-record=FILE` / `--graph-replay=FILE`, `--graph-tap` |
 | kernels | `kernel fn dot(a: [f32], b: [f32]) (r: f32) { let acc: f32x8 = 0.0 ... load(f32x8, a, i) ... sum(acc) }`; a loop `while i < keys.len { ... mut out[i] = v  mut i = i + 1 }` whose turns are independent runs several turns at once while they wait for memory; `let st: [u32] = frame([u32], 64)` is memory of the frame, a turn's own |
 | bits | `popcount(x)`, `clz(x)`, `ctz(x)`: the 1 bits, the 0 bits above the highest and below the lowest 1 bit (64 for 0); `prefetch(p)` |
 | host | `extern fn name(x: i64) (r: i64)`, `export fn name(...)` (web, iOS, C) |
@@ -219,7 +221,8 @@ of five numbers, `r.view()` maps it; trees, names that swap, pins, a
 collector, the memo table of calls that need not run again;
 `dfvm-store` in the shell), `graph_store` (the store in a graph, which
 the compiler adds: `sink("store:NAME")`, `source("store:NAME")`, nodes
-that say `memo`), `blake3` (also large inputs on
+that say `memo`, also on a group of hosts; `store:net:NAME`, a name
+that an overlay network of daemons shares), `blake3` (also large inputs on
 every processor, and proofs of ranges);
 `sha256` (and HMAC, HKDF), `sha512` (and SHA-384, HMAC-SHA512), `sha1`
 (and HMAC-SHA1), `sha3`, `blake2b`, `argon2` (Argon2id, for passwords),
@@ -237,7 +240,8 @@ every processor, and proofs of ranges);
 `bot.serve(address, port)`), `mailagent` (a model reads a mailbox:
 `ma.sync("INBOX")`, summaries, the list of tasks), `llm/` (a language
 model on the CPU, or on Apple's GPU with `--backend mlx`, from its
-safetensors), `mlx` (arrays and kernels of Metal on Apple's GPU, built
+safetensors; a cache of bf16, Gemma 4's 128K positions with
+`--max-pos 131072`), `mlx` (arrays and kernels of Metal on Apple's GPU, built
 by `tools/mlx/build.sh`), `kernels` (vector kernels); `web` (page),
 `ios` (screen).
 No fixed number of digits for floats: [libraries](libraries.md).
@@ -266,12 +270,12 @@ No fixed number of digits for floats: [libraries](libraries.md).
 | servers and clients to start from | [network examples](../../examples/net/README.md) |
 | language models, agents with tools, bots | [agents and bots](libraries.md#agents-and-bots), [examples](../../examples/agent/README.md) |
 | an agent that reads mail, summarizes it and keeps the tasks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
-| a language model on the CPU or Apple's GPU | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
+| a language model on the CPU or Apple's GPU, long contexts | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
 | arrays and kernels of Metal on Apple's GPU | [MLX and Metal](libraries.md#apples-gpu-mlx-and-metal) |
 | passkeys, one-time passwords | [passkeys](libraries.md#passkeys), [one-time passwords](libraries.md#one-time-passwords) |
 | mail and LDAP servers, mailboxes on the disk | [serving mailboxes](libraries.md#serving-mailboxes-imap), [LDAP](libraries.md#directories-ldap), [mail examples](../../examples/mail/README.md) |
 | file systems in user space | [FUSE](libraries.md#file-systems-in-user-space-fuse) |
-| objects named by their hash, large data between daemons | [the store](libraries.md#the-store-objects-and-names), [references](distributed.md#large-data-references-to-objects) |
+| objects named by their hash, large data between daemons, copies when a host is lost, names of a network | [the store](libraries.md#the-store-objects-and-names), [references](distributed.md#large-data-references-to-objects), [the store in an overlay network](install.md#dfvmd-an-overlay-network-with-certificates) |
 | what a stretch of code costs, a profile | [where the time goes](debugging.md#where-the-time-goes) |
 | a prompt on the terminal with the keys of a shell | [the terminal](libraries.md#the-terminal-a-line-with-keys) |
 | grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |
