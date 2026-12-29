@@ -2496,7 +2496,7 @@ fn os_stub(call: i64) (r: i64)
                     mut r = fail("internal: this system call has no function of C")
                     mut name = "abort"
                 }
-                if (call == SYS_OPEN) | (call == SYS_FCNTL) {
+                if (call == SYS_OPEN) | (call == SYS_FCNTL) | (call == SYS_IOCTL) {
                     // the third argument is one of the variable part:
                     // sub sp, sp, #16 ; str x2, [sp] ; bl ; add sp, sp, #16
                     mut r = a64(0xD10043FF)
