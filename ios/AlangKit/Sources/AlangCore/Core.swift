@@ -189,7 +189,7 @@ package enum AlangHost {
 
     /// Runs work with bytes that the program may read during it
     /// (ios_answer_data, ios_message).
-    package static func lend(_ data: Data, _ work: () -> Void) {
+    package static func lend(_ data: Data, wipe: Bool = false, _ work: () -> Void) {
         let before = (lent, lentCount)
         let p = UnsafeMutableRawPointer.allocate(byteCount: max(data.count, 1), alignment: 8)
         data.copyBytes(to: p.assumingMemoryBound(to: UInt8.self), count: data.count)
@@ -197,6 +197,8 @@ package enum AlangHost {
         lentCount = data.count
         work()
         (lent, lentCount) = before
+        // the bytes of a secret do not stay behind in memory that is free
+        if wipe { memset_s(p, data.count, 0, data.count) }
         p.deallocate()
     }
 

@@ -75,6 +75,40 @@ fn done()
     finish()
 }
 
+// --- a secret that opens only for the person (request 59) ---
+
+let g_guard_answered: i64 = 0
+
+// In a start of its own: run_ios_tests.sh enrolls a face in the
+// simulator, and shows it (pearl.match) three seconds after "note:
+// asking".
+fn test_guard()
+{
+    let e = ios_secret_drop("alang.guarded", "")
+    check("a guarded secret is kept", ios_secret_guard("alang.guarded", str_bytes("the whole identity")))
+    let out: [u8] = make([u8], 64)
+    check("ios_secret does not give its bytes", ios_secret("alang.guarded", "", out) == IOS_GUARDED && out[0] == 0)
+    println("note: asking")
+    mut g_waiting = g_waiting + 1
+    ios_secret_ask("alang.guarded", "Open the wallet", |ok| {
+        mut g_guard_answered = 1
+        let m: [u8] = ios_message()
+        check("ios_secret_ask gives its bytes after the question", ok == 1 && str_eq(str_from(m), "the whole identity"))
+        // a secret that is not guarded is none for ios_secret_ask
+        check("a plain secret", ios_secret_set("alang.plain", str_bytes("plain"), ""))
+        ios_secret_ask("alang.plain", "", |plain| {
+            check("ios_secret_ask of a secret that is not guarded: none", plain == -1)
+            let e2 = ios_secret_drop("alang.plain", "")
+            check("a guarded secret is dropped", ios_secret_drop("alang.guarded", ""))
+            ios_secret_ask("alang.guarded", "", |gone| {
+                check("ios_secret_ask after the drop: none", gone == -1)
+                done()
+            })
+        })
+    })
+    ios_after(2000, |t| check("no answer before the question was answered", g_guard_answered == 0))
+}
+
 // --- the files themselves of what was picked or taken (request 57) ---
 
 extern fn test_pick_file(path: string, name: string)
@@ -1391,6 +1425,13 @@ fn main() (r: i64)
             test_files()
             done()
         })
+        mut g_waiting = g_waiting + 1
+        return
+    }
+    // the guarded secret, in a start of its own
+    if str_eq(test_env("ALANG_TEST_GUARD"), "1") {
+        test_guard()
+        ios_after(0, |t| done())
         mut g_waiting = g_waiting + 1
         return
     }

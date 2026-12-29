@@ -531,16 +531,36 @@ extern fn ios_main(f: i64)
 const IOS_NONE = -1             // there is no secret of the name
 const IOS_NOT_NOW = -2          // not before the first unlock of the device
 const IOS_CANNOT = -3           // another error (an app not signed for the group)
+const IOS_GUARDED = -4          // a guarded secret: only ios_secret_ask gives it
 
 // Keep the bytes as the secret name: true when they are kept.
 extern fn ios_secret_set(name: string, data: [u8], group: string) (r: bool)
 
 // The secret name into out: its length (the bytes that fit are in out; a
-// length above out.len says how much room it needs), IOS_NONE, IOS_NOT_NOW
-// or IOS_CANNOT.
+// length above out.len says how much room it needs), IOS_NONE, IOS_NOT_NOW,
+// IOS_CANNOT, or IOS_GUARDED for a secret of ios_secret_guard, whose
+// bytes it never gives.
 extern fn ios_secret(name: string, group: string, out: [u8]) (n: i64)
 
-// The secret name is gone: true, also when there was none.
+// Keep the bytes as a guarded secret name of the app's own: iOS gives
+// them only after it asked the person (Face ID, Touch ID or the code of
+// the device: an access control of userPresence), and only while the
+// device has a code (WhenPasscodeSetThisDeviceOnly: iOS deletes it when
+// the code is taken away).  It takes the place of a secret of the name.
+// true when they are kept; false when the device has no code.
+extern fn ios_secret_guard(name: string, data: [u8]) (r: bool)
+
+// iOS asks the person for the guarded secret name, with the reason (what
+// it shows for Touch ID and the code; for Face ID the app's Info.plist has
+// NSFaceIDUsageDescription): f(1) with its bytes in ios_message(), in that
+// call only (then they are wiped), f(0) when the person gave up or was
+// not the one, f(-1) when there is no such secret (also after the code of
+// the device was taken away, or for a secret that is not guarded).  The
+// question holds no thread of the program.  Only in an app.
+extern fn ios_secret_ask(name: string, reason: string, f: i64)
+
+// The secret name is gone, guarded or not: true, also when there was
+// none.
 extern fn ios_secret_drop(name: string, group: string) (r: bool)
 
 // Ask the person who holds the device who they are: Face ID, Touch ID or

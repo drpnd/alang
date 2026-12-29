@@ -291,6 +291,35 @@ if [ -n "$DEVICE" ]; then
                 grep -v "^objc\[" "$TMPDIR/strings.out" | tr -d '\r' | head -10
             fi
         done
+        # a guarded secret (ios_secret_guard, ios_secret_ask): a face
+        # enrolled in the simulator, and shown three seconds after the app
+        # asked; the enrollment as it was afterwards.  The simulator does
+        # not hold its Keychain to the access control: on a device iOS does
+        enrolled="$(xcrun simctl spawn "$DEVICE" notifyutil -g com.apple.BiometricKit.enrollmentChanged 2> /dev/null \
+            | awk '{ print $2 }')"
+        xcrun simctl spawn "$DEVICE" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 > /dev/null 2>&1
+        xcrun simctl spawn "$DEVICE" notifyutil -p com.apple.BiometricKit.enrollmentChanged > /dev/null 2>&1
+        rm -f "$TMPDIR/guard.out"
+        SIMCTL_CHILD_ALANG_TEST_GUARD=1 run_limited 40 "$TMPDIR/guard.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test &
+        guard_pid=$!
+        for _ in $(seq 1 120); do
+            grep -q "note: asking" "$TMPDIR/guard.out" 2> /dev/null && break
+            sleep 0.25
+        done
+        sleep 3
+        xcrun simctl spawn "$DEVICE" notifyutil -p com.apple.BiometricKit_Sim.pearl.match > /dev/null 2>&1
+        wait $guard_pid
+        if [ "${enrolled:-0}" != "1" ]; then
+            xcrun simctl spawn "$DEVICE" notifyutil -s com.apple.BiometricKit.enrollmentChanged 0 > /dev/null 2>&1
+            xcrun simctl spawn "$DEVICE" notifyutil -p com.apple.BiometricKit.enrollmentChanged > /dev/null 2>&1
+        fi
+        if grep -q "8 of 8 checks passed" "$TMPDIR/guard.out"; then
+            pass "a guarded secret: not given by ios_secret, given by ios_secret_ask after the face"
+        else
+            fail "a guarded secret"
+            grep -v "^objc\[" "$TMPDIR/guard.out" | tr -d '\r' | head -10
+        fi
         # the page of what a view says (lib/tests/ios_views.al): the size of
         # the window and of the letters, and the event "size" when the
         # simulator's letters grow and shrink again (its heading, chosen and

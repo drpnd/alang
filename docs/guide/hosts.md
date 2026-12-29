@@ -1400,15 +1400,59 @@ fn main() (r: i64) {
   `IOS_CANNOT`.
 - `ios_confirm(reason, f)`: Face ID, Touch ID or the code of the device:
   `f(1)` it is the person, `f(0)` no, `f(-1)` the device has no code. The
-  Info.plist has `NSFaceIDUsageDescription` (`--plist`).
+  Info.plist has `NSFaceIDUsageDescription` (`--plist`). It is only a
+  question beside a secret: for one that opens only for the person, keep
+  it guarded.
+- `ios_secret_guard(name, bytes)`: a secret of the app's own that iOS
+  gives only after it asked the person (an access control of
+  `userPresence`), and only while the device has a code (iOS deletes it
+  when the code is taken away); `false` on a device without a code.
+  `ios_secret` never gives its bytes (`IOS_GUARDED`, -4);
+  `ios_secret_ask(name, reason, f)` has iOS ask, then `f(1)` with the
+  bytes in `ios_message()` (wiped after that call), `f(0)` when the
+  person gave up or was not the one, `f(-1)` when there is no such
+  secret. `ios_secret_drop` drops it as any other.
 - `ios_keep_here(path)`: the file or folder is in no backup and protected
   until the first unlock; what is made in the folder later is too.
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+import "lib/sys.al"
+
+fn main() (r: i64) {
+    if ios_secret("identity", "", make([u8], 0)) == IOS_NONE {
+        let key: [u8] = make([u8], 32)
+        let made = sys_random(key)
+        let kept = ios_secret_guard("identity", key)    // false without a code
+    }
+    let open = ios_new("button")
+    ios_set_text(open, "Open the wallet")
+    ios_on(open, "tap", |b| {
+        ios_secret_ask("identity", "Open your wallet", |ok| {
+            if ok == 1 {
+                let key: [u8] = ios_message()       // in this call only
+                // ... open what the key opens, keep nothing of it ...
+            }
+        })
+    })
+    ios_add(ios_root(), open)
+    mut r = 0
+}
+```
 
 Tried in the simulator: a secret kept, changed, read on a thread, there
 after the app started anew, read by a program linked as an extension with
 the same keychain group, gone after `ios_secret_drop`; the attribute of a
 folder read back (the simulator has no protection of files). Each answer
-of `ios_confirm` needs a device.
+of `ios_confirm` needs a device. A guarded secret, with a face enrolled
+in the simulator: `ios_secret` gives `IOS_GUARDED`, `ios_secret_ask`
+answers only after the face was shown (`xcrun simctl spawn booted
+notifyutil -p com.apple.BiometricKit_Sim.pearl.match`), and gives `-1`
+for a secret that is not guarded and after the drop. The simulator does
+not hold its Keychain to access controls (it gives the bytes to any
+query), so there the label of the secret and the question are what keep
+it; that iOS itself refuses the bytes without the person needs a device.
 
 ### The person's language, time and clipboard
 
