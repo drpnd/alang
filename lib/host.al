@@ -12,6 +12,9 @@
 //                      a Mac with Apple silicon, and a program built with
 //                      them (tools/mlx/build.sh, or a dfvmd that has MLX),
 //                      not with stubs (dfvm-as --host-stubs)
+//               cuda   an NVIDIA GPU for lib/cuda.al: Linux, the driver's
+//                      device (/dev/nvidiactl), and the relay of
+//                      tools/cuda (alang-cuda-relay)
 //   labels      the words of the variable ALANG_HAS, which a daemon gives
 //               the programs that it runs (dfvmd --has ssd,a100)
 //   here        the machine that starts the graph: files, sockets,
@@ -94,7 +97,7 @@ fn host_kind(w: [u8]) (kind: i64) {
         mut kind = HOST_SYSTEM
     } else if host_is(w, "aarch64") || host_is(w, "x86_64") || host_is(w, "wasm") {
         mut kind = HOST_PROCESSOR
-    } else if host_is(w, "fuse") || host_is(w, "mlx") {
+    } else if host_is(w, "fuse") || host_is(w, "mlx") || host_is(w, "cuda") {
         mut kind = HOST_FOUND
     } else if host_is(w, "here") {
         mut kind = HOST_HERE
@@ -206,6 +209,47 @@ fn host_fuse() (yes: bool) {
     }
 }
 
+// Where the relay of lib/cuda.al is (tools/cuda/build.sh builds it):
+// ALANG_CUDA_RELAY, else $ALANG_HOME/bin, ~/.alang/bin or /usr/local/bin;
+// 0 when there is none.
+fn host_cuda_relay() (path: string) {
+    mut path = 0
+    let named = host_env("ALANG_CUDA_RELAY")
+    if named != 0 {
+        if host_file(named) { mut path = named }
+        return
+    }
+    let home = host_env("ALANG_HOME")
+    if home != 0 {
+        let p = __str_cat(home, "/bin/alang-cuda-relay")
+        if host_file(p) {
+            mut path = p
+            return
+        }
+        __release(p, __str_len(p) + 1)
+    }
+    let me = host_env("HOME")
+    if me != 0 {
+        let p = __str_cat(me, "/.alang/bin/alang-cuda-relay")
+        if host_file(p) {
+            mut path = p
+            return
+        }
+        __release(p, __str_len(p) + 1)
+    }
+    if host_file("/usr/local/bin/alang-cuda-relay") { mut path = "/usr/local/bin/alang-cuda-relay" }
+}
+
+// true when lib/cuda.al can use an NVIDIA GPU here: Linux, the device of
+// the driver, and the relay.
+fn host_cuda() (yes: bool) {
+    mut yes = false
+    if __target_os() == TARGET_LINUX && host_file("/dev/nvidiactl") {
+        let p = host_cuda_relay()
+        mut yes = p != 0
+    }
+}
+
 // true when the program has the functions of MLX: on a Mac with Apple
 // silicon, the extern fns of lib/mlx.al, which say needs(mlx), are linked
 // (no stubs of --host-stubs); __target_has() is what the assembler found.
@@ -253,6 +297,8 @@ fn host_has(word: string) (yes: bool) {
     } else if kind == HOST_FOUND {
         if host_is(w, "fuse") {
             mut yes = host_fuse()
+        } else if host_is(w, "cuda") {
+            mut yes = host_cuda()
         } else {
             mut yes = host_mlx()
         }
@@ -280,6 +326,7 @@ fn host_words(b: *Buf) {
     buf_str(b, host_processor())
     if host_fuse() { buf_str(b, ",fuse") }
     if host_mlx() { buf_str(b, ",mlx") }
+    if host_cuda() { buf_str(b, ",cuda") }
     if host_here() { buf_str(b, ",here") }
     let has = host_env("ALANG_HAS")
     if has != 0 {
