@@ -85,11 +85,19 @@ fn norm_block(w: i64) (r: i64) {
 // For every token of the block: o = rmsnorm(o, w) unless w is 0 (no norm
 // behind this part), then x = x + o.
 fn add_block(w: i64) (r: i64) {
+    mut r = add_block_eps(w, 0.0)
+}
+
+// The same with the eps of the norm given (0.0: g_eps).
+fn add_block_eps(w: i64, eps: f64) (r: i64) {
+    if eps == 0.0 {
+        mut eps = g_eps
+    }
     let b: i64 = 0
     while b < g_bn {
         let o: [f32] = tv(g_o, b, g_h, g_h)
         if w != 0 {
-            mut r = rmsnorm(o, o, w)
+            mut r = rmsnorm_eps(o, o, w, eps)
         }
         mut r = v_add(tv(g_x, b, g_h, g_h), tv(g_x, b, g_h, g_h), o)
         mut b = b + 1
@@ -382,6 +390,9 @@ fn attention(li: i64) (r: i64) {
     } else {
         mut r = mv(g_q, g_qn, qn, g_layers[li].q, g_xn, g_h, g_h)
     }
+    if gated == 2 {
+        mut r = mv(g_gt, g_qn, qn, g_layers[li].g_proj, g_xn, g_h, g_h)
+    }
     if g_layers[li].shared == 0 {
         mut r = mv(g_k, g_kvn, kvn, g_layers[li].k, g_xn, g_h, g_h)
         if g_layers[li].k_eq_v == 0 {
@@ -408,7 +419,7 @@ fn attention(li: i64) (r: i64) {
     mut r = job_clear()
     mut r = job_add_att(li)
     mut r = job_run()
-    if gated == 1 {
+    if gated != 0 {
         // the attention times sigmoid(gate) = attention / (1 + exp(-gate))
         let b: i64 = 0
         while b < g_bn {
@@ -423,5 +434,5 @@ fn attention(li: i64) (r: i64) {
     mut r = mv(g_o, g_h, g_h, g_layers[li].o, g_att, g_qn, qn)
     mut r = job_run()
     mut r = bias_block(g_o, g_h, g_h, g_layers[li].o_bias)
-    mut r = add_block(g_layers[li].n_att_out)
+    mut r = add_block_eps(g_layers[li].n_att_out, g_layers[li].post_eps)
 }

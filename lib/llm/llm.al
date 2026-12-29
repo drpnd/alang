@@ -9,6 +9,7 @@
 import "lib/llm/text.al"
 import "lib/llm/vec.al"
 import "lib/llm/safetensors.al"
+import "lib/llm/gguf.al"
 import "lib/llm/bytelevel.al"
 import "lib/llm/tokenizer.al"
 import "lib/llm/chat.al"

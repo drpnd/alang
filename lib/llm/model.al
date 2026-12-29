@@ -12,6 +12,7 @@
 const FAM_GEMMA4 = 1    // Gemma 4: E2B, E4B, 12B, 26B-A4B, 31B
 const FAM_GLM5 = 2      // GLM-5, 5.2, 5.3 (glm_moe_dsa) and DeepSeek-V3, V3.2
 const FAM_DECODER = 3   // Llama, Qwen, Mistral, GLM-4.5 and their like
+const FAM_GLIMMER = 4   // Muse Glimmer (muse_glimmer)
 
 const ATT_STD = 0       // q, k, v and o matrices; keys and values per head
 const ATT_MLA = 1       // latent attention: keys and values from one small vector
@@ -38,6 +39,8 @@ let g_window: i64 = 512 // the sliding window of the local layers
 let g_act: i64 = 0      // ACT_*, of every MLP and expert
 let g_eps: f64 = 0.000001          // of the norms
 let g_embed_scale: f64 = 1.0       // the embeddings times this
+let g_embed_norm: i64 = 0          // 1: the embeddings get a norm without weights
+let g_logit_scale: f64 = 1.0       // the logits times this, before the cap
 let g_softcap: f64 = 0.0           // logits = cap * tanh(logits / cap); 0: none
 
 let g_embed: i64 = 0        // embed_tokens: g_vocab rows of g_h
@@ -101,6 +104,8 @@ struct Layer {
     n_ffn_in: i64,
     n_ffn_out: i64,
     scalar: f64,        // the output of the layer times this (1.0: none)
+    post_eps: f64,      // the eps of the norms behind the two parts (0.0:
+                        // g_eps, as every other norm)
 
     // ATT_STD
     hd: i64,            // head size
@@ -113,7 +118,9 @@ struct Layer {
     head_norm: i64,     // 1: q_norm and k_norm
     v_norm: i64,        // 1: the values get a norm without weights
     gated: i64,         // 1: the q matrix gives each head's query and then a
-                        // gate as large; the attention times sigmoid(gate)
+                        // gate as large; 2: the matrix g_proj gives the
+                        // gates; the attention times sigmoid(gate)
+    g_proj: i64,        // gated == 2: the matrix of the gates (Muse Glimmer)
     att_scale: f64,     // the scores times this (1.0: none)
     q: i64,             // matrices (mat.al)
     k: i64,

@@ -83,7 +83,7 @@ fn embed_row(x: [f32], addr: i64, ty: i64, tok: i64) (r: i64) {
     if ty == ST_BF16 {
         mut r = v_from_bf16(x, view([bf16], addr + tok * x.len * 2, x.len))
     } else {
-        mut r = st_to_f32(x.ptr, addr + tok * x.len * st_type_bytes(ty), ty, x.len)
+        mut r = st_to_f32(x.ptr, addr + st_span(ty, tok * x.len), ty, x.len)
     }
 }
 
@@ -98,6 +98,8 @@ fn alloc_buffers(lrows: i64) (r: i64) {
     while li < g_nl {
         if g_layers[li].gated == 1 && g_qg.len == 0 {
             mut g_qg = f32s(nb * 2 * g_qn)
+        }
+        if g_layers[li].gated != 0 && g_gt.len == 0 {
             mut g_gt = f32s(nb * g_qn)
         }
         mut li = li + 1
@@ -205,6 +207,9 @@ fn cpu_layers(toks: [i64], pos: i64) (r: i64) {
         if g_embed_scale != 1.0 {
             mut r = v_scale(x, x, g_embed_scale)
         }
+        if g_embed_norm == 1 {
+            mut r = rmsnorm(x, x, 0)
+        }
         mut b = b + 1
     }
     if g_pd > 0 {
@@ -287,6 +292,9 @@ fn cpu_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
     let b: i64 = lf
     while b < g_bn {
         let lg: [f32] = tv(g_logits, b - lf, g_vocab, g_vocab)
+        if g_logit_scale != 1.0 {
+            mut r = v_scale(lg, lg, g_logit_scale)
+        }
         if g_softcap > 0.0 {
             mut r = v_scale(lg, lg, 1.0 / g_softcap)
             mut r = v_tanh(lg, lg)
@@ -462,7 +470,12 @@ let g_fam: string = ""      // the family of the model (model_read), for the mes
 // Returns the path of the model's file.
 fn model_read(model: i64) (file: i64) {
     mut file = st_open(model)
-    let has_cfg: i64 = cfg_load(file)
+    let has_cfg: i64 = 0
+    if g_gguf == 1 {
+        mut has_cfg = cfg_load_text(g_gg_cfg)
+    } else {
+        mut has_cfg = cfg_load(file)
+    }
     let r: i64 = name_prefix()
     let fam: string = ""
     if has_cfg == 0 {
@@ -481,6 +494,9 @@ fn model_read(model: i64) (file: i64) {
         if cfg_family("deepseek_v3") == 1 {
             mut fam = "DeepSeek-V3"
         }
+    } else if cfg_family("muse_glimmer") == 1 || cfg_family("muse_glimmer_text") == 1 {
+        mut r = glimmer_setup()
+        mut fam = "Muse Glimmer"
     } else if decoder_family() == 1 {
         mut r = decoder_setup()
         mut fam = "Llama"
@@ -500,7 +516,7 @@ fn model_read(model: i64) (file: i64) {
             mut fam = "GLM-4.5"
         }
     } else {
-        mut r = fail("config.json names a model_type the engine does not know (gemma4, glm_moe_dsa, deepseek_v3, deepseek_v32, glm4_moe, llama, mistral, qwen2, qwen3, qwen3_5)")
+        mut r = fail("config.json names a model_type the engine does not know (gemma4, glm_moe_dsa, deepseek_v3, deepseek_v32, glm4_moe, llama, mistral, muse_glimmer, qwen2, qwen3, qwen3_5)")
     }
     mut g_fam = fam
 }

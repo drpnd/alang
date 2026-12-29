@@ -61,6 +61,22 @@ fn file_bytes(path: i64) (r: [u8]) {
     }
 }
 
+// The settings of a model from the text of a config.json (a GGUF file's,
+// gguf.al): 1.  The program stops when it is no JSON.
+fn cfg_load_text(t: [u8]) (r: i64) {
+    mut g_cfg = t
+    mut g_cfg_tape = make([i64], json_tape_words(g_cfg.len))
+    if json_parse(g_cfg, g_cfg_tape) < 1 {
+        mut r = fail("the settings of the GGUF file did not become JSON")
+    }
+    mut g_cfg_text = json_member(g_cfg, g_cfg_tape, 0, "text_config")
+    if g_cfg_text < 0 || json_kind(g_cfg_tape, g_cfg_text) != JSON_OBJECT {
+        mut g_cfg_text = 0
+    }
+    mut g_cfg_on = 1
+    mut r = 1
+}
+
 // Read the config.json next to the model's file: 1 when it is there.
 // The program stops when it is there and is no JSON.
 fn cfg_load(model: i64) (r: i64) {

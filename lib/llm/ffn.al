@@ -43,7 +43,7 @@ fn mlp_core(li: i64) (r: i64) {
 fn mlp(li: i64) (r: i64) {
     mut r = norm_block(g_layers[li].n_ffn_in)
     mut r = mlp_core(li)
-    mut r = add_block(g_layers[li].n_ffn_out)
+    mut r = add_block_eps(g_layers[li].n_ffn_out, g_layers[li].post_eps)
 }
 
 // The g_topk largest of the n numbers c into g_sel, in the order of

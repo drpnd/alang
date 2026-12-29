@@ -46,6 +46,11 @@ const ST_F32 = 2
 const ST_F16 = 3
 const ST_F8 = 4         // F8_E4M3: sign, 4 bits of exponent, 3 of mantissa
 const ST_F64 = 5
+// the blocks of llama.cpp (GGUF files, gguf.al): ST_BLOCKS below
+const ST_Q4_0 = 6
+const ST_Q8_0 = 7
+const ST_Q4_K = 8
+const ST_Q6_K = 9
 
 let g_tab: [i64]
 let g_ntab: i64 = 0
@@ -330,6 +335,169 @@ fn st_type_bytes(ty: i64) (r: i64) {
     }
 }
 
+// === Blocks ===
+//
+// The types of llama.cpp keep the values in blocks, each with the scales
+// it needs (ggml-common.h); the first value of a block is its first byte.
+//
+//   ST_Q4_0  32 values in 18 bytes: d (f16), then 16 bytes; value j is
+//            d * ((byte j & 15) - 8) and value 16 + j d * ((byte j >> 4)
+//            - 8)
+//   ST_Q8_0  32 values in 34 bytes: d (f16), then 32 signed bytes; value
+//            j is d * byte j
+//   ST_Q4_K  256 values in 144 bytes: d and dmin (f16), 12 bytes of 8
+//            scales and 8 mins of 6 bits each, then 128 bytes of 4-bit
+//            numbers: the 32 values of part 2i are the low halves of
+//            bytes 32 i .. 32 i + 31, those of part 2i + 1 the high
+//            halves; value j of part k is d * scale k * q - dmin * min k
+//   ST_Q6_K  256 values in 210 bytes: 128 bytes of the low 4 bits, 64 of
+//            the high 2 bits, 16 scales (signed bytes) and d (f16); value
+//            j is d * scale (j / 16) * (q - 32)
+
+// The values of a block of type ty (1 for a type of single values).
+fn st_block(ty: i64) (r: i64) {
+    mut r = 1
+    if ty == ST_Q4_0 || ty == ST_Q8_0 {
+        mut r = 32
+    } else if ty == ST_Q4_K || ty == ST_Q6_K {
+        mut r = 256
+    }
+}
+
+// The bytes of a block of type ty (of one value for a type of single
+// values), 0 for a type the library does not read.
+fn st_block_bytes(ty: i64) (r: i64) {
+    mut r = st_type_bytes(ty)
+    if ty == ST_Q4_0 {
+        mut r = 18
+    } else if ty == ST_Q8_0 {
+        mut r = 34
+    } else if ty == ST_Q4_K {
+        mut r = 144
+    } else if ty == ST_Q6_K {
+        mut r = 210
+    }
+}
+
+// The bytes of n values of type ty from the start of a block: -1 when n
+// is no whole number of blocks, or the type is not read.
+fn st_span(ty: i64, n: i64) (r: i64) {
+    let k: i64 = st_block(ty)
+    let bb: i64 = st_block_bytes(ty)
+    mut r = -1
+    if bb > 0 && n >= 0 && n % k == 0 {
+        mut r = n / k * bb
+    }
+}
+
+// 1 when the library reads values of type ty.
+fn st_known(ty: i64) (r: i64) {
+    mut r = 0
+    if st_block_bytes(ty) > 0 {
+        mut r = 1
+    }
+}
+
+// Scale k (0 .. 7) and min k of the 12 bytes s of a Q4_K block, 6 bits
+// each: the scale in r, the min in g_q4k_min.
+let g_q4k_min: i64 = 0
+
+fn q4k_scale(s: [u8], k: i64) (r: i64) {
+    if k < 4 {
+        mut r = s[k] & 63
+        mut g_q4k_min = s[k + 4] & 63
+    } else {
+        mut r = (s[k + 4] & 15) | ((s[k - 4] >> 6) << 4)
+        mut g_q4k_min = (s[k + 4] >> 4) | ((s[k] >> 6) << 4)
+    }
+}
+
+// The values of the blocks of type ty at src as floats in d (d.len a
+// multiple of the block).
+fn st_blocks_f32(d: [f32], src: i64, ty: i64) (r: i64) {
+    let k: i64 = st_block(ty)
+    let nb: i64 = d.len / k
+    let bb: i64 = st_block_bytes(ty)
+    let b: [u8] = view([u8], src, nb * bb)
+    let i: i64 = 0
+    mut r = 0
+    while i < nb {
+        let o: i64 = i * bb
+        let y: [f32] = d[i * k..i * k + k]
+        if ty == ST_Q4_0 {
+            let s: f64 = g_f16[b[o] + b[o + 1] * 256]
+            let j: i64 = 0
+            while j < 16 {
+                let q: i64 = b[o + 2 + j]
+                let lo: f64 = f64((q & 15) - 8)
+                let hi: f64 = f64((q >> 4) - 8)
+                mut y[j] = s * lo
+                mut y[16 + j] = s * hi
+                mut j = j + 1
+            }
+        } else if ty == ST_Q8_0 {
+            let s: f64 = g_f16[b[o] + b[o + 1] * 256]
+            let q: [i8] = view([i8], src + o + 2, 32)
+            let j: i64 = 0
+            while j < 32 {
+                let v: f64 = f64(q[j])
+                mut y[j] = s * v
+                mut j = j + 1
+            }
+        } else if ty == ST_Q4_K {
+            let dd: f64 = g_f16[b[o] + b[o + 1] * 256]
+            let dm: f64 = g_f16[b[o + 2] + b[o + 3] * 256]
+            let sc: [u8] = b[o + 4..o + 16]
+            let part: i64 = 0
+            while part < 8 {
+                let sf: f64 = f64(q4k_scale(sc, part))
+                let mf: f64 = f64(g_q4k_min)
+                let ds: f64 = dd * sf
+                let ms: f64 = dm * mf
+                let q0: i64 = o + 16 + (part / 2) * 32
+                let sh: i64 = (part % 2) * 4
+                let j: i64 = 0
+                while j < 32 {
+                    let q: f64 = f64((b[q0 + j] >> sh) & 15)
+                    mut y[part * 32 + j] = ds * q - ms
+                    mut j = j + 1
+                }
+                mut part = part + 1
+            }
+        } else if ty == ST_Q6_K {
+            let dd: f64 = g_f16[b[o + 208] + b[o + 209] * 256]
+            let sc: [i8] = view([i8], src + o + 192, 16)
+            let half: i64 = 0
+            while half < 2 {
+                let ql: i64 = o + half * 64
+                let qh: i64 = o + 128 + half * 32
+                let l: i64 = 0
+                while l < 32 {
+                    let h: i64 = b[qh + l]
+                    let g: i64 = half * 8 + l / 16
+                    let q1: f64 = f64(((b[ql + l] & 15) | ((h & 3) << 4)) - 32)
+                    let q2: f64 = f64(((b[ql + l + 32] & 15) | (((h >> 2) & 3) << 4)) - 32)
+                    let q3: f64 = f64(((b[ql + l] >> 4) | (((h >> 4) & 3) << 4)) - 32)
+                    let q4: f64 = f64(((b[ql + l + 32] >> 4) | (((h >> 6) & 3) << 4)) - 32)
+                    let s1: f64 = f64(sc[g])
+                    let s2: f64 = f64(sc[g + 2])
+                    let s3: f64 = f64(sc[g + 4])
+                    let s4: f64 = f64(sc[g + 6])
+                    mut y[half * 128 + l] = dd * s1 * q1
+                    mut y[half * 128 + l + 32] = dd * s2 * q2
+                    mut y[half * 128 + l + 64] = dd * s3 * q3
+                    mut y[half * 128 + l + 96] = dd * s4 * q4
+                    mut l = l + 1
+                }
+                mut half = half + 1
+            }
+        } else {
+            mut r = fail("a tensor of a type that is not read")
+        }
+        mut i = i + 1
+    }
+}
+
 // "NAME: A x B is not the expected shape" and the end of the program.
 fn st_bad_shape(t: i64) (r: i64) {
     mut r = put_str(2, be_name())
@@ -354,14 +522,13 @@ fn need_any(n: i64) (r: i64) {
     if t < 0 {
         mut r = fail_about(g_nm.ptr, " is not in the file")
     }
-    let sz: i64 = st_type_bytes(g_tab[t + 4])
-    if sz == 0 {
-        mut r = fail_about(g_nm.ptr, " has a type that is not read (bf16, f32, f16 and fp8 are)")
+    if st_known(g_tab[t + 4]) == 0 {
+        mut r = fail_about(g_nm.ptr, " has a type that is not read (bf16, f32, f16, fp8 and of GGUF files Q4_0, Q8_0, Q4_K and Q6_K are)")
     }
     if g_tab[t + 6] * g_tab[t + 7] * g_tab[t + 8] != n {
         mut r = st_bad_shape(t)
     }
-    if g_tab[t + 3] != n * sz {
+    if g_tab[t + 3] != st_span(g_tab[t + 4], n) {
         mut r = fail_about(g_nm.ptr, " has the wrong number of bytes")
     }
     mut r = t
@@ -408,6 +575,8 @@ fn st_to_f32(dst: i64, src: i64, ty: i64, n: i64) (r: i64) {
             mut d[i] = s[i]
             mut i = i + 1
         }
+    } else if st_block(ty) > 1 {
+        mut r = st_blocks_f32(view([f32], dst, n), src, ty)
     } else {
         mut r = fail("a tensor of a type that is not read")
     }
@@ -802,6 +971,13 @@ fn st_open(path: i64) (r: i64) {
     mut g_st_bytes = 0
     if g_fp8.len == 0 {
         mut r = fp8_table()
+    }
+    mut g_gguf = 0
+    if st_is_store(path) == 0 && gguf_is(path) == 1 {
+        mut r = gguf_open(path)
+        mut g_nm_len = 0
+        mut g_nm[0] = 0
+        return
     }
     if st_is_store(path) == 1 {
         mut r = st_open_store(path)

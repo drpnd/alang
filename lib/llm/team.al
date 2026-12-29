@@ -83,15 +83,17 @@ fn mat_part(first: i64, rows: i64, cols: i64) (r: i64) {
         mut r = fail_about(g_nm.ptr, " is not in the file")
     }
     let ty: i64 = st_type(t)
-    let sz: i64 = st_type_bytes(ty)
-    if sz == 0 {
-        mut r = fail_about(g_nm.ptr, " has a type that is not read (bf16, f32, f16 and fp8 are)")
+    if st_known(ty) == 0 {
+        mut r = fail_about(g_nm.ptr, " has a type that is not read (bf16, f32, f16, fp8 and of GGUF files Q4_0, Q8_0, Q4_K and Q6_K are)")
     }
     let all: i64 = st_dim(t, 0) * st_dim(t, 1) * st_dim(t, 2)
-    if cols < 1 || all % cols != 0 || (first + rows) * cols > all || st_bytes(t) != all * sz {
+    if cols < 1 || all % cols != 0 || (first + rows) * cols > all || st_bytes(t) != st_span(ty, all) {
         mut r = st_bad_shape(t)
     }
-    mut r = mat_add(st_addr(t) + first * cols * sz, ty, rows, cols)
+    if cols % st_block(ty) != 0 {
+        mut r = fail_about(g_nm.ptr, ": its rows are no whole blocks of its type")
+    }
+    mut r = mat_add(st_addr(t) + st_span(ty, first * cols), ty, rows, cols)
     if ty == ST_F8 {
         // the scales: NAME_scale_inv, one for every block
         if first != 0 || rows * cols != all {
@@ -186,8 +188,7 @@ fn mat_ready(m: i64) (r: i64) {
 fn mat_row_f32(dst: i64, m: i64, i: i64, c0: i64, n: i64) (r: i64) {
     let ty: i64 = g_mats[m].ty
     let cols: i64 = g_mats[m].cols
-    let sz: i64 = st_type_bytes(ty)
-    mut r = st_to_f32(dst, g_mats[m].src + (i * cols + c0) * sz, ty, n)
+    mut r = st_to_f32(dst, g_mats[m].src + st_span(ty, i * cols + c0), ty, n)
     let sc: i64 = g_mats[m].scale
     if sc != 0 {
         let srow: i64 = sc + (i / FP8_BLOCK) * g_mats[m].scols * 4
@@ -414,7 +415,7 @@ fn job_add(kind: i64, dst: i64, m: i64, x: i64, rows: i64, cols: i64, up: i64, u
 // JOB_F32 (floats).  T_A is the matrix.
 fn job_add_copy(kind: i64, dst: i64, m: i64) (r: i64) {
     let cols: i64 = g_mats[m].cols
-    let t: i64 = job_task_new(kind, g_mats[m].rows, cols * st_type_bytes(g_mats[m].ty))
+    let t: i64 = job_task_new(kind, g_mats[m].rows, st_span(g_mats[m].ty, cols))
     __mem_store(t + T_DST, dst)
     __mem_store(t + T_W, g_mats[m].src)
     __mem_store(t + T_COLS, cols)

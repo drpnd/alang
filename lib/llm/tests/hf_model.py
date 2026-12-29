@@ -5,6 +5,7 @@ transformers computes with it: the reference of the CPU engine (lib/llm).
     hf_model.py PRESET OUTDIR [--seed S] [--tokens N] [--prompt T,T,...]
                 [--vocab V]
                 [--fp8] [--per-expert] [--parts N] [--f32 | --f16]
+                [--gguf TYPE]
 
 writes into OUTDIR
 
@@ -19,6 +20,11 @@ writes into OUTDIR
                          the token with the largest logit, L that logit
                          times 10^6), then the N tokens, as PROGRAM
                          --trace prints them
+    model.gguf           with --gguf TYPE in place of config.json and
+                         model.safetensors: the model as a GGUF file of
+                         llama.cpp with matrices of TYPE (gguf_model.py),
+                         and the reference computed with the weights the
+                         file stands for (Muse Glimmer and Gemma 4)
     logits.f32           the logits after the last position (f32)
     trace-kv16.txt       the same when every key and value the attention
     logits-kv16.f32      reads is rounded to bf16 first, as the engine's
@@ -180,6 +186,19 @@ PRESETS.update({
                                first_k_dense_replace=1, norm_topk_prob=True, use_qk_norm=True, rms_norm_eps=1e-5,
                                rope_parameters={"rope_theta": 10000.0, "rope_type": "default",
                                                 "partial_rotary_factor": 0.5})),
+})
+
+# Muse Glimmer: three layers with a window and a rotation for one that sees
+# every position and turns nothing; a gate on the heads; sizes of whole
+# blocks of 256 (the K blocks of GGUF files)
+PRESETS.update({
+    "muse-glimmer": ("muse_glimmer", dict(
+        vocab_size=512, hidden_size=256, intermediate_size=512, num_hidden_layers=8,
+        num_attention_heads=4, num_key_value_heads=2, head_dim=64, sliding_window=8,
+        max_position_embeddings=4096, rms_norm_eps=1e-5, final_logit_softcapping=20.0,
+        qk_scale_factor=3.87, output_multiplier=0.25, post_norm_eps=1e-8,
+        rope_parameters={"rope_theta": 10000.0, "rope_type": "default"},
+        tie_word_embeddings=False, pad_token_id=0, eos_token_id=1, bos_token_id=2)),
 })
 
 # ------------------------------------------------------------ the weights
@@ -378,6 +397,18 @@ def build(kind, cfg):
                   "tie_word_embeddings": cfg.get("tie_word_embeddings", False), "text_config": text,
                   "image_token_id": cfg["vocab_size"] - 2}
         return model, config, "model.language_model."
+    if kind == "muse_glimmer":
+        vision = dict(hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+                      layer_types=["full_attention"])
+        conf = tf.MuseGlimmerConfig(text_config=dict(cfg), vision_config=vision, out_hidden_size=16,
+                                    projector_hidden_size=16)
+        model = tf.MuseGlimmerForConditionalGeneration(conf)
+        text = conf.text_config.to_dict()
+        text = {k: v for k, v in text.items() if k in cfg or k in ("layer_types", "layer_rope_theta")}
+        text["model_type"] = "muse_glimmer_text"
+        config = {"architectures": ["MuseGlimmerForConditionalGeneration"], "model_type": kind,
+                  "dtype": "bfloat16", "text_config": text}
+        return model, config, "model."
     if kind in ("llama", "mistral", "qwen2", "qwen3", "glm4_moe"):
         classes = {"llama": ("LlamaConfig", "LlamaForCausalLM"), "mistral": ("MistralConfig", "MistralForCausalLM"),
                    "qwen2": ("Qwen2Config", "Qwen2ForCausalLM"), "qwen3": ("Qwen3Config", "Qwen3ForCausalLM"),
@@ -433,6 +464,10 @@ def main():
     model = model.eval().float()
     randomize(model, seed)
 
+    gguf_type = opt("--gguf", "")
+    if gguf_type:
+        return main_gguf(kind, model, config, out, gguf_type, prompt, ntok)
+
     # every weight to the type of the file, in the model too
     tensors = []
     state = model.state_dict()
@@ -459,6 +494,10 @@ def main():
     packed = {}
     for name, a, into in items:
         if name == "lm_head.weight" and tied:
+            continue
+        if ".vision_" in name or "model.vision" in name:
+            # the model of images: not in the file
+            new_state[name] = torch.from_numpy(a.copy())
             continue
         fname = file_name(kind, name, prefix)
         is_matrix = a.ndim == 2 and name.endswith(".weight") and "embed_tokens" not in name \
@@ -508,9 +547,38 @@ def main():
             part = tensors[k::parts]
             write_safetensors(os.path.join(out, f"model-{k + 1:05d}-of-{parts:05d}.safetensors"), part)
 
+    latent = kind in ("glm_moe_dsa", "deepseek_v32", "deepseek_v3")
+    references(model, out, prompt, ntok, latent)
+    return 0
+
+
+def main_gguf(kind, model, config, out, gguf_type, prompt, ntok):
+    """The model as a GGUF file (gguf_model.py) and its reference."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from gguf_model import gguf_file
+    state = model.state_dict()
+    fstate = {k: t.detach().numpy().astype(np.float32) for k, t in state.items() if t.dtype.is_floating_point}
+    os.makedirs(out, exist_ok=True)
+    back = gguf_file(kind, config.get("text_config", config), fstate, os.path.join(out, "model.gguf"), gguf_type)
+    new_state = {k: torch.from_numpy(np.ascontiguousarray(v)) for k, v in back.items()}
+    if "lm_head.weight" not in back and "lm_head.weight" in state:
+        new_state["lm_head.weight"] = new_state["model.embed_tokens.weight"]
+    for k, t in state.items():
+        if k not in new_state and t.dtype.is_floating_point:
+            new_state[k] = t
+    missing = model.load_state_dict(new_state, strict=False)
+    if missing.unexpected_keys:
+        raise SystemExit(f"hf_model.py: the state does not load: {missing.unexpected_keys}")
+    references(model, out, prompt, ntok, False)
+    return 0
+
+
+def references(model, out, prompt, ntok, latent):
+    """trace.txt and logits.f32, and with the keys and values rounded to
+    bf16 trace-kv16.txt and logits-kv16.f32 (the same for latent
+    attention)."""
     # the prompt, then the greedy tokens: every time the whole sequence;
     # with the keys and values as they are, and rounded to bf16
-    latent = kind in ("glm_moe_dsa", "deepseek_v32", "deepseek_v3")
     for kv16, suffix in ((False, ""), (True, "-kv16")):
         kv_bf16(kv16 and not latent)
         ids = list(prompt)
@@ -531,7 +599,6 @@ def main():
             f.write("\n".join(lines) + "\n")
         logits[-1].astype(np.float32).tofile(os.path.join(out, "logits" + suffix + ".f32"))
     kv_bf16(False)
-    return 0
 
 
 if __name__ == "__main__":
