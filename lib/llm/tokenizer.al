@@ -47,7 +47,7 @@ let g_tk_off: [i64]        // per id: where its text starts in g_tk_text
 let g_tk_len: [i64]        // per id: the bytes of its text (-1: no token)
 let g_tk_text: [u8]        // the texts of the tokens, unescaped
 let g_tk_used: i64 = 0
-let g_tk_flags: [u8]       // per id: 1 special, 2 a byte token, 4 added
+let g_tk_flags: [u8]       // per id: 1 special, 2 a byte token, 4 added, 8 shown (tk_show)
 let g_tk_bval: [u8]        // per id: the byte of a byte token
 let g_tk_byte: [i64]       // per byte value: the id of <0xHH>
 let g_tk_hash: [i64]       // texts -> ids: id + 1 per slot, 0 empty
@@ -959,8 +959,19 @@ fn tk_encode_bytes(s: [u8], out: [i64]) (r: i64) {
 
 // --- Decoding ---
 
+// The special token id is written as its text from here on (a template's
+// tokens that the answer's text keeps, turns_muse.al); it is still never
+// made from text.
+fn tk_show(id: i64) (r: i64) {
+    mut r = 0
+    if id >= 0 && id < g_tk_n {
+        mut g_tk_flags[id] = g_tk_flags[id] | 8
+        mut r = 1
+    }
+}
+
 // The text of token id at the start of dst (nothing for a special
-// token); its bytes.
+// token, but one tk_show named); its bytes.
 fn tk_piece(id: i64, dst: [u8]) (r: i64) {
     mut r = 0
     if id >= 0 && id < g_tk_n {
@@ -968,7 +979,7 @@ fn tk_piece(id: i64, dst: [u8]) (r: i64) {
         if (f & 2) != 0 {
             mut dst[0] = g_tk_bval[id]
             mut r = 1
-        } else if (f & 1) == 0 {
+        } else if (f & 1) == 0 || (f & 8) != 0 {
             let t: [u8] = tk_text(id)
             let i: i64 = 0
             while i < t.len {

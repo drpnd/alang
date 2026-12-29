@@ -5,7 +5,8 @@ against the tokenizers library.
     python3 lib/llm/tests/chat_check.py PROGRAM [PORT]
     python3 lib/llm/tests/chat_check.py PROGRAM PORT --back [OPTIONS...]
 
-For the families GLM, Qwen (ChatML), Qwen 3.5, Llama 3 and Gemma 4 12B, PROGRAM
+For the families GLM, Qwen (ChatML), Qwen 3.5, Llama 3, Gemma 4 12B and
+Muse Glimmer, PROGRAM
 (examples/llm) answers a few messages with --chat --trace on a tiny model
 of the family (hf_model.py) whose vocabulary is that of a small tokenizer
 (tokenizer_check.py --make; for Gemma the one of
@@ -25,6 +26,11 @@ messages:
              <|turn>model\\n<|channel>thought\\n<channel|>{answer}<turn|>\\n...
              (the empty channel of thoughts is the 12B's; test_chat.py has
              the turns of E2B and E4B)
+    Muse Glimmer  <|begin_of_text|><|start|>system<|message|>{the template's
+             system block, with {system} and the date of --date}<|eot|>
+             <|start|>user<|message|>{message}<|eot|><|start|>assistant{answer}
+             <|eot|>...  (the chat writes <|start|>, <|message|> and <|eom|>
+             of an answer as their text)
 
 /clear must start again, and the text written must be the library's text
 of the answer's tokens.  Then PROGRAM --serve answers a request for chat
@@ -62,7 +68,23 @@ FAMILIES = {
     "Qwen 3.5": ("qwen35", "qwen3.5", "chatml"),
     "Llama 3": ("llama3", "llama3", "llama3"),
     "Gemma 4 12B": ("gemma", "gemma4-12b", "gemma4"),
+    "Muse Glimmer": ("gpt4o", "muse-glimmer", "muse"),
 }
+
+# the options every run of a family gets
+OPTIONS = {"Muse Glimmer": ["--date", "2026-12-29"]}
+
+# the special tokens a family's answers write as their text
+SHOWN = {"Muse Glimmer": ("<|start|>", "<|message|>", "<|eom|>")}
+
+MUSE_SYSTEM = ("You are an open source large language model trained by Meta Superintelligence Labs\n\n"
+               "Knowledge cutoff: 2026-02-28.\n\nCurrent date: 2026-12-29.")
+MUSE_RECIPIENTS = (
+    'Use the appropriate recipient for each message:\n\n- "self": private reasoning and tool planning.\n'
+    '- "commentary": user-visible intermediate updates while the assistant will continue working, including '
+    'messages sent to the user before or between tool calls.\n- "user": messages that end the assistant turn, '
+    'such as a completed response or clarification question that waits for the user\'s reply; do not use for '
+    'pre-tool updates or partial responses.\n\n# Valid recipients: "self", "commentary", "user".')
 
 
 # what an answer starts with after the turn's head
@@ -88,7 +110,26 @@ def make_gemma_tokenizer(path):
     open(path, "w", encoding="utf-8").write(json.dumps(j, ensure_ascii=True))
 
 
+def decode(tok, family, ids):
+    """The text of an answer's tokens as the library writes it."""
+    shown = {tok.token_to_id(t) for t in SHOWN.get(family, ())}
+    out, run = "", []
+    for i in ids + [None]:
+        if i is None or i in shown:
+            out += tok.decode(run, skip_special_tokens=True)
+            run = []
+            if i is not None:
+                out += tok.id_to_token(i)
+        else:
+            run.append(i)
+    return out
+
+
 def first_turn(family, system, text):
+    if family == "Muse Glimmer":
+        block = MUSE_SYSTEM + ("\n\n" + system if system else "") + "\n\nReasoning strength: 512.\n\n" + MUSE_RECIPIENTS
+        return ("<|begin_of_text|><|start|>system<|message|>" + block + "<|eot|><|start|>user<|message|>" + text
+                + "<|eot|><|start|>assistant")
     if family == "Gemma 4 12B":
         head = "<bos>"
         if system:
@@ -112,6 +153,8 @@ def first_turn(family, system, text):
 
 
 def next_turn(family, text):
+    if family == "Muse Glimmer":
+        return "<|eot|><|start|>user<|message|>" + text + "<|eot|><|start|>assistant"
     if family == "Gemma 4 12B":
         return "<turn|>\n<|turn>user\n" + text + "<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
     if family == "GLM":
@@ -125,7 +168,7 @@ def next_turn(family, text):
 def chat_case(exe, model, tok, tok_path, family, messages, system, extra):
     reply_max = 6
     args = [exe, model, "--chat", "--tokenizer", tok_path, "--trace", "--reply", str(reply_max),
-            "--workers", "2", "--bf16"] + extra
+            "--workers", "2", "--bf16"] + OPTIONS.get(family, []) + extra
     if system:
         args += ["--system", system]
     run = subprocess.run(args, input=("\n".join(messages) + "\n").encode(), capture_output=True, timeout=600)
@@ -169,7 +212,7 @@ def chat_case(exe, model, tok, tok_path, family, messages, system, extra):
         if len(reply) > reply_max:
             ok = False
             why = "an answer of %d tokens with --reply %d" % (len(reply), reply_max)
-        want_out += tok.decode(reply, skip_special_tokens=True).encode("utf-8") + b"\n"
+        want_out += decode(tok, family, reply).encode("utf-8") + b"\n"
     want_out += b"> \n"
     if ok and pos != len(fed):
         ok = False
@@ -183,7 +226,7 @@ def chat_case(exe, model, tok, tok_path, family, messages, system, extra):
 def serve_case(exe, model, tok, tok_path, family, port, extra, want):
     """One request, whole and as a stream: the text must be want."""
     args = [exe, model, "--serve", "--port", str(port), "--tokenizer", tok_path, "--workers", "2", "--bf16",
-            "--reply", "6"] + extra
+            "--reply", "6"] + OPTIONS.get(family, []) + extra
     srv = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         body = None
@@ -356,7 +399,7 @@ def main():
                 fails += 1
         # the server gives the answer of the chat
         ok, why, n, replies = chat_case(exe, model, tok, tok_path, family, ["Hello there"], "Be brief.", [])
-        want = tok.decode(replies[0], skip_special_tokens=True) if ok and replies else None
+        want = decode(tok, family, replies[0]) if ok and replies else None
         if want is None:
             print("FAIL: %s server: no answer of the chat to compare with (%s)" % (family, why))
             fails += 1
