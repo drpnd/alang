@@ -113,6 +113,25 @@ const host = {
     },
     web_close: (c) => { r("close", c); },
 
+    web_file_count: () => r("file_count"),
+    web_file_name: (i) => {
+        const a = ask("file_name", [i]);
+        return a.r > 0 && a.bytes ? new TextDecoder().decode(a.bytes) : "";
+    },
+    web_file_size: (i) => r("file_size", i),
+    // as much as fits into buf, in pieces of the room of the shared memory
+    web_file_read: (i, at, buf) => {
+        let n = 0;
+        while (n < buf.length) {
+            const a = ask("file_read", [i, at + n, buf.length - n]);
+            if (a.r < 0) return n > 0 ? n : a.r;
+            if (a.r === 0) break;
+            buf.set(a.bytes.subarray(0, a.r), n);
+            n += a.r;
+        }
+        return n;
+    },
+
     web_key_make: (name) => r("key_make", name),
     web_key_mac: (name, data, out) => {
         const a = ask("key_mac", [name], data.slice());

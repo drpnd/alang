@@ -11,6 +11,15 @@
 //   "badge"                       a number on the app's icon
 //   "sound"                       "default", or "" for none
 //   "thread"                      the thread of the notification
+//   "level"                       "passive": no light and no sound;
+//                                 "active" (as it came); "time-sensitive"
+//                                 (with its entitlement)
+//   "show"                        false: nothing shows, which iOS allows
+//                                 only to an extension with the
+//                                 entitlement com.apple.developer.
+//                                 usernotifications.filtering (Apple gives
+//                                 it on request); without it the
+//                                 notification shows as it came
 //
 // An empty answer, ios_done, or none before the time is over (about 30
 // seconds) shows the notification as it came.  An extension with more to
@@ -65,6 +74,16 @@ class NotificationService: UNNotificationServiceExtension {
             if let n = d["badge"] as? NSNumber { c.badge = n }
             if let s = d["sound"] as? String { c.sound = s.isEmpty ? nil : .default }
             if let t = d["thread"] as? String { c.threadIdentifier = t }
+            switch d["level"] as? String {
+            case "passive": c.interruptionLevel = .passive
+            case "active": c.interruptionLevel = .active
+            case "time-sensitive": c.interruptionLevel = .timeSensitive
+            default: break
+            }
+            if let show = d["show"] as? Bool, !show {
+                handler(UNNotificationContent())
+                return
+            }
         }
         handler(c)
     }

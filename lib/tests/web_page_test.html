@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>lib/web.al in Chrome</title>
+<link rel="stylesheet" href="web_page_test.css">
 </head>
 <body>
 <h1>lib/web.al in Chrome</h1>
@@ -16,6 +17,15 @@
 <p>Events: <span id="events"></span> Left: <span id="left"></span></p>
 <button id="forward">Forward</button>
 <button id="copy">Copy</button> <span id="copied"></span>
+<p>Keys: <input id="msg"> sent <span id="sent"></span> held <span id="held"></span>
+<button id="above">Above</button> <span id="scrolled"></span></p>
+<div id="lines"></div>
+<p>Files: <button id="pickfile">File</button> <span id="file"></span> <span id="filehash"></span>
+memory <span id="mem"></span> <button id="savefile">Save</button> <span id="saved"></span></p>
+<p>Position: <span id="pos"></span></p>
+<p>Video: <span id="vready"></span> <button id="pickvideo">Video</button> <span id="vpicked"></span>
+<span id="made"></span></p>
+<video id="vid" muted></video>
 <p>Camera: <span id="camera"></span></p>
 <video id="cam" width="64" height="48"></video>
 <p>Original: <span id="original"></span> Upright: <span id="upright"></span> JPEG: <span id="jpeg"></span>

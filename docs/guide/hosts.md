@@ -244,6 +244,9 @@ the same headers.
 | `web_passkey_create(options, f)`, `web_passkey_get(options, autofill, f)`, `web_passkey_cancel()`, `web_passkey_ready(f)` | passkeys ([below](#passkeys-on-a-page)) |
 | `web_key_make(name, f)`, `web_key_mac(name, data, f)`, `web_key_drop(name, f)` | keys of HMAC-SHA-256 that the browser keeps and no script can read ([below](#keys-that-the-browser-keeps)) |
 | `web_camera(e, facing, f)`, `web_camera_read`, `web_pick(what, most, f)`, `web_picture_open`, `web_jpeg`, `web_set_picture` | the camera, pictures picked, opened and written anew ([below](#the-camera-and-pictures-on-a-page)) |
+| `web_file_pick`, `web_file_read`, `web_file_save`, `web_position`, `web_video_make`, `web_set_video` | files in and out, the position, video ([below](#files-the-position-and-video-on-a-page)) |
+| `web_held()`, `web_add_before(parent, e, next)`, `web_scroll_at(e)`, `web_scroll_room(e)`, `web_scroll_to(e, y)` | keys held and words of input methods; an element in front of another; where an element is scrolled ([below](#keys-that-are-held-and-scrolling)) |
+| `web_notify_allow(f)`, `web_notify(id, title, text)`, `web_notify_drop(id)`, `web_badge(n)`, `web_push_register(key, f)`, `web_push_drop(f)`, `web_done(n, result)` | notifications and pushes, with the service worker of the site ([below](#the-service-worker-no-network-releases-pushes)) |
 | `web_on_app(name, f)`, `web_forward(name)`, `web_info(name)`, `web_copy(text, f)` | the life of the page, the person's language and clock, the clipboard ([below](#the-life-of-a-page-the-persons-language-the-clipboard)) |
 | `web_worker(name, f)`, `web_post(w, bytes)`, `web_worker_status(w)`, `web_worker_stop(w)`, `web_isolated()`; `web_message()` in `f` | a program in a worker of the page, which may wait ([below](#a-program-in-a-worker)) |
 
@@ -331,6 +334,122 @@ Tokyo on both sides of the changes of 2026 with the zone of the tab set,
 the languages and clock of `de-DE`, `ja-JP` and `en-US`, each event of a
 page once (hidden and seen, offline and back, two steps back, the page
 left), and a click that copies.
+
+### Files, the position and video on a page
+
+| | |
+|---|---|
+| `web_file_pick(accept, most, f)`; `web_file_name(i)`, `web_file_size(i)`, `web_file_read(i, at, buf, f)` | files that the person chooses (or drops on an element with a handler of `drop`), read in pieces |
+| `web_file_save(name, type, f)` with `web_file_piece(bytes)` | `f(k)` asks for piece `k` of a file the person keeps: to the place the person chooses where the browser has `showSaveFilePicker`, else a download |
+| `web_worker_files(w)` | the files to a program in a worker, which reads them with `web_file_read(i, at, buf)` as a call that waits |
+| `web_share(text, f)`, `web_open(url)` | the system's sheet where there is one; another tab, with `noopener` and `noreferrer` |
+| `web_position(ms, f)`, `web_position_read(out)` | one reading, as `ios_position` (a browser does not say whether it was simulated) |
+| `web_video_ready(f)`, `web_video_make(i, from, to, lines, sound, most_bytes, f)`, `web_video_frames(frame)`, `web_frame_read`, `web_frame_write`, `web_on_progress(f)`, `web_video_stop()` | a video made anew with WebCodecs, as `ios_video_make`, its bytes in `web_data()`; its sound is left out on the web |
+| `web_set_video(e, bytes)` | an element `video` plays the bytes (`media-src 'self' blob:` in a strict policy) |
+
+Tried in Chrome: 100 MB in, read in pieces of 1 MiB with the same
+SHA-256, and 100 MB out in 100 pieces as a download, the memory of the
+program at most 1 MB more; a position set through DevTools, none in
+time, and the person's no; a video of a phone (turned, with its place in
+the metadata) made anew 160 lines high, upright, with a red square
+painted into each of its 45 frames and nothing of its metadata left, then
+played. Not on the web: playing a video from bytes given by range before
+all of it is there.
+
+### Keys that are held, and scrolling
+
+`web_held()` in a handler of a key, a click or a pointer: the keys held,
+added up, `WEB_SHIFT`, `WEB_CTRL`, `WEB_ALT`, `WEB_META` (command), and
+`WEB_COMPOSING` while an input method composes a word. In Japanese,
+Chinese and Korean the return that chooses a word is no return that
+sends:
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    let field = web_find("#message")
+    web_on(field, "keydown", |e| {
+        let held = web_held()
+        if str_eq(web_key(), "Enter") && (held & (WEB_COMPOSING | WEB_SHIFT)) == 0 {
+            println(web_value(e))           // send it
+            web_set_value(e, "")
+            web_prevent()
+        }
+    })
+    mut r = 0
+}
+```
+
+`web_add_before(parent, e, next)` puts an element in front of another
+(`0`: at the end). `web_scroll_at(e)`, `web_scroll_room(e)` and
+`web_scroll_to(e, y)` read and set where an element is scrolled; a list
+that gets lines above what the person reads stays there when the program
+scrolls it on by what the room grew (Safari does not do it by itself).
+Tried in Chrome: a return while a word of an input method is chosen
+sends nothing, and the return after it the whole sentence; Ctrl and
+command held; fifty lines above, and the same line at the top.
+
+### The service worker: no network, releases, pushes
+
+`data-service` of `web/start.js` names a program for the service worker
+of the site (`web/service.js`), which the browser keeps while no page is
+open; `alang-web.sh --service SOURCE.al` builds it and copies
+`service.js`:
+
+```html
+<script type="module" src="start.js" data-program="app.wasm" data-service="service.wasm"></script>
+```
+
+- **No network.** The service worker keeps the files of `files.json` in a
+  cache of the release and serves the pages and workers of the site from
+  it; `files.json` itself is asked of the server first.
+- **Releases.** `start.js` registers `service.js` with the SHA-256 of
+  `files.json`, so a new list is a new release. It is taken only when
+  every file came with the size and the SHA-256 of the list; otherwise
+  the release before stays, and serves the pages as before.
+- **Pushes.** The program of the service worker (`lib/web.al`) gets
+  `web_on_app("push", f)` with the bytes in `web_message()`, and
+  `web_on_app("open", f)` when the person pressed a notification; it
+  ends each with `web_done(n, result)`. `web_notify(id, title, text)`,
+  `web_notify_drop(id)` and `web_badge(n)` work there and on a page;
+  requests, kept bytes and keys work there as well, elements do not.
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+import "lib/str.al"
+
+// service.al: a push shows a notification
+fn main() (r: i64) {
+    web_on_app("push", |n| {
+        let m: [u8] = web_message()
+        web_notify("message", "New message", str_from(m))
+        free(m)
+        web_badge(1)
+        let ended = web_done(n, 0)
+    })
+    mut r = 0
+}
+```
+
+On the page, `web_notify_allow(f)` asks the person (in the handler of a
+click), and `web_push_register(key, f)` subscribes with the public key of
+the server (VAPID, base64url): `f(1)` with the subscription as JSON in
+`web_answer()`, for the server; `web_push_drop(f)` ends it. The server
+sends its pushes with Web Push (RFC 8030, the encryption of RFC 8291).
+Safari on an iPhone gets pushes only for a web app that the person put on
+the home screen (a manifest with `"display": "standalone"`).
+
+Tried in Chrome (`lib/tests/web_service_check.js`): the page opens with
+the network off; a release whose `index.html` came changed on the way is
+not taken and the one before stays; the right one is taken; a push to
+the service worker shows a notification while no page of the site is open.
+Not tried: Safari on an iPhone's home screen, and a push from a server
+through a push service (the test gives the push to the service worker
+through DevTools).
 
 ### The camera and pictures on a page
 
@@ -788,6 +907,7 @@ open Counter.xcodeproj
 | `talk`, `bar` | a conversation, and a row above the keyboard ([below](#a-conversation)) |
 | `tabs`, `date`, `split` | screens beside each other; a day or a time; two columns where there is room |
 | `scanner` | the camera, which reads QR codes ([below](#the-camera-and-pictures)) |
+| `map`, `video` | a map with a point and a circle; a video that plays ([below](#notifications-files-the-position-a-map-video)) |
 
 - `ios_set_text`, `ios_set_value`, `ios_set_range`, `ios_set_step`,
   `ios_set_options("A\nB\nC")`, `ios_set_enabled`; `ios_text` and
@@ -960,6 +1080,44 @@ SOI, DQT, SOF, DHT, SOS and EOI alone; a PNG of 69 bytes that says it has
 100,000 by 100,000 points is refused; a list of 300 pictures from bytes;
 the scanner says `denied` 2 there (no camera). Reading a code with the
 camera of an iPhone, and the pickers with a person, need a device.
+
+### Notifications, files, the position, a map, video
+
+| | |
+|---|---|
+| `ios_notify_with(id, title, body, ms, thread, level)` | as `ios_notify`, in a thread and with a level: `"passive"` (no light, no sound), `"active"`, `"time-sensitive"` |
+| `ios_notify_drop(id)`, `ios_notify_drop_thread(thread)`, `ios_badge(n)` | what was read on the phone goes from the lock screen; the number on the icon |
+| `ios_file_pick(most, f)`; `ios_file_name(i)`, `ios_file_size(i)`, `ios_file_read(i, at, buf)` | files that the person chooses (copies of the app's own), read in pieces from any thread |
+| `ios_file_save(name, path, f)`, `ios_share(text, path)`, `ios_open(url)` | the person says where a file goes; the system's sheet; another app |
+| `ios_position(ms, f)`, `ios_position_read(out)` | one reading, asked "while using the app" and never "always": `f(1)`, `f(0)` none in time, `f(-1)` no; latitude, longitude, error in meters, age, 1 when simulated |
+| `ios_find_in(rgba, w, h, what, f)`, `ios_found(i, out)` | where faces (1) or writing (2) are in a picture (Vision), as x, y, width, height; nothing says who it is or what is written |
+| `ios_sensitive_ready()`, `ios_sensitive(rgba, w, h, f)` | Apple's check for nudity on the device (SensitiveContentAnalysis): `f(1)`, `f(0)`, `f(-1)` off or not signed for it |
+| `ios_new("map")`, `ios_map(v, lat, lon, meters)`, `ios_map_at(v, out)` | a map with a point and a circle; `change` when the person moved it or tapped a point; the device's place only with the style `me` = `"1"` |
+| `ios_video_make(i, from, to, lines, sound, most_bytes, path, f)`, `ios_video_frames(frame)`, `ios_frame_read`, `ios_frame_write`, `ios_on_progress(f)`, `ios_video_stop()` | a video of `ios_pick` made anew: H.264 and AAC in an MP4 with no metadata and times of creation of 0, upright, each frame through the program on a thread |
+| `ios_new("video")`, `ios_video_file(v, path)`, `ios_video_from(v, size, f)` with `ios_video_give(v, at, bytes)`, `ios_video_play(v, on)`, `ios_video_state(v)` | a video played from a file, or from bytes that the program gives by range, so that it begins before all of it is there and no server is asked |
+
+Keys of the Info.plist (`--plist`): `NSLocationWhenInUseUsageDescription`
+for the position, `NSCameraUsageDescription` for the camera.
+Entitlements: `com.apple.developer.sensitivecontentanalysis.client`
+(`["analysis"]`) for the check for nudity, which only a team of the paid
+programme can sign; Apple's rule is that its answer does not leave the
+device. A notification service extension may show nothing at all
+(`"show": false` in its answer) only with
+`com.apple.developer.usernotifications.filtering`, which Apple gives on
+request; without it the notification shows as it came.
+
+Tried in the simulator: a passive notification in its thread taken back
+with its thread, another by its id, the number on the icon; a file of 100
+MB read in pieces of 1 MiB on a thread, the same SHA-256, the memory of
+the app 1 MB more; the position that `xcrun simctl location` set,
+simulated, and the answer -1 when the app may not; writing found in a
+sign and no face in it; the check for nudity off without its entitlement
+(`f(-1)`); a map whose place stays within a meter; a video of a phone
+(with place, time and device in its metadata) made anew at 360 lines with
+a red square painted into each frame, and nothing of its metadata left;
+a video of 49 MB that played after 512 KB of it were given. On a device
+only: faces at speed, the check for nudity with Apple's test profile,
+Face ID, a push.
 
 ### Secrets, the person, and files out of backups
 

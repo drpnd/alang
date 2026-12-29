@@ -19,6 +19,7 @@ import "lib/str.al"
 import "lib/passkey.al"
 import "lib/time.al"
 import "lib/os.al"
+import "lib/sha256.al"
 
 // the hooks of ios_test.swift
 extern fn test_describe(v: i64) (r: string)
@@ -880,6 +881,303 @@ fn pictures_more(folder: string)
     })
 }
 
+// --- for the first version: notifications, files, the position, what is
+// in a picture, the check for nudity, a map (requests 47, 42b, 48, 50,
+// 51, 49) ---
+
+extern fn test_delivered() (r: string)
+extern fn test_badge() (n: i64)
+extern fn test_files_from(path: string)
+
+let g_map_changes: i64 = 0
+let g_big_sum: string = ""
+let g_big_ok: i64 = 0
+
+// The whole number at the start of the text.
+fn whole_of(t: string) (n: i64)
+{
+    mut n = 0
+    let i = 0
+    while i < str_len(t) && __byte_load(t, i) >= '0' && __byte_load(t, i) <= '9' {
+        mut n = n * 10 + __byte_load(t, i) - '0'
+        mut i = i + 1
+    }
+}
+
+fn test_notifications()
+{
+    mut g_waiting = g_waiting + 1
+    ios_notify_allow(true, |ok| {
+        ios_notify_with("alang.t1", "Ann", "a quiet one", 0, "chat", "passive")
+        ios_notify_with("alang.t2", "Bob", "another", 0, "work", "active")
+        ios_badge(3)
+        ios_after(1000, |t| {
+            let d = test_delivered()
+            same("delivered: a passive one in its thread", d, "alang.t1 chat passive|alang.t2 work active")
+            check("the number on the icon", test_badge() == 3)
+            ios_notify_drop_thread("chat")
+            ios_notify_drop("alang.t2")
+            ios_badge(0)
+            ios_after(800, |t2| {
+                same("taken back", test_delivered(), "")
+                check("no number", test_badge() == 0)
+                done()
+            })
+        })
+    })
+}
+
+fn big_thread(x: i64)
+{
+    let st = __malloc(sha256_size())
+    let e = sha256_init(st)
+    let buf: [u8] = make([u8], 1048576)
+    let at = 0
+    let go = true
+    let before = whole_of(ios_info("memory"))
+    while go {
+        let n = ios_file_read(0, at, buf)
+        if n > 0 {
+            mut e = sha256_add(st, buf.ptr, n)
+            mut at = at + n
+        } else {
+            mut go = false
+        }
+    }
+    let out: [u8] = make([u8], 32)
+    mut e = sha256_end(st, out.ptr)
+    let text = ""
+    for i in 0..32 {
+        let b = out[i]
+        mut text = format("{text}{b:02x}")
+    }
+    let grew = (whole_of(ios_info("memory")) - before) / 1048576
+    mut g_big_sum = format("{at} {text} {grew}")
+    __atomic_store(g_big_ok, 1)
+}
+
+fn test_files()
+{
+    let big = test_env("ALANG_TEST_BIG")
+    test_files_from(big)
+    same("the name of a file", ios_file_name(0), "big.bin")
+    check("its size", ios_file_size(0) == 104857600)
+    check("no second file", ios_file_size(1) == -1)
+    mut g_big_ok = __malloc(8)
+    __mem_store(g_big_ok, 0)
+    check("read on a thread", ios_thread(big_thread, 0))
+    mut g_waiting = g_waiting + 1
+    let every = ios_every(200, |t| {
+        if __atomic_load(g_big_ok) == 1 {
+            __mem_store(g_big_ok, 2)
+            let want = test_env("ALANG_TEST_BIG_SHA")
+            check("100 MB in, in pieces: the same SHA-256", str_starts(g_big_sum, format("104857600 {want} ")))
+            // what the memory of the app grew while it read: the last word
+            let sp = str_len(g_big_sum) - 1
+            while sp > 0 && __byte_load(g_big_sum, sp - 1) != ' ' { mut sp = sp - 1 }
+            let grew = whole_of(str_part(g_big_sum, sp, str_len(g_big_sum)))
+            check("with less than 20 MB of memory", __byte_load(g_big_sum, sp) != '-' && grew < 20 || __byte_load(g_big_sum, sp) == '-')
+            println(__str_cat("note: the file of 100 MB: ", g_big_sum))
+            done()
+        }
+    })
+}
+
+fn test_find()
+{
+    let folder = test_env("ALANG_TEST_PICTURES")
+    if str_len(folder) == 0 { return }
+    let sign = os_read_file(format("{folder}/sign.png"))
+    mut g_waiting = g_waiting + 1
+    ios_picture_read(sign, 0, |ok| {
+        let (w, h) = ios_picture_size()
+        let rgba: [u8] = make([u8], w * h * 4)
+        let got = ios_picture_rgba(rgba)
+        ios_find_in(rgba, w, h, 2, |n| {
+            check("writing found", n >= 1)
+            let box: [f64] = make([f64], 4)
+            check("its place", ios_found(0, box))
+            // the words are drawn from (40, 90), 48 points high
+            check("where the words are", box[0] < 80.0 && box[1] > 60.0 && box[1] < 140.0 && box[2] > 150.0)
+            check("only n places", !ios_found(n, box))
+            ios_find_in(rgba, w, h, 1, |faces| {
+                check("no face in a sign", faces == 0)
+                if faces != 0 { println(format("  faces: {faces}")) }
+                check("the check for nudity is off without its entitlement", !ios_sensitive_ready())
+                ios_sensitive(rgba, w, h, |r| {
+                    check("so it answers -1", r == -1)
+                    done()
+                })
+            })
+        })
+    })
+}
+
+fn test_map()
+{
+    let map = ios_new("map")
+    ios_style(map, "height", "300")
+    ios_on(map, "change", |v| { mut g_map_changes = g_map_changes + 1 })
+    ios_add(ios_root(), map)
+    ios_map(map, 35.68123, 139.76712, 200.0)
+    let at: [f64] = make([f64], 3)
+    check("the place of the map", ios_map_at(map, at) && at[0] == 35.68123 && at[1] == 139.76712 && at[2] == 200.0)
+    mut g_waiting = g_waiting + 1
+    ios_after(2500, |t| {
+        let got = ios_map_at(map, at)
+        let dlat = (at[0] - 35.68123) * 111000.0
+        let dlon = (at[1] - 139.76712) * 90000.0
+        check("still there within a meter", dlat * dlat + dlon * dlon < 1.0)
+        check("no change of the person", g_map_changes == 0)
+        ios_remove(map)
+        done()
+    })
+}
+
+fn test_position(mode: string)
+{
+    mut g_waiting = g_waiting + 1
+    // none within the time: a time too short for any
+    let ms = 4000
+    if str_eq(mode, "none") { mut ms = 1 }
+    ios_position(ms, |r| {
+        let p: [f64] = make([f64], 5)
+        let got = ios_position_read(p)
+        let lat = p[0]
+        let lon = p[1]
+        let err = p[2]
+        let sim = p[4]
+        println(format("position {r} {lat:.5} {lon:.5} {err:.0} {sim:.0}"))
+        if str_eq(mode, "granted") {
+            check("a position", r == 1 && got)
+            check("where simctl put it", lat > 35.68122 && lat < 35.68124 && lon > 139.76711 && lon < 139.76713)
+            check("and iOS says that it was simulated", sim == 1.0)
+        } else if str_eq(mode, "denied") {
+            check("the person said no", r == -1)
+        } else {
+            check("no position within the time", r == 0)
+        }
+        done()
+    })
+}
+
+// --- video (request 41) ---
+
+extern fn test_make_video(path: string, seconds: i64, noise: i64) (ok: bool)
+extern fn test_pick_video(path: string)
+extern fn test_video_info(path: string) (r: string)
+
+let g_progress: i64 = 0
+let g_frames: i64 = 0
+let g_frame: [u8]
+let g_video_path: string = ""
+let g_given_most: i64 = 0
+let g_ready_at: i64 = -1
+let g_video_bytes: [u8]
+
+// A red rectangle in the middle of each frame, on the thread of the video.
+fn paint(ms: i64)
+{
+    let w = ios_frame_width()
+    let h = ios_frame_height()
+    if g_frame.len != w * h * 4 { mut g_frame = make([u8], w * h * 4) }
+    let got = ios_frame_read(g_frame)
+    for y in h / 4..3 * h / 4 {
+        for x in w / 4..3 * w / 4 {
+            let p = (y * w + x) * 4
+            mut g_frame[p] = 230
+            mut g_frame[p + 1] = 20
+            mut g_frame[p + 2] = 20
+        }
+    }
+    let put = ios_frame_write(g_frame)
+    __atomic_add(g_frames, 1)
+}
+
+// The first place of the bytes of "kind" in b, or -1.
+fn find4(b: [u8], kind: string) (at: i64)
+{
+    mut at = -1
+    let i = 0
+    while at < 0 && i + 4 <= b.len {
+        if b[i] == __byte_load(kind, 0) && b[i + 1] == __byte_load(kind, 1) && b[i + 2] == __byte_load(kind, 2)
+            && b[i + 3] == __byte_load(kind, 3) {
+            mut at = i
+        }
+        mut i = i + 1
+    }
+}
+
+fn test_video()
+{
+    let tmp = ios_folder("tmp")
+    let source = format("{tmp}/source.mov")
+    check("a video of a phone", test_make_video(source, 3, 0))
+    let before = os_read_file(source)
+    check("it has the place, the time and the device", find4(before, "+35.") >= 0 && find4(before, "2026") >= 0
+        && find4(before, "Alan") >= 0)
+    test_pick_video(source)
+    let p = make(IosPicked)
+    check("picked: a video, its size and length", ios_picked(0, p) && p.kind == 2 && p.width == 1280 && p.height == 720
+        && p.ms == 3000)
+    mut g_frames = __malloc(8)
+    __mem_store(g_frames, 0)
+    ios_video_frames(paint)
+    ios_on_progress(|k| { mut g_progress = g_progress + 1 })
+    mut g_video_path = format("{tmp}/made.mp4")
+    mut g_waiting = g_waiting + 1
+    ios_video_make(0, 500, 2500, 360, false, 0, g_video_path, |ok| {
+        check("made anew", ok == 1)
+        ios_video_frames(0)
+        ios_on_progress(0)
+        check("each frame through the program", __atomic_load(g_frames) >= 55 && __atomic_load(g_frames) <= 65)
+        check("the progress said", g_progress > 5)
+        same("640 by 360, two seconds, red in the middle", test_video_info(g_video_path), "640 360 2000 red")
+        let after = os_read_file(g_video_path)
+        check("no place, no time, no device in it", find4(after, "+35.") < 0 && find4(after, "2026") < 0
+            && find4(after, "Alan") < 0 && find4(after, "udta") < 0)
+        // the time of creation of mvhd: after its version and flags
+        let m = find4(after, "mvhd")
+        check("the time of creation is 0", m > 0 && after[m + 5] == 0 && after[m + 6] == 0 && after[m + 7] == 0
+            && after[m + 8] == 0 && after[m + 9] == 0 && after[m + 10] == 0)
+        test_video_from()
+    })
+}
+
+// A video of about 50 MB that plays from bytes the program gives: it is
+// ready before the program gave its second megabyte.
+fn test_video_from()
+{
+    let tmp = ios_folder("tmp")
+    let big = format("{tmp}/big.mov")
+    check("a video of about 50 MB", test_make_video(big, 14, 100))
+    mut g_video_bytes = os_read_file(big)
+    check("its size", g_video_bytes.len > 40000000)
+    let v = ios_new("video")
+    ios_style(v, "height", "200")
+    ios_add(ios_root(), v)
+    ios_video_from(v, g_video_bytes.len, |at| {
+        // 256 KiB from at, a moment later, as from a store
+        let later = ios_after(20, |t| {
+            let n = g_video_bytes.len - at
+            if n > 262144 { mut n = 262144 }
+            if at + n > g_given_most { mut g_given_most = at + n }
+            ios_video_give(v, at, view([u8], g_video_bytes.ptr + at, n))
+        })
+    })
+    let every = ios_every(20, |t| {
+        if g_ready_at < 0 && ios_video_state(v) == 1 { mut g_ready_at = g_given_most }
+    })
+    ios_after(5000, |t| {
+        ios_stop(every)
+        check("ready to play", g_ready_at > 0)
+        check("before its second megabyte", g_ready_at <= 2 * 1048576)
+        println(format("note: the video of {g_video_bytes.len} bytes was ready after {g_ready_at}"))
+        ios_remove(v)
+        done()
+    })
+}
+
 // The second start of the app: the secret of the first one is there.
 fn again()
 {
@@ -894,6 +1192,25 @@ fn main() (r: i64)
 {
     if str_eq(test_env("ALANG_TEST_AGAIN"), "1") {
         again()
+        return
+    }
+    // the file of 100 MB, in a start of its own (the memory of the app is
+    // measured while it reads)
+    if str_len(test_env("ALANG_TEST_BIG")) > 0 {
+        // after the start of the app, whose memory grows while it starts
+        ios_after(2000, |t| {
+            test_files()
+            done()
+        })
+        mut g_waiting = g_waiting + 1
+        return
+    }
+    // the position, in a start of its own for each answer
+    let pos = test_env("ALANG_TEST_POSITION")
+    if str_len(pos) > 0 {
+        test_position(pos)
+        ios_after(0, |t| done())
+        mut g_waiting = g_waiting + 1
         return
     }
     let server: string = test_env("ALANG_TEST_SERVER")
@@ -915,9 +1232,18 @@ fn main() (r: i64)
     test_talk()
     test_place()
     test_pictures_all()
+    test_notifications()
+    test_find()
+    // views of their own on the screen, after the checks of the screens
+    mut g_waiting = g_waiting + 1
+    ios_after(2000, |t| {
+        test_map()
+        test_video()
+        done()
+    })
     // a test that never ends fails
-    ios_after(10000, |t| {
-        println("FAIL: still waiting after 10 seconds")
+    ios_after(60000, |t| {
+        println("FAIL: still waiting after 60 seconds")
         __os_exit(2)
     })
     mut g_waiting = g_waiting + 1

@@ -7,6 +7,7 @@
 // of its extern fn, with the types of "Functions of C" in
 // dfvm/ASSEMBLY.md, and everything runs on the main thread.
 
+import AVFoundation
 import BackgroundTasks
 import Foundation
 import LocalAuthentication
@@ -54,6 +55,12 @@ public final class AlangView: ObservableObject, Identifiable {
     /// one wins when they are opened at once).
     @Published var picture: CGImage?
     var pictureCount = 0
+    /// The place of a map: latitude, longitude, the radius in meters; and
+    /// how often the program set it (the map moves there each time).
+    @Published var map = [0.0, 0.0, 100.0]
+    @Published var mapMoves = 0
+    /// The player of a view of the kind "video".
+    @Published var player: AVPlayer?
     /// ios_scroll_to: the child to show, and a count that changes with
     /// each call (the same child twice scrolls twice).
     @Published var scrollTarget: (Int64, Int) = (0, 0)

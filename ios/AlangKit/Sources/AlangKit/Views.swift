@@ -232,6 +232,10 @@ struct AlangViewBody: View {
             }
         case "scanner":
             AlangScanner(view: view)
+        case "map":
+            AlangMap(view: view)
+        case "video":
+            AlangVideo(view: view)
         case "button":
             if inList {
                 Button(view.text) { AlangHost.fire(view, "tap") }

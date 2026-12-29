@@ -1,14 +1,17 @@
 #!/bin/bash
 # alang-web.sh: build a web app of alang into a folder that a server serves.
 #
-#   web/alang-web.sh SOURCE.al OUT [--worker SOURCE.al]... [--site DIR]
-#                    [--page FILE]
+#   web/alang-web.sh SOURCE.al OUT [--worker SOURCE.al]...
+#                    [--service SOURCE.al] [--site DIR] [--page FILE]
 #
 # OUT gets
 #   NAME.wasm       SOURCE.al as a WebAssembly module (NAME is the name of
 #                   the file without .al), and one for every --worker:
-#                   a program in a worker of the page (lib/web_worker.al)
-#   alang.js, page.js, start.js, keys.js, media.js
+#                   a program in a worker of the page (lib/web_worker.al),
+#                   and the program of --service: that of the service
+#                   worker (web/service.js, which it copies), which keeps
+#                   the release and gets pushes (data-service of start.js)
+#   alang.js, page.js, start.js, keys.js, media.js, video.js
 #                   the files of web/ that start a program in a page; with
 #                   --worker also worker.js and worker-host.js
 #   what is in DIR  (--site): the page, style sheet, manifest and icons of
@@ -38,7 +41,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 export ALANG_HOME="${ALANG_HOME:-$(dirname "$HERE")}"
 
 usage() {
-    echo "usage: alang-web.sh SOURCE.al OUT [--worker SOURCE.al]... [--site DIR] [--page FILE]" >&2
+    echo "usage: alang-web.sh SOURCE.al OUT [--worker SOURCE.al]... [--service SOURCE.al] [--site DIR] [--page FILE]" >&2
     exit 2
 }
 fail() {
@@ -51,11 +54,13 @@ SOURCE="$1"
 OUT="$2"
 shift 2
 WORKERS=()
+SERVICES=()
 SITE=""
 PAGE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --worker) [ $# -ge 2 ] || usage; WORKERS+=("$2"); shift 2 ;;
+        --service) [ $# -ge 2 ] || usage; SERVICES+=("$2"); shift 2 ;;
         --site) [ $# -ge 2 ] || usage; SITE="$2"; shift 2 ;;
         --page) [ $# -ge 2 ] || usage; PAGE="$2"; shift 2 ;;
         *) usage ;;
@@ -83,12 +88,18 @@ build() {
 }
 
 build "$SOURCE"
-JS=(alang.js page.js start.js keys.js media.js)
+JS=(alang.js page.js start.js keys.js media.js video.js)
 for w in ${WORKERS[@]+"${WORKERS[@]}"}; do
     build "$w"
 done
 if [ ${#WORKERS[@]} -gt 0 ]; then
     JS+=(worker.js worker-host.js)
+fi
+for s in ${SERVICES[@]+"${SERVICES[@]}"}; do
+    build "$s"
+done
+if [ ${#SERVICES[@]} -gt 0 ]; then
+    JS+=(service.js)
 fi
 for f in "${JS[@]}"; do
     cp "$HERE/$f" "$OUT/$f" || fail "cannot copy $f"

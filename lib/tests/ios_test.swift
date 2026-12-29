@@ -13,7 +13,9 @@
 //   test_passkey_registration(...), test_passkey_assertion(...)   the JSON
 //                      that Passkey.swift writes of what iOS gives
 
+import AVFoundation
 import SwiftUI
+import UserNotifications
 
 private func number(_ x: Double) -> String {
     x == x.rounded() && abs(x) < 1e15 ? String(Int64(x)) : String(x)
@@ -141,6 +143,150 @@ public func test_pick_data(_ data: UnsafePointer<UInt8>?, _ count: Int64) {
 @_cdecl("test_pictures")
 public func test_pictures(_ v: Int64) -> Int64 {
     Int64(AlangHost.view(v)?.children.filter { $0.picture != nil }.count ?? 0)
+}
+
+/// "id thread level|..." of the notifications in the Notification Center,
+/// by id.
+@_cdecl("test_delivered")
+public func test_delivered() -> UnsafePointer<CChar>? {
+    let done = DispatchSemaphore(value: 0)
+    var lines: [String] = []
+    UNUserNotificationCenter.current().getDeliveredNotifications { list in
+        lines = list.filter { $0.request.identifier.hasPrefix("alang.") }.map { n in
+            let c = n.request.content
+            let level = c.interruptionLevel == .passive ? "passive" : c.interruptionLevel == .active ? "active" : "other"
+            return "\(n.request.identifier) \(c.threadIdentifier) \(level)"
+        }.sorted()
+        done.signal()
+    }
+    _ = done.wait(timeout: .now() + 5)
+    return AlangHost.give(lines.joined(separator: "|"))
+}
+
+/// The number on the icon of the app.
+@_cdecl("test_badge")
+public func test_badge() -> Int64 {
+    Int64(UIApplication.shared.applicationIconBadgeNumber)
+}
+
+/// What the picker of files would give: the file at path.
+@_cdecl("test_files_from")
+public func test_files_from(_ path: UnsafePointer<CChar>?) {
+    AlangHost.lock.withLock { AlangHost.files = [URL(fileURLWithPath: AlangHost.string(path))] }
+}
+
+/// A video for the tests at path: seconds long, 1280 by 720, green with a
+/// noise of n percent of its points (to make it large), with the place,
+/// the time and the device in its metadata, as a phone writes them.
+@_cdecl("test_make_video")
+public func test_make_video(_ path: UnsafePointer<CChar>?, _ seconds: Int64, _ noise: Int64) -> Bool {
+    let url = URL(fileURLWithPath: AlangHost.string(path))
+    try? FileManager.default.removeItem(at: url)
+    // as a phone writes it: QuickTime, with its metadata
+    guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return false }
+    let place = AVMutableMetadataItem()
+    place.identifier = .quickTimeMetadataLocationISO6709
+    place.value = "+35.6812+139.7671+004.000/" as NSString
+    let made = AVMutableMetadataItem()
+    made.identifier = .quickTimeMetadataCreationDate
+    made.value = "2026-12-29T23:59:00+0900" as NSString
+    let model = AVMutableMetadataItem()
+    model.identifier = .quickTimeMetadataModel
+    model.value = "Alang Phone 1" as NSString
+    writer.metadata = [place, made, model]
+    writer.shouldOptimizeForNetworkUse = true
+    let w = 1280, h = 720
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
+        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: noise > 0 ? 24_000_000 : 2_000_000],
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h,
+    ])
+    writer.add(input)
+    guard writer.startWriting() else { return false }
+    writer.startSession(atSourceTime: .zero)
+    // the points of every frame from one picture, at another place for each
+    var seed: UInt32 = 1
+    var picture = [UInt8](repeating: 0, count: w * h * 4 + 65536 * 4)
+    for k in 0..<(picture.count / 4) {
+        seed = seed &* 1_103_515_245 &+ 12345
+        let noisy = Int64(seed >> 25) < noise
+        picture[4 * k] = noisy ? UInt8(truncatingIfNeeded: seed >> 8) : 40
+        picture[4 * k + 1] = noisy ? UInt8(truncatingIfNeeded: seed >> 16) : 200
+        picture[4 * k + 2] = 40
+        picture[4 * k + 3] = 255
+    }
+    for i in 0..<Int(seconds * 30) {
+        while !input.isReadyForMoreMediaData { usleep(1000) }
+        var made: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &made)
+        guard let b = made else { return false }
+        CVPixelBufferLockBaseAddress(b, [])
+        let base = CVPixelBufferGetBaseAddress(b)!.assumingMemoryBound(to: UInt8.self)
+        let row = CVPixelBufferGetBytesPerRow(b)
+        let shift = (i * 9973) % 65536 * 4
+        picture.withUnsafeBufferPointer { src in
+            for y in 0..<h {
+                (base + y * row).update(from: src.baseAddress! + shift + y * w * 4, count: w * 4)
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(b, [])
+        if !adaptor.append(b, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30)) { return false }
+    }
+    input.markAsFinished()
+    let done = DispatchSemaphore(value: 0)
+    writer.finishWriting { done.signal() }
+    done.wait()
+    return writer.status == .completed
+}
+
+/// What the picker would give: the video at path.
+@_cdecl("test_pick_video")
+public func test_pick_video(_ path: UnsafePointer<CChar>?) {
+    let url = URL(fileURLWithPath: AlangHost.string(path))
+    let done = DispatchSemaphore(value: 0)
+    var item: AlangPicked?
+    Task.detached {
+        item = await alangVideoItem(url)
+        done.signal()
+    }
+    done.wait()
+    if let item { AlangHost.picked = [item] }
+}
+
+/// "w h ms red" of the video at path: its size, its length, and whether
+/// the point in its middle is red at 500 ms.
+@_cdecl("test_video_info")
+public func test_video_info(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: AlangHost.string(path)))
+    let done = DispatchSemaphore(value: 0)
+    var text = "none"
+    Task.detached {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+            let size = try? await track.load(.naturalSize), let length = try? await asset.load(.duration)
+        else {
+            done.signal()
+            return
+        }
+        let g = AVAssetImageGenerator(asset: asset)
+        g.requestedTimeToleranceBefore = .zero
+        g.requestedTimeToleranceAfter = .zero
+        var red = "?"
+        if let (image, _) = try? await g.image(at: CMTime(value: 1, timescale: 2)) {
+            let c = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.draw(image, in: CGRect(x: -Double(image.width) / 2, y: -Double(image.height) / 2,
+                width: Double(image.width), height: Double(image.height)))
+            let p = c.data!.assumingMemoryBound(to: UInt8.self)
+            red = p[0] > 150 && p[1] < 100 ? "red" : "\(p[0]),\(p[1]),\(p[2])"
+        }
+        text = "\(Int(size.width)) \(Int(size.height)) \(Int((CMTimeGetSeconds(length) * 1000).rounded())) \(red)"
+        done.signal()
+    }
+    done.wait()
+    return AlangHost.give(text)
 }
 
 @_cdecl("test_env")

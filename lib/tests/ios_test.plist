@@ -6,6 +6,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>The test of lib/ios.al reads QR codes and takes pictures.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>The test of lib/ios.al reads where the device is, once.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>The test of lib/ios.al asks who holds the device.</string>
 </dict>

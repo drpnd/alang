@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The service worker of lib/web.al</title>
+</head>
+<body>
+<p id="release">release 1</p>
+<p>State: <span id="state">running</span></p>
+<p id="failed" hidden>The program could not be started.</p>
+<script type="module" src="start.js" data-program="web_page_test.wasm" data-service="web_service_test.wasm"
+        data-failed="#failed"></script>
+</body>
+</html>

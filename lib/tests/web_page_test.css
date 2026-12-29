@@ -1,0 +1,4 @@
+/* The style sheet of web_page_test.html: the policy of the test refuses
+   styles in the page. */
+#lines { height: 200px; overflow: auto; border: 1px solid gray; }
+#lines p { margin: 0; height: 20px; }

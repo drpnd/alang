@@ -38,6 +38,20 @@ extern fn web_find(selector: string) (r: i64) needs(web)
 extern fn web_new(tag: string) (r: i64) needs(web)
 extern fn web_add(parent: i64, e: i64) needs(web)
 
+// e into parent in front of next (0: as the last one).
+extern fn web_add_before(parent: i64, e: i64, next: i64) needs(web)
+
+// Where e is scrolled to (the pixels above what is seen), how far it can
+// be scrolled at most, and a place to scroll it to.  A list that gets
+// lines above what the person reads stays there when the program scrolls
+// it on by what the room grew:
+//   let room = web_scroll_room(list)
+//   ... add the lines above ...
+//   web_scroll_to(list, web_scroll_at(list) + web_scroll_room(list) - room)
+extern fn web_scroll_at(e: i64) (y: f64) needs(web)
+extern fn web_scroll_room(e: i64) (h: f64) needs(web)
+extern fn web_scroll_to(e: i64, y: f64) needs(web)
+
 // Take e, and everything in it, out of the page.  Their numbers are free
 // for new elements then.  web_clear takes out what is in e.
 extern fn web_remove(e: i64) needs(web)
@@ -76,6 +90,18 @@ extern fn web_x() (r: f64) needs(web)
 extern fn web_y() (r: f64) needs(web)
 extern fn web_buttons() (r: i64) needs(web)
 extern fn web_prevent() needs(web)
+
+// The keys that are held in the event being handled (a key, a click, a
+// pointer), added up: WEB_SHIFT, WEB_CTRL, WEB_ALT, WEB_META (command on
+// a Mac), and WEB_COMPOSING while an input method is composing a word
+// (Japanese, Chinese, Korean: the return that chooses the word is no
+// return that sends).
+const WEB_SHIFT = 1
+const WEB_CTRL = 2
+const WEB_ALT = 4
+const WEB_META = 8
+const WEB_COMPOSING = 16
+extern fn web_held() (r: i64) needs(web)
 
 // --- time ---
 
@@ -252,8 +278,19 @@ extern fn web_message() (r: [u8]) needs(web)
 //   "back"        the person went back over a step of web_forward:
 //                 f(the steps that are left), with the name of the step
 //                 that went in web_answer (in that call)
-// Each event comes once.  f = 0 takes the handler away.
+// Each event comes once.  f = 0 takes the handler away.  In the program
+// of the service worker (web/service.js) two more come, while no page may
+// be open:
+//   "push"        the server sent a push (web_push_register): f(n), its
+//                 bytes in web_message()
+//   "open"        the person pressed a notification: f(n), its id in
+//                 web_message(); a page of the site opens after it
+// and the program ends each with web_done(n, result) (0 done, 2 failed).
 extern fn web_on_app(name: string, f: i64) needs(web)
+
+// The end of the work n of "push" or "open", in the service worker: true,
+// false when it had ended (the browser gives it 25 seconds).
+extern fn web_done(n: i64, result: i64) (r: bool) needs(web)
 
 // A step that back (the button of the browser, the gesture of a phone)
 // takes away, instead of leaving the page: for a screen that the program
@@ -357,12 +394,133 @@ extern fn web_jpeg(rgba: [u8], width: i64, height: i64, quality: i64, f: i64) ne
 // img-src 'self' blob: (docs/guide/hosts.md).
 extern fn web_set_picture(e: i64, data: [u8]) needs(web)
 
+// --- files in and out ---
+
+// Files that the person chooses: accept is what the field of a form takes
+// ("", ".pdf,image/*", "application/pdf"), most at most (0: any number).
+// f(n): how many, 0 when the person gave up.  Only in the handler of a
+// click or a key.  A handler of the event "drop" on an element gets the
+// files that were dropped there in the same way (its handler of
+// "dragover" calls web_prevent, so that the browser lets them drop).
+extern fn web_file_pick(accept: string, most: i64, f: i64) needs(web)
+
+// The name and the size of file i (of web_file_pick, a drop, web_pick).
+extern fn web_file_name(i: i64) (r: string) needs(web)
+extern fn web_file_size(i: i64) (r: i64) needs(web)
+
+// The bytes of file i from at on, as many as fit into buf: f(n) when they
+// are in buf (0 at the end of the file, -1 when there is no such file).
+// buf must stay until f comes.  A file of any size is read in pieces so.
+extern fn web_file_read(i: i64, at: i64, buf: [u8], f: i64) needs(web)
+
+// Save a file that the person keeps: f(k) asks for the piece k (0, 1, ...)
+// of its bytes, which the program gives with web_file_piece in that call
+// (none: the end); then f(-1) when it is saved, f(-2) when not.  Where the
+// browser lets a page choose the place (Chrome, Edge), the person chooses
+// it and the pieces go to the disk one by one; elsewhere it is a download
+// of the browser.  Only in the handler of a click.
+extern fn web_file_save(name: string, type: string, f: i64) needs(web)
+extern fn web_file_piece(data: [u8]) (r: bool) needs(web)
+
+// Give the files of web_file_pick (or of a drop) to the program in the
+// worker w, which reads them with web_file_read of lib/web_worker.al:
+// true, false when it cannot wait.
+extern fn web_worker_files(w: i64) (r: bool) needs(web)
+
+// The sheet of the system that shares the text with another app: f(1)
+// shared, f(0) given up, f(-1) the browser has none (most desktop ones).
+extern fn web_share(text: string, f: i64) needs(web)
+
+// Open the address in another tab, which knows nothing of this page
+// (noopener, noreferrer): true, false for an address that is not https,
+// http or mailto.
+extern fn web_open(url: string) (r: bool) needs(web)
+
+// --- the position ---
+
+// One reading of where the device is, at most ms milliseconds: the
+// browser asks the person first.  f(1) there is one (web_position_read),
+// f(0) none within the time, f(-1) the person said no or the browser has
+// none.  Only on https or on the machine itself.
+extern fn web_position(ms: i64, f: i64) needs(web)
+
+// The reading into out (5 numbers): latitude, longitude, the error in
+// meters, its age in seconds, and 0 (a browser does not say whether it
+// was simulated).  false before a reading.
+extern fn web_position_read(out: [f64]) (r: bool) needs(web)
+
+// --- video ---
+//
+// As ios_video_make of lib/ios.al, with WebCodecs where the browser has
+// them (Chrome, Edge, Safari, Firefox of 2026): an H.264 video of an MP4
+// or QuickTime file made anew, upright, each frame through the program,
+// as H.264 in an MP4 with nothing else in it.  Its sound is left out on
+// the web.
+
+// f(1) when this browser can make videos (VideoEncoder and VideoDecoder
+// of H.264), f(0) when not.
+extern fn web_video_ready(f: i64) needs(web)
+
+// Make item i of web_pick (a video) anew: from from_ms to to_ms (0: to its
+// end), lines high (0: as it is), no larger than most_bytes (0: as it
+// comes).  f(1) with the bytes of the MP4 in web_data (in that call only,
+// a new slice that free gives back), f(0) when it could not (or
+// web_video_stop).
+extern fn web_video_make(i: i64, from_ms: i64, to_ms: i64, lines: i64, sound: bool, most_bytes: i64, f: i64) needs(web)
+extern fn web_video_stop() needs(web)
+
+// f(thousandths) while a video is made (0 takes it away).
+extern fn web_on_progress(f: i64) needs(web)
+
+// frame(ms) for each frame while a video is made: web_frame_read gives it
+// as RGBA (web_frame_width by web_frame_height points), web_frame_write
+// puts it back changed.  0 takes it away.
+extern fn web_video_frames(frame: i64) needs(web)
+extern fn web_frame_width() (r: i64) needs(web)
+extern fn web_frame_height() (r: i64) needs(web)
+extern fn web_frame_read(rgba: [u8]) (r: bool) needs(web)
+extern fn web_frame_write(rgba: [u8]) (r: bool) needs(web)
+
+// The element e, a "video", plays the MP4 of the bytes (an address blob:
+// of the browser: media-src 'self' blob: in a strict policy).
+extern fn web_set_video(e: i64, data: [u8]) needs(web)
+
 // --- copying ---
 
 // The text onto the clipboard: f(1), or f(0) when the browser does not
 // allow it (most browsers allow it only in the handler of a click or a
 // key, and only on https or on the machine itself).
 extern fn web_copy(text: string, f: i64) needs(web)
+
+// --- notifications and pushes ---
+//
+// A page needs the service worker of its site (web/service.js; start.js
+// registers it with data-service) for pushes, and for notifications on
+// phones.
+
+// Ask the person whether the site may show notifications: f(1) yes, f(0)
+// no (most browsers ask only in the handler of a click).
+extern fn web_notify_allow(f: i64) needs(web)
+
+// Show a notification; id names it ("" for a new one each time), and a
+// new one of the same id takes the place of the one before.
+extern fn web_notify(id: string, title: string, text: string) needs(web)
+
+// Take the notification id away (all of them for "").
+extern fn web_notify_drop(id: string) needs(web)
+
+// The number on the icon of an installed web app (0: none).
+extern fn web_badge(n: i64) needs(web)
+
+// Subscribe to pushes with the public key of the server (VAPID, the 65
+// bytes of its point of P-256 in base64url): f(1) with the subscription as
+// JSON in web_answer ({"endpoint": ..., "keys": {"p256dh": ..., "auth":
+// ...}}), which goes to the server; f(0) with the reason.  The pushes come
+// to the program of the service worker as the event "push".
+extern fn web_push_register(key: string, f: i64) needs(web)
+
+// No more pushes: f(1), f(0) when it could not be undone.
+extern fn web_push_drop(f: i64) needs(web)
 
 // --- a program in a worker, which may wait ---
 //

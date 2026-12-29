@@ -237,6 +237,34 @@ if [ -n "$DEVICE" ]; then
             kill "$server_pid" 2> /dev/null
             wait "$server_pid" 2> /dev/null
         fi
+        # a file of 100 MB read in pieces on a thread, in a start of its own;
+        # one reading of the position, as the person allows it and not
+        head -c 104857600 /dev/urandom > "$TMPDIR/big.bin"
+        big_sha="$(shasum -a 256 "$TMPDIR/big.bin" | cut -d' ' -f1)"
+        SIMCTL_CHILD_ALANG_TEST_BIG="$TMPDIR/big.bin" SIMCTL_CHILD_ALANG_TEST_BIG_SHA="$big_sha" \
+            run_limited 60 "$TMPDIR/big.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
+        rm -f "$TMPDIR/big.bin"
+        if grep -q "6 of 6 checks passed" "$TMPDIR/big.out"; then
+            pass "a file of 100 MB in, in pieces, with less than 20 MB of memory: $(sed -n 's/^note: the file of 100 MB: [0-9]* [0-9a-f]* \([0-9-]*\).*/\1 MB/p' "$TMPDIR/big.out" | tr -d '\r')"
+        else
+            fail "a file of 100 MB in, in pieces"
+            grep -v "^objc\[" "$TMPDIR/big.out" | tr -d '\r' | head -10
+        fi
+        xcrun simctl location "$DEVICE" set 35.68123,139.76712 > /dev/null 2>&1
+        xcrun simctl privacy "$DEVICE" grant location org.alang.test > /dev/null 2>&1
+        SIMCTL_CHILD_ALANG_TEST_POSITION=granted run_limited 30 "$TMPDIR/pos1.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
+        xcrun simctl privacy "$DEVICE" revoke location org.alang.test > /dev/null 2>&1
+        SIMCTL_CHILD_ALANG_TEST_POSITION=denied run_limited 30 "$TMPDIR/pos2.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
+        xcrun simctl location "$DEVICE" clear > /dev/null 2>&1
+        if grep -q "3 of 3 checks passed" "$TMPDIR/pos1.out" && grep -q "1 of 1 checks passed" "$TMPDIR/pos2.out"; then
+            pass "the position once: the place of simctl, simulated; and the person's no"
+        else
+            fail "the position once"
+            cat "$TMPDIR/pos1.out" "$TMPDIR/pos2.out" | grep -v "^objc\[" | tr -d '\r' | head -10
+        fi
         # the secret that the app kept: there after a new start of the app,
         # and read by a program linked as an extension of it is, with the
         # keychain group that they share (ios_secret_ext.al)

@@ -78,6 +78,17 @@ extern fn web_info(name: string) (r: string) needs(web)
 // Whether the worker has shared memory, and so can wait.
 extern fn web_isolated() (r: bool) needs(web)
 
+// --- files that the page gave ---
+
+// The files that the page gave with web_worker_files: how many, the name
+// and the size of file i, and its bytes from at on into buf: as many as
+// fit, 0 at its end, -9 for no such file.  Read so, a file of any size
+// takes no more memory than buf.
+extern fn web_file_count() (n: i64) needs(web)
+extern fn web_file_name(i: i64) (r: string) needs(web)
+extern fn web_file_size(i: i64) (r: i64) needs(web)
+extern fn web_file_read(i: i64, at: i64, buf: [u8]) (n: i64) needs(web)
+
 // --- connections ---
 //
 // A connection is a WebSocket ("wss://example.org/path", or ws: on the

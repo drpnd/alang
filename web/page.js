@@ -10,6 +10,7 @@
 import { load } from "./alang.js";
 import { keyDrop, keyMac, keyMake } from "./keys.js";
 import { acceptOf, chooseFiles, jpegOf, openPicture, pictureHead, pointsOf } from "./media.js";
+import { makeVideo, videoReady } from "./video.js";
 
 // The shared memory between a program in a worker and its helper: the
 // bytes of one answer, in pieces of this size.
@@ -35,7 +36,15 @@ export class Page {
         this.database = null;           // a promise of the IndexedDB "alang"
         this.passkey = null;            // the AbortController of the passkey request that waits
         this.prf = null;                // the bytes of prf of the passkey being handled
-        this.picked = [];               // what web_pick and web_take gave
+        this.picked = [];               // what web_pick, web_take, web_file_pick and a drop gave
+        this.saves = new Map();         // number -> a save of web_file_save
+        this.nextSave = 1;
+        this.piece = null;              // the bytes that web_file_piece gave
+        this.position = null;           // the reading of web_position
+        this.frameFn = 0;               // web_video_frames, web_on_progress
+        this.progressFn = 0;
+        this.frame = null;              // the frame being handled: { rgba, width, height }
+        this.making = null;             // the video being made: { stopped }
         this.picture = null;            // the ImageBitmap that web_picture_open gave
         this.workers = new Map();       // number -> { worker, helper, status }
         this.nextWorker = 1;
@@ -282,6 +291,57 @@ export class Page {
         return n;
     }
 
+    // A file saved: f(k) asks the program for the piece k of its bytes,
+    // which it gives with web_file_piece in that call (none, or an empty
+    // one: the end); then f(-1) when the file is saved, f(-2) when not.
+    // Where the browser lets a page choose a place (showSaveFilePicker),
+    // the pieces go to the disk one by one; elsewhere they are a download.
+    save(name, type, f) {
+        const ask = (k) => {
+            this.piece = null;
+            this.call(f, k);
+            const piece = this.piece;
+            this.piece = null;
+            return piece && piece.length > 0 ? piece : null;
+        };
+        const end = (ok) => setTimeout(() => this.call(f, ok ? -1 : -2), 0);
+        const picker = globalThis.showSaveFilePicker;
+        if (picker) {
+            picker({ suggestedName: name }).then(async (handle) => {
+                const out = await handle.createWritable();
+                for (let k = 0; ; k++) {
+                    const piece = ask(k);
+                    if (!piece) break;
+                    await out.write(piece);
+                }
+                await out.close();
+                end(true);
+            }, () => end(false)).catch(() => end(false));
+            return;
+        }
+        // a download of the pieces (the browser keeps them in a Blob,
+        // outside the memory of the program)
+        try {
+            const pieces = [];
+            for (let k = 0; ; k++) {
+                const piece = ask(k);
+                if (!piece) break;
+                pieces.push(new Blob([piece]));
+            }
+            const a = this.document.createElement("a");
+            a.href = URL.createObjectURL(new Blob(pieces, { type: type || "application/octet-stream" }));
+            a.download = name;
+            a.style.display = "none";
+            this.document.body.append(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+            end(true);
+        } catch {
+            end(false);
+        }
+    }
+
     time() { return Math.round(performance.now()); }
     timer(begin) {
         const n = this.nextTimer++;
@@ -309,6 +369,10 @@ export class Page {
             web_find: (selector) => page.number(page.document.querySelector(selector)),
             web_new: (tag) => page.number(page.document.createElement(tag)),
             web_add: (parent, e) => { el(parent).append(el(e)); },
+            web_add_before: (parent, e, next) => { el(parent).insertBefore(el(e), next ? el(next) : null); },
+            web_scroll_at: (e) => el(e).scrollTop,
+            web_scroll_room: (e) => Math.max(0, el(e).scrollHeight - el(e).clientHeight),
+            web_scroll_to: (e, y) => { el(e).scrollTop = y; },
             web_remove: (e) => {
                 const element = el(e);
                 element.remove();
@@ -338,6 +402,13 @@ export class Page {
             web_on: (e, name, f) => {
                 const element = el(e);
                 element.addEventListener(name, (event) => {
+                    if (event.type === "drop" && event.dataTransfer) {
+                        // the files that were dropped, as those of web_file_pick
+                        page.picked = [...event.dataTransfer.files].map((file) => ({
+                            kind: file.type.startsWith("image/") ? 1 : file.type.startsWith("video/") ? 2 : 3,
+                            width: 0, height: 0, bytes: file.size, ms: 0, file,
+                        }));
+                    }
                     const before = [page.event, page.target];
                     [page.event, page.target] = [event, element];
                     try {
@@ -348,6 +419,15 @@ export class Page {
                 });
             },
             web_key: () => (page.event && page.event.key) || "",
+            web_held: () => {
+                const ev = page.event;
+                if (!ev) return 0;
+                // the return that ends a word of an input method comes with
+                // keyCode 229 in Safari, after compositionend
+                const composing = ev.isComposing === true || ev.keyCode === 229;
+                return (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 4 : 0) | (ev.metaKey ? 8 : 0)
+                    | (composing ? 16 : 0);
+            },
             web_x: () => page.place("width"),
             web_y: () => page.place("height"),
             web_buttons: () => (page.event && page.event.buttons) || 0,
@@ -660,6 +740,183 @@ export class Page {
                 if (img.alangAddress) URL.revokeObjectURL(img.alangAddress);
                 img.alangAddress = URL.createObjectURL(new Blob([data.slice()], { type: head ? head.type : "image/jpeg" }));
                 img.src = img.alangAddress;
+            },
+            web_push_register: (key, f) => {
+                const sw = globalThis.navigator && navigator.serviceWorker;
+                const fail = (error) => {
+                    page.answer = (error && error.name ? error.name + ": " : "") + (error && error.message ? error.message : String(error));
+                    try {
+                        page.call(f, 0);
+                    } finally {
+                        page.answer = "";
+                    }
+                };
+                if (!sw) {
+                    setTimeout(() => fail(new DOMException("no service worker here", "NotSupportedError")), 0);
+                    return;
+                }
+                sw.ready.then((reg) => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64u(key) }))
+                    .then((sub) => {
+                        page.answer = JSON.stringify(sub.toJSON());
+                        try {
+                            page.call(f, 1);
+                        } finally {
+                            page.answer = "";
+                        }
+                    }, fail);
+            },
+            web_push_drop: (f) => {
+                const sw = globalThis.navigator && navigator.serviceWorker;
+                (sw ? sw.ready.then((reg) => reg.pushManager.getSubscription()) : Promise.resolve(null))
+                    .then((sub) => (sub ? sub.unsubscribe() : true))
+                    .then((ok) => (ok ? 1 : 0), () => 0)
+                    .then((ok) => page.call(f, ok));
+            },
+            web_notify_allow: (f) => {
+                const N = globalThis.Notification;
+                (N ? Promise.resolve(N.requestPermission()) : Promise.resolve("denied"))
+                    .then((p) => (p === "granted" ? 1 : 0), () => 0)
+                    .then((ok) => page.call(f, ok));
+            },
+            web_notify: (id, title, text) => {
+                const sw = globalThis.navigator && navigator.serviceWorker;
+                const options = { body: text, tag: id || undefined };
+                (sw ? sw.ready.then((reg) => reg.showNotification(title, options))
+                    : Promise.resolve(new Notification(title, options))).catch(() => {});
+            },
+            web_notify_drop: (id) => {
+                const sw = globalThis.navigator && navigator.serviceWorker;
+                if (sw) {
+                    sw.ready.then((reg) => reg.getNotifications(id ? { tag: id } : {}))
+                        .then((list) => list.forEach((n) => n.close()), () => {});
+                }
+            },
+            web_badge: (n) => {
+                const nav = globalThis.navigator;
+                if (n > 0 && nav && nav.setAppBadge) nav.setAppBadge(n).catch(() => {});
+                else if (nav && nav.clearAppBadge) nav.clearAppBadge().catch(() => {});
+            },
+            web_file_pick: (accept, most, f) => {
+                chooseFiles(page.document, accept, most, false).then((items) => {
+                    page.picked = items;
+                    page.call(f, items.length);
+                });
+            },
+            web_file_name: (i) => (page.picked[i] ? page.picked[i].file.name : ""),
+            web_file_size: (i) => (page.picked[i] ? page.picked[i].file.size : -1),
+            web_file_read: (i, at, buf, f) => {
+                const item = page.picked[i];
+                // the place of buf in the memory of the program: it stays
+                // there when the memory grows
+                const p = buf.byteOffset, room = buf.length;
+                (item && at >= 0 ? item.file.slice(at, at + room).arrayBuffer() : Promise.reject(new Error("no file")))
+                    .then((b) => {
+                        const bytes = new Uint8Array(b);
+                        page.app.bytes(p, bytes.length).set(bytes);
+                        page.call(f, bytes.length);
+                    }, () => page.call(f, -1));
+            },
+            web_file_save: (name, type, f) => page.save(name, type, f),
+            web_file_piece: (data) => {
+                page.piece = data.slice();
+                return true;
+            },
+            web_share: (text, f) => {
+                const nav = globalThis.navigator;
+                if (!nav || !nav.share) {
+                    setTimeout(() => page.call(f, -1), 0);
+                    return;
+                }
+                nav.share({ text }).then(() => 1, () => 0).then((r) => page.call(f, r));
+            },
+            web_open: (url) => {
+                try {
+                    const u = new URL(url, page.document.baseURI);
+                    if (u.protocol !== "https:" && u.protocol !== "http:" && u.protocol !== "mailto:") return false;
+                    globalThis.open(u.href, "_blank", "noopener,noreferrer");
+                    return true;
+                } catch {
+                    return false;
+                }
+            },
+            web_position: (ms, f) => {
+                const geo = globalThis.navigator && navigator.geolocation;
+                if (!geo) {
+                    setTimeout(() => page.call(f, -1), 0);
+                    return;
+                }
+                geo.getCurrentPosition((p) => {
+                    page.position = [p.coords.latitude, p.coords.longitude, p.coords.accuracy,
+                        Math.max(0, (Date.now() - p.timestamp) / 1000), 0];
+                    page.call(f, 1);
+                }, (e) => page.call(f, e && e.code === 1 ? -1 : 0),
+                { timeout: Math.max(0, ms), maximumAge: 0, enableHighAccuracy: true });
+            },
+            web_position_read: (out) => {
+                if (!page.position || out.length < 5) return false;
+                out.set(page.position);
+                return true;
+            },
+            web_worker_files: (n) => {
+                const w = page.workers.get(n);
+                if (!w || w.status !== -1 || !w.helper) return false;
+                w.helper.postMessage({ files: page.picked.map((item) => item.file) });
+                return true;
+            },
+            web_video_ready: (f) => { videoReady().then((ok) => page.call(f, ok ? 1 : 0)); },
+            web_video_frames: (f) => { page.frameFn = f; },
+            web_on_progress: (f) => { page.progressFn = f; },
+            web_frame_width: () => (page.frame ? page.frame.width : 0),
+            web_frame_height: () => (page.frame ? page.frame.height : 0),
+            web_frame_read: (out) => {
+                if (!page.frame || out.length !== page.frame.rgba.length) return false;
+                out.set(page.frame.rgba);
+                return true;
+            },
+            web_frame_write: (data) => {
+                if (!page.frame || data.length !== page.frame.rgba.length) return false;
+                page.frame.rgba.set(data);
+                return true;
+            },
+            web_video_stop: () => { if (page.making) page.making.stopped = true; },
+            web_video_make: (i, fromMs, toMs, lines, sound, mostBytes, f) => {
+                const item = page.picked[i];
+                if (!item || page.making) {
+                    setTimeout(() => page.call(f, 0), 0);
+                    return;
+                }
+                const making = { stopped: false };
+                page.making = making;
+                const frame = page.frameFn ? (ms, rgba, width, height) => {
+                    page.frame = { rgba, width, height };
+                    try {
+                        page.call(page.frameFn, ms);
+                    } finally {
+                        page.frame = null;
+                    }
+                } : null;
+                const progress = (k) => { if (page.progressFn) page.call(page.progressFn, k); };
+                item.file.arrayBuffer()
+                    .then((b) => makeVideo(new Uint8Array(b), fromMs, toMs, lines, mostBytes, frame, progress, () => making.stopped))
+                    .catch((e) => {
+                        console.error("web_video_make:", e);
+                        return null;
+                    })
+                    .then((bytes) => {
+                        page.making = null;
+                        page.data = bytes;
+                        try {
+                            page.call(f, bytes ? 1 : 0);
+                        } finally {
+                            page.data = null;
+                        }
+                    });
+            },
+            web_set_video: (e, data) => {
+                const video = el(e);
+                if (video.alangAddress) URL.revokeObjectURL(video.alangAddress);
+                video.alangAddress = URL.createObjectURL(new Blob([data.slice()], { type: "video/mp4" }));
+                video.src = video.alangAddress;
             },
             web_worker: (name, f) => page.startWorker(name, f),
             web_post: (n, data) => {

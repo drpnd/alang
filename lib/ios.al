@@ -94,6 +94,14 @@ extern fn ios_root() (r: i64)
 //                     in ios_value(v) when the person said no, 2 when the
 //                     device has no camera; the camera stops when the view
 //                     goes.  The app's Info.plist has NSCameraUsageDescription
+//   "video"           a video that plays: from a file (ios_video_file), or
+//                     from bytes that the program gives by range
+//                     (ios_video_from), so that it begins before all of it
+//                     is there; ios_video_play starts and stops it
+//   "map"             a map with a point and a circle (ios_map): "change"
+//                     when the person moved the map or tapped a point, the
+//                     place in the middle in ios_map_at.  It shows where the
+//                     device is only with the style "me" = "1"
 //   "split"           two columns where there is room (an iPad, a large
 //                     iPhone turned): its first view and its second; where
 //                     there is not, the first, or the second when its value
@@ -542,6 +550,123 @@ extern fn ios_jpeg(rgba: [u8], width: i64, height: i64, quality: i64, f: i64)
 // "image": opened on a thread of its own, as large as a screen shows it.
 extern fn ios_set_picture(v: i64, data: [u8])
 
+// --- video ---
+
+// Make item i of ios_pick (a video) anew, on a thread of its own: from
+// from_ms to to_ms (0: to its end), lines high (0: as it is), upright,
+// as H.264 and AAC in an MP4 with nothing else in it (no place, no time,
+// no device; the times of creation in its boxes are 0), with its sound or
+// without it, no larger than most_bytes (0: as it comes), into the file at
+// path.  f(1) when it is written, f(0) when not (or ios_video_stop).
+extern fn ios_video_make(i: i64, from_ms: i64, to_ms: i64, lines: i64, sound: bool, most_bytes: i64, path: string, f: i64)
+
+// Stop the video that is made: its f gets 0.
+extern fn ios_video_stop()
+
+// f(thousandths) on the main thread while a video is made (0 takes it
+// away).
+extern fn ios_on_progress(f: i64)
+
+// frame(ms) for each frame of the video that is made, on its thread (not
+// the main one): ios_frame_read gives the frame as RGBA (ios_frame_width
+// by ios_frame_height points), ios_frame_write puts it back changed (a
+// person in the background covered).  0 takes it away.
+extern fn ios_video_frames(frame: i64)
+extern fn ios_frame_width() (r: i64)
+extern fn ios_frame_height() (r: i64)
+extern fn ios_frame_read(rgba: [u8]) (r: bool)
+extern fn ios_frame_write(rgba: [u8]) (r: bool)
+
+// The view v, a "video", plays the file at path.
+extern fn ios_video_file(v: i64, path: string)
+
+// The view v plays a video of size bytes that the program gives: f(at)
+// asks for the bytes at at (on the main thread), and the program answers
+// with ios_video_give(v, at, bytes), as many as it has from there, now or
+// later.  No server is asked.
+extern fn ios_video_from(v: i64, size: i64, f: i64)
+extern fn ios_video_give(v: i64, at: i64, data: [u8])
+
+// Play or stop the video of v; its state: 1 ready to play, 0 not yet, -1
+// failed or none.
+extern fn ios_video_play(v: i64, on: bool)
+extern fn ios_video_state(v: i64) (r: i64)
+
+// --- a map ---
+
+// The map v shows the place (degrees) in the middle with a circle of that
+// radius around it.
+extern fn ios_map(v: i64, lat: f64, lon: f64, meters: f64)
+
+// The place in the middle of the map v and its radius into out (3
+// numbers): latitude, longitude, meters.  true, false for no map.
+extern fn ios_map_at(v: i64, out: [f64]) (r: bool)
+
+// --- files in and out, sharing, other apps ---
+
+// Files that the person chooses (copies of the app's own, which stay
+// until the app ends), at most most (0: any number): f(n), 0 when the
+// person gave up.
+extern fn ios_file_pick(most: i64, f: i64)
+
+// The name and the size of file i, and its bytes from at on into buf: as
+// many as fit, 0 at its end, -1 when there is no such file.  ios_file_read
+// may be called from any thread (ios_thread), in pieces, for files of any
+// size.
+extern fn ios_file_name(i: i64) (r: string)
+extern fn ios_file_size(i: i64) (r: i64)
+extern fn ios_file_read(i: i64, at: i64, buf: [u8]) (n: i64)
+
+// The file at path saved where the person says, under the name: f(1),
+// f(0) when the person gave up.
+extern fn ios_file_save(name: string, path: string, f: i64)
+
+// The system's sheet that shares the text, the file at path, or both
+// ("" for none) with another app.
+extern fn ios_share(text: string, path: string)
+
+// Open the address in another app (Safari for https, Mail for mailto):
+// true when iOS got it.
+extern fn ios_open(url: string) (r: bool)
+
+// --- the position, once ---
+
+// One reading of where the device is, at most ms milliseconds.  The first
+// call asks the person, for "while using the app" and never for "always";
+// the app's Info.plist has NSLocationWhenInUseUsageDescription.  f(1)
+// there is one, f(0) none within the time, f(-1) the person said no or
+// the device has it off.
+extern fn ios_position(ms: i64, f: i64)
+
+// The reading into out (5 numbers): latitude, longitude, the error in
+// meters (kilometers when the person turned the precise position off),
+// its age in seconds, and 1 when iOS says that it was simulated.  false
+// before a reading.
+extern fn ios_position_read(out: [f64]) (r: bool)
+
+// --- where faces and writing are in a picture ---
+
+// Look for faces (what 1) or writing (2) in the picture of RGBA points,
+// on a thread: f(n) how many were found, f(-1) when it could not look.
+// Only where they are: nothing says who it is or what is written.
+extern fn ios_find_in(rgba: [u8], w: i64, h: i64, what: i64, f: i64)
+
+// The place of what was found, i (from 0), into out (4 numbers): x, y,
+// width and height in the points of the picture, from its top left.
+extern fn ios_found(i: i64, out: [f64]) (r: bool)
+
+// --- Apple's check for nudity ---
+
+// Whether the check of Apple (SensitiveContentAnalysis) is on: the person
+// turned it on (or Screen Time for a child), and the app is signed with
+// com.apple.developer.sensitivecontentanalysis.client.
+extern fn ios_sensitive_ready() (r: bool)
+
+// Check the picture of RGBA points on the device: f(1) it is nudity, f(0)
+// no, f(-1) the check is off or the app is not signed for it.  Apple's
+// rule: the answer does not leave the device.
+extern fn ios_sensitive(rgba: [u8], w: i64, h: i64, f: i64)
+
 // --- copying ---
 
 // The text onto the clipboard, for this device only (not to the person's
@@ -570,6 +695,20 @@ extern fn ios_notify_allow(quiet: bool, f: i64)
 // same id takes the place of the one before.  It shows also when the
 // app is in front.
 extern fn ios_notify(id: string, title: string, body: string, ms: i64)
+
+// As ios_notify, in a thread (the conversation it belongs to; "" for
+// none) and with a level: "passive" (no light and no sound), "active",
+// "time-sensitive" (with its entitlement).
+extern fn ios_notify_with(id: string, title: string, body: string, ms: i64, thread: string, level: string)
+
+// Take the notification id away, shown or yet to show; ios_notify_drop_
+// thread all of a thread: what was read on the phone goes from the lock
+// screen.
+extern fn ios_notify_drop(id: string)
+extern fn ios_notify_drop_thread(thread: string)
+
+// The number on the icon of the app (0: none).
+extern fn ios_badge(n: i64)
 
 // The handler of the background task id: f(n) when iOS runs it, and the
 // program ends the work n with ios_done(n, 0) (or 1; 2: it failed).  id

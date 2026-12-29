@@ -17,6 +17,18 @@
 //            makes two steps, "chat" and "photo"; "leave" is kept with
 //            web_save and shown in #left by the next page
 //   copy     a click on #copy copies "an invitation" (#copied: what f got)
+//   keys     #msg sends its text on return ([TEXT] in #sent), not while a
+//            word of an input method is chosen; #held: web_held of the last
+//            key; #above puts fifty lines above those of #lines and keeps
+//            the place
+//   files    #pickfile reads the file picked in pieces of 1 MiB and shows
+//            "SIZE SHA256" in #filehash, and in #mem how many MiB the
+//            memory of the program grew; #savefile saves 100 pieces of 1
+//            MiB (#saved "-1 MIB")
+//   position #pos "R LAT LON ERROR" of web_position
+//   video    #pickvideo picks a video and makes it anew 160 lines high with
+//            a red square in each frame: #made "OK FRAMES PLAIN ZERO
+//            PROGRESS", played in #vid
 //   camera   the camera in #cam, read 64 by 48 every 100 ms for two
 //            seconds: #camera "READS CHANGES"
 //   pictures photo.jpg (turned, with the place in its Exif) opened
@@ -28,6 +40,8 @@
 import "lib/web.al"
 import "lib/str.al"
 import "lib/time.al"
+import "lib/sha256.al"
+import "lib/sys.al"
 
 let g_salt: string = "c2FsdHNhbHRzYWx0c2FsdHNhbHRzYWx0c2FsdHNhbHQ"
 let g_cred: string = ""
@@ -371,6 +385,197 @@ fn pictures_more()
     })
 }
 
+// --- keys and scrolling (request 52) ---
+
+let g_sent: string = ""
+
+fn keys()
+{
+    let field = web_find("#msg")
+    web_on(field, "keydown", |e| {
+        let held = web_held()
+        show("#held", str_of_int(held))
+        // return sends, but not the return that chooses a word
+        if str_eq(web_key(), "Enter") && (held & WEB_COMPOSING) == 0 && (held & WEB_SHIFT) == 0 {
+            let text = web_value(e)
+            mut g_sent = format("{g_sent}[{text}]")
+            show("#sent", g_sent)
+            web_set_value(e, "")
+            web_prevent()
+        }
+    })
+    let list = web_find("#lines")
+    for i in 0..200 {
+        let p = web_new("p")
+        web_set_text(p, format("line {i}"))
+        web_add(list, p)
+    }
+    web_on(web_find("#above"), "click", |e| {
+        let room = web_scroll_room(list)
+        let first = 0
+        for i in 0..50 {
+            let p = web_new("p")
+            web_set_text(p, format("older {i}"))
+            if first == 0 {
+                web_add_before(list, p, web_find("#lines p"))
+            } else {
+                web_add_before(list, p, first)
+            }
+            mut first = p
+        }
+        web_scroll_to(list, web_scroll_at(list) + web_scroll_room(list) - room)
+        show("#scrolled", "1")
+    })
+    show("#state", "ready")
+}
+
+// --- files in and out (request 42b), the position (request 48) ---
+
+let g_st: i64 = 0
+let g_buf: [u8]
+let g_at: i64 = 0
+let g_mem0: i64 = 0
+
+// The piece k of the file that is saved: 1 MiB of bytes from a counter,
+// 100 of them; web_page_check.js makes the same.
+fn piece(k: i64, out: [u8])
+{
+    let x = (k * 2654435761 + 12345) & 4294967295
+    for i in 0..out.len {
+        mut x = (x * 1103515245 + 12345) & 4294967295
+        mut out[i] = x >> 24
+    }
+}
+
+fn hex32(h: [u8]) (s: string)
+{
+    mut s = ""
+    for i in 0..32 {
+        let b = h[i]
+        mut s = format("{s}{b:02x}")
+    }
+}
+
+fn read_on(n: i64)
+{
+    if n > 0 {
+        let e = sha256_add(g_st, g_buf.ptr, n)
+        mut g_at = g_at + n
+        web_file_read(0, g_at, g_buf, read_on)
+        return
+    }
+    let out: [u8] = make([u8], 32)
+    let e = sha256_end(g_st, out.ptr)
+    let h = hex32(out)
+    let grew = (sys_mem_peak() - g_mem0) / 1048576
+    show("#filehash", format("{g_at} {h}"))
+    show("#mem", str_of_int(grew))
+}
+
+fn files()
+{
+    mut g_mem0 = sys_mem_peak()
+    mut g_buf = make([u8], 1048576)
+    mut g_st = __malloc(sha256_size())
+    web_on(web_find("#pickfile"), "click", |e| {
+        web_file_pick("", 1, |n| {
+            let name = web_file_name(0)
+            let size = web_file_size(0)
+            show("#file", format("{n} {name} {size}"))
+            let e2 = sha256_init(g_st)
+            mut g_at = 0
+            web_file_read(0, 0, g_buf, read_on)
+        })
+    })
+    web_on(web_find("#savefile"), "click", |e| {
+        web_file_save("out.bin", "application/octet-stream", |k| {
+            if k >= 0 && k < 100 {
+                piece(k, g_buf)
+                let given = web_file_piece(g_buf)
+            } else if k < 0 {
+                let grew = (sys_mem_peak() - g_mem0) / 1048576
+                show("#saved", format("{k} {grew}"))
+            }
+        })
+    })
+    show("#state", "ready")
+}
+
+fn position()
+{
+    web_position(3000, |r| {
+        let out: [f64] = make([f64], 5)
+        let got = web_position_read(out)
+        let lat = out[0]
+        let lon = out[1]
+        let err = out[2]
+        show("#pos", format("{r} {lat:.5} {lon:.5} {err:.0}"))
+    })
+}
+
+// --- video (request 41) ---
+
+let g_vframe: [u8]
+let g_vframes: i64 = 0
+let g_vprogress: i64 = 0
+
+// A red square in the middle of each frame.
+fn vpaint(ms: i64)
+{
+    let w = web_frame_width()
+    let h = web_frame_height()
+    if g_vframe.len != w * h * 4 { mut g_vframe = make([u8], w * h * 4) }
+    let got = web_frame_read(g_vframe)
+    for y in h / 4..3 * h / 4 {
+        for x in w / 4..3 * w / 4 {
+            let p = (y * w + x) * 4
+            mut g_vframe[p] = 230
+            mut g_vframe[p + 1] = 20
+            mut g_vframe[p + 2] = 20
+        }
+    }
+    let put = web_frame_write(g_vframe)
+    mut g_vframes = g_vframes + 1
+}
+
+fn find4w(b: [u8], kind: string) (at: i64)
+{
+    mut at = -1
+    let i = 0
+    while at < 0 && i + 4 <= b.len {
+        if b[i] == __byte_load(kind, 0) && b[i + 1] == __byte_load(kind, 1) && b[i + 2] == __byte_load(kind, 2)
+            && b[i + 3] == __byte_load(kind, 3) {
+            mut at = i
+        }
+        mut i = i + 1
+    }
+}
+
+fn video()
+{
+    web_video_ready(|ok| show("#vready", str_of_int(ok)))
+    web_on(web_find("#pickvideo"), "click", |e| {
+        web_pick(2, 1, |n| {
+            let p = make(WebPicked)
+            let got = web_picked(0, p)
+            show("#vpicked", format("{n} {p.kind} {p.bytes}"))
+            web_video_frames(vpaint)
+            web_on_progress(|k| { mut g_vprogress = g_vprogress + 1 })
+            web_video_make(0, 0, 0, 160, false, 0, |ok| {
+                let v: [u8] = web_data()
+                let plain = find4w(v, "+35.") < 0 && find4w(v, "2026") < 0 && find4w(v, "Alan") < 0
+                    && find4w(v, "udta") < 0 && find4w(v, "meta") < 0
+                let m = find4w(v, "mvhd")
+                let zero = m > 0 && v[m + 8] == 0 && v[m + 9] == 0 && v[m + 10] == 0 && v[m + 11] == 0
+                show("#made", format("{ok} {g_vframes} {plain} {zero} {g_vprogress}"))
+                web_set_video(web_find("#vid"), v)
+                free(v)
+            })
+        })
+    })
+    show("#state", "ready")
+}
+
 fn main() (r: i64)
 {
     let mode = param("mode")
@@ -384,6 +589,17 @@ fn main() (r: i64)
         life()
     } else if str_eq(mode, "copy") {
         copy()
+    } else if str_eq(mode, "service") {
+        // the page of the site of the service worker (web_service_check.js)
+        show("#state", "ready")
+    } else if str_eq(mode, "video") {
+        video()
+    } else if str_eq(mode, "files") {
+        files()
+    } else if str_eq(mode, "position") {
+        position()
+    } else if str_eq(mode, "keys") {
+        keys()
     } else if str_eq(mode, "camera") {
         camera()
     } else if str_eq(mode, "pictures") {

@@ -548,6 +548,10 @@ function flock(fd, how) {
         }).catch((e) => answer(errno(e)));
 }
 
+// --- the files that the page gave (web_worker_files) ---
+
+let pageFiles = [];
+
 // --- the questions ---
 
 const ops = {
@@ -584,6 +588,16 @@ const ops = {
         conn.ws.onclose = null;
         conn.ws.close();
         answer(0);
+    },
+
+    file_count: () => answer(pageFiles.length),
+    file_name: (i) => answer(pageFiles[i] ? 1 : -1, pageFiles[i] ? new TextEncoder().encode(pageFiles[i].name) : null),
+    file_size: (i) => answer(pageFiles[i] ? pageFiles[i].size : -1),
+    file_read: (i, at, most) => {
+        const file = pageFiles[i];
+        if (!file || at < 0) return answer(EBADF);
+        return file.slice(at, at + Math.min(most, room)).arrayBuffer()
+            .then((b) => answer(b.byteLength, new Uint8Array(b)), (e) => answer(errno(e)));
     },
 
     key_make: (name) => keyMake(name).then(answer, () => answer(EIO)),
@@ -681,8 +695,8 @@ onmessage = ({ data }) => {
         })();
         data.port.onmessage = ({ data: q }) => {
             asked = asked.then(async () => {
-                if (q.op !== "rest" && q.op !== "wait" && !q.op.startsWith("key") && q.op !== "dial"
-                    && q.op !== "send" && q.op !== "recv" && q.op !== "close") {
+                if (q.op !== "rest" && q.op !== "wait" && !q.op.startsWith("key") && !q.op.startsWith("file_")
+                    && q.op !== "dial" && q.op !== "send" && q.op !== "recv" && q.op !== "close") {
                     await ready;
                     if (!top) return answer(ENOSYS);
                 }
@@ -698,5 +712,7 @@ onmessage = ({ data }) => {
     } else if (data.message) {
         messages.push(data.message);
         wake();
+    } else if (data.files) {
+        pageFiles = data.files;
     }
 };
