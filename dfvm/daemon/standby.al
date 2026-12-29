@@ -1804,6 +1804,10 @@ fn stand_get(f: *Follow, s: [u8]) (r: *Graph) {
         if g.nedges != n {
             mut ok = 0
         }
+        // what the nodes of each part need (needs.al)
+        if ok == 1 {
+            mut ok = hub_part_needs(g, d, desc)
+        }
     } else {
         mut ok = 0
     }

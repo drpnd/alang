@@ -2335,6 +2335,10 @@ fn parse_stmt_kind() (r: i64)
 //                   word of its library; a node that says memo may call
 //                   it, and the compiler does not look into it (=== Memo
 //                   ===).  It has no expression
+//   11 needs(W, ...) after the results of a function, and of an extern
+//                   fn: what the host of a node that calls the function
+//                   must have (=== Hosts that a node needs ===); a is the
+//                   text of the words, a string
 // The contracts of a function are in g_fn_contract, those of a while in
 // its field c.  requires, ensures, invariant and old are names everywhere
 // else.  The type pass checks that each E is a bool; the code checks them
@@ -2354,6 +2358,7 @@ fn contract_word() (r: i64)
         if my_str_eq(cur_val(), "secret") == 1 { mut r = CONTRACT_SECRET }
         if my_str_eq(cur_val(), "decreases") == 1 { mut r = CONTRACT_DECREASES }
         if my_str_eq(cur_val(), "repeatable") == 1 { mut r = CONTRACT_REPEATABLE }
+        if nd_is_needs() == 1 { mut r = CONTRACT_NEEDS }
     }
 }
 
@@ -2381,17 +2386,27 @@ fn parse_contracts(place: i64) (r: i64)
         mut what = contract_word()
         mut go = 0
         if place == 1 && (what == CONTRACT_REQUIRES || what == CONTRACT_ENSURES || what == CONTRACT_SECRET || what == CONTRACT_DECREASES) { mut go = 1 }
-        if place == 1 && what == CONTRACT_REPEATABLE { mut go = 1 }
+        if place == 1 && (what == CONTRACT_REPEATABLE || what == CONTRACT_NEEDS) { mut go = 1 }
         if place == 3 && (what == CONTRACT_INVARIANT || what == CONTRACT_DECREASES) { mut go = 1 }
         if go == 0 && what > 0 {
             if place == 1 {
                 mut r = error_at(cur_line(), "invariant stands after the condition of a while, before its {", 0)
             } else {
-                mut r = error_at(cur_line(), "requires, ensures and secret stand after the results of a function, before its {", 0)
+                mut r = error_at(cur_line(), "requires, ensures, secret and needs stand after the results of a function, before its {", 0)
             }
             mut r = advance()
         }
-        if go == 1 && what == CONTRACT_REPEATABLE {
+        if go == 1 && what == CONTRACT_NEEDS {
+            // needs(W, ...): its text (=== Hosts that a node needs ===)
+            mut line = cur_line()
+            mut c = emit_contract(CONTRACT_NEEDS, emit_str(parse_needs()), 0, line)
+            if first == 0 {
+                mut first = c
+            } else {
+                put_b(last, c)
+            }
+            mut last = c
+        } else if go == 1 && what == CONTRACT_REPEATABLE {
             // the word alone
             mut c = emit_contract(CONTRACT_REPEATABLE, 0, 0, cur_line())
             mut r = advance()

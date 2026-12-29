@@ -151,6 +151,10 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //      rmdir (unlinkat with AT_REMOVEDIR), 55 the entries of a directory:
 //      getdirentries64 (macOS), getdents64 (Linux), getdirentries
 //      (FreeBSD), each in the format of its system, 56 flock
+//   57 getuid, 58 getgid, 59 setsid, 60 chdir, 61 getrlimit, 62 ioctl, 63
+//      link (linkat on Linux on aarch64), 64 fstat (fstat64 on macOS, the
+//      fstat of FreeBSD 12), 65 unmount (umount2 on Linux), 66 shutdown,
+//      67 sendmsg, 68 recvmsg
 // Linux on aarch64 has no open, unlink, poll, mkdir, rename and rmdir:
 // the numbers there are those of openat, unlinkat, ppoll, mkdirat,
 // renameat and unlinkat, which take other arguments (see os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
@@ -214,6 +218,18 @@ fn os_nr(call: i64) (r: i64)
     if call == SYS_RMDIR { mut r = os_pick(137, 35, 84, 137) }
     if call == SYS_GETDENTS { mut r = os_pick(344, 61, 217, 554) }
     if call == SYS_FLOCK { mut r = os_pick(131, 32, 73, 131) }
+    if call == SYS_GETUID { mut r = os_pick(24, 174, 102, 24) }
+    if call == SYS_GETGID { mut r = os_pick(47, 176, 104, 47) }
+    if call == SYS_SETSID { mut r = os_pick(147, 157, 112, 147) }
+    if call == SYS_CHDIR { mut r = os_pick(12, 49, 80, 12) }
+    if call == SYS_GETRLIMIT { mut r = os_pick(194, 163, 97, 194) }
+    if call == SYS_IOCTL { mut r = os_pick(54, 29, 16, 54) }
+    if call == SYS_LINK { mut r = os_pick(9, 37, 86, 9) }
+    if call == SYS_FSTAT { mut r = os_pick(339, 80, 5, 551) }
+    if call == SYS_UNMOUNT { mut r = os_pick(159, 39, 166, 22) }
+    if call == SYS_SHUTDOWN { mut r = os_pick(134, 210, 48, 134) }
+    if call == SYS_SENDMSG { mut r = os_pick(28, 211, 46, 28) }
+    if call == SYS_RECVMSG { mut r = os_pick(27, 212, 47, 27) }
 }
 
 // A value that the systems do not agree on:
@@ -320,7 +336,7 @@ fn oc_at() (r: i64)
 }
 
 // The system calls that DFVM assembly has by name: the builtins 50 to 67,
-// 74, 76, 77, 169 to 173, 177 to 180 and 192 to 199.
+// 74, 76, 77, 169 to 173, 177 to 180, 192 to 199 and 201 to 217.
 // Sets how builtin bid is made on the target (g_oc_*) and returns 1, or
 // returns 0 when bid is not one of them.  What each one does is in
 // dfvm/ASSEMBLY.md.
@@ -561,6 +577,71 @@ fn os_call(bid: i64) (r: i64)
     // os_flock(fd, how): flock; how is 1 shared, 2 alone, 8 none, with 4
     // for "do not wait", on every system
     if bid == BI_OS_FLOCK { mut r = oc_plain(SYS_FLOCK, 2)  mut r = 1 }
+    // The system calls by name 201 to 217: the same call on every
+    // system, its number and the values that differ written here.
+    // os_getuid(), os_getgid(), os_setsid()
+    if bid == BI_OS_GETUID { mut r = oc_plain(SYS_GETUID, 0)  mut r = 1 }
+    if bid == BI_OS_GETGID { mut r = oc_plain(SYS_GETGID, 0)  mut r = 1 }
+    if bid == BI_OS_SETSID { mut r = oc_plain(SYS_SETSID, 0)  mut r = 1 }
+    if bid == BI_OS_KILL {
+        // os_kill(pid, signal): kill; that of macOS takes a third
+        // argument, 1 for the POSIX way
+        mut r = oc_plain(SYS_KILL, 2)
+        if g_os == OS_MACOS { mut r = oc_num(2, 1) }
+        mut r = 1
+    }
+    // os_chdir(path), os_getrlimit(resource, address of 16 bytes),
+    // os_setitimer(which, new, old), os_fcntl(fd, command, value),
+    // os_ioctl(fd, request, address): the numbers of the resources, the
+    // commands and the requests are those of the system
+    if bid == BI_OS_CHDIR { mut r = oc_plain(SYS_CHDIR, 1)  mut r = 1 }
+    if bid == BI_OS_GETRLIMIT { mut r = oc_plain(SYS_GETRLIMIT, 2)  mut r = 1 }
+    if bid == BI_OS_SETITIMER { mut r = oc_plain(SYS_SETITIMER, 3)  mut r = 1 }
+    if bid == BI_OS_FCNTL { mut r = oc_plain(SYS_FCNTL, 3)  mut r = 1 }
+    if bid == BI_OS_IOCTL { mut r = oc_plain(SYS_IOCTL, 3)  mut r = 1 }
+    if bid == BI_OS_LINK {
+        // os_link(from, to); linkat(-100, from, -100, to, 0) on Linux on
+        // aarch64, where both paths have a directory in front
+        mut r = oc_plain(SYS_LINK, 2)
+        if g_os == OS_LINUX {
+            if g_isa == ISA_AARCH64 {
+                mut r = oc_num(0, -100)
+                mut r = oc_arg(1, 0)
+                mut r = oc_num(2, -100)
+                mut r = oc_arg(3, 1)
+                mut r = oc_num(4, 0)
+            }
+        }
+        mut r = 1
+    }
+    // os_fstat(fd, address): the layout of the system, 144 bytes on
+    // macOS and Linux x86-64, 128 on Linux aarch64, 224 on FreeBSD
+    if bid == BI_OS_FSTAT { mut r = oc_plain(SYS_FSTAT, 2)  mut r = 1 }
+    if bid == BI_OS_WAIT_TRY {
+        // os_wait_try(pid, address of 4 bytes): wait4(pid, address,
+        // WNOHANG, 0), WNOHANG being 1 on every system: 0 while the
+        // process runs
+        mut r = oc_plain(SYS_WAIT4, 2)
+        mut r = oc_num(2, 1)
+        mut r = oc_num(3, 0)
+        mut r = 1
+    }
+    // os_unmount(path, flags): the flags (MNT_FORCE) are those of the
+    // system
+    if bid == BI_OS_UNMOUNT { mut r = oc_plain(SYS_UNMOUNT, 2)  mut r = 1 }
+    if bid == BI_OS_SIGMASK {
+        // os_sigmask(how, set, old): sigprocmask; rt_sigprocmask on Linux,
+        // whose sets have 8 bytes; how and the sets are of the system
+        mut r = oc_plain(SYS_SIGPROCMASK, 3)
+        if g_os == OS_LINUX { mut r = oc_num(3, 8) }
+        mut r = 1
+    }
+    // socket_shutdown(fd, how): how is 0, 1 or 2 everywhere;
+    // socket_sendmsg(fd, message, flags), socket_recvmsg(fd, message,
+    // flags): the struct msghdr of the system
+    if bid == BI_SOCKET_SHUTDOWN { mut r = oc_plain(SYS_SHUTDOWN, 2)  mut r = 1 }
+    if bid == BI_SOCKET_SENDMSG { mut r = oc_plain(SYS_SENDMSG, 3)  mut r = 1 }
+    if bid == BI_SOCKET_RECVMSG { mut r = oc_plain(SYS_RECVMSG, 3)  mut r = 1 }
     if bid == BI_OS_PROC_USAGE {
         // os_proc_usage(pid, address): what the kernel of macOS counts
         // for a process, 296 bytes (rusage_info_v4) at the address:

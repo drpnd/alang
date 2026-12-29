@@ -25,8 +25,10 @@
 import "lib/target.al"
 import "lib/net.al"
 
-// The number of a system call: on macOS, on Linux x86-64 and aarch64, on
-// FreeBSD.
+// The number of a system call that has no name in DFVM (close_range,
+// getcwd, prctl): on macOS, on Linux x86-64 and aarch64, on FreeBSD.
+// Every other call is a builtin by name, whose number the assembler
+// writes (__os_..., dfvm/ASSEMBLY.md, "System calls").
 fn proc_nr(mac: i64, x64: i64, a64: i64, bsd: i64) (r: i64) {
     mut r = mac
     if __target_os() == TARGET_LINUX {
@@ -41,16 +43,12 @@ fn proc_nr(mac: i64, x64: i64, a64: i64, bsd: i64) (r: i64) {
 }
 
 fn proc_self() (r: i64) {
-    mut r = __syscall(proc_nr(20, 39, 172, 20))
+    mut r = __os_getpid()
 }
 
 // Make the descriptor to a copy of fd.
 fn proc_dup(fd: i64, to: i64) (r: i64) {
-    if __target_os() == TARGET_LINUX && __target_cpu() == TARGET_AARCH64 {
-        mut r = __syscall(24, fd, to, 0)
-    } else {
-        mut r = __syscall(proc_nr(90, 33, 24, 90), fd, to)
-    }
+    mut r = __os_dup2(fd, to)
 }
 
 // Two connected sockets in the 8 bytes at p (proc_pair_fd): the program
@@ -101,13 +99,13 @@ fn proc_rename(from: string, to: string) (r: i64) {
 // No more data goes to or comes from the socket fd; whoever waits for it
 // wakes up.
 fn proc_shutdown(fd: i64) (r: i64) {
-    mut r = __syscall(proc_nr(134, 48, 210, 134), fd, 2)
+    mut r = __socket_shutdown(fd, 2)
 }
 
 // No more sending on the socket fd: the other end reads its end, and this
 // one may go on reading.
 fn proc_shutdown_send(fd: i64) (r: i64) {
-    mut r = __syscall(proc_nr(134, 48, 210, 134), fd, 1)
+    mut r = __socket_shutdown(fd, 1)
 }
 
 // One more than the highest number that a descriptor of this process can
@@ -121,7 +119,7 @@ fn proc_fd_top() (r: i64) {
         mut which = 7
     }
     __mem_store(lim, 0)
-    mut e = __syscall(proc_nr(194, 97, 163, 194), which, lim)
+    mut e = __os_getrlimit(which, lim)
     mut r = __mem_load(lim)
     // RLIM_INFINITY is -1 on Linux
     if e < 0 || r < 0 || r > 65536 {
@@ -175,7 +173,7 @@ fn proc_cwd(p: i64) (r: i64) {
         // fcntl(F_GETPATH) of the open folder
         let fd: i64 = __os_open(".", 0)
         if fd >= 0 {
-            mut k = __syscall(92, fd, 50, p)
+            mut k = __os_fcntl(fd, 50, p)
             mut fd = __os_close(fd)
         }
     } else {
@@ -189,12 +187,7 @@ fn proc_cwd(p: i64) (r: i64) {
 }
 
 fn proc_fork() (r: i64) {
-    if __target_os() == TARGET_LINUX && __target_cpu() == TARGET_AARCH64 {
-        // clone with SIGCHLD (17) is fork
-        mut r = __syscall(220, 17, 0, 0, 0, 0)
-    } else {
-        mut r = __syscall(proc_nr(2, 57, 220, 2))
-    }
+    mut r = __os_fork()
 }
 
 // On Linux: end this process when the one that started it ends.
@@ -243,11 +236,11 @@ fn proc_start_env(path: string, argv: i64, envp: i64, dir: string, fds: i64, sec
     // macOS says which of the two processes this is in a second register,
     // so ask for the number
     if r >= 0 && proc_self() != me {
-        mut e = __syscall(proc_nr(147, 112, 157, 147))
+        mut e = __os_setsid()
         mut e = proc_follow()
         // out of the way first: fcntl(F_DUPFD) from 4 on
         while i < 4 {
-            __mem_store(copy + i * 8, __syscall(proc_nr(92, 72, 25, 92), __mem_load(fds + i * 8), 0, 4))
+            __mem_store(copy + i * 8, __os_fcntl(__mem_load(fds + i * 8), 0, 4))
             mut i = i + 1
         }
         mut i = 0
@@ -264,11 +257,11 @@ fn proc_start_env(path: string, argv: i64, envp: i64, dir: string, fds: i64, sec
             mut e = proc_follow()
             if seconds > 0 {
                 // setitimer(ITIMER_REAL), which stays when the program starts
-                mut e = __syscall(proc_nr(83, 38, 103, 83), 0, timer, 0)
+                mut e = __os_setitimer(0, timer, 0)
             }
-            mut e = __syscall(proc_nr(12, 80, 49, 12), dir)
+            mut e = __os_chdir(dir)
             if e >= 0 {
-                mut e = __syscall(proc_nr(59, 59, 221, 59), path, argv, env)
+                mut e = __os_exec(path, argv, env)
             }
             __os_exit(127)
         }
@@ -280,7 +273,7 @@ fn proc_start_env(path: string, argv: i64, envp: i64, dir: string, fds: i64, sec
         }
         if pid >= 0 {
             __mem_store(timer, 0)
-            mut e = __syscall(proc_nr(7, 61, 260, 7), pid, timer, 0, 0)
+            mut e = __os_wait(pid, timer)
             let s: i64 = __mem_load(timer) & 65535
             __mem_store(timer, (s >> 8) & 255)
             if (s & 127) != 0 {
@@ -315,10 +308,9 @@ fn proc_run(path: string, args: [string], dir: string, fds: [i64], seconds: i64)
 }
 
 fn proc_stop(pid: i64) (r: i64) {
-    let nr: i64 = proc_nr(37, 62, 129, 37)
-    mut r = __syscall(nr, 0 - pid, 9, 1)
+    mut r = __os_kill(-pid, 9)
     // it may not have its session yet
-    mut r = __syscall(nr, pid, 9, 1)
+    mut r = __os_kill(pid, 9)
 }
 
 // The program of the guard pid has ended, or proc_stop has stopped it:
@@ -326,7 +318,7 @@ fn proc_stop(pid: i64) (r: i64) {
 // table.  Its number may belong to another process afterwards.
 fn proc_end(pid: i64) (r: i64) {
     mut r = proc_stop(pid)
-    mut r = __syscall(proc_nr(7, 61, 260, 7), pid, 0, 0, 0)
+    mut r = __os_wait(pid, 0)
 }
 
 // A timer: a process that writes 8 bytes into the socket fd (the second
@@ -349,7 +341,7 @@ fn proc_clock(ms: i64, fd: i64, n: i64) (r: i64) {
     let a: i64 = __alloca(16)
     mut r = proc_fork()
     if r >= 0 && proc_self() != me {
-        mut e = __syscall(proc_nr(147, 112, 157, 147))
+        mut e = __os_setsid()
         mut e = proc_follow()
         mut e = proc_close_from(0, fd)
         __mem_store(a, 0)

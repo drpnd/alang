@@ -25,10 +25,10 @@
 import "lib/llm/llm.al"
 import "lib/llm/gemma4_turns.al"
 
-extern fn gm_load(model: i64, max_pos: i64) (r: i64)
-extern fn gm_dims(out: i64) (r: i64)
-extern fn gm_model_file() (r: i64)
-extern fn gm_forward_rows(ids: i64, n: i64, pos: i64, first: i64, out: i64, top: i64, last: i64) (r: i64)
+extern fn gm_load(model: i64, max_pos: i64) (r: i64) needs(mlx)
+extern fn gm_dims(out: i64) (r: i64) needs(mlx)
+extern fn gm_model_file() (r: i64) needs(mlx)
+extern fn gm_forward_rows(ids: i64, n: i64, pos: i64, first: i64, out: i64, top: i64, last: i64) (r: i64) needs(mlx)
 
 fn be_name() (r: string) {
     mut r = "gemma4_mlx"

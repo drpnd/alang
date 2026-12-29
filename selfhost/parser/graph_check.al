@@ -1065,6 +1065,8 @@ fn gp_after_types() (r: i64)
     if g_compile_errors == 0 { mut r = rp_program() }
     // the code of the nodes that say memo (=== Memo ===)
     if g_compile_errors == 0 { mut r = mm_after_types() }
+    // what the hosts of the nodes must have (=== Hosts that a node needs ===)
+    if g_compile_errors == 0 { mut r = nd_after_types() }
     // a graph that may wait for ever (=== Graphs that wait for ever ===)
     if g_compile_errors == 0 { mut r = gw_program() }
     mut r = 0

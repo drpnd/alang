@@ -354,6 +354,50 @@ fn graph_node(name: string, host: string, copies: i64, at: i64) (r: i64) {
     mut *n = GraphNode { name: graph_full(name), host: h, copies: copies, short: name, tag: graph_tag(), at: at }
 }
 
+// What the host of node i must have: needs, in the words of lib/host.al
+// ("macos,aarch64,mlx").  The compiler writes this call for a node that
+// needs something (SYNTAX.md, "The hosts that a node needs").
+fn graph_needs(i: i64, needs: string) (r: i64) {
+    let n = graph_n(i)
+    mut n.needs = 0
+    if __byte_load(needs, 0) != 0 { mut n.needs = needs }
+    mut r = 0
+}
+
+// A graph that runs as one program runs every node here: each has what
+// it needs, or the graph fails at its start and says who needs what.
+fn graph_needs_here() (r: i64) {
+    let has: *Buf = 0
+    let lack: *Buf = __malloc(24)
+    let i: i64 = 0
+    mut r = buf_init(lack, 64)
+    while i < g_gr_nodes {
+        let n = &g_gr_node[i]
+        if n.needs != 0 && n.skip == 0 {
+            if has == 0 {
+                mut has = __malloc(24)
+                mut r = buf_init(has, 64)
+                host_words(has)
+            }
+            mut r = buf_clear(lack)
+            if host_lacks(view([u8], n.needs, __str_len(n.needs)), buf_view(has), lack) > 0 {
+                let b: *Buf = __malloc(24)
+                mut r = buf_init(b, 256)
+                mut r = buf_str(b, n.name)
+                mut r = buf_str(b, " needs ")
+                mut r = buf_add(b, buf_view(lack))
+                mut r = buf_str(b, ", which this machine lacks (it has ")
+                mut r = buf_add(b, buf_view(has))
+                mut r = buf_str(b, ")")
+                mut r = buf_byte(b, 0)
+                mut r = graph_fail(buf_ptr(b))
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
 // The host of node i is a group.
 fn graph_group(i: i64) (r: i64) {
     if g_gr_mk != 0 { mut r = graph_fail("a graph that spawn starts has no node on a group of hosts") }
@@ -616,6 +660,13 @@ fn graph_json(b: *Buf) (r: i64) {
         mut r = buf_num(b, n.copies)
         if n.group == 1 { mut r = buf_str(b, ",\"group\":true") }
         if n.spawn != 0 { mut r = buf_str(b, ",\"spawn\":true") }
+        if n.needs != 0 {
+            // what its host must have: the daemon compares it with what
+            // it has
+            mut r = buf_str(b, ",\"needs\":\"")
+            mut r = buf_str(b, n.needs)
+            mut r = buf_byte(b, '"')
+        }
         if n.mcode != 0 {
             // NAME[memo]: on a group of hosts the daemon keeps the calls
             mut r = buf_str(b, ",\"memo\":\"")
@@ -680,6 +731,9 @@ fn graph_link() (r: i64) {
         mut r = __os_exit(0)
     }
     if g_gr_record != 0 || g_gr_replay != 0 { mut r = graph_rec_prepare() }
+    // as one program, every node runs here (a part: its daemon has
+    // looked)
+    if g_gr_part == 0 { mut r = graph_needs_here() }
     while i < g_gr_nodes {
         let n = &g_gr_node[i]
         mut copies = 0

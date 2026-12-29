@@ -23,6 +23,11 @@ let g_os: i64 = 0
 let g_libc: i64 = 0
 let g_plat: i64 = 1
 
+// --host-stubs: 1 when the functions of the host (.extern) get bodies
+// here that end the program (host_stubs in dfvm_as.al); target_has then
+// says nothing of them (needs_pass).
+let g_stubs: i64 = 0
+
 // --run: the argument count and the argument vector that the program's
 // main gets, and the offset of the data from the start of the code (both
 // lie in one piece of memory).
@@ -1352,6 +1357,7 @@ fn builtin_id_os() (r: i64)
     if word_is("os_set_nonblock") == 1 { mut r = BI_OS_SET_NONBLOCK }
     if word_is("target_os") == 1 { mut r = BI_TARGET_OS }
     if word_is("target_cpu") == 1 { mut r = BI_TARGET_CPU }
+    if word_is("target_has") == 1 { mut r = BI_TARGET_HAS }
     if word_is("chan_len") == 1 { mut r = BI_CHAN_LEN }
     if word_is("os_map_file") == 1 { mut r = BI_OS_MAP_FILE }
     if word_is("clock_ns") == 1 { mut r = BI_CLOCK_NS }
@@ -1406,6 +1412,23 @@ fn builtin_id_par() (r: i64)
     if word_is("os_readdir") == 1 { mut r = BI_OS_READDIR }
     if word_is("os_create_new") == 1 { mut r = BI_OS_CREATE_NEW }
     if word_is("os_flock") == 1 { mut r = BI_OS_FLOCK }
+    if word_is("os_getuid") == 1 { mut r = BI_OS_GETUID }
+    if word_is("os_getgid") == 1 { mut r = BI_OS_GETGID }
+    if word_is("os_setsid") == 1 { mut r = BI_OS_SETSID }
+    if word_is("os_kill") == 1 { mut r = BI_OS_KILL }
+    if word_is("os_chdir") == 1 { mut r = BI_OS_CHDIR }
+    if word_is("os_getrlimit") == 1 { mut r = BI_OS_GETRLIMIT }
+    if word_is("os_setitimer") == 1 { mut r = BI_OS_SETITIMER }
+    if word_is("os_fcntl") == 1 { mut r = BI_OS_FCNTL }
+    if word_is("os_ioctl") == 1 { mut r = BI_OS_IOCTL }
+    if word_is("os_link") == 1 { mut r = BI_OS_LINK }
+    if word_is("os_fstat") == 1 { mut r = BI_OS_FSTAT }
+    if word_is("os_wait_try") == 1 { mut r = BI_OS_WAIT_TRY }
+    if word_is("os_unmount") == 1 { mut r = BI_OS_UNMOUNT }
+    if word_is("os_sigmask") == 1 { mut r = BI_OS_SIGMASK }
+    if word_is("socket_shutdown") == 1 { mut r = BI_SOCKET_SHUTDOWN }
+    if word_is("socket_sendmsg") == 1 { mut r = BI_SOCKET_SENDMSG }
+    if word_is("socket_recvmsg") == 1 { mut r = BI_SOCKET_RECVMSG }
     if word_is("chan_can_recv") == 1 { mut r = BI_CHAN_CAN_RECV }
     if word_is("chan_wait_recv") == 1 { mut r = BI_CHAN_WAIT_RECV }
     if word_is("alloc_record") == 1 { mut r = BI_ALLOC_RECORD }

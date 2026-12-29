@@ -34,9 +34,11 @@
 // - A node that says memo (=== Memo ===): the same value gives the same
 //   result.
 
-let g_rp_fact: i64 = 0      // facts, 32 bytes each: the function or
+let g_rp_fact: i64 = 0      // facts, RP_FACT bytes each: the function or
 let g_rp_nfact: i64 = 0     //   closure, what (RP_READ ...), the global, the
-let g_rp_fcap: i64 = 0      //   function or the name, the next fact + 1
+let g_rp_fcap: i64 = 0      //   function or the name, the next fact + 1, and
+                            //   for a call what the ifs around it ask of the
+                            //   host (g_nd_guard, needs.al)
 let g_rp_head: i64 = 0      // by function or closure: its last fact + 1
 let g_rp_stamp: i64 = 0     // rp_walk: the functions seen, by stamp
 let g_rp_seen: i64 = 0
@@ -85,16 +87,19 @@ fn rp_note(what: i64, v: i64) (r: i64)
         if g_rp_nfact >= g_rp_fcap {
             if g_rp_fcap == 0 {
                 mut g_rp_fcap = 4096
-                mut g_rp_fact = malloc(4096 * 32)
+                mut g_rp_fact = malloc(4096 * RP_FACT)
             } else {
-                mut g_rp_fact = grow_table(g_rp_fact, g_rp_fcap * 32)
+                mut g_rp_fact = grow_table(g_rp_fact, g_rp_fcap * RP_FACT)
                 mut g_rp_fcap = g_rp_fcap * 2
             }
         }
-        mut p = g_rp_fact + g_rp_nfact * 32
+        mut p = g_rp_fact + g_rp_nfact * RP_FACT
         __mem_store(p, g_rp_owner)
         __mem_store(p + 8, what)
         __mem_store(p + 16, v)
+        // a call inside an if that asks the host (needs.al)
+        __mem_store(p + 32, 0)
+        if what == RP_CALL { __mem_store(p + 32, g_nd_guard) }
         mut r = eg_mget(g_rp_head, g_rp_owner)
         if r < 0 { mut r = 0 }
         __mem_store(p + 24, r)
@@ -201,7 +206,7 @@ fn rp_walk(f: i64) (r: i64)
             mut g_rp_top = g_rp_top + 1
             mut p = eg_mget(g_rp_head, f)
             while p > 0 {
-                mut p = g_rp_fact + (p - 1) * 32
+                mut p = g_rp_fact + (p - 1) * RP_FACT
                 mut what = __mem_load(p + 8)
                 mut v = __mem_load(p + 16)
                 if what == RP_READ || what == RP_WRITE {

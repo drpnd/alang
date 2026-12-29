@@ -857,6 +857,23 @@ fn wa_os_builtin() (r: i64)
         if g_a == BI_OS_READDIR { mut want = 4 }
         if g_a == BI_OS_CREATE_NEW { mut want = 2 }
         if g_a == BI_OS_FLOCK { mut want = 2 }
+        if g_a == BI_OS_GETUID { mut want = 0 }
+        if g_a == BI_OS_GETGID { mut want = 0 }
+        if g_a == BI_OS_SETSID { mut want = 0 }
+        if g_a == BI_OS_KILL { mut want = 2 }
+        if g_a == BI_OS_CHDIR { mut want = 1 }
+        if g_a == BI_OS_GETRLIMIT { mut want = 2 }
+        if g_a == BI_OS_SETITIMER { mut want = 3 }
+        if g_a == BI_OS_FCNTL { mut want = 3 }
+        if g_a == BI_OS_IOCTL { mut want = 3 }
+        if g_a == BI_OS_LINK { mut want = 2 }
+        if g_a == BI_OS_FSTAT { mut want = 2 }
+        if g_a == BI_OS_WAIT_TRY { mut want = 2 }
+        if g_a == BI_OS_UNMOUNT { mut want = 2 }
+        if g_a == BI_OS_SIGMASK { mut want = 3 }
+        if g_a == BI_SOCKET_SHUTDOWN { mut want = 2 }
+        if g_a == BI_SOCKET_SENDMSG { mut want = 3 }
+        if g_a == BI_SOCKET_RECVMSG { mut want = 3 }
         if want >= 0 {
             mut r = wa_add(WOP_DROP_PUSH, g_b, -38)
         }

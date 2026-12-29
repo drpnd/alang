@@ -1054,6 +1054,7 @@ fn gp_write_spawn(i: i64) (r: i64)
     if (__mem_load(nd + GN_FLAGS) & 1) == 1 {
         mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
     }
+    mut r = nd_write(i)
     mut r = gp_port_calls("graph_in", i, __mem_load(nd + GN_READS))
     mut r = gp_port_calls("graph_out", i, __mem_load(nd + GN_WRITES))
     if __mem_load(nd + GN_EXTRA) > 0 { mut kind = 1 }
@@ -1170,6 +1171,8 @@ fn gp_write() (r: i64)
             if (__mem_load(nd + GN_FLAGS) & NODE_GROUP) != 0 {
                 mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
             }
+            // what its host must have (=== Hosts that a node needs ===)
+            mut r = nd_write(i)
             if __mem_load(g_gp_nopt + i * 64) != 0 { mut r = gp_write_order(i) }
             if __mem_load(g_gp_nopt + i * 64 + 16) > FAIL_STOP { mut r = gp_write_policy(i) }
             if __mem_load(g_gp_nopt + i * 64 + 48) == 1 { mut r = gp_write_state(i) }
@@ -1414,6 +1417,13 @@ fn gp_write_chain(i: i64) (r: i64)
     mut nd = g_gp_node + i * 96
     mut f = emit_call("graph_node", emit_stmtlist(emit_str(name), gp_args(emit_str(""), emit_int(1), emit_int(i))))
     mut r = gp_stmt(emit_let(gp_node_var(i), TY_I64, f))
+    // what the nodes of the run need (=== Hosts that a node needs ===)
+    mut q = nd_write(i)
+    mut j = __mem_load(g_gp_fplan + i * 16)
+    while j >= 0 {
+        mut f = nd_write_also(j, q)
+        mut j = __mem_load(g_gp_fplan + j * 16)
+    }
     mut r = gp_stmt(emit_call("graph_in", gp_args(emit_ident(gp_node_var(i)), emit_ident(gp_edge_var(gp_first_edge(nd, 0))), 0)))
     mut r = gp_stmt(emit_call("graph_out", gp_args(emit_ident(gp_node_var(i)), emit_ident(gp_edge_var(gp_first_edge(g_gp_node + last * 96, 1))), 0)))
     mut c = emit_stmtlist(emit_int(PART_CHAIN), gp_args(emit_ident(gp_node_var(i)), emit_ident(cv), emit_int(n)))

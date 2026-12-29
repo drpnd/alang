@@ -541,21 +541,15 @@ fn store_exists(path: string) (r: bool) {
 fn store_fstat(fd: i64) (ns: i64, ino: i64) {
     let st: i64 = __alloca(256)
     let os: i64 = __target_os()
-    let nr: i64 = 339
     let off: i64 = 48
     if os == TARGET_LINUX {
         mut off = 88
-        mut nr = 80
-        if __target_cpu() == TARGET_X86_64 {
-            mut nr = 5
-        }
     } else if os == TARGET_FREEBSD {
-        mut nr = 551
         mut off = 64
     }
     mut ns = -1
     mut ino = 0
-    if __syscall(nr, fd, st) >= 0 {
+    if __os_fstat(fd, st) >= 0 {
         mut ns = __mem_load(st + off) * 1000000000 + __mem_load(st + off + 8)
         mut ino = __mem_load(st + 8)
     }
@@ -1758,15 +1752,7 @@ fn name_swap_by(name: string, old: StoreName, new: StoreObj, who: string) (r: Re
 // A second name, to, for the file at from, only when there is no file at
 // to (link): 0, -17 when there is one, or another error.
 fn store_hard_link(from: string, to: string) (r: i64) {
-    let os: i64 = __target_os()
-    if os == TARGET_LINUX && __target_cpu() != TARGET_X86_64 {
-        // Linux on aarch64 has linkat only: -100 is the working folder
-        mut r = __syscall(37, -100, from, -100, to, 0)
-    } else if os == TARGET_LINUX {
-        mut r = __syscall(86, from, to)
-    } else {
-        mut r = __syscall(9, from, to)
-    }
+    mut r = __os_link(from, to)
 }
 
 // An object of the kind STORE_NONE: what a name holds that was taken
@@ -3427,20 +3413,16 @@ fn store_is_dir(path: string) (r: bool) {
     // bytes), +24 on Linux x86-64 and FreeBSD, +16 on Linux aarch64
     let st: i64 = __alloca(256)
     let os: i64 = __target_os()
-    let nr: i64 = 339
     let off: i64 = 4
     if os == TARGET_LINUX {
         mut off = 16
-        mut nr = 80
         if __target_cpu() == TARGET_X86_64 {
-            mut nr = 5
             mut off = 24
         }
     } else if os == TARGET_FREEBSD {
-        mut nr = 551
         mut off = 24
     }
-    if __syscall(nr, fd, st) >= 0 {
+    if __os_fstat(fd, st) >= 0 {
         let mode: i64 = __byte_load(st, off) | (__byte_load(st, off + 1) << 8)
         mut r = (mode & 61440) == 16384
     }

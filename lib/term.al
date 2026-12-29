@@ -54,17 +54,6 @@ let g_term_mode: i64 = 0            // TERM_LINES or TERM_KEYS
 let g_term_none: [i64]              // the ranges of term_width: no column
 let g_term_two: [i64]               //   two columns
 
-// The number of a system call: on macOS, on Linux x86-64 and aarch64, on
-// FreeBSD.
-fn term_sys(mac: i64, x64: i64, a64: i64, bsd: i64) (r: i64) {
-    mut r = mac
-    if __target_os() == TARGET_LINUX {
-        mut r = a64
-        if __target_cpu() == TARGET_X86_64 { mut r = x64 }
-    }
-    if __target_os() == TARGET_FREEBSD { mut r = bsd }
-}
-
 // A value of macOS and FreeBSD, or the one of Linux.
 fn term_bsd_or(bsd: i64, linux: i64) (r: i64) {
     mut r = bsd
@@ -73,7 +62,7 @@ fn term_bsd_or(bsd: i64, linux: i64) (r: i64) {
 
 // ioctl: the request what about the descriptor, with the memory at p.
 fn term_ioctl(fd: i64, what: i64, p: i64) (r: i64) {
-    mut r = __syscall(term_sys(54, 16, 29, 54), fd, what, p)
+    mut r = __os_ioctl(fd, what, p)
 }
 
 // The requests: the modes of a terminal into memory (TIOCGETA, TCGETS),
@@ -273,7 +262,7 @@ fn term_read(buf: [u8]) (n: i64) {
 fn term_suspend() {
     let was: i64 = g_term_mode
     term_lines()
-    let e: i64 = __syscall(term_sys(37, 62, 129, 37), 0, term_bsd_or(18, 20), 1)
+    let e: i64 = __os_kill(0, term_bsd_or(18, 20))
     if was == TERM_KEYS { term_keys() }
 }
 

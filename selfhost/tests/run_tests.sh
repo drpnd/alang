@@ -5197,7 +5197,7 @@ compile_fails "secret_in_while" 'fn main() (r: i64) {
     while r < 3 secret r {
         mut r = r + 1
     }
-}' "error: line 2: requires, ensures and secret stand after the results of a function, before its {"
+}' "error: line 2: requires, ensures, secret and needs stand after the results of a function, before its {"
 compile_fails "public_one_value" 'fn main() (r: i64) {
     mut r = public(1, 2)
 }' "error: line 2: public takes one value: public(E)"
@@ -5463,7 +5463,7 @@ fn main() (r: i64) { mut r = 0 }" "$3"
 contract_error not_bool 'fn f(x: i64) (r: i64) requires x { mut r = x }' 'line 1: expected bool, and this is i64'
 contract_error coro_ensures 'coro g(n: i64) (r: stream<i64>) ensures n > 0 { yield n }' 'line 1: a coroutine has no ensures: it gives its values with yield'
 contract_error invariant_of_fn 'fn f(x: i64) (r: i64) invariant x > 0 { mut r = x }' 'line 1: invariant stands after the condition of a while, before its {'
-contract_error requires_of_while 'fn f(x: i64) (r: i64) { while x > 0 requires x > 1 { mut r = 1 } }' 'line 1: requires, ensures and secret stand after the results of a function, before its {'
+contract_error requires_of_while 'fn f(x: i64) (r: i64) { while x > 0 requires x > 1 { mut r = 1 } }' 'line 1: requires, ensures, secret and needs stand after the results of a function, before its {'
 # decreases: a whole number at least 0 that gets smaller each turn of a
 # while, checked when the program runs (and proved by alang-verify)
 compile_and_run "decreases_holds" 'fn gcd(a: i64, b: i64) (r: i64) {
@@ -7805,8 +7805,132 @@ memo_error sink_of_strings 'fn f(x: i64) (r: string) { mut r = "a" }
 graph main { rows(3) |> f |> sink("store:a") }' \
     'line 5: a source or a sink of the store has the values of a blob, numbers, bool and structs of numbers, or the entries of a tree, references (Ref<T>, StoreObj), and its edge carries: string'
 compile_fails "repeatable_of_a_while" 'fn f(x: i64) (r: i64) { while x > 0 repeatable { mut x = x - 1 } mut r = x }
-fn main() (r: i64) { mut r = f(1) }' 'line 1: requires, ensures and secret stand after the results of a function, before its {'
+fn main() (r: i64) { mut r = f(1) }' 'line 1: requires, ensures, secret and needs stand after the results of a function, before its {'
 unset ALANG_STORE
+
+echo ""
+echo "--- Hosts that a node needs ---"
+# the system and the processor of this machine, and one that it is not
+case "$(uname -s)" in
+    Darwin) HERE_OS=macos; OTHER_OS=linux ;;
+    FreeBSD) HERE_OS=freebsd; OTHER_OS=macos ;;
+    *) HERE_OS=linux; OTHER_OS=macos ;;
+esac
+case "$(uname -m)" in
+    arm64|aarch64) HERE_CPU=aarch64 ;;
+    *) HERE_CPU=x86_64 ;;
+esac
+NEEDS_PRE='import "lib/host.al"
+coro rows(out: chan<i64>, n: i64) { for y in 0..n { chan_send(out, y) } }
+fn show(x: i64) { println(x) }'
+compile_and_run "needs_here_fits" "$NEEDS_PRE"'
+fn twice(x: i64) (r: i64) needs('"$HERE_OS | $OTHER_OS, $HERE_CPU"') { mut r = x * 2 }
+graph main { rows(3) |> twice |> show }' '0 2 4'
+compile_and_run_fails "needs_label_lacking" "$NEEDS_PRE"'
+fn fast(x: i64) (r: i64) needs("ssd") { mut r = x }
+fn twice(x: i64) (r: i64) { mut r = fast(x) * 2 }
+graph main { rows(3) |> twice |> show }' 1 'graph main: twice needs ssd, which this machine lacks'
+compile_and_run_fails "needs_other_system" "$NEEDS_PRE"'
+fn twice(x: i64) (r: i64) needs('"$OTHER_OS"') { mut r = x * 2 }
+graph main { rows(3) |> twice |> show }' 1 "graph main: twice needs $OTHER_OS, which this machine lacks"
+compile_and_run_fails "needs_in_brackets" "$NEEDS_PRE"'
+fn twice(x: i64) (r: i64) { mut r = x * 2 }
+graph main { rows(3) |> twice[2, needs("gpu-a100")] |> show }' 1 'graph main: twice needs gpu-a100, which this machine lacks'
+# a call that asks the host first does not count
+compile_and_run "needs_guarded" "$NEEDS_PRE"'
+fn fast(x: i64) (r: i64) needs("ssd") { mut r = x }
+fn other(x: i64) (r: i64) needs('"$OTHER_OS"') { mut r = x }
+fn twice(x: i64) (r: i64) {
+    mut r = x * 2
+    if host_has("ssd") && __target_os() == 9 { mut r = fast(other(r)) }
+    if __target_os() == 9 { mut r = other(r) } else if !host_has("ssd") { mut r = r + 0 } else { mut r = fast(r) }
+}
+graph main { rows(3) |> twice |> show }' '0 2 4'
+export ALANG_HAS=ssd,gpu-a100
+compile_and_run "needs_label_there" "$NEEDS_PRE"'
+fn fast(x: i64) (r: i64) needs("ssd") { mut r = x + 1 }
+graph main { rows(3) |> fast[needs("gpu-a100")] |> show }' '1 2 3'
+unset ALANG_HAS
+# what --graph shows the daemon
+TOTAL=$((TOTAL + 1))
+printf '%s\n' "$NEEDS_PRE"'
+fn fast(x: i64) (r: i64) needs(linux | freebsd, "ssd") { mut r = x + 1 }
+fn plain(x: i64) (r: i64) { mut r = x }
+graph main { rows(3) |> @far/fast |> plain[needs(fuse)] |> show }' > "$TMPDIR/needs_graph.al"
+if build_exe "$TMPDIR/needs_graph.al" "$TMPDIR/needs_graph" "$TMPDIR/needs_graph.log" \
+    && "$TMPDIR/needs_graph" --graph | grep -q '"name":"fast","host":"far","copies":1,"needs":"linux|freebsd,ssd"' \
+    && "$TMPDIR/needs_graph" --graph | grep -q '"name":"plain","host":"here","copies":1,"needs":"fuse"' \
+    && ! "$TMPDIR/needs_graph" --graph | grep -q '"name":"rows",[^}]*needs'; then
+    echo "PASS: needs_graph_description"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: needs_graph_description"
+    FAIL=$((FAIL + 1))
+fi
+# the lines of the DFVM text, and what the assembler makes of them
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'import "lib/host.al"
+extern fn gpu_add(a: i64, b: i64) (r: i64) needs(mlx)
+fn only(x: i64) (r: i64) needs('"$OTHER_OS"') { mut r = x }
+fn main() (r: i64) {
+    println(__target_has())
+    if host_has("mlx") { mut r = gpu_add(1, 2) }
+}' > "$TMPDIR/needs_lines.al"
+printf '%s\n' 'fn only(x: i64) (r: i64) needs('"$OTHER_OS"') { mut r = x }
+fn main() (r: i64) { mut r = only(0) }' > "$TMPDIR/needs_main.al"
+if compile_asm "$TMPDIR/needs_lines.al" "$TMPDIR/needs_lines.dfasm" "$TMPDIR/needs_lines.log" \
+    && grep -q '^\.needs @gpu_add mlx$' "$TMPDIR/needs_lines.dfasm" \
+    && ! grep -q '^\.needs @main' "$TMPDIR/needs_lines.dfasm" \
+    && "$DFVM_AS" "$TMPDIR/needs_lines.dfasm" "$TMPDIR/needs_lines" --exec --host-stubs > "$TMPDIR/needs_lines.log" 2>&1 \
+    && [ "$("$TMPDIR/needs_lines")" = "" ] \
+    && compile_asm "$TMPDIR/needs_main.al" "$TMPDIR/needs_main.dfasm" "$TMPDIR/needs_main.log" \
+    && grep -q "^\.needs @main $OTHER_OS\$" "$TMPDIR/needs_main.dfasm" \
+    && ! "$DFVM_AS" "$TMPDIR/needs_main.dfasm" "$TMPDIR/needs_main" --exec > "$TMPDIR/needs_main.log" 2>&1 \
+    && grep -q "the program needs $OTHER_OS, and this is not the target" "$TMPDIR/needs_main.log"; then
+    echo "PASS: needs_lines"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: needs_lines"
+    FAIL=$((FAIL + 1))
+fi
+compile_fails "needs_unknown_word" 'fn f() (r: i64) needs(linx) { mut r = 1 }
+fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, or a label in quotes: linx'
+compile_fails "needs_word_in_quotes" 'fn f() (r: i64) needs("mlx") { mut r = 1 }
+fn main() (r: i64) { mut r = f() }' 'line 1: this is a word of needs, written without quotes: mlx'
+compile_fails "needs_bad_label" 'fn f() (r: i64) needs("Big Disk") { mut r = 1 }
+fn main() (r: i64) { mut r = f() }' 'line 1: a label of needs has 1 to 32 small letters, digits and . _ -: Big Disk'
+compile_fails "needs_empty" 'fn f() (r: i64) needs() { mut r = 1 }
+fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, or a label in quotes, not: )'
+compile_fails "needs_of_a_while" 'fn f(x: i64) (r: i64) { while x > 0 needs(linux) { mut x = x - 1 } mut r = x }
+fn main() (r: i64) { mut r = f(1) }' 'line 1: requires, ensures, secret and needs stand after the results of a function, before its {'
+compile_fails "needs_node_conflict" "$NEEDS_PRE"'
+fn a(x: i64) (r: i64) needs(linux) { mut r = x }
+fn b(x: i64) (r: i64) needs(macos) { mut r = a(x) }
+graph main { rows(3) |> b |> show }' 'line 6: a node needs what no host has at once (macos,linux): b'
+compile_fails "needs_mlx_on_linux" "$NEEDS_PRE"'
+fn b(x: i64) (r: i64) { mut r = x }
+graph main { rows(3) |> b[needs(mlx, linux)] |> show }' 'a node needs what no host has at once (mlx,linux): b'
+compile_fails "needs_host_conflict" "$NEEDS_PRE"'
+fn a(x: i64) (r: i64) needs(linux) { mut r = x }
+fn b(x: i64) (r: i64) needs(macos) { mut r = x }
+graph main { rows(3) |> @far/a |> @far/b |> show }' 'the nodes of the host far need what no host has at once: a needs linux; b needs macos'
+compile_fails "needs_twice_in_brackets" "$NEEDS_PRE"'
+fn b(x: i64) (r: i64) { mut r = x }
+graph main { rows(3) |> b[needs(linux), needs(fuse)] |> show }' 'a node says needs once: b'
+compile_only "needs_extern_and_repeatable" 'extern fn host_op(x: i64) (r: i64) needs(mlx) repeatable
+extern fn host_op2(x: i64) (r: i64) repeatable needs("gpu")
+fn main() (r: i64) { mut r = 0 }'
+compile_warns "needs_syscall_number" 'fn f() (r: i64) { mut r = __syscall(20) }
+fn main() (r: i64) { mut r = f() }' "__syscall with a number is a call of one system" yes
+compile_warns "needs_syscall_in_if" 'fn f() (r: i64) {
+    mut r = 0
+    if __target_os() == 1 { mut r = __syscall(39) }
+}
+fn main() (r: i64) { mut r = f() }' "__syscall with a number" no
+compile_warns "needs_syscall_named_system" 'fn f() (r: i64) needs(linux) { mut r = __syscall(39) }
+fn main() (r: i64) { mut r = 0 }' "__syscall with a number" no
+compile_warns "needs_syscall_variable" 'fn f(nr: i64) (r: i64) { mut r = __syscall(nr) }
+fn main() (r: i64) { mut r = 0 }' "__syscall with a number" no
 
 set -e
 

@@ -79,6 +79,9 @@ let g_gp_params: i64 = 0    // the parameters of the graph (parse_params);
 let g_gp_efirst: i64 = 0    // for each edge the list of its first values
                             //   (NAME = chan<T>(SIZE, first: [V, ...])),
                             //   0 for none
+let g_gp_nneed: i64 = 0     // for each node what needs(...) in its
+                            //   brackets says, a text, or 0 (=== Hosts that
+                            //   a node needs ===)
 let g_gp_nopt: i64 = 0      // for each node its options (NAME[N, OPTION]),
                             //   64 bytes: +0 ORDER_..., +8 F of by F, +16
                             //   FAIL_..., +24 K and +32 MS of restart(K,
@@ -113,7 +116,7 @@ let g_gp_omemo: i64 = 0     // gp_parse_opts: 1 when the options had memo
 //   +160 pat, +168 npat, +176 din, +184 dout, +192 efirst,
 //   +200 how many nodes of graphs it is,
 //   +208 for gp_walk: 1 while its nodes are looked at, 2 afterwards,
-//   +216 efull, +224 nopt
+//   +216 efull, +224 nopt, +232 nneed
 let g_gp_graph: i64 = 0
 let g_gp_graphs: i64 = 0
 let g_gp_cur: i64 = 0       // the open one
@@ -179,6 +182,7 @@ fn gp_keep() (r: i64)
         __mem_store(p + 192, g_gp_efirst)
         __mem_store(p + 216, g_gp_efull)
         __mem_store(p + 224, g_gp_nopt)
+        __mem_store(p + 232, g_gp_nneed)
     }
     mut r = 0
 }
@@ -224,6 +228,7 @@ fn gp_load(g: i64) (r: i64)
     mut g_gp_efirst = __mem_load(p + 192)
     mut g_gp_efull = __mem_load(p + 216)
     mut g_gp_nopt = __mem_load(p + 224)
+    mut g_gp_nneed = __mem_load(p + 232)
     mut r = 0
 }
 
@@ -259,6 +264,7 @@ fn gp_new(name: string, line: i64) (r: i64)
     mut g_gp_efirst = malloc(8192)
     mut g_gp_efull = malloc(8192)
     mut g_gp_nopt = malloc(65536)
+    mut g_gp_nneed = malloc(8192)
     mut g_gp_pat = malloc(1024)
     mut g_gp_npat = 0
     mut g_gp_kw = 0
@@ -826,6 +832,7 @@ fn gp_parse_node() (r: i64)
             __mem_store(g_gp_nopt + g_gp_nodes * 64 + e, 0)
             mut e = e + 8
         }
+        __mem_store(g_gp_nneed + g_gp_nodes * 8, 0)
         // on the same line: the next one may begin with a parenthesis
         if is_op('[') == 1 && cur_line() == line {
             mut tc = g_tok_idx
@@ -897,11 +904,12 @@ fn gp_store_place(nd: i64) (r: i64)
 }
 
 // 1 when the current token begins an option of a node in its brackets:
-// ordered, by F, state, memo, fail: HOW.
+// ordered, by F, state, memo, fail: HOW, needs(...).
 fn gp_opt_word() (r: i64)
 {
     let k: i64 = 0
     mut r = 0
+    if nd_is_needs() == 1 { mut r = 1 }
     if cur_type() == TK_IDENT {
         mut k = __mem_load(g_tok_type + (g_tok_idx + 1) * 8)
         if my_str_eq(cur_val(), "ordered") == 1 || my_str_eq(cur_val(), "state") == 1 || my_str_eq(cur_val(), "memo") == 1 {
@@ -917,7 +925,8 @@ fn gp_opt_word() (r: i64)
 // The options of a node behind its number of copies, each behind a comma,
 // into the 64 bytes at o (g_gp_nopt): ordered, by F, state, fail: stop,
 // fail: skip, fail: restart(K, MS), fail: EDGE.  memo sets g_gp_omemo: it
-// is a bit of GN_FLAGS of the node.
+// is a bit of GN_FLAGS of the node; needs(...) goes into g_gp_nneed of the
+// node that is read (g_gp_nodes).
 fn gp_parse_opts(o: i64, line: i64, name: i64) (r: i64)
 {
     let more: i64 = 1
@@ -935,8 +944,11 @@ fn gp_parse_opts(o: i64, line: i64, name: i64) (r: i64)
         mut first = 0
         if more == 1 {
             if gp_opt_word() == 0 {
-                mut w = unexpected("an option of a node is ordered, by F, state, memo or fail: stop, skip, restart(K, MS) or an edge")
+                mut w = unexpected("an option of a node is ordered, by F, state, memo, needs(...) or fail: stop, skip, restart(K, MS) or an edge")
                 mut more = 0
+            } else if nd_is_needs() == 1 {
+                if __mem_load(g_gp_nneed + g_gp_nodes * 8) != 0 { mut w = error_at(line, "a node says needs once", name) }
+                __mem_store(g_gp_nneed + g_gp_nodes * 8, parse_needs())
             } else if my_str_eq(cur_val(), "memo") == 1 {
                 mut w = advance()
                 if g_gp_omemo != 0 { mut w = error_at(line, "a node says memo once", name) }

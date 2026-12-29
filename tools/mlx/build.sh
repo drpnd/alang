@@ -3,6 +3,7 @@
 #
 #   bash tools/mlx/build.sh PROGRAM.al OUT
 #   bash tools/mlx/build.sh --find        (the folder of MLX, or status 1)
+#   bash tools/mlx/build.sh --daemon DIR  (MLX for dfvmd --mlx DIR)
 #
 # The program is compiled with the self-hosting compiler from the top of
 # the repository (where its imports are; ALANG_HOME when it is set),
@@ -48,6 +49,38 @@ find_mlx() {
 if [ "${1:-}" = "--find" ]; then
     find_mlx || exit 1
     echo "$MLX"
+    exit 0
+fi
+
+# --daemon DIR: the folder that dfvmd --mlx DIR translates programs with
+# whose extern fns need MLX (dfvm/daemon/DAEMON.md, "Hosts that fit"):
+# the object of the bridge, and DIR/link DFASM OUT DFVM_AS, which
+# assembles the DFVM assembly as an object file for the C library and
+# links it as this script does.  The daemon then has the word mlx.
+if [ "${1:-}" = "--daemon" ]; then
+    [ $# -eq 2 ] || fail "usage: tools/mlx/build.sh --daemon DIR"
+    [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || fail "MLX on the GPU is for macOS on Apple silicon"
+    find_mlx || fail "no MLX (bash tools/mlx/install.sh builds it into ~/.alang/mlx; or MLX_PREFIX)"
+    # the daemon runs link with an empty environment: whole paths
+    CXX="${CXX:-$(xcrun -f clang++)}" || fail "no clang++ (xcode-select --install)"
+    SDK="$(xcrun --show-sdk-path)" || fail "no SDK (xcode-select --install)"
+    mkdir -p "$2" || fail "cannot make $2"
+    DIR="$(cd "$2" && pwd)"
+    $CXX -O2 -std=c++20 -isysroot "$SDK" -I"$MLX/include" -c "$HERE/alang_mlx.cpp" -o "$DIR/alang_mlx.o" \
+        || fail "alang_mlx.cpp did not compile"
+    {
+        echo '#!/bin/bash'
+        echo '# made by tools/mlx/build.sh --daemon: link DFASM OUT DFVM_AS'
+        echo 'set -uo pipefail'
+        printf 'MLX=%q\nCXX=%q\nSDK=%q\n' "$MLX" "$CXX" "$SDK"
+        echo 'HERE="$(cd "$(dirname "$0")" && pwd)"'
+        echo '"$3" "$1" "$2.o" --object --libc || exit 1'
+        echo '"$CXX" -isysroot "$SDK" -o "$2" "$2.o" "$HERE/alang_mlx.o" -L"$MLX/lib" -lmlx -Wl,-rpath,"$MLX/lib" 2>&1 | { /usr/bin/grep -v "no platform load command" || true; }'
+        echo '/bin/rm -f "$2.o"'
+        echo '[ -x "$2" ]'
+    } > "$DIR/link" || fail "cannot write $DIR/link"
+    chmod 755 "$DIR/link"
+    echo "$DIR"
     exit 0
 fi
 [ $# -eq 2 ] || fail "usage: tools/mlx/build.sh PROGRAM.al OUT"

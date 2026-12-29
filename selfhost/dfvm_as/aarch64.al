@@ -2302,6 +2302,21 @@ fn os_cname(call: i64) (r: string)
     if call == SYS_RMDIR { mut r = "rmdir" }
     if call == SYS_GETDENTS { mut r = "__getdirentries64" }
     if call == SYS_FLOCK { mut r = "flock" }
+    if call == SYS_KILL { mut r = "kill" }
+    if call == SYS_SIGPROCMASK { mut r = "sigprocmask" }
+    if call == SYS_SETITIMER { mut r = "setitimer" }
+    if call == SYS_GETUID { mut r = "getuid" }
+    if call == SYS_GETGID { mut r = "getgid" }
+    if call == SYS_SETSID { mut r = "setsid" }
+    if call == SYS_CHDIR { mut r = "chdir" }
+    if call == SYS_GETRLIMIT { mut r = "getrlimit" }
+    if call == SYS_IOCTL { mut r = "ioctl" }
+    if call == SYS_LINK { mut r = "link" }
+    if call == SYS_FSTAT { mut r = "fstat" }
+    if call == SYS_UNMOUNT { mut r = "unmount" }
+    if call == SYS_SHUTDOWN { mut r = "shutdown" }
+    if call == SYS_SENDMSG { mut r = "sendmsg" }
+    if call == SYS_RECVMSG { mut r = "recvmsg" }
     if call == SYS_PROC_INFO {
         mut r = "getpid"
         if g_os == OS_MACOS { mut r = "__proc_info" }
@@ -2321,6 +2336,8 @@ fn os_cint(call: i64) (r: i64)
     if call == SYS_RECVFROM { mut r = 0 }
     if call == SYS_WRITEV { mut r = 0 }
     if call == SYS_GETDENTS { mut r = 0 }
+    if call == SYS_SENDMSG { mut r = 0 }
+    if call == SYS_RECVMSG { mut r = 0 }
 }
 
 // The number of the function of C named by len bytes at the address

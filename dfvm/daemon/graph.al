@@ -429,8 +429,10 @@ struct Part {
     npend: i64,         // a host of a group: how many of its results wait
                         // until their objects are on more daemons
                         // (replicas.al)
-    unprot: i64         // 1 when the client was told that its results
+    unprot: i64,        // 1 when the client was told that its results
                         // have fewer copies than asked
+    needs: i64          // what its nodes need, a text of the words of
+                        // lib/host.al, or 0 (needs.al)
 }
 
 // An edge.
@@ -2493,6 +2495,11 @@ fn far_request(p: *Part, step: i64) (r: i64) {
         if g.ndlinks > 0 { mut r = direct_query(g, p, b) }
         // the link of the run for objects (store.al)
         mut r = obj_query_for(g, p, b)
+        // what its nodes need, which the daemon checks (needs.al)
+        if p.needs != 0 {
+            mut r = buf_str(b, "&needs=")
+            mut r = far_word(b, p.needs)
+        }
     }
     // the token is not sent: the handshake has shown that this side has it
     mut r = buf_str(b, " HTTP/1.1\r\nHost: dfvmd")
@@ -2584,7 +2591,25 @@ fn far_refused(p: *Part, status: i64) (r: i64) {
         // the standby was the hub when this daemon called it again
         mut r = stand_taken(p.gr, "the daemon that it called runs it now")
     }
-    if n > 0 {
+    if status == 409 && p.kind == 2 && n >= 0 {
+        // the daemon lacks what the nodes need (needs.al)
+        let lacks: i64 = json_member(s, tape, 0, "lacks")
+        let has: i64 = json_member(s, tape, 0, "has")
+        if lacks >= 0 && has >= 0 {
+            mut lacks = hub_string(s, tape, lacks)
+            mut has = hub_string(s, tape, has)
+            let why: i64 = hub_unfit_why(p, cs(lacks), p.url, cs(has))
+            mut r = hub_fail(p, 1, why, 0, 0)
+            mut r = cat_free(why)
+            mut r = cat_free(lacks)
+            mut r = cat_free(has)
+            mut n = -2
+        }
+    }
+    if n == -2 {
+        // said
+        mut r = 0
+    } else if n > 0 {
         mut text[n] = 0
         mut r = hub_fail(p, forever, p.url, ": ", text.ptr)
     } else {
@@ -3067,6 +3092,9 @@ fn hub_free(g: *Graph) (r: i64) {
         }
         if p.cpu != 0 {
             mut r = cat_free(p.cpu)
+        }
+        if p.needs != 0 {
+            mut r = cat_free(p.needs)
         }
         mut k = 0
         while k < g.nedges {
@@ -3905,6 +3933,13 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
                 mut e = refuse(c, 500, "the description of the graph makes no sense")
             }
         }
+        // what the nodes of each part need (needs.al)
+        if ok == 1 {
+            mut ok = hub_part_needs(g, d, desc)
+            if ok == 0 {
+                mut e = refuse(c, 400, "the needs of a node make no sense")
+            }
+        }
         let others: i64 = json_member(s, tape, 0, "standby")
         if ok == 1 && others >= 0 {
             mut ok = stand_places(g, c, s, tape, others)
@@ -4011,7 +4046,12 @@ fn hub_launch(g: *Graph) (r: i64) {
     }
     mut r = hub_work(g)
     while i < g.nparts && g.state < 2 {
-        mut r = part_begin(hub_part(g, i))
+        let p: *Part = hub_part(g, i)
+        // a place of this daemon or a page that lacks what the nodes of
+        // the part need: lost for good (needs.al)
+        if hub_fit(p) == 1 {
+            mut r = part_begin(p)
+        }
         mut i = i + 1
     }
 }
@@ -4220,6 +4260,8 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     let hosts: i64 = query_find(q, "hosts")
     let direct: i64 = query_find(q, "direct")
     let store: i64 = query_find(q, "store")
+    // what the nodes of the part need (needs.al)
+    let needs: i64 = query_find(q, "needs")
     if file_there(path) == 0 {
         mut e = refuse(c, 404, "no such program (send it with POST /v1/programs)")
     } else if http_header_has(c, "upgrade", "dfvm-part") == 0 || hosts == 0 {
@@ -4232,6 +4274,9 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
         mut e = refuse(c, 400, "more than 1000 arguments")
     } else if g_nruns >= g_max_runs {
         mut e = refuse(c, 503, "as many programs run as this daemon allows")
+    } else if has_part(c, needs) == 0 {
+        // this machine lacks what a node of the part needs: answered
+        mut e = 0
     } else {
         mut r = hub_new(c, id, args, seconds)
         mut r.only_part = 1
@@ -4270,6 +4315,9 @@ fn part_request(c: *Http, id: i64) (r: *Graph) {
     }
     if store != 0 {
         mut e = cat_free(store)
+    }
+    if needs != 0 {
+        mut e = cat_free(needs)
     }
     if r == 0 && args != 0 {
         mut e = __release(args, __mem_load(args))

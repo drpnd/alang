@@ -2544,12 +2544,16 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
 // program and its host, behind the functions of the program: one line
 // ".extern @NAME TYPE ... : TYPE" for every extern fn that the program
 // calls, and one line ".export @NAME TYPE ... : TYPE" for every export fn.
-// A function without a result has no ": TYPE".
+// A function without a result has no ": TYPE".  An extern fn that says
+// needs(...) has the line ".needs @NAME NEEDS" behind its line, and a
+// program without a graph whose main needs something ".needs @main
+// NEEDS" (=== Hosts that a node needs ===).
 fn dfvm_host_decls() (r: i64)
 {
     let list: i64 = 0
     let nd: i64 = 0
     let nm: i64 = 0
+    let t: string = 0
     mut list = g_ext_list
     while list > 0 {
         mut nd = ast_a(list)
@@ -2559,10 +2563,19 @@ fn dfvm_host_decls() (r: i64)
                 // of two declarations of one name the first counts
                 if dfvm_ext_node(nm) == nd {
                     mut r = dfvm_host_decl(".extern @", nd)
+                    mut t = nd_own(nd)
+                    if __byte_load(t, 0) != 0 { mut r = dfvm_needs_line(nm, t) }
                 }
             }
         }
         mut list = ast_b(list)
+    }
+    if g_gp_main == 0 {
+        mut nd = gp_function("main")
+        if nd > 0 {
+            mut t = nd_main(nd)
+            if __byte_load(t, 0) != 0 { mut r = dfvm_needs_line("main", t) }
+        }
     }
     if g_exp_count > 0 {
         mut list = g_dfvm_funcs
@@ -2579,6 +2592,16 @@ fn dfvm_host_decls() (r: i64)
         }
     }
     mut r = 0
+}
+
+// ".needs @NAME NEEDS"
+fn dfvm_needs_line(name: string, t: string) (r: i64)
+{
+    mut r = da_str(".needs @")
+    mut r = da_str(name)
+    mut r = da_ch(' ')
+    mut r = da_str(t)
+    mut r = da_ch('\n')
 }
 
 // One line of dfvm_host_decls for the function node nd.

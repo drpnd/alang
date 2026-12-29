@@ -2207,7 +2207,7 @@ count(3) |> @left/sq |> a |> sink(\"stdout\") }" \
 dfvm_compile_error_test "dfvm_err_graph_option" \
     "$PORT_SRC
 graph main { count(3) |> sq[4, sorted] |> sink(\"stdout\") }" \
-    "error: line 3: an option of a node is ordered, by F, state, memo or fail: stop, skip, restart(K, MS) or an edge, not: sorted"
+    "error: line 3: an option of a node is ordered, by F, state, memo, needs(...) or fail: stop, skip, restart(K, MS) or an edge, not: sorted"
 dfvm_compile_error_test "dfvm_err_graph_order_both" \
     "$PORT_SRC
 graph main { count(3) |> sq[4, by sq, ordered] |> sink(\"stdout\") }" \
@@ -4142,6 +4142,67 @@ fn main() (r: i64) {
     mut r = 0
 }" \
     "7 127 15 true -2 -10" 0
+
+# The system calls by name 201 to 217, whose numbers the assembler
+# writes for each system: the user and the group, a working folder of its
+# own (os_chdir), a second name of a file (os_link) and what os_fstat says
+# of it (its size, at a place of the layout of each system), a limit
+# (os_getrlimit, RLIMIT_NOFILE: 8 on macOS and FreeBSD, 7 on Linux),
+# os_fcntl (F_GETFD), socket_shutdown (the other side reads the end), a
+# new process that os_wait_try finds running, os_kill ends and os_wait
+# waits for, the mask of signals (os_sigmask with SIG_BLOCK and no set:
+# 1 on macOS and FreeBSD, 0 on Linux), os_setsid of a process that leads
+# no group, and os_unmount of what is no mount.
+dfvm_host_test "dfvm_named_calls" \
+    "fn main() (r: i64) {
+    println(__os_getuid() >= 0 && __os_getgid() >= 0)
+    let dir = \"$TMPDIR/dfvm_named_calls\"
+    let e = __os_mkdir(dir, 448)
+    println(__os_chdir(dir))
+    let fd = __os_create(\"a\", 420)
+    println(__os_write(fd, \"hello\", 5))
+    println(__os_link(\"a\", \"b\"))
+    let st = __malloc(256)
+    println(__os_fstat(fd, st))
+    let at = 96
+    if __target_os() == 1 { mut at = 48 }
+    if __target_os() == 2 { mut at = 72 }
+    println(__mem_load(st + at))
+    __os_close(fd)
+    let lim = __malloc(16)
+    let which = 8
+    if __target_os() == 1 { mut which = 7 }
+    println(__os_getrlimit(which, lim) == 0 && __mem_load(lim) > 0)
+    println(__os_fcntl(1, 1, 0) >= 0)
+    let p = __malloc(8)
+    println(__socket_pair(1, 1, 0, p))
+    let a = __mem_load(p) & 4294967295
+    let b = (__mem_load(p) >> 32) & 4294967295
+    println(__socket_shutdown(a, 1))
+    let buf = __malloc(8)
+    println(__socket_recv(b, buf, 8, 0))
+    let pid = __os_fork()
+    if pid == 0 {
+        __poll(0, 0, 10000)
+        __os_exit(0)
+    }
+    let ws = __malloc(8)
+    println(__os_wait_try(pid, ws))
+    println(__os_kill(pid, 9))
+    println(__os_wait(pid, ws) == pid && (__mem_load(ws) & 127) == 9)
+    let old = __malloc(16)
+    let how = 1
+    if __target_os() == 1 { mut how = 0 }
+    println(__os_sigmask(how, 0, old))
+    println(__os_setsid() != 0)
+    __os_unlink(\"a\")
+    __os_unlink(\"b\")
+    __os_chdir(\"..\")
+    __os_rmdir(dir)
+    println(__os_unmount(\"/no/such/mount\", 0) < 0)
+    mut r = 0
+}" \
+    "true 0 5 0 0 5 true true 0 0 0 0 0 true 0 true true" 0
 
 # Directories by name: os_mkdir (twice: -17, EEXIST), os_create_new (twice:
 # -17), os_flock alone and without waiting, os_rename into the new

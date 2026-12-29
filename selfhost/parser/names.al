@@ -208,6 +208,14 @@ const CONTRACT_DEC_CHECK = 9 // the check of a decreases of a while
 const CONTRACT_REPEATABLE = 10 // repeatable: the function gives the same
                             //   result for the same arguments, on the word of
                             //   its library (=== Memo ===); no expression
+const CONTRACT_NEEDS = 11   // needs(W, ...): what the host of a node that
+                            //   calls the function must have (=== Hosts that
+                            //   a node needs ===); a is the text, a string
+
+// The bytes of a fact of rp_note (repeat.al): the function, what, the
+// global or function, the next fact + 1, and the guard of a call
+// (needs.al).
+const RP_FACT = 40
 
 // The parts of the library that a graph names (gp_part_kind), and two
 // more kinds of nodes that the compiler makes.
@@ -520,3 +528,21 @@ const BI_OS_RMDIR = 196      // os_rmdir(path): an empty directory is gone
 const BI_OS_READDIR = 197    // os_readdir(fd, buffer, size, place): the next entries of a directory, as the system writes them
 const BI_OS_CREATE_NEW = 198 // os_create_new(path, mode): a new file to write, and an error when there is one
 const BI_OS_FLOCK = 199      // os_flock(fd, how): flock, a lock on the whole file
+const BI_TARGET_HAS = 200    // target_has(): what the linked extern fns need, the words of needs ("mlx"), a string
+const BI_OS_GETUID = 201   // os_getuid(): the user of the process (getuid)
+const BI_OS_GETGID = 202   // os_getgid(): its group (getgid)
+const BI_OS_SETSID = 203   // os_setsid(): a session of its own (setsid)
+const BI_OS_KILL = 204     // os_kill(pid, signal): a signal for a process or, with -pid, a group (kill)
+const BI_OS_CHDIR = 205    // os_chdir(path): another working folder (chdir)
+const BI_OS_GETRLIMIT = 206 // os_getrlimit(resource, address): a limit of the process, 16 bytes (getrlimit)
+const BI_OS_SETITIMER = 207 // os_setitimer(which, new, old): a timer of the process (setitimer)
+const BI_OS_FCNTL = 208    // os_fcntl(fd, command, value): fcntl
+const BI_OS_IOCTL = 209    // os_ioctl(fd, request, address): ioctl
+const BI_OS_LINK = 210     // os_link(from, to): a second name for a file (link; linkat on aarch64 Linux)
+const BI_OS_FSTAT = 211    // os_fstat(fd, address): what the system knows of an open file, in its layout (fstat)
+const BI_OS_WAIT_TRY = 212 // os_wait_try(pid, address): os_wait that does not wait (wait4 with WNOHANG)
+const BI_OS_UNMOUNT = 213  // os_unmount(path, flags): unmount (umount2 on Linux)
+const BI_OS_SIGMASK = 214  // os_sigmask(how, set, old): the signals that wait (sigprocmask)
+const BI_SOCKET_SHUTDOWN = 215 // socket_shutdown(fd, how): no more sending, receiving or both (shutdown)
+const BI_SOCKET_SENDMSG = 216 // socket_sendmsg(fd, message, flags): sendmsg
+const BI_SOCKET_RECVMSG = 217 // socket_recvmsg(fd, message, flags): recvmsg

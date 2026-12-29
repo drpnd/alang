@@ -23,57 +23,59 @@
 //
 // These are functions of JavaScript in web/page.js.  A program declares
 // more `extern fn`s in the same way and gives them to start() there.
+// Each says needs(web): a node of a graph that calls one runs in a page
+// (SYNTAX.md, "The hosts that a node needs").
 //
 // Import it as import "lib/web.al".
 
 // --- elements ---
 
 // The first element that the CSS selector matches ("#board", "body").
-extern fn web_find(selector: string) (r: i64)
+extern fn web_find(selector: string) (r: i64) needs(web)
 
 // A new element, which web_add puts into the page as the last one in
 // parent.  An element that is in the page already moves there.
-extern fn web_new(tag: string) (r: i64)
-extern fn web_add(parent: i64, e: i64)
+extern fn web_new(tag: string) (r: i64) needs(web)
+extern fn web_add(parent: i64, e: i64) needs(web)
 
 // Take e, and everything in it, out of the page.  Their numbers are free
 // for new elements then.  web_clear takes out what is in e.
-extern fn web_remove(e: i64)
-extern fn web_clear(e: i64)
+extern fn web_remove(e: i64) needs(web)
+extern fn web_clear(e: i64) needs(web)
 
 // The text in e; it is never read as HTML.
-extern fn web_set_text(e: i64, text: string)
-extern fn web_text(e: i64) (r: string)
+extern fn web_set_text(e: i64, text: string) needs(web)
+extern fn web_text(e: i64) (r: string) needs(web)
 
 // What the user wrote into or chose in a form element.  For a checkbox it
 // is "1" or "".
-extern fn web_set_value(e: i64, value: string)
-extern fn web_value(e: i64) (r: string)
+extern fn web_set_value(e: i64, value: string) needs(web)
+extern fn web_value(e: i64) (r: string) needs(web)
 
 // Attributes, styles and classes: web_set(e, "title", "..."),
 // web_style(e, "color", "red"), web_class(e, "done", true).
-extern fn web_set(e: i64, name: string, value: string)
-extern fn web_get(e: i64, name: string) (r: string)
-extern fn web_unset(e: i64, name: string)
-extern fn web_style(e: i64, name: string, value: string)
-extern fn web_class(e: i64, name: string, on: bool)
-extern fn web_focus(e: i64)
+extern fn web_set(e: i64, name: string, value: string) needs(web)
+extern fn web_get(e: i64, name: string) (r: string) needs(web)
+extern fn web_unset(e: i64, name: string) needs(web)
+extern fn web_style(e: i64, name: string, value: string) needs(web)
+extern fn web_class(e: i64, name: string, on: bool) needs(web)
+extern fn web_focus(e: i64) needs(web)
 
 // --- events ---
 
 // Call f(e) whenever the event name ("click", "input", "keydown",
 // "pointermove", ...) comes to e.
-extern fn web_on(e: i64, name: string, f: i64)
+extern fn web_on(e: i64, name: string, f: i64) needs(web)
 
 // The event that is being handled: the key ("a", "Enter", "ArrowLeft"),
 // the place of the pointer in e (in the pixels of the canvas when e is
 // one), and the buttons that are down (1 left, 2 right, 4 middle, added
 // up).  web_prevent keeps the browser from doing what it does by itself.
-extern fn web_key() (r: string)
-extern fn web_x() (r: f64)
-extern fn web_y() (r: f64)
-extern fn web_buttons() (r: i64)
-extern fn web_prevent()
+extern fn web_key() (r: string) needs(web)
+extern fn web_x() (r: f64) needs(web)
+extern fn web_y() (r: f64) needs(web)
+extern fn web_buttons() (r: i64) needs(web)
+extern fn web_prevent() needs(web)
 
 // --- time ---
 
@@ -81,44 +83,44 @@ extern fn web_prevent()
 // the browser draws the next picture; t is the time in milliseconds since
 // the page was opened.  web_stop ends what one of them gave its number
 // for.
-extern fn web_after(ms: i64, f: i64) (r: i64)
-extern fn web_every(ms: i64, f: i64) (r: i64)
-extern fn web_frame(f: i64) (r: i64)
-extern fn web_stop(timer: i64)
+extern fn web_after(ms: i64, f: i64) (r: i64) needs(web)
+extern fn web_every(ms: i64, f: i64) (r: i64) needs(web)
+extern fn web_frame(f: i64) (r: i64) needs(web)
+extern fn web_stop(timer: i64) needs(web)
 
 // --- drawing on a canvas element ---
 
 // The size of the picture in pixels; setting it clears the picture.
-extern fn web_canvas(e: i64, width: i64, height: i64)
+extern fn web_canvas(e: i64, width: i64, height: i64) needs(web)
 
 // The colors are CSS colors ("#204060", "rgb(0 0 0 / 50%)"), the font a
 // CSS font ("bold 16px sans-serif"); lines have round ends.
-extern fn web_fill_rect(e: i64, x: f64, y: f64, w: f64, h: f64, color: string)
-extern fn web_fill_circle(e: i64, x: f64, y: f64, radius: f64, color: string)
-extern fn web_line(e: i64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: string)
-extern fn web_draw_text(e: i64, text: string, x: f64, y: f64, font: string, color: string)
+extern fn web_fill_rect(e: i64, x: f64, y: f64, w: f64, h: f64, color: string) needs(web)
+extern fn web_fill_circle(e: i64, x: f64, y: f64, radius: f64, color: string) needs(web)
+extern fn web_line(e: i64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: string) needs(web)
+extern fn web_draw_text(e: i64, text: string, x: f64, y: f64, font: string, color: string) needs(web)
 
 // The whole picture at once: 4 bytes for a pixel, red, green, blue and
 // opacity, row by row.
-extern fn web_pixels(e: i64, rgba: [u8])
+extern fn web_pixels(e: i64, rgba: [u8]) needs(web)
 
 // --- data ---
 
 // Text that the browser keeps for this page under a name.  web_load
 // gives "" when there is none, web_save false when the browser keeps
 // nothing.
-extern fn web_load(name: string) (r: string)
-extern fn web_save(name: string, text: string) (r: bool)
+extern fn web_load(name: string) (r: string) needs(web)
+extern fn web_save(name: string, text: string) (r: bool) needs(web)
 
 // The address of the page ("https://example.org/app/index.html?x=1"),
 // by which a program finds the server it came from; "" outside a browser.
-extern fn web_url() (r: string)
+extern fn web_url() (r: string) needs(web)
 
 // Read the address url and call f(status) when the answer is there: the
 // status of HTTP (200, 404, ...), or 0 without an answer.  web_answer is
 // its text, in that call only.
-extern fn web_fetch(url: string, f: i64)
-extern fn web_answer() (r: string)
+extern fn web_fetch(url: string, f: i64) needs(web)
+extern fn web_answer() (r: string) needs(web)
 
 // A request with a method ("POST", "PUT", "DELETE", ...), header lines
 // ("Content-Type: application/json\nAuthorization: Bearer ..."; "" for
@@ -128,9 +130,9 @@ extern fn web_answer() (r: string)
 // web_answer is its text, web_answer_data its bytes (a new slice that
 // free gives back) and web_answer_header(name) one of its headers ("" when
 // it has none of that name).
-extern fn web_request(method: string, url: string, headers: string, body: [u8], f: i64)
-extern fn web_answer_data() (r: [u8])
-extern fn web_answer_header(name: string) (r: string)
+extern fn web_request(method: string, url: string, headers: string, body: [u8], f: i64) needs(web)
+extern fn web_answer_data() (r: [u8]) needs(web)
+extern fn web_answer_header(name: string) (r: string) needs(web)
 
 // Bytes that the browser keeps for this site under a name (in its
 // IndexedDB "alang"), as many as the browser allows.  Each call returns
@@ -138,14 +140,14 @@ extern fn web_answer_header(name: string) (r: string)
 // 0 when not, web_kept with the number of bytes it found, or -1 when
 // there are none (web_data gives them, in that call only, as a new slice
 // that free gives back), web_drop with 1 when the name is gone.
-extern fn web_keep(name: string, data: [u8], f: i64)
-extern fn web_kept(name: string, f: i64)
-extern fn web_data() (r: [u8])
-extern fn web_drop(name: string, f: i64)
+extern fn web_keep(name: string, data: [u8], f: i64) needs(web)
+extern fn web_kept(name: string, f: i64) needs(web)
+extern fn web_data() (r: [u8]) needs(web)
+extern fn web_drop(name: string, f: i64) needs(web)
 
 // Ask the browser to keep the data of this site when space runs short
 // (navigator.storage.persist()): f(1) when it will, f(0) when not.
-extern fn web_persist(f: i64)
+extern fn web_persist(f: i64) needs(web)
 
 // Random bytes of the browser (crypto.getRandomValues), as on every other
 // system: __random(p, n) puts n of them at p and gives 0.
@@ -164,7 +166,7 @@ extern fn web_persist(f: i64)
 // ("NotAllowedError: ..." when the user said no or the time ran out,
 // "InvalidStateError: ..." when the authenticator has a passkey of the
 // user already).
-extern fn web_passkey_create(options: string, f: i64)
+extern fn web_passkey_create(options: string, f: i64) needs(web)
 
 // Sign in with a passkey (navigator.credentials.get): f as above, the
 // answer for passkey_login_read.  With autofill the browser asks nothing
@@ -173,14 +175,14 @@ extern fn web_passkey_create(options: string, f: i64)
 // the user picks one (conditional mediation).  One request waits at a
 // time: a new one, or web_passkey_cancel, ends the one before, whose f
 // gets 0 and "AbortError: ...".
-extern fn web_passkey_get(options: string, autofill: bool, f: i64)
-extern fn web_passkey_cancel()
+extern fn web_passkey_get(options: string, autofill: bool, f: i64) needs(web)
+extern fn web_passkey_cancel() needs(web)
 
 // What the browser has: f(bits), 0 when it has no passkeys (no WebAuthn,
 // or a page that is not https); else 1, plus 2 when this device has an
 // authenticator that verifies the user (Touch ID, Windows Hello), plus 4
 // when it offers passkeys in autofill.
-extern fn web_passkey_ready(f: i64)
+extern fn web_passkey_ready(f: i64) needs(web)
 
 // --- WebSocket ---
 
@@ -192,11 +194,11 @@ extern fn web_passkey_ready(f: i64)
 // web_ws_send sends the bytes as one message: true, or false when the
 // connection is not open; web_ws_waiting is how many bytes sent wait to go
 // out.  web_ws_close closes it; closed comes after that too.
-extern fn web_ws(url: string, opened: i64, got: i64, closed: i64) (r: i64)
-extern fn web_ws_send(ws: i64, data: [u8]) (r: bool)
-extern fn web_ws_waiting(ws: i64) (r: i64)
-extern fn web_ws_close(ws: i64)
-extern fn web_message() (r: [u8])
+extern fn web_ws(url: string, opened: i64, got: i64, closed: i64) (r: i64) needs(web)
+extern fn web_ws_send(ws: i64, data: [u8]) (r: bool) needs(web)
+extern fn web_ws_waiting(ws: i64) (r: i64) needs(web)
+extern fn web_ws_close(ws: i64) needs(web)
+extern fn web_message() (r: [u8]) needs(web)
 
 // --- the way back ---
 

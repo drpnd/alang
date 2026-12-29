@@ -72,6 +72,7 @@
 //   parser/deadlock.al       Graphs that wait for ever
 //   parser/repeat.al         Graphs that repeat
 //   parser/memo.al           Memo
+//   parser/needs.al          Hosts that a node needs
 //   parser/secrets.al        Secrets and time
 //   parser/prove.al          Proof obligations (--emit-vc)
 // and in this file: The command line.
@@ -103,6 +104,7 @@ import "parser/graph_export.al"
 import "parser/deadlock.al"
 import "parser/repeat.al"
 import "parser/memo.al"
+import "parser/needs.al"
 import "parser/secrets.al"
 import "parser/prove.al"
 

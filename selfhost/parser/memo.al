@@ -729,7 +729,7 @@ fn mm_after_types() (r: i64)
         // the globals that the program changes anywhere
         mut g_mm_written = rp_set()
         while k < g_rp_nfact {
-            mut p = g_rp_fact + k * 32
+            mut p = g_rp_fact + k * RP_FACT
             if __mem_load(p + 8) == RP_WRITE {
                 mut v = __mem_load(p + 16)
                 if v >= 0 && v < g_glob_count {

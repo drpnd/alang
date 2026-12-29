@@ -78,7 +78,7 @@
 //                            (--exec); SHA-256; Mach-O executables (macOS,
 //                            arm64)
 // and in this file: The command line; Functions of the host as stubs
-// (--host-stubs); Main.
+// (--host-stubs); What a host must have (.needs); Main.
 
 import "dfvm_as/names.al"
 import "dfvm_as/base.al"
@@ -201,8 +201,6 @@ fn usage() (r: i64)
 
 // === Functions of the host as stubs (--host-stubs) ===
 
-// --host-stubs: 1 when the functions of the host get bodies here.
-let g_stubs: i64 = 0
 let g_stub_buf: i64 = 0
 let g_stub_n: i64 = 0
 
@@ -348,6 +346,265 @@ fn host_stubs() (r: i64)
     mut g_src_len = g_stub_n
 }
 
+// === What a host must have (.needs) ===
+//
+// The compiler writes ".needs @NAME NEEDS" behind the ".extern" of an
+// extern fn that says needs(...), and ".needs @main NEEDS" for what a
+// program without a graph needs (dfvm/ASSEMBLY.md, "What a host must
+// have").  NEEDS are words with commas and bars, "linux|freebsd,fuse".
+// Before the program is read: the words of the extern fns that are linked
+// (all of them but with --host-stubs) are what the builtin target_has
+// gives, a string, and each "call_builtin target_has 0" becomes the
+// push_str of it; a need of main that names systems or processors only
+// must name the target's, or the program is not made for it.
+
+let g_nd_has: i64 = 0       // the words of target_has, a buffer of 4096
+let g_nd_hasn: i64 = 0      //   bytes, and how many are used
+
+// The word from place at of the source up to a comma, a bar, a space or
+// the end of the line: its length.
+fn nd_word_len(at: i64, end: i64) (r: i64)
+{
+    let c: i64 = 0
+    let go: i64 = 1
+    mut r = 0
+    while at + r < end && go == 1 {
+        mut c = __byte_load(g_src, at + r)
+        if c == ',' || c == '|' || c <= ' ' {
+            mut go = 0
+        } else {
+            mut r = r + 1
+        }
+    }
+}
+
+// 1 when the len bytes at place at are the word w.
+fn nd_word_is(at: i64, len: i64, w: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 1
+    while i < len {
+        if __byte_load(w, i) != __byte_load(g_src, at + i) { mut r = 0 }
+        mut i = i + 1
+    }
+    if __byte_load(w, len) != 0 { mut r = 0 }
+}
+
+// The kind of the len bytes at place at: 1 a system, 2 a processor, 0
+// another word; and 3 when it is the target's system or processor.
+fn nd_word_kind_at(at: i64, len: i64) (r: i64)
+{
+    mut r = 0
+    if nd_word_is(at, len, "macos") + nd_word_is(at, len, "linux") + nd_word_is(at, len, "freebsd") + nd_word_is(at, len, "web") > 0 { mut r = 1 }
+    if nd_word_is(at, len, "aarch64") + nd_word_is(at, len, "x86_64") + nd_word_is(at, len, "wasm") > 0 { mut r = 2 }
+    if is_web() == 1 {
+        if nd_word_is(at, len, "web") + nd_word_is(at, len, "wasm") > 0 { mut r = 3 }
+    } else {
+        if g_os == OS_MACOS && nd_word_is(at, len, "macos") == 1 { mut r = 3 }
+        if g_os == OS_LINUX && nd_word_is(at, len, "linux") == 1 { mut r = 3 }
+        if g_os == OS_FREEBSD && nd_word_is(at, len, "freebsd") == 1 { mut r = 3 }
+        if g_isa == ISA_AARCH64 && nd_word_is(at, len, "aarch64") == 1 { mut r = 3 }
+        if g_isa == ISA_X86_64 && nd_word_is(at, len, "x86_64") == 1 { mut r = 3 }
+    }
+}
+
+// The needs of main from place at to end: each that names systems or
+// processors only names the target's, else an error.
+fn nd_check_main(at: i64, end: i64) (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    let only: i64 = 0       // the need has systems and processors only
+    let fits: i64 = 0       // one of its words is the target's
+    let from: i64 = 0
+    mut r = 0
+    mut i = at
+    mut from = at
+    mut only = 1
+    while i <= end {
+        mut n = nd_word_len(i, end)
+        mut k = nd_word_kind_at(i, n)
+        if k == 0 { mut only = 0 }
+        if k == 3 { mut fits = 1 }
+        mut i = i + n
+        if i >= end || __byte_load(g_src, i) != '|' {
+            if only == 1 && fits == 0 && i > from {
+                mut r = put(2, "dfvm-as: the program needs ")
+                mut r = sys_write(2, g_src + from, i - from)
+                mut r = put(2, ", and this is not the target (--target and the processor)")
+                mut r = put_nl(2)
+                mut g_errors = g_errors + 1
+            }
+            mut only = 1
+            mut fits = 0
+            mut from = i + 1
+        }
+        mut i = i + 1
+    }
+}
+
+// The words of the needs from place at to end go into g_nd_has, each once.
+fn nd_has_add(at: i64, end: i64) (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    let seen: i64 = 0
+    mut r = 0
+    mut i = at
+    while i < end {
+        mut n = nd_word_len(i, end)
+        mut seen = 0
+        mut j = 0
+        while j < g_nd_hasn && seen == 0 {
+            if j == 0 || __byte_load(g_nd_has, j - 1) == ',' {
+                if j + n <= g_nd_hasn {
+                    mut seen = 1
+                    mut k = 0
+                    while k < n {
+                        if __byte_load(g_nd_has, j + k) != __byte_load(g_src, i + k) { mut seen = 0 }
+                        mut k = k + 1
+                    }
+                    if j + n < g_nd_hasn && __byte_load(g_nd_has, j + n) != ',' { mut seen = 0 }
+                }
+            }
+            mut j = j + 1
+        }
+        if seen == 0 && n > 0 && g_nd_hasn + n + 2 < 4096 {
+            if g_nd_hasn > 0 {
+                __byte_store(g_nd_has, g_nd_hasn, ',')
+                mut g_nd_hasn = g_nd_hasn + 1
+            }
+            mut j = 0
+            while j < n {
+                __byte_store(g_nd_has, g_nd_hasn, __byte_load(g_src, i + j))
+                mut g_nd_hasn = g_nd_hasn + 1
+                mut j = j + 1
+            }
+        }
+        mut i = i + n + 1
+    }
+}
+
+// 1 when the source has a line ".extern @NAME" for the len bytes at place
+// at.
+fn nd_extern(at: i64, len: i64) (r: i64)
+{
+    let i: i64 = 0
+    let end: i64 = 0
+    let k: i64 = 0
+    mut r = 0
+    while i < g_src_len && r == 0 {
+        mut end = i
+        while end < g_src_len && __byte_load(g_src, end) != '\n' { mut end = end + 1 }
+        if src_has(i, ".extern @") == 1 && i + 9 + len <= end {
+            mut r = 1
+            mut k = 0
+            while k < len {
+                if __byte_load(g_src, i + 9 + k) != __byte_load(g_src, at + k) { mut r = 0 }
+                mut k = k + 1
+            }
+            if i + 9 + len < end && __byte_load(g_src, i + 9 + len) > ' ' { mut r = 0 }
+        }
+        mut i = end + 1
+    }
+}
+
+// The .needs lines, before the program is read: see above.
+fn needs_pass() (r: i64)
+{
+    let i: i64 = 0
+    let end: i64 = 0
+    let name: i64 = 0
+    let n: i64 = 0
+    let calls: i64 = 0
+    let word: string = "call_builtin target_has 0"
+    mut r = 0
+    mut g_nd_has = alloc(4096)
+    mut g_nd_hasn = 0
+    while i < g_src_len {
+        mut end = i
+        while end < g_src_len && __byte_load(g_src, end) != '\n' { mut end = end + 1 }
+        if src_has(i, ".needs @") == 1 {
+            mut name = i + 8
+            mut n = 0
+            while name + n < end && __byte_load(g_src, name + n) > ' ' { mut n = n + 1 }
+            if nd_word_is(name, n, "main") == 1 {
+                if g_fmt != FMT_BYTECODE { mut r = nd_check_main(name + n + 1, end) }
+            } else if g_stubs == 0 || is_web() == 1 {
+                // the extern fns are linked: what they need, the program has
+                if nd_extern(name, n) == 1 { mut r = nd_has_add(name + n + 1, end) }
+            }
+        }
+        mut n = i
+        while n < end && __byte_load(g_src, n) <= ' ' { mut n = n + 1 }
+        if src_has(n, word) == 1 { mut calls = calls + 1 }
+        mut i = end + 1
+    }
+    if calls > 0 { mut r = nd_target_has(calls) }
+}
+
+// Every "call_builtin target_has 0" becomes "push_str "WORDS"" (needs_pass;
+// calls of them).
+fn nd_target_has(calls: i64) (r: i64)
+{
+    let i: i64 = 0
+    let end: i64 = 0
+    let n: i64 = 0
+    let buf: i64 = 0
+    let size: i64 = 0
+    let k: i64 = 0
+    let word: string = "call_builtin target_has 0"
+    mut size = g_src_len + calls * (g_nd_hasn + 16) + 16
+    mut buf = alloc(size)
+    mut size = 0
+    while i < g_src_len {
+        mut end = i
+        while end < g_src_len && __byte_load(g_src, end) != '\n' { mut end = end + 1 }
+        mut n = i
+        while n < end && __byte_load(g_src, n) <= ' ' { mut n = n + 1 }
+        if src_has(n, word) == 1 && n + 25 <= end {
+            mut r = nd_put(buf, size, "push_str \"", 10)
+            mut size = size + 10
+            mut k = 0
+            while k < g_nd_hasn {
+                __byte_store(buf, size, __byte_load(g_nd_has, k))
+                mut size = size + 1
+                mut k = k + 1
+            }
+            __byte_store(buf, size, '"')
+            mut size = size + 1
+            mut n = n + 25
+        } else {
+            mut n = i
+        }
+        while n < end {
+            __byte_store(buf, size, __byte_load(g_src, n))
+            mut size = size + 1
+            mut n = n + 1
+        }
+        __byte_store(buf, size, '\n')
+        mut size = size + 1
+        mut i = end + 1
+    }
+    mut g_src = buf
+    mut g_src_len = size
+    mut r = 0
+}
+
+// The first len bytes of p into buf from place at.
+fn nd_put(buf: i64, at: i64, p: string, len: i64) (r: i64)
+{
+    let i: i64 = 0
+    while i < len {
+        __byte_store(buf, at + i, __byte_load(p, i))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
 // === Main ===
 
 // Read the assembly at in_path and write what g_fmt asks for to out_path
@@ -361,6 +618,8 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut r = put_nl(2)
         mut r = 1
     } else {
+        // what the extern fns have, before host_stubs takes them away
+        mut r = needs_pass()
         if g_stubs == 1 && is_web() == 0 { mut r = host_stubs() }
         mut g_sym_kind = alloc(2097152)
         mut g_sym_scope = alloc(2097152)

@@ -2205,12 +2205,8 @@ fn time_nano() (r: i64) {
 
 // sleep_ms(ms): sleep for milliseconds
 fn sleep_ms(ms: i64) (r: i64) {
-    let ts = __malloc(16)
-    let sec = ms / 1000
-    let nsec = (ms % 1000) * 1000000
-    __mem_store(ts + 0, sec)
-    __mem_store(ts + 8, nsec)
-    mut r = __syscall(204, ts, 0)
+    // poll with nothing to wait for waits the time
+    mut r = __poll(0, 0, ms)
 }
 
 // === Process utilities ===
@@ -2222,28 +2218,31 @@ fn proc_exit(code: i64) (r: i64) {
 
 // proc_getpid(): get current process ID
 fn proc_getpid() (r: i64) {
-    mut r = __syscall(20)
+    mut r = __os_getpid()
 }
 
-// proc_getppid(): get parent process ID
-fn proc_getppid() (r: i64) {
+// proc_getppid(): get parent process ID.  getppid has no name in DFVM:
+// 39 is its number on macOS, so the function says needs(macos), and a
+// program that calls it is made for macOS only (SYNTAX.md, "The hosts
+// that a node needs").
+fn proc_getppid() (r: i64) needs(macos) {
     mut r = __syscall(39)
 }
 
 // proc_fork(): fork the process
 fn proc_fork() (r: i64) {
-    mut r = __syscall(2)
+    mut r = __os_fork()
 }
 
 // proc_wait(pid): wait for child process
 fn proc_wait(pid: i64) (r: i64) {
     let status = __malloc(4)
-    mut r = __syscall(7, pid, status, 0)
+    mut r = __os_wait(pid, status)
 }
 
 // proc_exec(path, argv): execute a program
 fn proc_exec(path: i64, argv: i64) (r: i64) {
-    mut r = __syscall(59, path, argv, 0)
+    mut r = __os_exec(path, argv, 0)
 }
 
 // === Environment utilities ===

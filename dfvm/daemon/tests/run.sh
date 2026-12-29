@@ -6,6 +6,8 @@
 # between daemons, direct_check.py for edges that go directly from one
 # daemon to another, store_check.py for the store of objects (its requests,
 # and references between daemons: a blob of 272 MiB, parts of it read),
+# needs_check.py for the hosts that fit the needs of nodes (what a daemon
+# has, parts that are refused, a group without the hosts that do not fit),
 # memo_check.py for the store in a graph (nodes that say memo, and the
 # names of sinks, which move only when the graph has ended well),
 # replica_check.py for the objects of a graph when hosts are lost (who
@@ -46,7 +48,7 @@ export ALANG_STORE="$WORK/store"
 
 bash dfvm/daemon/build.sh "$WORK/bin" > "$WORK/log" 2>&1 \
     || { cat "$WORK/log"; echo "FAIL: dfvmd does not build"; exit 1; }
-for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/direct dfvm/daemon/tests/store dfvm/daemon/tests/memo dfvm/daemon/tests/replicas dfvm/daemon/tests/names dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/spawns dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
+for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/direct dfvm/daemon/tests/store dfvm/daemon/tests/memo dfvm/daemon/tests/replicas dfvm/daemon/tests/names dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/spawns dfvm/daemon/tests/keep dfvm/daemon/tests/needs dfvm/daemon/tests/needs_main lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
     compile_asm "$t.al" "$WORK/$(basename "$t").dfasm" "$WORK/log" \
         || { cat "$WORK/log"; echo "FAIL: $t.al does not compile"; exit 1; }
 done
@@ -81,6 +83,8 @@ python3 dfvm/daemon/tests/standby_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as"
     "$WORK/keep.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/spawns.dfasm" || fails=1
 python3 dfvm/daemon/tests/overlay_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/bin/dfvm-control" "$WORK/replicas.dfasm" "$WORK/names.dfasm" || fails=1
+python3 dfvm/daemon/tests/needs_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
+    "$WORK/needs.dfasm" "$WORK/needs_main.dfasm" "$PORT" || fails=1
 
 if command -v deno > /dev/null; then
     mkdir "$WORK/web"

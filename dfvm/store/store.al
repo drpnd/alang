@@ -92,7 +92,7 @@ fn whole_path(path: string) (r: string) {
         // macOS: fcntl(F_GETPATH) of the open folder
         let fd: i64 = os_open(".")
         if fd >= 0 {
-            mut k = __syscall(92, fd, 50, p)
+            mut k = __os_fcntl(fd, 50, p)
             os_close(fd)
         }
     } else {

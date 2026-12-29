@@ -537,6 +537,9 @@ fn do_line() (r: i64)
             mut r = do_dir_line()
         } else if word_is(".file") == 1 {
             mut r = do_dir_file()
+        } else if word_is(".needs") == 1 {
+            // what a host must have: read before (needs_pass)
+            mut g_lp = g_le
         } else {
             mut r = fail_word("unknown directive")
             mut g_lp = g_le

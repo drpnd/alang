@@ -276,6 +276,10 @@ let g_stmt_lead: i64 = 0        // - ( or [ that began a statement (check_used)
 let g_bi_warned: i64 = 0        // 1 after the warning of a direct __ call
 let g_rp_owner: i64 = 0         // the function or closure that ck_program
                                 //   looks at, for rp_note (repeat.al)
+let g_nd_guard: string = 0      // what the ifs around the code that
+                                //   ck_program looks at ask of the host, a
+                                //   text, or 0 (needs.al)
+let g_nd_fn: i64 = 0            // the function that ck_program looks at
 let g_glob_strs: i64 = 0        // globals with a string literal as their
 let g_glob_nstr: i64 = 0        //   value: the global, the literal (16 bytes)
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written

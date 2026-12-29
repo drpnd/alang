@@ -297,7 +297,7 @@ fn parse_package() (r: i64)
 // on the other systems.  It has no body.  The declaration says how many
 // arguments a call has and their types, and it goes into the DFVM
 // assembly (".extern") when the program calls the function.  The word
-// repeatable behind it is the one contract that it may have.
+// repeatable and needs(...) behind it are the contracts that it may have.
 fn parse_extern_decl() (r: i64)
 {
     let name: i64 = 0
@@ -305,6 +305,8 @@ fn parse_extern_decl() (r: i64)
     let rets: i64 = 0
     let nd: i64 = 0
     let rep: i64 = 0
+    let more: i64 = 0
+    let line: i64 = 0
     mut r = advance()
     if is_kw(KW_FN) == 1 {
         mut r = advance()
@@ -319,10 +321,21 @@ fn parse_extern_decl() (r: i64)
         if is_op('(') == 1 {
             mut rets = parse_params()
         }
-        // repeatable: the same arguments give the same result (=== Memo ===)
-        if contract_word() == CONTRACT_REPEATABLE {
-            mut rep = emit_contract(CONTRACT_REPEATABLE, 0, 0, cur_line())
-            mut r = advance()
+        // repeatable: the same arguments give the same result (=== Memo
+        // ===); needs(...): what the host must have (=== Hosts that a node
+        // needs ===); in either order
+        mut more = 2
+        while more > 0 {
+            mut more = more - 1
+            if contract_word() == CONTRACT_REPEATABLE {
+                mut rep = emit_contract(CONTRACT_REPEATABLE, 0, rep, cur_line())
+                mut r = advance()
+            } else if contract_word() == CONTRACT_NEEDS {
+                mut line = cur_line()
+                mut rep = emit_contract(CONTRACT_NEEDS, emit_str(parse_needs()), rep, line)
+            } else {
+                mut more = 0
+            }
         }
         if name > 0 {
             mut nd = emit_node(ND_FUNC, name + 0, params, rets, 0)
@@ -462,6 +475,8 @@ fn parse_enum_decl() (r: i64)
         mut r = advance()
     } else {
         mut r = unexpected("expected the name of the enum")
+        // the variants that follow still get names of their own
+        mut ename = "?"
     }
     mut r = type_params()
     if g_tp_n > 0 { mut r = gn_add(3, tok0, g_enum_n, ename) }

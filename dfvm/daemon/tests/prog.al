@@ -118,7 +118,7 @@ fn main(args: [string]) (r: i64) {
         mut i = 0
         while i < 65536 {
             // F_GETFD
-            if __syscall(proc_nr(92, 72, 25, 92), i, 1, 0) >= 0 {
+            if __os_fcntl(i, 1, 0) >= 0 {
                 println(i)
             }
             mut i = i + 1
@@ -130,7 +130,7 @@ fn main(args: [string]) (r: i64) {
     // a second process that does not end
     if is(w, "child") == 1 {
         let me: i64 = proc_self()
-        mut e = __syscall(proc_nr(2, 57, 220, 2), 17, 0, 0, 0, 0)
+        mut e = __os_fork()
         if proc_self() != me {
             mut e = proc_sleep(100000)
         }

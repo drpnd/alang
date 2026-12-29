@@ -227,32 +227,35 @@ fn obj_setup(dir: i64) (r: i64) {
 }
 
 // The environment of a program that the daemon runs: the folder of the
-// store, and for a part of the graph g the address of the daemon and the
-// key of the part.  The address of the variables (0 at the end), in
-// memory that stays.
+// store, for a part of the graph g the address of the daemon and the key
+// of the part, and what the machine has (needs.al: ALANG_HAS, and
+// ALANG_FUSE_RELAY on macOS).  The address of the variables (0 at the
+// end), in memory that stays.
 fn obj_env(g: *Graph) (r: i64) {
-    mut r = __malloc(32)
+    let n: i64 = 1
+    mut r = __malloc(48)
     __mem_store(r, cat("ALANG_STORE=", g_obj_dir, 0))
-    __mem_store(r + 8, 0)
     if g != 0 {
         let st: *OStore = g.ostore
         if st != 0 {
             __mem_store(r + 8, cat("ALANG_STORE_DAEMON=", g_obj_self, 0))
             __mem_store(r + 16, cat("ALANG_STORE_KEY=", i64(&st.part), 0))
-            __mem_store(r + 24, 0)
+            mut n = 3
         }
     }
+    mut n = n + has_env(r + n * 8)
+    __mem_store(r + n * 8, 0)
 }
 
 // Gives back what obj_env gave.
 fn obj_env_free(env: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
-    while i < 3 && __mem_load(env + i * 8) != 0 {
+    while i < 5 && __mem_load(env + i * 8) != 0 {
         mut r = cat_free(__mem_load(env + i * 8))
         mut i = i + 1
     }
-    mut r = __release(env, 32)
+    mut r = __release(env, 48)
 }
 
 // === Requests ===

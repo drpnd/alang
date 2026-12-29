@@ -129,6 +129,7 @@
 import "lib/target.al"
 import "lib/buf.al"
 import "lib/msg.al"
+import "lib/host.al"
 
 // The parts of the library, as the compiler numbers them in the calls of
 // graph_part and graph_part3 (PART_... in selfhost/parser/names.al).
@@ -268,7 +269,9 @@ struct GraphNode {
                         // and the function, for the description: on a
                         // group of hosts the daemon keeps the calls
     mfloats: i64,       //   1 when the code computes with floats
-    merr: i64           //   1 for a function that gives a Result
+    merr: i64,          //   1 for a function that gives a Result
+    needs: string       // what its host must have, in the words of
+                        // lib/host.al ("macos,aarch64,mlx"), or 0
 }
 
 // The results of one value of a node whose copies keep the order: its

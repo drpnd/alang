@@ -1700,8 +1700,12 @@ fn ck_closure(nd: i64) (r: i64)
     mut g_ck_put = 0
     mut g_ck_res = -1
     let s_owner: i64 = 0
+    let s_guard: string = 0
     mut s_owner = g_rp_owner
     mut g_rp_owner = nd
+    // a closure may run anywhere: the ifs around it say nothing of it
+    mut s_guard = g_nd_guard
+    mut g_nd_guard = 0
     mut r = ck_params(ast_a(nd), line)
     mut s = g_sy_n
     mut g_ck_prets = 1
@@ -1721,6 +1725,7 @@ fn ck_closure(nd: i64) (r: i64)
     }
     mut r = ck_close(base)
     mut g_rp_owner = s_owner
+    mut g_nd_guard = s_guard
     mut g_ck_frame = s_frame
     mut g_ck_block = s_block
     mut g_ck_slot0 = s_slot0
@@ -2053,6 +2058,8 @@ fn ck_call(nd: i64) (r: i64)
         } else if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
             mut r = rp_builtin(name)
             mut r = ck_builtin_args(name, args)
+            // a number of one system (=== Hosts that a node needs ===)
+            if my_str_eq(name, "__syscall") == 1 { mut r = nd_syscall(args, line) }
             mut r = ck_builtin(name, args)
         } else {
             if my_str_eq(name, "free") == 1 { mut r = ck_free(nd, args, line) }
@@ -2310,6 +2317,7 @@ fn ck_builtin(name: i64, args: i64) (r: i64)
     if my_str_eq(name, "__str_cat") == 1 { mut r = TY_STR }
     if my_str_eq(name, "__str_fmt_int") == 1 { mut r = TY_STR }
     if my_str_eq(name, "__str_fmt_u64") == 1 { mut r = TY_STR }
+    if my_str_eq(name, "__target_has") == 1 { mut r = TY_STR }
     if my_str_eq(name, "__str_fmt_f64") + my_str_eq(name, "__str_fmt_f32") > 0 { mut r = TY_STR }
     if my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") > 0 {
         if ty_kind(ty_at(a0)) == TYK_CHAN || ty_kind(ty_at(a0)) == TYK_STREAM { mut r = ty_of(ty_at(a0)) }
@@ -2464,6 +2472,7 @@ fn ck_stmt_of(nd: i64) (r: i64)
     let t: i64 = 0
     let s: i64 = 0
     let saved: i64 = 0
+    let guard: string = 0
     let line: i64 = 0
     let last: i64 = 0
     let r2: i64 = 0
@@ -2512,8 +2521,14 @@ fn ck_stmt_of(nd: i64) (r: i64)
     } else if k == ND_IF {
         put_a(nd, ck_cond(a))
         mut saved = ck_hoist_begin(nd)
+        // what the condition asks of the host holds in the block, or in
+        // the else (=== Hosts that a node needs ===)
+        mut guard = g_nd_guard
+        mut g_nd_guard = nd_guard_then(ast_a(nd), guard)
         put_b(nd, ck_block(b))
+        mut g_nd_guard = nd_guard_else(ast_a(nd), guard)
         put_c(nd, ck_block(c))
+        mut g_nd_guard = guard
         mut r2 = ck_hoist_end(nd, saved)
     } else if k == ND_WHILE {
         put_a(nd, ck_cond(a))
@@ -3392,6 +3407,8 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_main = my_str_eq(ast_val(nd), "main")
     if g_ck_main == 1 { mut r = ck_main(nd) }
     mut g_rp_owner = nd
+    mut g_nd_fn = nd
+    mut g_nd_guard = 0
     if nd < g_ast_cap {
         if __byte_load(g_exp_node, nd) == 1 { mut r = ck_host(nd, "an export") }
     }

@@ -4,7 +4,7 @@
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
 //         [--silence N] [--wait N] [--record MIB] [--read N]
 //         [--connections N] [--per-address N] [--store DIR]
-//         [--net | --relay] [--hidden]
+//         [--has LABELS] [--mlx DIR] [--net | --relay] [--hidden]
 //   dfvmd join CODE [--dir DIR]
 //
 // With --net the daemon is a node of an overlay network that join has
@@ -18,7 +18,8 @@
 // and the daemon runs that as often as it is asked to, each time in a
 // process of its own.  DAEMON.md describes the requests and the rules.
 //
-//   GET    /v1                      what this machine is, and the limits
+//   GET    /v1                      what this machine is and has
+//                                   (needs.al), and the limits
 //   POST   /v1/programs             a program: its id, or its errors
 //   GET    /v1/programs/ID          200 when the daemon has the program
 //   DELETE /v1/programs/ID          forget it
@@ -60,6 +61,7 @@ import "lib/spawn.al"
 import "lib/ws.al"
 import "lib/overlay.al"
 import "lib/store.al"
+import "lib/host.al"
 import "dfvm/daemon/link.al"
 import "dfvm/daemon/graph.al"
 import "dfvm/daemon/again.al"
@@ -70,6 +72,7 @@ import "dfvm/daemon/relay.al"
 import "dfvm/daemon/store.al"
 import "dfvm/daemon/replicas.al"
 import "dfvm/daemon/memo.al"
+import "dfvm/daemon/needs.al"
 
 let g_hosts: [Host]         // the listening addresses (64 places)
 let g_nhosts: i64 = 0       // how many there are
@@ -397,6 +400,8 @@ fn about(c: *Http) (r: i64) {
     mut r = put_num(b, 0, "max_runs", g_max_runs)
     mut r = put_num(b, 0, "max_seconds", g_max_seconds)
     mut r = put_num(b, 0, "max_bytes", g_max_bytes)
+    // what it has for the needs of nodes (needs.al)
+    mut r = has_json(b)
     mut r = buf_byte(b, '}')
     mut r = answer(c, 200, b)
 }
@@ -688,6 +693,9 @@ fn run_start(c: *Http, id: i64) (r: *Run) {
         mut e = refuse(c, 400, "more than 1000 arguments")
     } else if g_nruns >= g_max_runs {
         mut e = refuse(c, 503, "as many programs run as this daemon allows")
+    } else if has_program(c, id) == 0 {
+        // this machine lacks what the program needs (needs.al): answered
+        mut e = 0
     } else {
         let input: i64 = temp_name()
         let in_fd: i64 = -1
@@ -868,7 +876,17 @@ fn load_start(c: *Http, id: i64) (r: *Load) {
                 // functions of a page end the program when it calls them
                 __mem_store(args + 32, "--host-stubs")
                 __mem_store(args + 40, 0)
-                mut pid = proc_start(g_as, args, g_tmp, fds, 60)
+                if has_mlx_text(s) == 1 {
+                    // with the functions of MLX (needs.al)
+                    __mem_store(args, "/bin/bash")
+                    __mem_store(args + 8, g_mlx_link)
+                    __mem_store(args + 16, source)
+                    __mem_store(args + 24, out)
+                    __mem_store(args + 32, g_as)
+                    mut pid = proc_start("/bin/bash", args, g_tmp, fds, 600)
+                } else {
+                    mut pid = proc_start(g_as, args, g_tmp, fds, 60)
+                }
                 mut e = __os_close(null)
                 mut e = net_close(fd)
                 if pid < 0 {
@@ -1789,11 +1807,12 @@ fn options_of(args: [string]) (r: i64) {
         if i + 1 < args.len {
             mut v = i64(args[i + 1])
         }
-        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") + same(o, "--read") + same(o, "--connections") + same(o, "--per-address") + same(o, "--store") == 0 {
+        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") + same(o, "--read") + same(o, "--connections") + same(o, "--per-address") + same(o, "--store") + same(o, "--has") + same(o, "--mlx") == 0 {
             mut e = say("usage: dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]\n")
             mut e = say("             [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]\n")
             mut e = say("             [--silence N] [--wait N] [--record MIB] [--read N]\n")
             mut e = say("             [--connections N] [--per-address N] [--store DIR]\n")
+            mut e = say("             [--has LABELS] [--mlx DIR] [--net | --relay] [--hidden]\n")
             mut e = say("  --host      an address to listen on (127.0.0.1), also ADDRESS:PORT\n")
             mut e = say("  --port      the port (3386)\n")
             mut e = say("  --allow, --deny   networks of clients, such as 10.0.0.0/8 or all; the first\n")
@@ -1814,6 +1833,10 @@ fn options_of(args: [string]) (r: i64) {
             mut e = say("  --per-address  how many of them one address may have that have not shown\n")
             mut e = say("              the token, once half are taken (16)\n")
             mut e = say("  --store     the folder of the store of objects (ALANG_STORE, else ~/.alang/store)\n")
+            mut e = say("  --has       labels of this machine for the needs of nodes, such as ssd,a100\n")
+            mut e = say("              (the system, the processor, fuse and mlx it finds itself)\n")
+            mut e = say("  --mlx       the folder of tools/mlx/build.sh --daemon DIR (mlx next to dfvm-as):\n")
+            mut e = say("              programs whose extern fns need MLX are linked with it\n")
             mut e = say("  --net       be a node of the overlay network that dfvmd join has joined:\n")
             mut e = say("              nodes of the network come with their certificates, not the token\n")
             mut e = say("  --relay     with --net: also a relay of the network (its role must be relay)\n")
@@ -1895,6 +1918,12 @@ fn options_of(args: [string]) (r: i64) {
         }
         if same(o, "--store") == 1 {
             mut g_store_opt = v
+        }
+        if same(o, "--has") == 1 {
+            mut e = has_option(v)
+        }
+        if same(o, "--mlx") == 1 {
+            mut g_mlx_dir = v
         }
         if same(o, "--record") == 1 {
             mut g_record = number(cs(v)) * 1048576
@@ -2052,6 +2081,8 @@ fn main(args: [string]) (r: i64) {
         mut g_as = default_as(args[0])
     }
     mut r = setup()
+    // what this machine has, for the needs of nodes (needs.al)
+    mut r = has_setup()
     if g_nhosts == 0 {
         mut r = host_add(cs("127.0.0.1"))
     }

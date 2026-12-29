@@ -416,8 +416,8 @@ impl Fuse {
         mut r.fd = -1
         mut r.keep = -1
         mut r.minor = FUSE_MINOR
-        mut r.uid = __syscall(proc_nr(24, 102, 174, 24))
-        mut r.gid = __syscall(proc_nr(47, 104, 176, 47))
+        mut r.uid = __os_getuid()
+        mut r.gid = __os_getgid()
         mut r.born_ns = __time_ns()
         mut r.attr = make(FuseAttr)
         mut r.nodes = Vec::new()
@@ -1316,7 +1316,7 @@ impl Fuse {
             } else {
                 // wait4(pid, st, WNOHANG)
                 __mem_store(st, 0)
-                let w = __syscall(7, pid, st, 1, 0)
+                let w = __os_wait_try(pid, st)
                 if w == pid {
                     let s = __mem_load(st) & 65535
                     if (s & 127) != 0 || ((s >> 8) & 255) != 0 {
@@ -1335,9 +1335,9 @@ impl Fuse {
             // (fuse_vfsop_mount): mount_fusefs ends at once.  Waited for
             // here, it is no zombie while the file system is mounted.
             __mem_store(st, 0)
-            let w = __syscall(7, pid, st, 0, 0)
+            let w = __os_wait(pid, st)
             while w == -4 {
-                mut w = __syscall(7, pid, st, 0, 0)
+                mut w = __os_wait(pid, st)
             }
             if w == pid {
                 let s = __mem_load(st) & 65535
@@ -1474,7 +1474,7 @@ impl Fuse {
             }
         } else if __target_os() == TARGET_FREEBSD && self.fd >= 0 {
             // unmount(2)
-            mut r = __syscall(22, self.mountpoint, 0)
+            mut r = __os_unmount(self.mountpoint, 0)
         } else if self.relay && self.fd >= 0 {
             // the relay unmounts when its socket ends
             mut r = proc_shutdown(self.fd)
@@ -1686,12 +1686,9 @@ fn fuse_recv_fd(fd: i64) (r: i64) {
     __mem_store(msg + 24, 1)
     __mem_store(msg + 32, ctl)
     __mem_store(msg + 40, 24)
-    // recvmsg
-    let nr = 47
-    if __target_cpu() == TARGET_AARCH64 { mut nr = 212 }
-    mut r = __syscall(nr, fd, msg, 0)
+    mut r = __socket_recvmsg(fd, msg, 0)
     while r == -4 {
-        mut r = __syscall(nr, fd, msg, 0)
+        mut r = __socket_recvmsg(fd, msg, 0)
     }
     if r <= 0 { return }
     // struct cmsghdr: len (8 bytes), level SOL_SOCKET 1, type SCM_RIGHTS 1
@@ -1734,13 +1731,13 @@ fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
         __mem_store(all, -1)
         __mem_store(all + 8, -1)
         if __target_os() == TARGET_LINUX {
-            mut e = __syscall(proc_nr(48, 14, 135, 340), 0, all, 0, 8)
+            mut e = __os_sigmask(0, all, 0)
         } else {
-            mut e = __syscall(proc_nr(48, 14, 135, 340), 1, all, 0)
+            mut e = __os_sigmask(1, all, 0)
         }
         // a session of its own, which Ctrl-C at the terminal does not
         // reach, and on Linux a name of its own (PR_SET_NAME)
-        mut e = __syscall(proc_nr(147, 112, 157, 147))
+        mut e = __os_setsid()
         if __target_os() == TARGET_LINUX {
             mut e = __syscall(proc_nr(0, 157, 167, 0), 15, "fuse-guard", 0, 0, 0)
         }
@@ -1762,9 +1759,9 @@ fn fuse_guard(mountpoint: string, prog: string) (r: i64, keep: i64) {
             mut e = 0
         } else if str_len(prog) > 0 {
             mut e = __os_exec(prog, av, ev)
-        } else if __syscall(22, mountpoint, 0) < 0 {
-            // unmount, then by force (MNT_FORCE)
-            mut e = __syscall(22, mountpoint, 524288)
+        } else if __os_unmount(mountpoint, 0) < 0 {
+            // unmount, then by force (MNT_FORCE of FreeBSD and macOS)
+            mut e = __os_unmount(mountpoint, 524288)
         }
         __os_exit(0)
     }
