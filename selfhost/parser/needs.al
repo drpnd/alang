@@ -15,9 +15,9 @@
 // cannot see: save[needs("ssd")].  The words are those of lib/host.al:
 // the systems macos, linux, freebsd and web (a page), the processors
 // aarch64, x86_64 and wasm, fuse (file systems in user space can be
-// mounted) and mlx (the program has the functions of MLX: a Mac with
-// Apple silicon); a label in quotes is a word that a daemon has from
-// --has.  A | B is one of them.  The needs are a text of these words, a
+// mounted), mlx (the program has the functions of MLX: a Mac with Apple
+// silicon) and cuda (an NVIDIA GPU for lib/cuda.al: Linux); a label in
+// quotes is a word that a daemon has from --has.  A | B is one of them.  The needs are a text of these words, a
 // comma between two that must both hold and a bar between alternatives,
 // "linux|freebsd,fuse" (parse_needs), the a of a contract
 // CONTRACT_NEEDS.
@@ -88,7 +88,7 @@ fn nd_word_kind(w: string) (r: i64)
     mut r = NEED_NONE
     if my_str_eq(w, "macos") + my_str_eq(w, "linux") + my_str_eq(w, "freebsd") + my_str_eq(w, "web") > 0 { mut r = NEED_SYSTEM }
     if my_str_eq(w, "aarch64") + my_str_eq(w, "x86_64") + my_str_eq(w, "wasm") > 0 { mut r = NEED_PROCESSOR }
-    if my_str_eq(w, "fuse") + my_str_eq(w, "mlx") > 0 { mut r = NEED_FOUND }
+    if my_str_eq(w, "fuse") + my_str_eq(w, "mlx") + my_str_eq(w, "cuda") > 0 { mut r = NEED_FOUND }
     if my_str_eq(w, "here") == 1 { mut r = NEED_HERE }
 }
 
@@ -140,7 +140,7 @@ fn parse_needs() (r: string)
             if cur_type() == TK_IDENT {
                 mut w = cur_val()
                 if nd_word_kind(w) == NEED_NONE {
-                    mut e = error_at(line, "needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes", w)
+                    mut e = error_at(line, "needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, cuda, here, or a label in quotes", w)
                 }
                 mut ok = 1
             } else if cur_type() == TK_STR {
@@ -153,7 +153,7 @@ fn parse_needs() (r: string)
                 mut ok = 1
             }
             if ok == 0 {
-                mut e = unexpected("needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes")
+                mut e = unexpected("needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, cuda, here, or a label in quotes")
                 mut alt = 0
                 mut go = 0
             } else {
@@ -263,8 +263,9 @@ fn nd_guarded(one: string, guard: string) (r: i64)
             mut w = nd_piece(one, i, '|')
             mut k = nd_word_kind(w)
             if nd_in(w, guard) == 1 { mut r = 1 }
-            // what mlx says: a Mac with Apple silicon
+            // what mlx says: a Mac with Apple silicon; cuda: Linux
             if nd_in("mlx", guard) == 1 && (my_str_eq(w, "macos") == 1 || my_str_eq(w, "aarch64") == 1) { mut r = 1 }
+            if nd_in("cuda", guard) == 1 && my_str_eq(w, "linux") == 1 { mut r = 1 }
             if k != NEED_SYSTEM { mut sys = 0 }
             if k != NEED_PROCESSOR { mut cpu = 0 }
             mut i = i + nd_len(w)
@@ -547,6 +548,11 @@ fn nd_masks(text: string) (r: i64)
         if my_str_eq(one, "mlx") == 1 {
             mut sys = sys & 1
             mut cpu = cpu & 1
+        }
+        // cuda is Linux, on aarch64 or x86_64
+        if my_str_eq(one, "cuda") == 1 {
+            mut sys = sys & 2
+            mut cpu = cpu & 3
         }
         // a page mounts nothing
         if my_str_eq(one, "fuse") == 1 { mut sys = sys & 7 }

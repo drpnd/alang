@@ -35,7 +35,10 @@
 // $ALANG_HOME/bin, ~/.alang/bin and /usr/local/bin, and ends with the
 // program; ALANG_CUDA_DEVICE says which GPU (0, the first, when it is not
 // set).  host_has("cuda") of lib/host.al says whether the relay and a
-// driver are here.
+// driver are here, and the functions that reach the GPU say needs(cuda):
+// a node of a graph that calls them runs on a host with an NVIDIA GPU
+// (SYNTAX.md, "The hosts that a node needs"), and code that may run
+// elsewhere asks host_has("cuda") first, as lib/llm does.
 //
 // The kernels' parameters are words of 8 bytes, [i64]: an address of the
 // GPU, a whole number (a parameter of 4 bytes takes the low half), or a
@@ -122,7 +125,7 @@ let g_cu_head: i64 = 0      // 48 bytes for the header of an answer
 
 // Start the relay and the GPU, once: true when the GPU is there (else the
 // reason is cuda_error()).
-fn cuda_open() (ok: bool) {
+fn cuda_open() (ok: bool) needs(cuda) {
     if g_cu_state != 0 {
         mut ok = g_cu_state == 1
         return
@@ -530,7 +533,7 @@ fn cuda_room(bytes: i64) (ok: bool) {
 // A command of words words (its header too) at the end of the batch: its
 // header is written, the caller writes the rest.  false after a failure,
 // or before the GPU is there.
-fn cuda_cmd(op: i64, words: i64) (ok: bool) {
+fn cuda_cmd(op: i64, words: i64) (ok: bool) needs(cuda) {
     mut ok = false
     if g_cu_fd < 0 {
         cuda_fail("no GPU: cuda_open first")

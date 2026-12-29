@@ -4,10 +4,12 @@
 //
 // The daemon knows its machine by the words of lib/host.al: its system
 // and its processor, fuse when lib/fuse.al can mount here, mlx when it
-// builds programs with the functions of MLX, and the labels of --has.
-// GET /v1 shows them as "has", and the programs that it runs get them in
+// builds programs with the functions of MLX, cuda when lib/cuda.al finds
+// an NVIDIA GPU and its relay here, and the labels of --has.  GET /v1
+// shows them as "has", and the programs that it runs get them in
 // ALANG_HAS (with ALANG_FUSE_RELAY, the relay of lib/fuse.al on macOS,
-// since their environment has no HOME).
+// and ALANG_CUDA_RELAY, the relay of lib/cuda.al, since their
+// environment has no HOME).
 //
 // The hub of a graph sends the needs of the nodes of a part with its
 // request (needs=...).  A daemon that lacks one refuses the part, 409
@@ -29,6 +31,7 @@
 let g_has: *Buf = 0         // the words, "macos,aarch64,fuse,ssd"
 let g_has_labels: i64 = 0   // --has, a string, or 0
 let g_fuse_relay: i64 = 0   // the relay of lib/fuse.al on macOS, or 0
+let g_cuda_relay: i64 = 0   // the relay of lib/cuda.al, or 0
 let g_mlx_dir: i64 = 0      // --mlx DIR, or 0
 let g_mlx_link: i64 = 0     // DIR/link (tools/mlx/build.sh --daemon), or 0
 
@@ -47,7 +50,7 @@ fn has_option(v: i64) (r: i64) {
                 mut r = die("--has: no labels of small letters, digits and . _ - with commas between them: ", v, 0)
             }
             if k != HOST_LABEL {
-                mut r = die("--has: the daemon finds its system, its processor, fuse, mlx and here itself: ", v, 0)
+                mut r = die("--has: the daemon finds its system, its processor, fuse, mlx, cuda and here itself: ", v, 0)
             }
             mut from = i + 1
         }
@@ -106,6 +109,10 @@ fn has_setup() (r: i64) {
         if __target_os() == TARGET_MACOS {
             mut g_fuse_relay = i64(host_fuse_relay())
         }
+    }
+    if host_cuda() {
+        mut r = buf_str(b, ",cuda")
+        mut g_cuda_relay = i64(host_cuda_relay())
     }
     if g_has_labels != 0 {
         mut r = buf_byte(b, ',')
@@ -171,7 +178,7 @@ fn has_json(b: *Buf) (r: i64) {
 }
 
 // The variables of the environment of a program that say what this
-// machine has: their number (at most 2), each at env + 8 * i.  here is 1
+// machine has: their number (at most 3), each at env + 8 * i.  here is 1
 // when the program runs for a client of this daemon (a run, or a part of
 // a graph of which this daemon is the hub): ALANG_HAS has the word here.
 fn has_env(env: i64, here: i64) (r: i64) {
@@ -183,8 +190,12 @@ fn has_env(env: i64, here: i64) (r: i64) {
     }
     mut r = 1
     if g_fuse_relay != 0 {
-        __mem_store(env + 8, cat("ALANG_FUSE_RELAY=", g_fuse_relay, 0))
-        mut r = 2
+        __mem_store(env + 8 * r, cat("ALANG_FUSE_RELAY=", g_fuse_relay, 0))
+        mut r = r + 1
+    }
+    if g_cuda_relay != 0 {
+        __mem_store(env + 8 * r, cat("ALANG_CUDA_RELAY=", g_cuda_relay, 0))
+        mut r = r + 1
     }
 }
 

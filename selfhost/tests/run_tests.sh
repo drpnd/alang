@@ -7908,13 +7908,13 @@ else
     FAIL=$((FAIL + 1))
 fi
 compile_fails "needs_unknown_word" 'fn f() (r: i64) needs(linx) { mut r = 1 }
-fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes: linx'
+fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, cuda, here, or a label in quotes: linx'
 compile_fails "needs_word_in_quotes" 'fn f() (r: i64) needs("mlx") { mut r = 1 }
 fn main() (r: i64) { mut r = f() }' 'line 1: this is a word of needs, written without quotes: mlx'
 compile_fails "needs_bad_label" 'fn f() (r: i64) needs("Big Disk") { mut r = 1 }
 fn main() (r: i64) { mut r = f() }' 'line 1: a label of needs has 1 to 32 small letters, digits and . _ -: Big Disk'
 compile_fails "needs_empty" 'fn f() (r: i64) needs() { mut r = 1 }
-fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes, not: )'
+fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, cuda, here, or a label in quotes, not: )'
 compile_fails "needs_of_a_while" 'fn f(x: i64) (r: i64) { while x > 0 needs(linux) { mut x = x - 1 } mut r = x }
 fn main() (r: i64) { mut r = f(1) }' 'line 1: requires, ensures, secret and needs stand after the results of a function, before its {'
 compile_fails "needs_node_conflict" "$NEEDS_PRE"'
@@ -7924,6 +7924,9 @@ graph main { rows(3) |> b |> show }' 'line 6: a node needs what no host has at o
 compile_fails "needs_mlx_on_linux" "$NEEDS_PRE"'
 fn b(x: i64) (r: i64) { mut r = x }
 graph main { rows(3) |> b[needs(mlx, linux)] |> show }' 'a node needs what no host has at once (mlx,linux): b'
+compile_fails "needs_cuda_on_macos" "$NEEDS_PRE"'
+fn b(x: i64) (r: i64) { mut r = x }
+graph main { rows(3) |> b[needs(cuda, macos)] |> show }' 'a node needs what no host has at once (cuda,macos): b'
 compile_fails "needs_host_conflict" "$NEEDS_PRE"'
 fn a(x: i64) (r: i64) needs(linux) { mut r = x }
 fn b(x: i64) (r: i64) needs(macos) { mut r = x }

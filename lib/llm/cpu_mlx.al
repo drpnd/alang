@@ -24,8 +24,9 @@
 // "The hosts that a node needs"), and --backend mlx in a program without
 // MLX says so at once.  The engine of CUDA needs nothing linked into the
 // program: it runs where host_has("cuda"), a program built anywhere
-// (dfvm-as --exec, from a Mac too) with the relay of tools/cuda beside
-// it.
+// (dfvm-as --exec, from a Mac too) with the relay of tools/cuda on the
+// machine, and a node of a graph that runs the model needs no NVIDIA GPU
+// either.
 
 import "lib/host.al"
 import "lib/llm/cpu_engine.al"
@@ -41,7 +42,7 @@ let g_backend: i64 = 0      // BACKEND_*: --backend
 fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     if g_backend == BACKEND_MLX && host_has("mlx") {
         mut r = mlxe_start(model, lrows, t0)
-    } else if g_backend == BACKEND_CUDA {
+    } else if g_backend == BACKEND_CUDA && host_has("cuda") {
         mut r = cudae_start(model, lrows, t0)
     } else {
         mut r = cpu_start(model, lrows, t0)
@@ -51,7 +52,7 @@ fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
 fn be_forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
     if g_backend == BACKEND_MLX && host_has("mlx") {
         mut r = mlxe_forward(toks, pos, lf)
-    } else if g_backend == BACKEND_CUDA {
+    } else if g_backend == BACKEND_CUDA && host_has("cuda") {
         mut r = cudae_forward(toks, pos, lf)
     } else {
         mut r = cpu_forward(toks, pos, lf)

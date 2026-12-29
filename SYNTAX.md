@@ -440,8 +440,8 @@ They are marked `(* planned *)`, and the compiler rejects them.
             needword ( "|" needword )*
 
     needword =                          (* macos linux freebsd web aarch64
-                                           x86_64 wasm fuse mlx here, or a
-                                           label *)
+                                           x86_64 wasm fuse mlx cuda here,
+                                           or a label *)
             identifier | string
 
     (* FUNCTION / COROUTINE *)
@@ -1995,8 +1995,10 @@ brackets:
 
 - The words: the systems `macos`, `linux`, `freebsd` and `web` (a page),
   the processors `aarch64`, `x86_64` and `wasm`, `fuse` (file systems in
-  user space can be mounted, `lib/fuse.al`) and `mlx` (the program has the
-  functions of MLX, `lib/mlx.al`: a Mac with Apple silicon), and `here`,
+  user space can be mounted, `lib/fuse.al`), `mlx` (the program has the
+  functions of MLX, `lib/mlx.al`: a Mac with Apple silicon) and `cuda`
+  (an NVIDIA GPU with its driver and the relay of `lib/cuda.al`: Linux),
+  and `here`,
   the machine that starts the graph (below). A label in
   quotes, `"ssd"`, is a word that a daemon gets from its user
   (`dfvmd --has ssd`), of small letters, digits and `. _ -`. `A | B` is one
@@ -2030,7 +2032,7 @@ brackets:
   (`a node needs what no host has at once (macos,linux): b`), and those of
   the nodes of one host of a graph (`the nodes of the host far need what no
   host has at once: a needs linux; b needs macos`). `mlx` is macOS on
-  aarch64, `web` WebAssembly, and a page mounts nothing.
+  aarch64, `cuda` Linux, `web` WebAssembly, and a page mounts nothing.
 - `__syscall(N, ...)` with a number written there calls one system: the
   number means another call on the others. The compiler warns unless the
   function says its system in `needs(...)` or the call is inside an `if`

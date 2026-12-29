@@ -108,12 +108,12 @@ fn obj_setup(dir: i64) (r: i64) {
 }
 
 // The environment of a program that the daemon runs: the folder of the
-// store, and what the machine has (needs.al: ALANG_HAS, and
-// ALANG_FUSE_RELAY on macOS).  The address of the variables (0 at the
-// end), in memory that stays.
+// store, and what the machine has (needs.al: ALANG_HAS, ALANG_FUSE_RELAY
+// on macOS, ALANG_CUDA_RELAY with an NVIDIA GPU).  The address of the
+// variables (0 at the end), in memory that stays.
 fn obj_env(g: *Graph) (r: i64) {
     let n: i64 = 1
-    mut r = __malloc(32)
+    mut r = __malloc(40)
     __mem_store(r, cat("ALANG_STORE=", g_obj_dir, 0))
     // here, for a run or a part of a graph of this hub (needs.al)
     let here: i64 = 1
@@ -128,11 +128,11 @@ fn obj_env(g: *Graph) (r: i64) {
 fn obj_env_free(env: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
-    while i < 3 && __mem_load(env + i * 8) != 0 {
+    while i < 4 && __mem_load(env + i * 8) != 0 {
         mut r = cat_free(__mem_load(env + i * 8))
         mut i = i + 1
     }
-    mut r = __release(env, 32)
+    mut r = __release(env, 40)
 }
 
 // === Requests of the link ===

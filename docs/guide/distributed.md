@@ -227,7 +227,8 @@ graph main {
 ```
 
 - The words are the systems `macos`, `linux`, `freebsd` and `web`, the
-  processors `aarch64` and `x86_64`, `fuse` and `mlx`, `here` (the
+  processors `aarch64` and `x86_64`, `fuse`, `mlx` and `cuda` (an NVIDIA
+  GPU on Linux, `lib/cuda.al`), `here` (the
   machine that starts the graph), and labels in quotes, which the user of
   a daemon gives it: `dfvmd --has a100`. `A | B` is one of them:
   `needs(linux | freebsd)`.
@@ -243,7 +244,8 @@ graph main {
   gets its data over its edges from a node here that reads it.
 - The compiler follows the calls of a node: a node that calls a function
   of `lib/mlx.al` (they say `needs(mlx)`) needs `mlx`, one that calls
-  `lib/web.al` needs `web`, a page. A call inside `if host_has("mlx")`
+  `lib/cuda.al` needs `cuda`, one that calls `lib/web.al` needs `web`, a
+  page. A call inside `if host_has("mlx")`
   (`lib/host.al`) or an `if` of `__target_os()` does not count, so code
   that chooses at run time runs anywhere.
 - Two needs that no host has at once are an error at compile time:
@@ -260,7 +262,10 @@ graph main {
 For MLX on a daemon, `bash tools/mlx/build.sh --daemon ~/.alang/bin/mlx`
 on a Mac with Apple silicon makes the folder that `dfvmd` (next to it)
 uses: programs whose nodes call MLX are linked with it and run on the GPU.
-A daemon whose programs mount file systems finds FUSE itself.
+A daemon whose programs mount file systems finds FUSE itself, and one
+on Linux with NVIDIA's driver finds the GPU when the relay of
+`lib/cuda.al` is there (`bash tools/cuda/build.sh`): it has `cuda` and
+gives its programs the relay (`ALANG_CUDA_RELAY`).
 `bash dfvm/daemon/tests/mixed.sh HOST` runs a graph over this machine
 and another one reached with ssh, a Mac and a Linux server.
 

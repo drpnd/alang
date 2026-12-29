@@ -362,6 +362,7 @@ shows them as `has`:
 | `aarch64`, `x86_64` | its processor |
 | `fuse` | `lib/fuse.al` can mount here: on Linux `/dev/fuse` that its user may open and `fusermount3`, on FreeBSD `/dev/fuse`, on macOS the relay of `tools/fuse` |
 | `mlx` | `--mlx DIR`, or a folder `mlx` next to its `dfvm-as`, that `bash tools/mlx/build.sh --daemon DIR` made on a Mac with Apple silicon: a program whose extern fns need `mlx` is assembled for the C library and linked with MLX (`DIR/link`), and its nodes run on the GPU |
+| `cuda` | Linux with NVIDIA's driver (`/dev/nvidiactl`) and the relay of `lib/cuda.al` (`bash tools/cuda/build.sh`: `alang-cuda-relay` in `$ALANG_HOME/bin`, `~/.alang/bin` or `/usr/local/bin`, or `ALANG_CUDA_RELAY`); its programs get the relay in `ALANG_CUDA_RELAY`, and the nodes that call `lib/cuda.al` run on the GPU |
 | labels | `--has ssd,a100`: what the compiler cannot see, a disk, a card, a room |
 | `here` | the hub's own parts only: the machine that starts the graph |
 
