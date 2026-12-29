@@ -308,6 +308,15 @@ public func ios_on_app(_ name: UnsafePointer<CChar>?, _ f: Int64) {
     }
 }
 
+/// f(0) on the main thread, soon, from any thread: the main queue keeps
+/// the order of the calls of one thread, and a call on the main thread
+/// comes after the handler that made it.
+@_cdecl("ios_main")
+public func ios_main(_ f: Int64) {
+    if f == 0 { return }
+    DispatchQueue.main.async { ios_call(f, 0) }
+}
+
 @_cdecl("ios_reply")
 public func ios_reply(_ n: Int64, _ data: UnsafePointer<UInt8>?, _ count: Int64) -> Bool {
     let bytes = data.map { Data(bytes: $0, count: Int(max(count, 0))) } ?? Data()

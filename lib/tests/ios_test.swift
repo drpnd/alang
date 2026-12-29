@@ -102,6 +102,12 @@ public func test_color_dark(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CCha
     return AlangHost.give("\(byte(r)) \(byte(g)) \(byte(b)) \(number(Double(a)))")
 }
 
+/// Whether this is the main thread.
+@_cdecl("test_on_main")
+public func test_on_main() -> Bool {
+    Thread.isMainThread
+}
+
 /// The text on the clipboard, "" for none.
 @_cdecl("test_pasteboard")
 public func test_pasteboard() -> UnsafePointer<CChar>? {

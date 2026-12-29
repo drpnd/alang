@@ -440,6 +440,13 @@ fn ios_thread(f: i64, x: i64) (r: bool)
     mut r = __thread_spawn(f, x) == 1
 }
 
+// Call f(0) on the main thread, soon: from any thread, for a thread of
+// ios_thread that has to tell the views (which only the main thread
+// touches) that something came.  The calls of one thread come in their
+// order; one made on the main thread comes after the handler that made
+// it.  Also in an extension.
+extern fn ios_main(f: i64)
+
 // --- secrets, the person, and files out of backups ---
 //
 // A secret is a few bytes in the Keychain (a generic password of the

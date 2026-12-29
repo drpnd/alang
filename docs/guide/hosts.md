@@ -1367,7 +1367,37 @@ picture, so a program draws everything again when something changes.
 - More functions of Swift: declare them with `extern fn` in alang and
   write them in Swift with `@_cdecl("NAME")`.
 - Handlers run on the main thread of the app, one at a time; long work
-  goes in pieces or to a thread of its own (`ios_thread(f, x)`).
+  goes in pieces or to a thread of its own (`ios_thread(f, x)`). Only the
+  main thread touches the views: a thread that has something to show
+  calls `ios_main(f)`, and `f(0)` runs on the main thread soon after, the
+  calls of one thread in their order.
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+import "lib/str.al"
+
+let g_label: i64 = 0
+
+// on a thread of its own: it waits for the network, then tells the screen
+fn listen(x: i64) (r: i64) {
+    let n = 0
+    while n < 3 {
+        // ... wait for what comes, keep it ...
+        mut n = n + 1
+        // the closure has its own copy of n
+        ios_main(|y| ios_set_text(g_label, str_cat(str_of_int(n), " new")))
+    }
+    mut r = 0
+}
+
+fn main() (r: i64) {
+    mut g_label = ios_new("text")
+    ios_add(ios_root(), g_label)
+    let ok = ios_thread(listen, 0)
+    mut r = 0
+}
+```
 
 ### Info.plist keys, entitlements and capabilities
 
@@ -1628,8 +1658,8 @@ The checks of this guide only assemble the iOS samples;
 project, runs the test of `lib/ios.al` (`lib/tests/ios_test.al`), the
 life of an app with its extension (`lib/tests/ios_wake.al`: events, a
 start in the background by `xcrun simctl push`, the network on a
-thread), `lib/udp.al`, `lib/quic.al` and the timed waits, and programs in
-the simulator.
+thread, addresses that another app hands to it), `lib/udp.al`,
+`lib/quic.al` and the timed waits, and programs in the simulator.
 
 ### TestFlight and the App Store
 

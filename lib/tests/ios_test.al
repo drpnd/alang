@@ -75,6 +75,44 @@ fn done()
     finish()
 }
 
+// --- the main thread, from another one (ios_main) ---
+
+extern fn test_on_main() (yes: bool)
+
+const MAIN_CALLS = 1000
+
+let g_main_next: i64 = 0     // the number that the next call should have
+let g_main_wrong: i64 = 0    // calls out of their order
+let g_main_off: i64 = 0      // calls not on the main thread
+
+// A thread of its own that asks for MAIN_CALLS calls on the main thread,
+// each with its number.
+fn main_caller(x: i64)
+{
+    for i in 0..MAIN_CALLS {
+        ios_main(|y| {
+            if i != g_main_next { mut g_main_wrong = g_main_wrong + 1 }
+            if !test_on_main() { mut g_main_off = g_main_off + 1 }
+            mut g_main_next = g_main_next + 1
+            if g_main_next == MAIN_CALLS {
+                check("ios_main: a thousand calls of another thread, in their order", g_main_wrong == 0)
+                check("ios_main: each on the main thread", g_main_off == 0)
+                done()
+            }
+        })
+    }
+}
+
+let g_main_early: i64 = 0
+
+fn test_main_thread()
+{
+    ios_main(|y| { mut g_main_early = 1 })
+    check("ios_main: not in the call that asks for it", g_main_early == 0)
+    mut g_waiting = g_waiting + 1
+    check("ios_main: a thread that calls it", ios_thread(main_caller, 0))
+}
+
 // --- views ---
 
 fn test_views()
@@ -1234,6 +1272,7 @@ fn main() (r: i64)
     test_pictures_all()
     test_notifications()
     test_find()
+    test_main_thread()
     // views of their own on the screen, after the checks of the screens
     mut g_waiting = g_waiting + 1
     ios_after(2000, |t| {
