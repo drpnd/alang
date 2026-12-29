@@ -700,7 +700,8 @@ fn graph_json(b: *Buf) (r: i64) {
             mut r = buf_byte(b, '"')
         }
         if n.mcode != 0 {
-            // NAME[memo]: on a group of hosts the daemon keeps the calls
+            // NAME[memo]: the code whose calls the machine that starts
+            // the graph keeps
             mut r = buf_str(b, ",\"memo\":\"")
             mut r = buf_str(b, n.mcode)
             mut r = buf_byte(b, '"')

@@ -604,6 +604,10 @@ fn graph_memo(i: i64, id: string, code: string, floats: i64, err: i64, refs: str
         mut m.at = store_processor()
         if far == 0 { mut m.by = graph_keep_str(__str_cat(__str_cat(m.by, " on "), m.at)) }
     }
+    // for the description of the graph
+    mut n.mcode = m.code
+    mut n.mfloats = floats
+    mut n.merr = err
     mut n.memo = i64(m)
     mut g_gr_memo_f = graph_memo_call
     if far == 1 {
@@ -969,8 +973,6 @@ fn graph_memo_far(i: i64, m: *GraphMemo, kind: i64) (r: i64) {
     mut r = graph_in(i, f.ask)
     mut r = graph_out(i, f.done)
     mut node.mfar = 1
-    // the hub keeps no calls of it: they are kept here
-    mut node.mcode = 0
     mut g_gr_memo_run = graph_memo_run
     mut g_gr_memo_mk = graph_memo_make
     mut r = 0

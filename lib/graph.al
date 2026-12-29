@@ -275,8 +275,7 @@ struct GraphNode {
     hits: i64,          // memo: the calls that were not done again, and
     misses: i64,        //   those that were done
     mcode: string,      // memo: the name of its code, the id of the program
-                        // and the function, for the description: on a
-                        // group of hosts the daemon keeps the calls
+                        // and the function, for the description
     mfloats: i64,       //   1 when the code computes with floats
     merr: i64,          //   1 for a function that gives a Result
     needs: string,      // what its host must have, in the words of
