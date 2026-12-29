@@ -75,6 +75,54 @@ fn done()
     finish()
 }
 
+// --- what a view says (request 56D) ---
+
+extern fn test_insets(text: string) (r: string)
+extern fn test_border(text: string) (r: string)
+extern fn test_weight(text: string) (yes: bool)
+extern fn test_flow(sizes: string, width: f64, spacing: f64, align: string) (r: string)
+extern fn test_focus() (v: i64)
+
+fn test_looks()
+{
+    // padding: top leading bottom trailing
+    same("padding: one number", test_insets("8"), "8 8 8 8")
+    same("padding: above and below, then the sides", test_insets("8 16"), "8 16 8 16")
+    same("padding: three numbers", test_insets("8 16 4"), "8 16 4 16")
+    same("padding: four, top right bottom left", test_insets("1 2 3 4"), "1 4 3 2")
+    same("padding: not a number", test_insets("8 x"), "none")
+    same("padding: five numbers", test_insets("1 2 3 4 5"), "none")
+    same("border: a width and a color of light and dark", test_border("1 #d0d6da/#30383d"), "1 208 214 218 1")
+    same("border: a color with spaces", test_border("0.5 rgb(0 0 255)"), "0.5 0 0 255 1")
+    same("border: no color", test_border("2"), "none")
+    check("weight: the four", test_weight("regular") && test_weight("medium") && test_weight("semibold") && test_weight("bold"))
+    check("weight: another", !test_weight("heavy"))
+    // a flow: two lines of 210 and 160 points in 260, 10 apart
+    same("flow: lines at the leading side", test_flow("100x20 100x30 100x20 50x10", 260.0, 10.0, "leading"),
+        "0,5 110,0 0,40 110,45 / 210x60")
+    same("flow: lines in the middle", test_flow("100x20 100x30 100x20 50x10", 260.0, 10.0, "center"),
+        "25,5 135,0 50,40 160,45 / 210x60")
+    same("flow: at the trailing side", test_flow("100x20 50x10", 200.0, 10.0, "trailing"), "40,0 150,5 / 160x20")
+    same("flow: one wider than the row has a line of its own", test_flow("50x10 300x20 50x10", 260.0, 10.0, "leading"),
+        "0,0 0,20 0,50 / 300x60")
+    same("flow: nothing", test_flow("", 260.0, 10.0, "leading"), " / 0x0")
+    // the cursor, for a field that is not on the screen yet (no keyboard
+    // comes up here: lib/tests/ios_views.al shows one)
+    let field = ios_new("field")
+    ios_focus(field)
+    check("ios_focus: the field", test_focus() == field)
+    ios_focus(0)
+    check("ios_focus(0): none", test_focus() == 0)
+    ios_remove(field)
+    // the size of the window and of the letters
+    let w = ios_info("width")
+    let h = ios_info("height")
+    check("ios_info: the width of the window", str_len(w) > 0 && !str_eq(w, "0"))
+    check("ios_info: its height", str_len(h) > 0 && !str_eq(h, "0"))
+    same("ios_info: the usual size of the letters", ios_info("letters"), "100")
+    ios_say("checked")
+}
+
 // --- the languages of the app (ios/alang-app.sh --strings) ---
 
 extern fn test_localized(key: string) (r: string)
@@ -1303,6 +1351,7 @@ fn main() (r: i64)
     test_notifications()
     test_find()
     test_main_thread()
+    test_looks()
     // views of their own on the screen, after the checks of the screens
     mut g_waiting = g_waiting + 1
     ios_after(2000, |t| {

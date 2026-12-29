@@ -1020,6 +1020,7 @@ open Counter.xcodeproj
 | `ios_new(kind)` | what it is |
 |---|---|
 | `column`, `row`, `scroll` | views below each other or side by side; a column that scrolls |
+| `flow` | views side by side that go on in the next line when there is no room ([below](#what-a-view-says)) |
 | `list`, `section` | a list of rows as in Settings; a group of rows with its text as heading |
 | `text`, `title`, `image` | a line of text, a large one, a symbol of SF Symbols (`"star.fill"`) |
 | `button` | a button |
@@ -1052,6 +1053,8 @@ open Counter.xcodeproj
   `corner`, `width`, `height`, `align`, `spacing`, `picker`
   (`segmented`, `wheel`, ...), `list` (`plain`, `grouped`), and `scheme`
   (`dark`, `light`) of `ios_root()`. The root has a padding of 16.
+  `weight`, `border`, `padding` of several numbers and what VoiceOver
+  is told are [below](#what-a-view-says).
   `content` of a field says what it holds, for the keyboard and
   autofill: `username` (which offers passwords and passkeys), `email`,
   `password`, `newpassword`, `code`, `url`, `phone`.
@@ -1125,7 +1128,8 @@ fn main() (r: i64) {
 - `bar`: a row at the bottom of the screen it is in (the root, or a screen
   of `ios_push`), above the keyboard. A `field` with the style `lines` =
   `"1 6"` grows from one line to six as the person writes, then scrolls;
-  return is a new line in it, so a button sends.
+  return is a new line in it, so a button sends (and command-return on a
+  keyboard, the event `submit`).
 - `ios_acts(v, "Reply\nCopy")`: acts on any view, shown on a long press,
   on a swipe of a row of a list, and offered by VoiceOver; `act` comes
   with the number in `ios_value(v)`.
@@ -1146,6 +1150,81 @@ Tried in the simulator (`lib/tests/ios_talk.al`): ten thousand messages
 of one to forty lines begin at the last; fifty put above and one below
 keep the end in sight, and keep the place when the person had scrolled to
 the middle. Scrolling on an iPhone and VoiceOver were not tried here.
+
+### What a view says
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+import "lib/str.al"
+
+fn chip(parent: i64, text: string, chosen: bool) (v: i64) {
+    mut v = ios_new("text")
+    ios_set_text(v, text)
+    ios_style(v, "padding", "4 10")                   // above and below, at the sides
+    ios_style(v, "border", "1 #d0d6da/#30383d")       // light / dark
+    ios_style(v, "corner", "12")
+    if chosen {
+        ios_style(v, "weight", "semibold")
+        ios_style(v, "chosen", "1")                   // VoiceOver: selected
+    }
+    ios_add(parent, v)
+}
+
+fn main() (r: i64) {
+    let root = ios_root()
+    ios_style(root, "background", "#f4f6f8/#101416")  // to the edges of the screen
+    let title = ios_new("text")
+    ios_set_text(title, "Tags")
+    ios_style(title, "heading", "1")
+    ios_add(root, title)
+    let tags = ios_new("flow")
+    let a = chip(tags, "family", true)
+    let b = chip(tags, "a long way from home", false)
+    let c = chip(tags, "2026", false)
+    ios_add(root, tags)
+    let field = ios_new("field")
+    ios_add(root, field)
+    ios_focus(field)                                  // the cursor, and the keyboard up
+    ios_on_app("size", |x| ios_log(str_cat("letters ", ios_info("letters"))))
+    mut r = 0
+}
+```
+
+- `flow`: views side by side that go on in the next line when there is
+  no room, as wide as each wants (no wider than the row), 8 points apart
+  unless `spacing` says, the lines at the leading side unless `align`
+  says.
+- `padding`: `"8"` on every side, `"8 16"` above and below then at the
+  sides, `"8 16 4"`, `"8 16 4 0"` above, right, below, left, as in CSS.
+  `border`: a line of a width in points and a color, along `corner`.
+  `weight`: `regular`, `medium`, `semibold` or `bold`, for any `font`.
+- `background` of `ios_root()`, of a screen of `ios_push` and of a sheet
+  reaches the edges of the screen, behind the clock and under the bar at
+  the bottom.
+- An `image` with `fill` = `"1"` and a `width` and a `height` shows the
+  middle of its picture in that frame, cut at its edges (and at the
+  round corners of `corner`).
+- What VoiceOver is told: `heading` = `"1"` (it goes from heading to
+  heading), `chosen` = `"1"` (selected: which of three buttons is the
+  one), `hidden` = `"1"` (nothing of the view); a picture with
+  `ios_set_label` is one with that text. `ios_say(text)` reads out what
+  has just changed, an answer that came.
+- `ios_focus(v)` puts the cursor into a field, a secure field or an
+  editor (one not on the screen yet gets it when it comes), and
+  `ios_focus(0)` takes it out and the keyboard away.
+- `ios_info("width")` and `ios_info("height")`: the app's window in
+  points; `ios_info("letters")`: the size of the letters that the person
+  chose, in percent (`100` the usual, `82` to `312`); the event `size` of
+  `ios_on_app` comes when one of them changes (the device turns, an iPad's
+  window is made narrower, the letters grow).
+
+Tried in the simulator (`lib/tests/ios_views.al`, a page of each of them):
+the Accessibility Inspector reads the three texts as a heading, as
+selected, and not at all; the cursor goes into the field and out with
+the keyboard; `xcrun simctl ui booted content_size extra-large` brings
+`size` with `letters` 112. Return with the command key was not tried
+(the simulator's keyboard of the Mac).
 
 ### The camera and pictures
 
@@ -1302,7 +1381,8 @@ in their order), `region` (`"JP"`), `hours` (`"12"` or `"24"`) and `zone`
 (`"Asia/Tokyo"`); `time_zone_minutes(s)` of `lib/time.al` gives the
 minutes ahead of UTC ([libraries](libraries.md#the-time-of-a-place)),
 the same as Foundation in the simulator in Berlin, on both sides of its
-summer time. `ios_copy(text, seconds)` puts a text on the clipboard of
+summer time. The size of the window and of the letters are
+[above](#what-a-view-says). `ios_copy(text, seconds)` puts a text on the clipboard of
 this device only, gone after that many seconds (0: it stays).
 
 ### Requests and WebSocket

@@ -116,6 +116,54 @@ public func test_localization() -> UnsafePointer<CChar>? {
     AlangHost.give(Bundle.main.preferredLocalizations.first ?? "")
 }
 
+/// The style "padding" as AlangStyle reads it: "top leading bottom
+/// trailing", or "none".
+@_cdecl("test_insets")
+public func test_insets(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    guard let e = AlangStyle.insets(AlangHost.string(text)) else { return AlangHost.give("none") }
+    let n = [e.top, e.leading, e.bottom, e.trailing].map { number(Double($0)) }
+    return AlangHost.give(n.joined(separator: " "))
+}
+
+/// The style "border": "width r g b a" (of light), or "none".
+@_cdecl("test_border")
+public func test_border(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    guard let (w, c) = AlangStyle.border(AlangHost.string(text)) else { return AlangHost.give("none") }
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    UIColor(c).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).getRed(&r, green: &g, blue: &b, alpha: &a)
+    let byte = { (x: CGFloat) in String(Int((x * 255).rounded())) }
+    return AlangHost.give("\(number(Double(w))) \(byte(r)) \(byte(g)) \(byte(b)) \(number(Double(a)))")
+}
+
+/// The style "weight": "1" when AlangStyle knows it.
+@_cdecl("test_weight")
+public func test_weight(_ text: UnsafePointer<CChar>?) -> Bool {
+    AlangStyle.weight(AlangHost.string(text)) != nil
+}
+
+/// Where AlangFlow puts views of the sizes "100x20 50x10" in a row of
+/// width: "x,y x,y / WxH".
+@_cdecl("test_flow")
+public func test_flow(_ sizes: UnsafePointer<CChar>?, _ width: Double, _ spacing: Double,
+    _ align: UnsafePointer<CChar>?
+) -> UnsafePointer<CChar>? {
+    let list = AlangHost.string(sizes).split(separator: " ").map { w -> CGSize in
+        let p = w.split(separator: "x").compactMap { Double($0) }
+        return CGSize(width: p[0], height: p[1])
+    }
+    let a = AlangHost.string(align)
+    let h: HorizontalAlignment = a == "center" ? .center : a == "trailing" ? .trailing : .leading
+    let (points, size) = AlangFlow.place(list, CGFloat(width), CGFloat(spacing), h)
+    let p = points.map { number(Double($0.x)) + "," + number(Double($0.y)) }.joined(separator: " ")
+    return AlangHost.give(p + " / " + number(Double(size.width)) + "x" + number(Double(size.height)))
+}
+
+/// The field of ios_focus (0: none).
+@_cdecl("test_focus")
+public func test_focus() -> Int64 {
+    AlangHost.nav.focus
+}
+
 /// Whether this is the main thread.
 @_cdecl("test_on_main")
 public func test_on_main() -> Bool {

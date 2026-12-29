@@ -11,7 +11,9 @@
 #      (xcodebuild), which is what ios/alang-xcode.py writes.  The test app
 #      of lib/ios.al and AlangKit (lib/tests/ios_test.al) runs in the
 #      simulator and passes its checks, and has its texts in Japanese and
-#      in English (--strings).  With IOS_TEAM the examples are
+#      in English (--strings).  The page of what a view says
+#      (lib/tests/ios_views.al) gets the size of the window and of the
+#      letters, and the event "size" when the letters grow.  With IOS_TEAM the examples are
 #      also built for a device and signed by Xcode with that team.
 #   3. The life of an app (lib/tests/ios_wake.al): its keys of Info.plist
 #      and entitlements (ios/alang-xcode.py and ios/alang-app.sh), its
@@ -289,6 +291,41 @@ if [ -n "$DEVICE" ]; then
                 grep -v "^objc\[" "$TMPDIR/strings.out" | tr -d '\r' | head -10
             fi
         done
+        # the page of what a view says (lib/tests/ios_views.al): the size of
+        # the window and of the letters, and the event "size" when the
+        # simulator's letters grow and shrink again (its heading, chosen and
+        # hidden texts are for the Accessibility Inspector)
+        if "$ROOT/ios/alang-app.sh" --name ViewsTest --id org.alang.viewstest \
+                "$ROOT/lib/tests/ios_views.al" "$TMPDIR/views" > "$TMPDIR/views.log" 2>&1 \
+            && xcrun simctl install "$DEVICE" "$TMPDIR/views/ViewsTest.app" >> "$TMPDIR/views.log" 2>&1; then
+            letters="$(xcrun simctl ui "$DEVICE" content_size 2> /dev/null)"
+            xcrun simctl ui "$DEVICE" content_size large > /dev/null 2>&1
+            run_limited 20 "$TMPDIR/views.out" xcrun simctl launch --console-pty \
+                --terminate-running-process "$DEVICE" org.alang.viewstest --quit &
+            views_pid=$!
+            sleep 4
+            xcrun simctl ui "$DEVICE" content_size extra-large > /dev/null 2>&1
+            sleep 2
+            xcrun simctl ui "$DEVICE" content_size large > /dev/null 2>&1
+            wait $views_pid
+            case "$letters" in
+                extra-small|small|medium|large|extra-large|extra-extra-large|extra-extra-extra-large|accessibility-*)
+                    xcrun simctl ui "$DEVICE" content_size "$letters" > /dev/null 2>&1 ;;
+            esac
+            tr -d '\r' < "$TMPDIR/views.out" | sed -n 's/^views: //p' > "$TMPDIR/views.lines"
+            if head -1 "$TMPDIR/views.lines" | grep -qE '^width [1-9][0-9.]* height [1-9][0-9.]* letters 100$' \
+                && sed -n 2p "$TMPDIR/views.lines" | grep -q ' letters 112$' \
+                && sed -n 3p "$TMPDIR/views.lines" | grep -q ' letters 100$'; then
+                pass "the size of the window and of the letters, and the event size: $(head -1 "$TMPDIR/views.lines")"
+            else
+                fail "the size of the window and of the letters, and the event size"
+                cat "$TMPDIR/views.lines"
+            fi
+            xcrun simctl uninstall "$DEVICE" org.alang.viewstest > /dev/null 2>&1
+        else
+            fail "lib/tests/ios_views.al does not build"
+            tail -20 "$TMPDIR/views.log"
+        fi
         # the secret that the app kept: there after a new start of the app,
         # and read by a program linked as an extension of it is, with the
         # keychain group that they share (ios_secret_ext.al)

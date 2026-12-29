@@ -36,6 +36,9 @@ public enum Alang {
             forName: AlangHost.uikit("DidFinishLaunching"), object: nil, queue: nil
         ) { _ in AlangHost.launched = true }
         let run = {
+            // the size of the screen and of the letters, on the main thread
+            let guess = AlangHost.screenOfUIKit()
+            AlangHost.lock.withLock { AlangHost.screen = guess }
             // the arguments of the process, behind which its environment
             // lies (os_args, os_env of lib/os.al)
             let status = alang_main(CommandLine.argc, CommandLine.unsafeArgv)
@@ -163,6 +166,10 @@ package enum AlangHost {
     static var lentCount = 0
     static var apps: [String: Int64] = [:]  // the handlers of ios_on_app
     static var kept: [String: [Data]] = [:]  // events that came before their handler
+    /// The width and the height of the window in points, and the size of
+    /// the letters in percent (ios_info): as UIKit says when the app
+    /// starts, then as its screen measures them; nil in an extension.
+    package static var screen: (Double, Double, Double)?
     static let mostKept = 16
     static var observers: [String: NSObjectProtocol] = [:]
     static var monitor: NWPathMonitor?
@@ -234,6 +241,42 @@ package enum AlangHost {
             }
         }
     }
+
+    /// The size of the screen in points, and of the letters in percent of
+    /// the usual (the size of the text of the body: 17 points is 100), as
+    /// UIKit says before the app has a window; nil where there is no
+    /// UIKit or no app (an extension).  AlangCore does not link UIKit, so
+    /// it asks through the runtime of Objective-C.
+    static func screenOfUIKit() -> (Double, Double, Double)? {
+        guard Bundle.main.bundleURL.pathExtension != "appex",
+            let screenClass: AnyObject = NSClassFromString("UIScreen"),
+            let screen = screenClass.value(forKey: "mainScreen") as? NSObject,
+            let bounds = screen.value(forKey: "bounds") as? NSValue
+        else { return nil }
+        var r = CGRect.zero
+        bounds.getValue(&r, size: MemoryLayout<CGRect>.size)
+        var letters = 100.0
+        if let appClass: AnyObject = NSClassFromString("UIApplication"),
+            let app = appClass.value(forKey: "sharedApplication") as? NSObject,
+            let category = app.value(forKey: "preferredContentSizeCategory") as? String
+        {
+            letters = lettersOf[category] ?? 100
+        }
+        return (Double(r.width), Double(r.height), letters)
+    }
+
+    /// The sizes of the letters (UIContentSizeCategory), in percent of
+    /// Large: 14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47 and 53 points of
+    /// the body.
+    static let lettersOf: [String: Double] = [
+        "UICTContentSizeCategoryXS": 82, "UICTContentSizeCategoryS": 88,
+        "UICTContentSizeCategoryM": 94, "UICTContentSizeCategoryL": 100,
+        "UICTContentSizeCategoryXL": 112, "UICTContentSizeCategoryXXL": 124,
+        "UICTContentSizeCategoryXXXL": 135,
+        "UICTContentSizeCategoryAccessibilityM": 165, "UICTContentSizeCategoryAccessibilityL": 194,
+        "UICTContentSizeCategoryAccessibilityXL": 235, "UICTContentSizeCategoryAccessibilityXXL": 276,
+        "UICTContentSizeCategoryAccessibilityXXXL": 312,
+    ]
 
     /// The memory of the process as iOS counts it against its limit
     /// (phys_footprint), in bytes; -1 when it cannot be read.
@@ -339,7 +382,8 @@ public func ios_network() -> Int64 {
 public func ios_info(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
     let b = Bundle.main
     var s = ""
-    switch AlangHost.string(name) {
+    let n = AlangHost.string(name)
+    switch n {
     case "bundle": s = b.bundleIdentifier ?? ""
     case "name": s = (b.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? ""
     case "version": s = (b.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
@@ -358,6 +402,12 @@ public func ios_info(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
         let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
         s = pattern.contains("a") || pattern.contains("h") || pattern.contains("K") ? "12" : "24"
     case "zone": s = TimeZone.current.identifier
+    case "width", "height", "letters":
+        // of the window, in points; of the letters, in percent
+        if let size = AlangHost.lock.withLock({ AlangHost.screen }) {
+            let x = n == "width" ? size.0 : n == "height" ? size.1 : size.2
+            s = x == x.rounded() ? String(Int64(x)) : String(x)
+        }
     default: break
     }
     return AlangHost.give(s)

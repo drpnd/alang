@@ -106,6 +106,10 @@ final class AlangNav: ObservableObject {
     @Published var title = ""
     @Published var alert: AlangAlert?
     @Published var sheet: AlangSheet?
+    /// The field of ios_focus (0: none), and how often it was called (the
+    /// same field again puts the cursor back into it).
+    @Published var focus: Int64 = 0
+    @Published var focusCount = 0
     var titles: [Int64: String] = [:]
 }
 

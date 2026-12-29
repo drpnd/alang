@@ -14,6 +14,7 @@ import CAlang
 public struct AlangScreen: View {
     @ObservedObject private var nav = AlangHost.nav
     @ObservedObject private var root = AlangHost.root
+    @Environment(\.dynamicTypeSize) private var letters
 
     public init() {}
 
@@ -21,6 +22,7 @@ public struct AlangScreen: View {
         NavigationStack(path: $nav.path) {
             AlangViewBody(view: root)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background { AlangGround(view: root) }
                 .navigationTitle(nav.title)
                 .toolbar(nav.title.isEmpty ? .hidden : .visible, for: .navigationBar)
                 .navigationDestination(for: Int64.self) { AlangPushed(id: $0) }
@@ -32,6 +34,16 @@ public struct AlangScreen: View {
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             if let u = activity.webpageURL { Alang.url(u) }
         }
+        // the size of the window and of the letters (ios_info, "size")
+        .background {
+            GeometryReader { g in
+                Color.clear
+                    .onAppear { AlangHost.measured(size: g.size) }
+                    .onChange(of: g.size) { _, size in AlangHost.measured(size: size) }
+            }
+            .ignoresSafeArea()
+        }
+        .onChange(of: letters, initial: true) { _, type in AlangHost.measured(letters: type) }
         .onChange(of: nav.path) { old, new in
             for id in old where !new.contains(id) {
                 AlangHost.closed(id)
@@ -42,6 +54,7 @@ public struct AlangScreen: View {
                 if let v = AlangHost.views[sheet.id] {
                     AlangViewBody(view: v)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .background { AlangGround(view: v) }
                         .navigationTitle(sheet.title)
                         .navigationBarTitleDisplayMode(.inline)
                 }
@@ -90,6 +103,7 @@ struct AlangPushed: View {
         if let v = AlangHost.views[id] {
             AlangViewBody(view: v)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background { AlangGround(view: v) }
                 .navigationTitle(AlangHost.nav.titles[id] ?? "")
                 .navigationBarTitleDisplayMode(.inline)
         }
@@ -136,14 +150,6 @@ struct AlangViewBody: View {
         }
     }
 
-    /// The style "lines" of a field: "1 6", the fewest and the most.
-    var lines: (Int, Int)? {
-        guard let text = view.styles["lines"] else { return nil }
-        let n = text.split(separator: " ").compactMap { Int($0) }
-        guard n.count == 2, n[0] >= 1, n[1] >= n[0] else { return nil }
-        return (n[0], n[1])
-    }
-
     /// In a list a control has the look of a row.
     var inList: Bool {
         view.parent?.kind == "list" || view.parent?.kind == "section"
@@ -155,15 +161,6 @@ struct AlangViewBody: View {
             get: { view.value },
             set: {
                 view.value = $0
-                AlangHost.fire(view, "change")
-            })
-    }
-
-    var text: Binding<String> {
-        Binding(
-            get: { view.text },
-            set: {
-                view.text = $0
                 AlangHost.fire(view, "change")
             })
     }
@@ -214,6 +211,13 @@ struct AlangViewBody: View {
             HStack(spacing: spacing) {
                 ForEach(view.children) { AlangViewBody(view: $0) }
             }
+        case "flow":
+            AlangFlow(
+                spacing: view.styles["spacing"] == nil ? 8 : spacing,
+                align: view.styles["align"] == nil ? .leading : align
+            ) {
+                ForEach(view.children) { AlangViewBody(view: $0) }
+            }
         case "scroll":
             ScrollView {
                 VStack(alignment: align, spacing: spacing) {
@@ -229,7 +233,16 @@ struct AlangViewBody: View {
         case "title":
             Text(view.text).font(.largeTitle.bold()).multilineTextAlignment(textAlign)
         case "image":
-            if let picture = view.picture {
+            if let picture = view.picture, view.styles["fill"] == "1",
+                let w = Double(view.styles["width"] ?? ""), let h = Double(view.styles["height"] ?? ""),
+                w > 0, h > 0
+            {
+                // the middle of the picture in the shape of the frame, so
+                // that nothing stands over it (and VoiceOver's frame is
+                // the frame)
+                Image(decorative: AlangStyle.cut(picture, w / h), scale: 1)
+                    .resizable()
+            } else if let picture = view.picture {
                 Image(decorative: picture, scale: 1)
                     .resizable()
                     .aspectRatio(contentMode: view.styles["fill"] == "1" ? .fill : .fit)
@@ -249,29 +262,8 @@ struct AlangViewBody: View {
                 Button(view.text) { AlangHost.fire(view, "tap") }
                     .buttonStyle(.bordered)
             }
-        case "field":
-            if let (low, high) = lines {
-                // a field that grows between two numbers of lines, then
-                // scrolls; return is a new line
-                TextField(view.label, text: text, axis: .vertical)
-                    .lineLimit(low...high)
-                    .textFieldStyle(.roundedBorder)
-                    .alangContent(view.styles["content"])
-            } else {
-                TextField(view.label, text: text)
-                    .onSubmit { AlangHost.fire(view, "submit") }
-                    .textFieldStyle(.roundedBorder)
-                    .alangContent(view.styles["content"])
-            }
-        case "secure":
-            SecureField(view.label, text: text)
-                .onSubmit { AlangHost.fire(view, "submit") }
-                .textFieldStyle(.roundedBorder)
-                .alangContent(view.styles["content"])
-        case "editor":
-            TextEditor(text: text)
-                .frame(minHeight: 100)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.4)))
+        case "field", "secure", "editor":
+            AlangField(view: view)
         case "toggle":
             Toggle(
                 view.text,
@@ -387,9 +379,18 @@ struct AlangCommon: ViewModifier {
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
             }
+            // a picture with a label is one for VoiceOver, as large as it
+            // is shown (cut); one without only adorns
+            .alangIf(view.kind == "image" && view.picture != nil && !view.label.isEmpty) {
+                $0.accessibilityElement(children: .ignore).accessibilityAddTraits(.isImage)
+            }
             .alangIf(!view.label.isEmpty && view.kind != "field" && view.kind != "secure") {
                 $0.accessibilityLabel(Text(view.label))
             }
+            // what VoiceOver is told: a heading, the one chosen, nothing
+            .alangIf(view.styles["heading"] == "1") { $0.accessibilityAddTraits(.isHeader) }
+            .alangIf(view.styles["chosen"] == "1") { $0.accessibilityAddTraits(.isSelected) }
+            .alangIf(view.styles["hidden"] == "1") { $0.accessibilityHidden(true) }
             .alangIf(!view.acts.isEmpty) {
                 $0.contextMenu { acts }
                     .accessibilityActions { acts }
@@ -589,23 +590,94 @@ struct AlangCanvas: View {
     }
 }
 
-/// ios_style: font, color, width, height, padding, background, corner.
+/// ios_style: font, weight, color, width, height, fill, padding,
+/// background, border, corner.
 struct AlangStyle: ViewModifier {
     let styles: [String: String]
 
     func body(content: Content) -> some View {
         content
             .alangIf(font != nil) { $0.font(font) }
+            .alangIf(AlangStyle.weight(styles["weight"]) != nil) {
+                $0.fontWeight(AlangStyle.weight(styles["weight"]))
+            }
             .alangIf(color("color") != nil) { $0.foregroundStyle(color("color")!) }
             .alangIf(number("width") != nil || number("height") != nil) {
                 $0.frame(width: number("width"), height: number("height"))
             }
-            .alangIf(number("padding") != nil) { $0.padding(number("padding")!) }
+            // a picture that fills its frame is cut there
+            .alangIf(styles["fill"] == "1") {
+                $0.clipShape(RoundedRectangle(cornerRadius: number("corner") ?? 0))
+            }
+            .alangIf(AlangStyle.insets(styles["padding"]) != nil) {
+                $0.padding(AlangStyle.insets(styles["padding"])!)
+            }
             .alangIf(color("background") != nil) {
                 $0.background(
                     RoundedRectangle(cornerRadius: number("corner") ?? 0)
                         .fill(color("background")!))
             }
+            .alangIf(AlangStyle.border(styles["border"]) != nil) {
+                $0.overlay(
+                    RoundedRectangle(cornerRadius: number("corner") ?? 0)
+                        .strokeBorder(AlangStyle.border(styles["border"])!.1,
+                            lineWidth: AlangStyle.border(styles["border"])!.0))
+            }
+    }
+
+    /// The style "padding": one number for every side; two for top and
+    /// bottom, then the sides; three for top, the sides, bottom; four for
+    /// top, right, bottom, left, as in CSS.  nil for anything else.
+    static func insets(_ text: String?) -> EdgeInsets? {
+        guard let text else { return nil }
+        let words = text.split(separator: " ")
+        let n = words.compactMap { Double($0) }.map { CGFloat($0) }
+        guard n.count == words.count, n.allSatisfy({ $0 >= 0 }) else { return nil }
+        switch n.count {
+        case 1: return EdgeInsets(top: n[0], leading: n[0], bottom: n[0], trailing: n[0])
+        case 2: return EdgeInsets(top: n[0], leading: n[1], bottom: n[0], trailing: n[1])
+        case 3: return EdgeInsets(top: n[0], leading: n[1], bottom: n[2], trailing: n[1])
+        case 4: return EdgeInsets(top: n[0], leading: n[3], bottom: n[2], trailing: n[1])
+        default: return nil
+        }
+    }
+
+    /// The style "border": "1 #d0d6da/#30383d", the width of the line in
+    /// points and its color (of light and dark).
+    static func border(_ text: String?) -> (CGFloat, Color)? {
+        guard let text else { return nil }
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard let space = t.firstIndex(of: " "), let w = Double(t[..<space]), w >= 0,
+            let c = AlangColor(String(t[t.index(after: space)...]))
+        else { return nil }
+        return (CGFloat(w), c.color)
+    }
+
+    /// The middle of the picture in the shape of width / height: what
+    /// "fill" shows of it in a frame of that shape.
+    static func cut(_ picture: CGImage, _ shape: Double) -> CGImage {
+        let w = Double(picture.width)
+        let h = Double(picture.height)
+        var r = CGRect(x: 0, y: 0, width: w, height: h)
+        if w / h > shape {
+            r.size.width = (h * shape).rounded()
+            r.origin.x = ((w - r.width) / 2).rounded(.down)
+        } else {
+            r.size.height = (w / shape).rounded()
+            r.origin.y = ((h - r.height) / 2).rounded(.down)
+        }
+        return picture.cropping(to: r) ?? picture
+    }
+
+    /// The style "weight" of the letters.
+    static func weight(_ text: String?) -> Font.Weight? {
+        switch text {
+        case "regular": return .regular
+        case "medium": return .medium
+        case "semibold": return .semibold
+        case "bold": return .bold
+        default: return nil
+        }
     }
 
     var font: Font? {

@@ -45,6 +45,10 @@ extern fn ios_root() (r: i64)
 
 // A new view of a kind:
 //   "column", "row"   views below each other or side by side
+//   "flow"            views side by side that go on in the next line when
+//                     there is no room (8 points between them unless
+//                     "spacing" says; the lines at the leading side unless
+//                     "align" says)
 //   "scroll"          a column that scrolls when it is longer than the
 //                     screen
 //   "list"            a list of rows that scrolls, as in Settings; each
@@ -57,6 +61,7 @@ extern fn ios_root() (r: i64)
 //                     style "fill" = "1" fills the view, cut at its sides)
 //   "button"          a button with a text
 //   "field"           a field the user writes a line of text into
+//                     (ios_focus puts the cursor there)
 //   "secure"          a field for a password: it shows dots
 //   "editor"          a box the user writes several lines into
 //   "toggle"          a switch with a text; its value is 0 or 1
@@ -161,12 +166,26 @@ extern fn ios_set_label(v: i64, text: string)
 
 // How v looks:
 //   "color", "background"   "#204060", "#204060cc", "rgb(32 64 96)",
-//                           "red", ... (the colors of lib/web.al)
+//                           "red", ... (the colors of lib/web.al); the
+//                           background of ios_root(), of a screen of
+//                           ios_push and of a sheet reaches the edges of
+//                           the screen, behind the clock and under the bar
+//                           at the bottom
 //   "font"                  "largetitle", "title", "headline", "body",
 //                           "callout", "caption", "footnote", "mono"
-//   "padding", "corner"     points: room around v, round corners of its
-//                           background
+//   "weight"                of the letters of any font: "regular",
+//                           "medium", "semibold", "bold"
+//   "padding"               points of room around v: "8" on every side,
+//                           "8 16" above and below, then at the sides,
+//                           "8 16 4" above, at the sides, below, "8 16 4
+//                           0" above, right, below, left (as in CSS)
+//   "corner"                points: round corners of its background, its
+//                           border, and of a picture that fills
+//   "border"                a line around v: its width in points and its
+//                           color, "1 #d0d6da/#30383d"
 //   "width", "height"       points
+//   "fill"                  of an image: "1", the picture fills the width
+//                           and height and is cut at their edges
 //   "align"                 "leading", "center" or "trailing": the views
 //                           of a column, or the lines of a text
 //   "spacing"               points between the views of a column or a
@@ -180,13 +199,28 @@ extern fn ios_set_label(v: i64, text: string)
 //                           (a one-time code), "url", "phone"
 //   "lines"                 of a field: "1 6", a field that grows from one
 //                           line to six as the person writes, then
-//                           scrolls; return is a new line in it (no
-//                           "submit": a button sends)
+//                           scrolls; return is a new line in it, and
+//                           return with the command key of a keyboard is
+//                           "submit", as in an editor
 //   "select"                of a text: "1", the person can select and copy
 //                           it
+//   "heading", "chosen"     "1": VoiceOver says that v is a heading (and
+//                           goes from heading to heading), that v is the
+//                           one chosen (a tab, a choice of several)
+//   "hidden"                "1": VoiceOver says nothing of v (a picture
+//                           that only adorns, a text that a label says)
 // A style that takes a color takes two as well, for light and for dark
 // mode: "#ffffff/#101416".
 extern fn ios_style(v: i64, name: string, value: string)
+
+// Put the cursor into the field, secure field or editor v, and the
+// keyboard up; 0 takes the cursor out of any, and the keyboard away.  A
+// field that is not on the screen yet gets it when it comes.
+extern fn ios_focus(v: i64)
+
+// Have VoiceOver read text out now, while it is on, as what has just
+// changed: an answer that came, a message that was sent.
+extern fn ios_say(text: string)
 
 // --- screens ---
 
@@ -397,6 +431,10 @@ extern fn ios_passkey_ready(f: i64)
 //                 had a handler waits for one
 //   "expire"      the time of the background task n is over: f(n); the
 //                 task has ended as failed
+//   "size"        the window got another width or height (the device
+//                 turned, the iPad's window was made narrower), or the
+//                 person chose letters of another size: f(0); ios_info
+//                 says them
 // Any other name is the app's own: Alang.call(name, bytes) of its Swift
 // calls f(n) with the bytes in ios_message(), and the program answers
 // with ios_reply(n, bytes) (or ios_done).  The notification service
@@ -423,7 +461,11 @@ extern fn ios_network() (r: i64)
 // simulator).  And what the person set: "languages" (theirs, in their
 // order: "ja-JP en-US"), "region" ("JP"), "hours" ("12" or "24", the
 // clock of their settings), "zone" (the time zone, "Asia/Tokyo"; the
-// minutes ahead of UTC are time_zone_minutes of lib/time.al).
+// minutes ahead of UTC are time_zone_minutes of lib/time.al), "width"
+// and "height" (of the app's window, in points: "402"), "letters" (the
+// size of the letters that the person chose, in percent: "100" the
+// usual, "82" the smallest, "312" the largest; the event "size" comes
+// when one of the three changes; "" in an extension).
 extern fn ios_info(name: string) (r: string)
 
 // The path of a folder of the app: "documents", "library", "support"
