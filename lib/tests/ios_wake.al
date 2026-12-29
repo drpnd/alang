@@ -24,6 +24,7 @@ import "lib/ios.al"
 import "lib/json.al"
 import "lib/net.al"
 import "lib/os.al"
+import "lib/sha256.al"
 import "lib/str.al"
 
 let g_log: string = ""
@@ -157,8 +158,17 @@ fn main() (r: i64)
     })
     ios_on_app("token", |ok| log(__str_cat("token ", str_of_int(ok))))
     ios_on_app("url", |x| {
-        let address: string = str_from(ios_message())
-        log(__str_cat("url ", address))
+        let m: [u8] = ios_message()
+        let address: string = str_from(m)
+        if str_starts(address, "alangwake://long/") {
+            // a long one (ios_open.al --long N): its length and SHA-256
+            let hex: [u8] = make([u8], 64)
+            let e: i64 = sha256_hex(m, hex)
+            log(__str_cat(__str_cat("url long ", str_of_int(m.len)), __str_cat(" ", str_from(hex))))
+            free(hex)
+        } else {
+            log(__str_cat("url ", address))
+        }
         if str_eq(address, "alangwake://test-open") { open_apps() }
     })
     // a task of the Info.plist, and one that is not there

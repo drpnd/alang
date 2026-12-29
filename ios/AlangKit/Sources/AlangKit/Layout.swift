@@ -66,29 +66,43 @@ struct AlangField: View {
         return (n[0], n[1])
     }
 
+    /// The grey text of an empty field: its hint (ios_set_hint), else its
+    /// label, which VoiceOver says.
+    var prompt: Text? {
+        view.hint.isEmpty ? nil : Text(view.hint)
+    }
+
+    /// The style "edge" = "0": no frame and no ground of its own.
+    var plain: Bool {
+        view.styles["edge"] == "0"
+    }
+
     @ViewBuilder var field: some View {
         if view.kind == "secure" {
-            SecureField(view.label, text: text)
+            SecureField(view.label, text: text, prompt: prompt)
                 .onSubmit { AlangHost.fire(view, "submit") }
-                .textFieldStyle(.roundedBorder)
+                .alangEdge(plain)
                 .alangContent(view.styles["content"])
         } else if view.kind == "editor" {
             TextEditor(text: text)
                 .frame(minHeight: 100)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.4)))
+                .alangIf(plain) { $0.scrollContentBackground(.hidden) }
+                .alangIf(!plain) {
+                    $0.overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.4)))
+                }
                 .onKeyPress(.return, phases: .down, action: commandReturn)
         } else if let (low, high) = lines {
             // a field that grows between two numbers of lines, then
             // scrolls; return is a new line, command-return sends
-            TextField(view.label, text: text, axis: .vertical)
+            TextField(view.label, text: text, prompt: prompt, axis: .vertical)
                 .lineLimit(low...high)
-                .textFieldStyle(.roundedBorder)
+                .alangEdge(plain)
                 .alangContent(view.styles["content"])
                 .onKeyPress(.return, phases: .down, action: commandReturn)
         } else {
-            TextField(view.label, text: text)
+            TextField(view.label, text: text, prompt: prompt)
                 .onSubmit { AlangHost.fire(view, "submit") }
-                .textFieldStyle(.roundedBorder)
+                .alangEdge(plain)
                 .alangContent(view.styles["content"])
         }
     }
@@ -101,6 +115,18 @@ struct AlangField: View {
     }
 }
 
+extension View {
+    /// A field with a frame of its own, or plain (the style "edge" = "0").
+    @ViewBuilder
+    func alangEdge(_ plain: Bool) -> some View {
+        if plain {
+            self.textFieldStyle(.plain)
+        } else {
+            self.textFieldStyle(.roundedBorder)
+        }
+    }
+}
+
 /// A row whose views go on in the next line when there is no room (the
 /// kind "flow"): each view as wide as it wants, no wider than the row,
 /// the lines as the style "align" says, each view in the middle of its
@@ -108,15 +134,16 @@ struct AlangField: View {
 struct AlangFlow: Layout {
     var spacing: CGFloat
     var align: HorizontalAlignment
+    var rowAlign: VerticalAlignment = .center
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
-        return AlangFlow.place(subviews.map { size($0, width) }, width, spacing, align).size
+        return AlangFlow.place(subviews.map { size($0, width) }, width, spacing, align, rowAlign).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sizes = subviews.map { size($0, bounds.width) }
-        let points = AlangFlow.place(sizes, bounds.width, spacing, align).points
+        let points = AlangFlow.place(sizes, bounds.width, spacing, align, rowAlign).points
         for (i, s) in subviews.enumerated() {
             s.place(
                 at: CGPoint(x: bounds.minX + points[i].x, y: bounds.minY + points[i].y),
@@ -133,10 +160,12 @@ struct AlangFlow: Layout {
 
     /// Where views of these sizes go in lines no wider than width: the
     /// top leading corner of each, and the size of them all, as wide as
-    /// the widest line.
-    static func place(_ sizes: [CGSize], _ width: CGFloat, _ spacing: CGFloat, _ align: HorizontalAlignment)
-        -> (points: [CGPoint], size: CGSize)
-    {
+    /// the widest line.  rowAlign puts a view at the top, the middle or
+    /// the bottom of its line.
+    static func place(
+        _ sizes: [CGSize], _ width: CGFloat, _ spacing: CGFloat, _ align: HorizontalAlignment,
+        _ rowAlign: VerticalAlignment = .center
+    ) -> (points: [CGPoint], size: CGSize) {
         var lines: [[Int]] = []
         var x: CGFloat = 0
         for (i, s) in sizes.enumerated() {
@@ -159,7 +188,8 @@ struct AlangFlow: Layout {
             let room = (width.isFinite ? max(width, widest) : widest) - widths[k]
             var left: CGFloat = align == .center ? room / 2 : align == .trailing ? room : 0
             for i in line {
-                points[i] = CGPoint(x: left, y: y + (height - sizes[i].height) / 2)
+                let room = height - sizes[i].height
+                points[i] = CGPoint(x: left, y: y + (rowAlign == .top ? 0 : rowAlign == .bottom ? room : room / 2))
                 left += sizes[i].width + spacing
             }
             y += height + (k + 1 < lines.count ? spacing : 0)
@@ -207,6 +237,11 @@ extension AlangHost {
 }
 
 // --- the cursor and VoiceOver ---
+
+@_cdecl("ios_set_hint")
+public func ios_set_hint(_ v: Int64, _ text: UnsafePointer<CChar>?) {
+    AlangHost.view(v)?.hint = AlangHost.string(text)
+}
 
 @_cdecl("ios_focus")
 public func ios_focus(_ v: Int64) {

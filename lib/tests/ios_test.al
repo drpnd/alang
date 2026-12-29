@@ -177,6 +177,16 @@ fn test_looks()
     same("flow: one wider than the row has a line of its own", test_flow("50x10 300x20 50x10", 260.0, 10.0, "leading"),
         "0,0 0,20 0,50 / 300x60")
     same("flow: nothing", test_flow("", 260.0, 10.0, "leading"), " / 0x0")
+    same("flow: at the top of their line", test_flow("100x20 100x30 100x20 50x10", 260.0, 10.0, "top"),
+        "0,0 110,0 0,40 110,40 / 210x60")
+    same("flow: at the bottom of their line", test_flow("100x20 100x30 100x20 50x10", 260.0, 10.0, "bottom"),
+        "0,10 110,0 0,40 110,50 / 210x60")
+    // the grey text of a field apart from its label
+    let named = ios_new("field")
+    ios_set_label(named, "Message to Alice")
+    ios_set_hint(named, "Write a message")
+    same("ios_set_hint", test_describe(named), "field label=\"Message to Alice\" hint=\"Write a message\"")
+    ios_remove(named)
     // the cursor, for a field that is not on the screen yet (no keyboard
     // comes up here: lib/tests/ios_views.al shows one)
     let field = ios_new("field")

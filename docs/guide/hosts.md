@@ -1123,7 +1123,8 @@ fn main() (r: i64) {
 - `talk`: a column in a scroll that begins at its end, draws only the
   views in sight (ten thousand are fine), keeps its place while views are
   put before (`ios_insert(talk, v, before)`) or after what is seen, and
-  follows the end while the end is in sight. `top` and `end` come when the
+  follows the end while the end is in sight, also when the keyboard
+  comes and goes; one that was scrolled up stays where it is. `top` and `end` come when the
   person scrolls near one of them; `ios_scroll_to(talk, v)` shows `v`.
 - `bar`: a row at the bottom of the screen it is in (the root, or a screen
   of `ios_push`), above the keyboard. A `field` with the style `lines` =
@@ -1149,7 +1150,8 @@ fn main() (r: i64) {
 Tried in the simulator (`lib/tests/ios_talk.al`): ten thousand messages
 of one to forty lines begin at the last; fifty put above and one below
 keep the end in sight, and keep the place when the person had scrolled to
-the middle. Scrolling on an iPhone and VoiceOver were not tried here.
+the middle; the keyboard coming and going for the field of the bar keeps
+the last message in sight above it, and keeps the place in the middle. Scrolling on an iPhone and VoiceOver were not tried here.
 
 ### What a view says
 
@@ -1194,7 +1196,20 @@ fn main() (r: i64) {
 - `flow`: views side by side that go on in the next line when there is
   no room, as wide as each wants (no wider than the row), 8 points apart
   unless `spacing` says, the lines at the leading side unless `align`
-  says.
+  says. `align` = `top` or `bottom` of a `row` or a `flow` puts its views
+  at the top or the bottom (a round sign beside a long message).
+- `over`: views on each other, the first at the bottom, where `align`
+  says (`topleading`, `top`, `toptrailing`, `leading`, `center`,
+  `trailing`, `bottomleading`, `bottom`, `bottomtrailing`): a number on
+  the corner of a symbol.
+- `lines` = `"1 2"` of a text: two lines at most, then it ends with `…`.
+  A text in a row with a `spacer` has the room that the others leave
+  before it breaks. A `date` with an empty text is as wide as what is
+  chosen.
+- `edge` = `"0"` of a field, a secure field or an editor: no frame and no
+  ground of its own, for a field in a box of the program.
+  `ios_set_hint(v, text)` is the grey text of an empty field, apart from
+  its label, which VoiceOver says.
 - `padding`: `"8"` on every side, `"8 16"` above and below then at the
   sides, `"8 16 4"`, `"8 16 4 0"` above, right, below, left, as in CSS.
   `border`: a line of a width in points and a color, along `corner`.
@@ -1207,12 +1222,14 @@ fn main() (r: i64) {
   round corners of `corner`).
 - What VoiceOver is told: `heading` = `"1"` (it goes from heading to
   heading), `chosen` = `"1"` (selected: which of three buttons is the
-  one), `hidden` = `"1"` (nothing of the view); a picture with
-  `ios_set_label` is one with that text. `ios_say(text)` reads out what
-  has just changed, an answer that came.
+  one), `hidden` = `"1"` (nothing of the view, a symbol that it would read
+  by its name), `on` = `"1"` or `off` = `"1"` (a switch of the program's
+  own, on or off); a picture with `ios_set_label` is one with that text.
+  `ios_say(text)` reads out what has just changed, an answer that came.
 - `ios_focus(v)` puts the cursor into a field, a secure field or an
   editor (one not on the screen yet gets it when it comes), and
-  `ios_focus(0)` takes it out and the keyboard away.
+  `ios_focus(0)` takes it out and the keyboard away; so does dragging a
+  `scroll`, a `list` or a `talk`.
 - `ios_info("width")` and `ios_info("height")`: the app's window in
   points; `ios_info("letters")`: the size of the letters that the person
   chose, in percent (`100` the usual, `82` to `312`); the event `size` of
@@ -1221,10 +1238,11 @@ fn main() (r: i64) {
 
 Tried in the simulator (`lib/tests/ios_views.al`, a page of each of them):
 the Accessibility Inspector reads the three texts as a heading, as
-selected, and not at all; the cursor goes into the field and out with
-the keyboard; `xcrun simctl ui booted content_size extra-large` brings
-`size` with `letters` 112. Return with the command key was not tried
-(the simulator's keyboard of the Mac).
+selected, and not at all, and the switch of the page as a toggle of 1
+and 0; the cursor goes into the field and out with the keyboard, and out
+when the page is dragged; `xcrun simctl ui booted content_size
+extra-large` brings `size` with `letters` 112. Return with the command
+key was not tried (the simulator's keyboard of the Mac).
 
 ### The camera and pictures
 
@@ -1665,6 +1683,15 @@ fn main() (r: i64) {
 }
 ```
 
+- How long: an address is handed over whole, as it was sent, neither cut
+  nor decoded. Tried in the simulator with a scheme, from one app to
+  another with `ios_open_app`: 16 KiB, 64 KiB, 88,000 characters (a
+  request of a wallet of 64 kB in base64url), 256 KiB and 1 MiB behind
+  the `#` came whole, with the same SHA-256, both to an app that ran and
+  to one that the address started (`lib/tests/ios_open.al --long N`; the
+  suite tries 88,000 and 1 MiB). A universal link needs a domain of the
+  developer's served with its `apple-app-site-association` and was not
+  tried; Apple says nothing of a longest address.
 - A scheme: `CFBundleURLTypes` in the file of `--plist`, with
   `CFBundleURLSchemes` naming it (`lib/tests/ios_wake.plist` has
   `alangwake`). `xcrun simctl openurl booted "alangwake://x/#abc"` opens

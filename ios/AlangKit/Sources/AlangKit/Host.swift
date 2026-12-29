@@ -37,6 +37,9 @@ public final class AlangView: ObservableObject, Identifiable {
     public let kind: String
     @Published var text = ""
     @Published var label = ""
+    /// The grey text of an empty field (ios_set_hint); its label where
+    /// there is none.
+    @Published var hint = ""
     @Published var value = 0.0
     @Published var low = 0.0
     @Published var high = 1.0

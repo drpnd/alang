@@ -26,6 +26,7 @@ private func describe(_ v: AlangView, _ depth: Int, _ out: inout [String]) {
     var line = String(repeating: "  ", count: depth) + v.kind
     if !v.text.isEmpty { line += " \"\(v.text)\"" }
     if !v.label.isEmpty { line += " label=\"\(v.label)\"" }
+    if !v.hint.isEmpty { line += " hint=\"\(v.hint)\"" }
     switch v.kind {
     case "toggle", "slider", "stepper", "picker", "progress":
         line += " value=" + number(v.value)
@@ -154,7 +155,8 @@ public func test_flow(_ sizes: UnsafePointer<CChar>?, _ width: Double, _ spacing
     }
     let a = AlangHost.string(align)
     let h: HorizontalAlignment = a == "center" ? .center : a == "trailing" ? .trailing : .leading
-    let (points, size) = AlangFlow.place(list, CGFloat(width), CGFloat(spacing), h)
+    let v: VerticalAlignment = a == "top" ? .top : a == "bottom" ? .bottom : .center
+    let (points, size) = AlangFlow.place(list, CGFloat(width), CGFloat(spacing), h, v)
     let p = points.map { number(Double($0.x)) + "," + number(Double($0.y)) }.joined(separator: " ")
     return AlangHost.give(p + " / " + number(Double(size.width)) + "x" + number(Double(size.height)))
 }

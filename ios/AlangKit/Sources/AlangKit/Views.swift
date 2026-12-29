@@ -142,6 +142,40 @@ struct AlangViewBody: View {
         }
     }
 
+    /// The style "align" of a row and a flow: their views at the top, the
+    /// bottom or the middle (the default).
+    var rowAlign: VerticalAlignment {
+        switch view.styles["align"] {
+        case "top": return .top
+        case "bottom": return .bottom
+        default: return .center
+        }
+    }
+
+    /// The style "align" of an "over": where its views lie on each other.
+    var overAlign: Alignment {
+        switch view.styles["align"] {
+        case "topleading": return .topLeading
+        case "top": return .top
+        case "toptrailing": return .topTrailing
+        case "leading": return .leading
+        case "trailing": return .trailing
+        case "bottomleading": return .bottomLeading
+        case "bottom": return .bottom
+        case "bottomtrailing": return .bottomTrailing
+        default: return .center
+        }
+    }
+
+    /// The style "lines" of a text: "1 2", the fewest and the most; it
+    /// ends with … when there is more.
+    var lines: (Int, Int)? {
+        guard let text = view.styles["lines"] else { return nil }
+        let n = text.split(separator: " ").compactMap { Int($0) }
+        guard n.count == 2, n[0] >= 1, n[1] >= n[0] else { return nil }
+        return (n[0], n[1])
+    }
+
     var textAlign: TextAlignment {
         switch view.styles["align"] {
         case "leading": return .leading
@@ -207,15 +241,29 @@ struct AlangViewBody: View {
                     }),
                 displayedComponents: view.styles["date"] == "date"
                     ? [.date] : view.styles["date"] == "time" ? [.hourAndMinute] : [.date, .hourAndMinute])
+            // without a text, as wide as what is chosen
+            .alangIf(view.text.isEmpty) { $0.labelsHidden().fixedSize() }
         case "row":
-            HStack(spacing: spacing) {
-                ForEach(view.children) { AlangViewBody(view: $0) }
+            HStack(alignment: rowAlign, spacing: spacing) {
+                // a text before a spacer has the room that the others
+                // leave before it breaks
+                let spaced = view.children.contains { $0.kind == "spacer" }
+                ForEach(view.children) { c in
+                    AlangViewBody(view: c)
+                        .layoutPriority(spaced && (c.kind == "text" || c.kind == "title") ? 1 : 0)
+                }
             }
         case "flow":
             AlangFlow(
                 spacing: view.styles["spacing"] == nil ? 8 : spacing,
-                align: view.styles["align"] == nil ? .leading : align
+                align: ["leading", "center", "trailing"].contains(view.styles["align"] ?? "") ? align : .leading,
+                rowAlign: rowAlign
             ) {
+                ForEach(view.children) { AlangViewBody(view: $0) }
+            }
+        case "over":
+            // views on each other, the first at the bottom
+            ZStack(alignment: overAlign) {
                 ForEach(view.children) { AlangViewBody(view: $0) }
             }
         case "scroll":
@@ -225,13 +273,16 @@ struct AlangViewBody: View {
                 }
                 .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
         case "list":
             list
         case "text":
             Text(view.text).multilineTextAlignment(textAlign)
                 .alangIf(view.styles["select"] == "1") { $0.textSelection(.enabled) }
+                .alangIf(lines != nil) { $0.lineLimit(lines!.0...lines!.1) }
         case "title":
             Text(view.text).font(.largeTitle.bold()).multilineTextAlignment(textAlign)
+                .alangIf(lines != nil) { $0.lineLimit(lines!.0...lines!.1) }
         case "image":
             if let picture = view.picture, view.styles["fill"] == "1",
                 let w = Double(view.styles["width"] ?? ""), let h = Double(view.styles["height"] ?? ""),
@@ -306,6 +357,7 @@ struct AlangViewBody: View {
         let l = List {
             AlangRows(view: view, list: view)
         }
+        .scrollDismissesKeyboard(.interactively)
         .alangIf(view.handlers["pull"] != nil) {
             $0.refreshable { await MainActor.run { AlangHost.fire(view, "pull") } }
         }
@@ -384,12 +436,18 @@ struct AlangCommon: ViewModifier {
             .alangIf(view.kind == "image" && view.picture != nil && !view.label.isEmpty) {
                 $0.accessibilityElement(children: .ignore).accessibilityAddTraits(.isImage)
             }
-            .alangIf(!view.label.isEmpty && view.kind != "field" && view.kind != "secure") {
+            // the label of a field is its grey text, unless it has a hint
+            .alangIf(!view.label.isEmpty && (!["field", "secure"].contains(view.kind) || !view.hint.isEmpty)) {
                 $0.accessibilityLabel(Text(view.label))
             }
             // what VoiceOver is told: a heading, the one chosen, nothing
             .alangIf(view.styles["heading"] == "1") { $0.accessibilityAddTraits(.isHeader) }
             .alangIf(view.styles["chosen"] == "1") { $0.accessibilityAddTraits(.isSelected) }
+            // a switch of the program's own, on or off
+            .alangIf(view.styles["on"] == "1" || view.styles["off"] == "1") {
+                $0.accessibilityAddTraits(.isToggle)
+                    .accessibilityValue(Text(view.styles["on"] == "1" ? "1" : "0"))
+            }
             .alangIf(view.styles["hidden"] == "1") { $0.accessibilityHidden(true) }
             .alangIf(!view.acts.isEmpty) {
                 $0.contextMenu { acts }
@@ -424,6 +482,15 @@ struct AlangTalk: View {
     @State private var nearEnd = true
     @State private var lastSeen = true
 
+    /// Where the scroll is, as far as the talk cares: near its top, near
+    /// its end, at its end, and the height of its room.
+    struct Place: Equatable {
+        var nearTop = false
+        var nearEnd = false
+        var atEnd = true
+        var height: CGFloat = 0
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: align, spacing: spacing) {
@@ -435,16 +502,27 @@ struct AlangTalk: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .alignment)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: [Bool].self) { g in
+        // dragging it puts the keyboard away
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: Place.self) { g in
             let top = g.contentOffset.y + g.contentInsets.top
             let bottom = g.contentSize.height - (g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom)
-            return [top < 600, bottom < 600, bottom < 60]
-        } action: { _, new in
-            nearEnd = new[2]
+            return Place(nearTop: top < 600, nearEnd: bottom < 600, atEnd: bottom < 60, height: g.containerSize.height)
+        } action: { old, new in
+            // the room got smaller or larger (the keyboard came or went)
+            // while the end was in sight: it stays in sight; a talk that was
+            // scrolled up stays where it is
+            if new.height != old.height, old.height > 0, old.atEnd || lastSeen,
+                let last = view.children.last?.id
+            {
+                position.scrollTo(id: last, anchor: .bottom)
+                return
+            }
+            nearEnd = new.atEnd
             view.atEnd = nearEnd || lastSeen
-            if new[0] && !near[0] { AlangHost.fire(view, "top") }
-            if new[1] && !near[1] { AlangHost.fire(view, "end") }
-            near = [new[0], new[1]]
+            if new.nearTop && !near[0] { AlangHost.fire(view, "top") }
+            if new.nearEnd && !near[1] { AlangHost.fire(view, "end") }
+            near = [new.nearTop, new.nearEnd]
         }
         .onScrollTargetVisibilityChange(idType: Int64.self, threshold: 0.2) { ids in
             view.seen = ids
@@ -461,9 +539,15 @@ struct AlangTalk: View {
             }
         }
         .onChange(of: view.scrollTarget.1) { _, _ in
-            let id = view.scrollTarget.0
+            let (id, count) = view.scrollTarget
             if view.children.contains(where: { $0.id == id }) {
-                withAnimation { position.scrollTo(id: id, anchor: .center) }
+                withAnimation {
+                    position.scrollTo(id: id, anchor: .center)
+                } completion: {
+                    // the way there was reckoned with the guessed heights of
+                    // what was not drawn: once more, now that they are known
+                    if view.scrollTarget.1 == count { position.scrollTo(id: id, anchor: .center) }
+                }
             }
         }
     }

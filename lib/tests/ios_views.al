@@ -10,7 +10,12 @@
 //   - a field that a button puts the cursor into, and one that grows and
 //     sends with command-return;
 //   - the size of the window and of the letters, again when one changes;
-//   - a button that has VoiceOver say something.
+//   - a button that has VoiceOver say something;
+//   - a row whose views stand at its top, a text of two lines at most, a
+//     text that keeps to its line before a spacer, a time without a text,
+//     a number on the corner of a symbol (over), a field without a frame
+//     in a box of its own, a field whose grey text is not its label, and
+//     a switch of the page's own that VoiceOver says is on or off.
 //
 // It prints "views: width W height H letters L" when it starts and
 // whenever the event "size" comes, and with the argument --quit it ends
@@ -160,6 +165,75 @@ fn main(args: [string]) (r: i64)
     ios_on(grows, "submit", |v| {
         ios_set_text(sent, __str_cat("sent: ", ios_text(grows)))
         ios_set_text(grows, "")
+    })
+
+    // a row whose views stand at its top: a round sign beside a long message
+    let message: i64 = ios_new("row")
+    ios_style(message, "align", "top")
+    let sign: i64 = ios_new("image")
+    ios_set_text(sign, "person.crop.circle.fill")
+    ios_style(sign, "hidden", "1")
+    ios_add(message, sign)
+    let long: i64 = text(message, "A message of a few lines, which stands beside the round sign of the person who wrote it, at its top.")
+    ios_style(long, "align", "leading")
+    ios_add(scroll, message)
+    // two lines at most
+    let two: i64 = text(scroll, "A text of many words that has room for two lines at most, and ends with three dots when there is more of it than that.")
+    ios_style(two, "lines", "1 2")
+    ios_style(two, "align", "leading")
+    // a name that keeps to its line before a spacer, and a time without a text
+    let line: i64 = ios_new("row")
+    let name: i64 = text(line, "Alexandra")
+    let gap: i64 = ios_new("spacer")
+    ios_add(line, gap)
+    let when: i64 = ios_new("date")
+    ios_style(when, "date", "time")
+    ios_set_value(when, 1767052800.0)
+    ios_add(line, when)
+    ios_add(scroll, line)
+    // a number on the corner of a symbol
+    let corner: i64 = ios_new("over")
+    ios_style(corner, "align", "toptrailing")
+    let bell: i64 = ios_new("image")
+    ios_set_text(bell, "bell.fill")
+    ios_style(bell, "font", "title")
+    ios_style(bell, "padding", "6")
+    ios_set_label(bell, "Messages")
+    ios_add(corner, bell)
+    let count: i64 = text(corner, "3")
+    ios_style(count, "font", "caption")
+    ios_style(count, "color", "white")
+    ios_style(count, "background", "red")
+    ios_style(count, "padding", "1 5")
+    ios_style(count, "corner", "8")
+    ios_add(scroll, corner)
+    // a field without a frame, in a box of its own, with a grey text that
+    // is not its label
+    let box: i64 = ios_new("row")
+    ios_style(box, "padding", "8 12")
+    ios_style(box, "border", "1 #d0d6da/#30383d")
+    ios_style(box, "corner", "18")
+    let plain: i64 = ios_new("field")
+    ios_style(plain, "edge", "0")
+    ios_set_label(plain, "Message to Alexandra")
+    ios_set_hint(plain, "Write a message")
+    ios_add(box, plain)
+    ios_add(scroll, box)
+    // a switch of the page's own
+    let switch_on: bool = true
+    let toggle: i64 = text(scroll, "Notifications: on")
+    ios_style(toggle, "on", "1")
+    ios_on(toggle, "tap", |v| {
+        mut switch_on = !switch_on
+        if switch_on {
+            ios_set_text(toggle, "Notifications: on")
+            ios_style(toggle, "off", "")
+            ios_style(toggle, "on", "1")
+        } else {
+            ios_set_text(toggle, "Notifications: off")
+            ios_style(toggle, "on", "")
+            ios_style(toggle, "off", "1")
+        }
     })
 
     // the size of the window and of the letters

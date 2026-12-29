@@ -48,9 +48,15 @@ extern fn ios_root() (r: i64)
 //   "flow"            views side by side that go on in the next line when
 //                     there is no room (8 points between them unless
 //                     "spacing" says; the lines at the leading side unless
-//                     "align" says)
+//                     "align" says, and the views in the middle of their
+//                     line unless "align" is "top" or "bottom")
+//   "over"            views on each other, the first one at the bottom,
+//                     where "align" says: "topleading", "top",
+//                     "toptrailing", "leading", "center" (the default),
+//                     "trailing", "bottomleading", "bottom",
+//                     "bottomtrailing" (a number at the corner of a symbol)
 //   "scroll"          a column that scrolls when it is longer than the
-//                     screen
+//                     screen (dragging it puts the keyboard away)
 //   "list"            a list of rows that scrolls, as in Settings; each
 //                     view in it is a row, or a "section"
 //   "section"         a group of rows of a list, with its text as the
@@ -79,9 +85,12 @@ extern fn ios_root() (r: i64)
 //                     its end, draws only the views in sight (ten thousand
 //                     are fine), keeps its place while views are put before
 //                     or after what is seen, and follows the end while the
-//                     end is in sight; the events "top" and "end" come when
-//                     the person scrolls near one of them (load what is
-//                     older at "top"); ios_scroll_to shows one of them
+//                     end is in sight, also when the keyboard comes and goes
+//                     (one scrolled up stays where it is); the events "top"
+//                     and "end" come when the person scrolls near one of
+//                     them (load what is older at "top"); ios_scroll_to
+//                     shows one of them.  Dragging it puts the keyboard
+//                     away, as dragging a scroll or a list does
 //   "bar"             a row at the bottom of the screen that it is in (the
 //                     root, a screen of ios_push), which stays above the
 //                     keyboard: the field and the button of a conversation
@@ -93,7 +102,8 @@ extern fn ios_root() (r: i64)
 //                     the person chooses another
 //   "date"            a day, or a time, chosen: its value is seconds since
 //                     1970 (UTC); the style "date" is "date", "time" or
-//                     "both" (the default)
+//                     "both" (the default); with an empty text it is as
+//                     wide as what is chosen
 //   "scanner"         the picture of the camera, which reads QR codes:
 //                     "found" with the text in ios_text(v), "denied" with 1
 //                     in ios_value(v) when the person said no, 2 when the
@@ -159,10 +169,16 @@ extern fn ios_set_enabled(v: i64, on: bool)
 
 // What VoiceOver says for v.  A text, a button and the like say their
 // text by themselves; an image or a canvas needs a label.  The label of
-// a field or a secure field is the gray text it shows while it is empty
-// (and what VoiceOver says).  A view with a handler of "tap" that is not
-// a control is one button for VoiceOver, with the texts in it.
+// a field or a secure field is also the gray text it shows while it is
+// empty, unless ios_set_hint gives another one.  A view with a handler of
+// "tap" that is not a control is one button for VoiceOver, with the
+// texts in it.
 extern fn ios_set_label(v: i64, text: string)
+
+// The gray text of a field, a secure field or a field that grows while it
+// is empty ("Write a message"), apart from its label, which VoiceOver
+// says ("Message to Alice").
+extern fn ios_set_hint(v: i64, text: string)
 
 // How v looks:
 //   "color", "background"   "#204060", "#204060cc", "rgb(32 64 96)",
@@ -187,7 +203,9 @@ extern fn ios_set_label(v: i64, text: string)
 //   "fill"                  of an image: "1", the picture fills the width
 //                           and height and is cut at their edges
 //   "align"                 "leading", "center" or "trailing": the views
-//                           of a column, or the lines of a text
+//                           of a column, or the lines of a text; "top",
+//                           "bottom" (or "center"): the views of a row and
+//                           of a flow; and where the views of an "over" lie
 //   "spacing"               points between the views of a column or a
 //                           row (12 unless set)
 //   "picker"                "menu", "segmented", "wheel" or "inline"
@@ -201,14 +219,23 @@ extern fn ios_set_label(v: i64, text: string)
 //                           line to six as the person writes, then
 //                           scrolls; return is a new line in it, and
 //                           return with the command key of a keyboard is
-//                           "submit", as in an editor
+//                           "submit", as in an editor.  Of a text or a
+//                           title: "1 2", at most two lines, then it ends
+//                           with "…"
+//   "edge"                  of a field, a secure field or an editor: "0",
+//                           no frame and no ground of its own (a field in
+//                           a box of the program)
 //   "select"                of a text: "1", the person can select and copy
 //                           it
 //   "heading", "chosen"     "1": VoiceOver says that v is a heading (and
 //                           goes from heading to heading), that v is the
 //                           one chosen (a tab, a choice of several)
 //   "hidden"                "1": VoiceOver says nothing of v (a picture
-//                           that only adorns, a text that a label says)
+//                           that only adorns, a symbol that VoiceOver would
+//                           read by its name, a text that a label says)
+//   "on", "off"             "1": VoiceOver says that v is a switch, and
+//                           that it is on or off (a switch of the program's
+//                           own, a view with "tap")
 // A style that takes a color takes two as well, for light and for dark
 // mode: "#ffffff/#101416".
 extern fn ios_style(v: i64, name: string, value: string)

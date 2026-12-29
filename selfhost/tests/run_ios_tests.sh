@@ -606,6 +606,38 @@ while True:
             else
                 fail "the address that started the app does not come after main"
             fi
+            # long addresses, whole: 88,000 characters behind the # (a
+            # request of a wallet) and 1 MiB, the app running and not
+            for n in 88000 1048576; do
+                want="$(python3 -c '
+import hashlib, sys
+d = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+n = int(sys.argv[1])
+a = b"alangwake://long/#" + bytes(d[(i * 7 + i // 64) & 63] for i in range(n))
+print(len(a), hashlib.sha256(a).hexdigest())' $n)"
+                for mode in running starting; do
+                    if [ $mode = starting ]; then
+                        xcrun simctl terminate "$DEVICE" $B > /dev/null 2>&1
+                        sleep 1
+                    else
+                        xcrun simctl launch "$DEVICE" $B > /dev/null 2>&1
+                        sleep 2
+                    fi
+                    rm -f "$W"
+                    run_limited 30 "$TMPDIR/open.out" xcrun simctl launch --console-pty \
+                        --terminate-running-process "$DEVICE" org.alang.opentest --long $n
+                    for _ in $(seq 1 50); do
+                        grep -q "^url long" "$W" 2> /dev/null && break
+                        sleep 0.2
+                    done
+                    got="$(sed -n 's/^url long //p' "$W" 2> /dev/null | head -1)"
+                    if [ "$got" = "$want" ]; then
+                        pass "an address of $n characters behind its # comes whole ($mode)"
+                    else
+                        fail "an address of $n characters behind its # comes whole ($mode): [$got]"
+                    fi
+                done
+            done
             xcrun simctl uninstall "$DEVICE" org.alang.opentest > /dev/null 2>&1
         else
             fail "the app of lib/tests/ios_open.al does not install"
