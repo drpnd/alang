@@ -410,13 +410,10 @@ __device__ __forceinline__ int dot16(uint4 a, uint4 b)
 	return s + __shfl_xor_sync(FULL, s, 1);
 }
 
-EXT void k_mm_q8(float *dst, const int8_t *wb, const float *wsc, const int8_t *xb, const float *xsc,
-		 int rows, int cols, int ntok, long dstride)
+__device__ __forceinline__ void mm_q8_row(float *dst, const int8_t *wb, const float *wsc, const int8_t *xb,
+					  const float *xsc, long r, int cols, int ntok, long dstride)
 {
 	int lane = threadIdx.x & 31;
-	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
-	if (r >= rows)
-		return;
 	int nb = (cols + 31) >> 5, groups = cols >> 8, rest = nb - 8 * groups;
 	int pr = lane >> 1, h = lane & 1;
 	long rb = (long)nb * 32;
@@ -497,6 +494,14 @@ EXT void k_mm_q8(float *dst, const int8_t *wb, const float *wsc, const int8_t *x
 		if (lane < nt)
 			dst[(t0 + lane) * dstride + r] = lane == 0 ? p[0] : lane == 1 ? p[1] : lane == 2 ? p[2] : p[3];
 	}
+}
+
+EXT void k_mm_q8(float *dst, const int8_t *wb, const float *wsc, const int8_t *xb, const float *xsc,
+		 int rows, int cols, int ntok, long dstride)
+{
+	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+	if (r < rows)
+		mm_q8_row(dst, wb, wsc, xb, xsc, r, cols, ntok, dstride);
 }
 
 // q8 times q8 for blocks of many tokens, on the tensor cores: the same
@@ -635,13 +640,10 @@ EXT void __launch_bounds__(128) k_mm_q8_tc(float *dst, const int8_t *wb, const f
 // value i < 16 the low half of byte i, value i >= 16 the high half of
 // byte i - 16, both less 8) at wb, rows * cols / 2 bytes, and the d of
 // every block as f32 at wsc; then as k_mm_q8.
-EXT void k_mm_q40(float *dst, const uint8_t *wb, const float *wsc, const int8_t *xb, const float *xsc,
-		  int rows, int cols, int ntok, long dstride)
+__device__ __forceinline__ void mm_q40_row(float *dst, const uint8_t *wb, const float *wsc, const int8_t *xb,
+					   const float *xsc, long r, int cols, int ntok, long dstride)
 {
 	int lane = threadIdx.x & 31;
-	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
-	if (r >= rows)
-		return;
 	int nb = cols >> 5, groups = cols >> 8, rest = nb - 8 * groups;
 	int q = lane >> 2, sub = lane & 3;
 	const uint8_t *wr = wb + r * (cols >> 1);
@@ -718,6 +720,14 @@ EXT void k_mm_q40(float *dst, const uint8_t *wb, const float *wsc, const int8_t 
 	}
 }
 
+EXT void k_mm_q40(float *dst, const uint8_t *wb, const float *wsc, const int8_t *xb, const float *xsc,
+		  int rows, int cols, int ntok, long dstride)
+{
+	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+	if (r < rows)
+		mm_q40_row(dst, wb, wsc, xb, xsc, r, cols, ntok, dstride);
+}
+
 // The 6-bit scale and min k of the 12 bytes s of a Q4_K block.
 __device__ __forceinline__ void q4k_scale(const uint8_t *s, int k, int *sc, int *mn)
 {
@@ -734,12 +744,10 @@ __device__ __forceinline__ void q4k_scale(const uint8_t *s, int k, int *sc, int 
 // every 256 values), x as k_q8k makes it.  8 threads a block (one part of
 // 32 values each), 4 blocks a step of the warp; the row's sum takes the
 // terms of its blocks one by one, in their order.
-EXT void k_mm_q4k(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int cols, int ntok, long dstride)
+__device__ __forceinline__ void mm_q4k_row(float *dst, const uint8_t *w, const uint8_t *xq, long r, int cols,
+					   int ntok, long dstride)
 {
 	int lane = threadIdx.x & 31;
-	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
-	if (r >= rows)
-		return;
 	int nb = cols >> 8;
 	int bi = lane >> 3, k = lane & 7;
 	const uint8_t *wr = w + r * nb * 144;
@@ -806,17 +814,22 @@ EXT void k_mm_q4k(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int
 	}
 }
 
+EXT void k_mm_q4k(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int cols, int ntok, long dstride)
+{
+	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+	if (r < rows)
+		mm_q4k_row(dst, w, xq, r, cols, ntok, dstride);
+}
+
 // Q6_K times q8k: the rows' blocks of 210 bytes each in 224 bytes (the
 // rest zeros, so that every block begins at a multiple of 16; k_q6k_pad
 // makes them), x as k_q8k makes it.  8 threads a block, 32 values each.
 #define Q6K_PAD 224
 
-EXT void k_mm_q6k(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int cols, int ntok, long dstride)
+__device__ __forceinline__ void mm_q6k_row(float *dst, const uint8_t *w, const uint8_t *xq, long r, int cols,
+					   int ntok, long dstride)
 {
 	int lane = threadIdx.x & 31;
-	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
-	if (r >= rows)
-		return;
 	int nb = cols >> 8;
 	int bi = lane >> 3, j = lane & 7;
 	// values 32 j .. 32 j + 31: half h, i = j mod 4
@@ -878,6 +891,44 @@ EXT void k_mm_q6k(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int
 		}
 		if (lane < nt)
 			dst[(t0 + lane) * dstride + r] = lane == 0 ? total[0] : lane == 1 ? total[1] : lane == 2 ? total[2] : total[3];
+	}
+}
+
+EXT void k_mm_q6k(float *dst, const uint8_t *w, const uint8_t *xq, int rows, int cols, int ntok, long dstride)
+{
+	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+	if (r < rows)
+		mm_q6k_row(dst, w, xq, r, cols, ntok, dstride);
+}
+
+// Several matrices that multiply the same vectors, in one launch (the
+// queries, keys and values of a layer; the gate and up of an MLP): the
+// table parts has for each of nparts (at most 4) its form (QM_Q8 for q8,
+// 4 for Q4_0, 5 Q4_K, 6 Q6_K), the address of its weights, of their
+// scales, its rows, the address of its products and their stride, 6 words
+// each.  A warp for each row of them all; the vectors xb and xsc (q8), or
+// xq (q8k).
+EXT void k_mm_parts(const long *parts, int nparts, const int8_t *xb, const float *xsc, const uint8_t *xq,
+		    int cols, int ntok)
+{
+	long r = (long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+	for (int p = 0; p < nparts; p++) {
+		const long *t = parts + 6 * p;
+		long rows = t[3];
+		if (r < rows) {
+			int form = (int)t[0];
+			float *dst = (float *)t[4];
+			if (form == 1)
+				mm_q8_row(dst, (const int8_t *)t[1], (const float *)t[2], xb, xsc, r, cols, ntok, t[5]);
+			else if (form == 4)
+				mm_q40_row(dst, (const uint8_t *)t[1], (const float *)t[2], xb, xsc, r, cols, ntok, t[5]);
+			else if (form == 5)
+				mm_q4k_row(dst, (const uint8_t *)t[1], xq, r, cols, ntok, t[5]);
+			else
+				mm_q6k_row(dst, (const uint8_t *)t[1], xq, r, cols, ntok, t[5]);
+			return;
+		}
+		r -= rows;
 	}
 }
 

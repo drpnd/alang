@@ -80,6 +80,7 @@ let g_cuk_wq8: i64 = 0
 let g_cuk_q8k: i64 = 0
 let g_cuk_mm_q8: i64 = 0
 let g_cuk_mm_q8_tc: i64 = 0
+let g_cuk_mm_parts: i64 = 0
 let g_cuk_mm_q40: i64 = 0
 let g_cuk_mm_q4k: i64 = 0
 let g_cuk_mm_q4k_tc: i64 = 0
@@ -132,6 +133,14 @@ struct CuLayer {
 
 let g_cum: [CuMat]
 let g_cul: [CuLayer]
+// Per layer: the tables of k_mm_parts for its queries, gates, keys and
+// values, and for the gate and up of its MLP (0: none, one launch for
+// each matrix), and their rows in all.
+let g_cu_att_parts: [i64]
+let g_cu_att_np: [i64]
+let g_cu_att_rows: [i64]
+let g_cu_mlp_parts: [i64]
+let g_cu_mlp_rows: [i64]
 let g_cu_final: i64 = 0     // the last norm
 let g_cu_ple_norm: i64 = 0
 let g_cu_bytes: i64 = 0     // the bytes of the matrices on the GPU
@@ -302,6 +311,7 @@ fn cu_kernels() {
     mut g_cuk_q8k = cuda_kernel(m, "k_q8k")
     mut g_cuk_mm_q8 = cuda_kernel(m, "k_mm_q8")
     mut g_cuk_mm_q8_tc = cuda_kernel(m, "k_mm_q8_tc")
+    mut g_cuk_mm_parts = cuda_kernel(m, "k_mm_parts")
     mut g_cuk_mm_q40 = cuda_kernel(m, "k_mm_q40")
     mut g_cuk_mm_q4k = cuda_kernel(m, "k_mm_q4k")
     mut g_cuk_mm_q4k_tc = cuda_kernel(m, "k_mm_q4k_tc")
@@ -329,6 +339,7 @@ fn cu_kernels() {
     cu_prof_name(g_cuk_q8k, "k_q8k")
     cu_prof_name(g_cuk_mm_q8, "k_mm_q8")
     cu_prof_name(g_cuk_mm_q8_tc, "k_mm_q8_tc")
+    cu_prof_name(g_cuk_mm_parts, "k_mm_parts")
     cu_prof_name(g_cuk_mm_q40, "k_mm_q40")
     cu_prof_name(g_cuk_mm_q4k, "k_mm_q4k")
     cu_prof_name(g_cuk_mm_q4k_tc, "k_mm_q4k_tc")
@@ -545,6 +556,146 @@ fn cu_mm(dst: i64, dstride: i64, m: i64, x: i64, xstride: i64, n: i64) {
             cu_go(g_cuk_mm_f32, gx, gt, 1, CU_THREADS, 8)
         }
     }
+}
+
+// The form of matrix m as k_mm_parts has it, or 0 when it takes floats.
+fn cu_part_form(m: i64) (r: i64) {
+    mut r = 0
+    let f = g_cum[m].form
+    if f == MF_Q8 {
+        mut r = 1
+    } else if f == MF_Q40 {
+        mut r = 4
+    } else if f == MF_Q4K {
+        mut r = 5
+    } else if f == MF_Q6K {
+        mut r = 6
+    }
+}
+
+// A table of k_mm_parts on the GPU for the n matrices ms, with their
+// products at dsts, dstrides apart: its address, and the rows in all; 0
+// when one of them takes floats or their columns differ.
+fn cu_parts(ms: [i64], dsts: [i64], dstrides: [i64], n: i64) (d: i64, rows: i64) {
+    mut d = 0
+    mut rows = 0
+    let t = make([i64], 6 * n)
+    for i in 0..n {
+        let m = ms[i]
+        if cu_part_form(m) == 0 || g_mats[m].cols != g_mats[ms[0]].cols {
+            free(t)
+            mut rows = 0
+            return
+        }
+        mut t[6 * i] = cu_part_form(m)
+        mut t[6 * i + 1] = g_cum[m].w
+        mut t[6 * i + 2] = g_cum[m].s
+        mut t[6 * i + 3] = g_mats[m].rows
+        mut t[6 * i + 4] = dsts[i]
+        mut t[6 * i + 5] = dstrides[i]
+        mut rows = rows + g_mats[m].rows
+    }
+    mut d = cu_alloc(6 * n * 8, "a table of the GPU")
+    cuda_put(d, t.ptr, 6 * n * 8)
+    free(t)
+}
+
+let g_cu_mq: [i64]          // the matrices of a launch of k_mm_parts
+
+// The matrices of layer li's table into g_cu_mq: how many.
+fn cu_att_mats(li: i64) (n: i64) {
+    let ly = g_layers[li]
+    mut g_cu_mq[0] = ly.q
+    mut n = 1
+    if ly.gated == 2 {
+        mut g_cu_mq[n] = ly.g_proj
+        mut n = n + 1
+    }
+    if ly.shared == 0 {
+        mut g_cu_mq[n] = ly.k
+        mut n = n + 1
+        if ly.k_eq_v == 0 {
+            mut g_cu_mq[n] = ly.v
+            mut n = n + 1
+        }
+    }
+}
+
+// The tables of every layer (after the weights are on the GPU).
+fn cu_parts_setup() {
+    mut g_cu_att_parts = make([i64], g_nl)
+    mut g_cu_att_np = make([i64], g_nl)
+    mut g_cu_att_rows = make([i64], g_nl)
+    mut g_cu_mlp_parts = make([i64], g_nl)
+    mut g_cu_mlp_rows = make([i64], g_nl)
+    let ms = make([i64], 4)
+    let ds = make([i64], 4)
+    let st = make([i64], 4)
+    for li in 0..g_nl {
+        let ly = g_layers[li]
+        let n = 1
+        mut ms[0] = ly.q
+        mut ds[0] = g_cud_q
+        mut st[0] = g_qn
+        if ly.gated == 1 {
+            mut ds[0] = g_cud_qg
+            mut st[0] = 2 * g_qn
+        }
+        if ly.gated == 2 {
+            mut ms[n] = ly.g_proj
+            mut ds[n] = g_cud_gt
+            mut st[n] = g_qn
+            mut n = n + 1
+        }
+        if ly.shared == 0 {
+            mut ms[n] = ly.k
+            mut ds[n] = g_cud_k
+            mut st[n] = g_kvn
+            mut n = n + 1
+            if ly.k_eq_v == 0 {
+                mut ms[n] = ly.v
+                mut ds[n] = g_cud_v
+                mut st[n] = g_kvn
+                mut n = n + 1
+            }
+        }
+        if n > 1 {
+            let (d, rows) = cu_parts(ms, ds, st, n)
+            mut g_cu_att_parts[li] = d
+            mut g_cu_att_np[li] = n
+            mut g_cu_att_rows[li] = rows
+        }
+        mut ms[0] = ly.gate
+        mut ms[1] = ly.up
+        mut ds[0] = g_cud_gate
+        mut ds[1] = g_cud_up
+        mut st[0] = g_max_inter
+        mut st[1] = g_max_inter
+        let (d2, rows2) = cu_parts(ms, ds, st, 2)
+        mut g_cu_mlp_parts[li] = d2
+        mut g_cu_mlp_rows[li] = rows2
+    }
+    free(ms)
+    free(ds)
+    free(st)
+}
+
+// The matrices of the table parts (np of them, rows in all) times the n
+// vectors at x (cols values, g_h apart), in one launch.  m: one of them,
+// and m2 another, for the kinds of 8-bit vectors they take.
+fn cu_mm_parts(parts: i64, np: i64, rows: i64, x: i64, cols: i64, n: i64, ms: [i64]) {
+    for i in 0..ms.len {
+        cu_prep(x, g_h, cols, n, g_cum[ms[i]].form)
+    }
+    let gy = (n + CU_TT - 1) / CU_TT
+    mut g_cua[0] = parts
+    mut g_cua[1] = np
+    mut g_cua[2] = g_cud_xb
+    mut g_cua[3] = g_cud_xs
+    mut g_cua[4] = g_cud_xk
+    mut g_cua[5] = cols
+    mut g_cua[6] = n
+    cu_go(g_cuk_mm_parts, (rows + 3) / 4, gy, 1, CU_THREADS, 7)
 }
 
 // x += bias (n values, stride a token) for the block's tokens.
@@ -997,6 +1148,8 @@ fn cudae_start(model: i64, lrows: i64, t0: i64) (r: i64) {
         mut g_cu_ple_norm = cu_vec(g_ple_norm, g_pd)
     }
     mut g_cu_final = cu_vec(g_final_norm, g_h)
+    mut g_cu_mq = make([i64], 4)
+    cu_parts_setup()
     let ok = cuda_sync()
     cu_need("the model onto the GPU")
     let t1 = __clock_ns()
@@ -1141,23 +1294,28 @@ fn cu_attention(li: i64, n: i64, pos: i64) {
     let kvn = nkv * hd
     let qsrc = g_cud_q
     let qss = g_qn
+    // the products, in one launch for a few tokens (the same bits)
+    let one = g_cu_att_parts[li] != 0 && n < CU_TC_MIN
+    if one {
+        cu_mm_parts(g_cu_att_parts[li], g_cu_att_np[li], g_cu_att_rows[li], g_cud_xn, g_h, n, g_cu_mq[..cu_att_mats(li)])
+    }
     if ly.gated == 1 {
         mut qsrc = g_cud_qg
         mut qss = 2 * g_qn
-        cu_mm(g_cud_qg, 2 * g_qn, ly.q, g_cud_xn, g_h, n)
+        if !one { cu_mm(g_cud_qg, 2 * g_qn, ly.q, g_cud_xn, g_h, n) }
         cu_bias(g_cud_qg, g_cul[li].q_bias, 2 * qn, 2 * g_qn, n)
     } else {
-        cu_mm(g_cud_q, g_qn, ly.q, g_cud_xn, g_h, n)
+        if !one { cu_mm(g_cud_q, g_qn, ly.q, g_cud_xn, g_h, n) }
         cu_bias(g_cud_q, g_cul[li].q_bias, qn, g_qn, n)
     }
-    if ly.gated == 2 {
+    if ly.gated == 2 && !one {
         cu_mm(g_cud_gt, g_qn, ly.g_proj, g_cud_xn, g_h, n)
     }
     if ly.shared == 0 {
-        cu_mm(g_cud_k, g_kvn, ly.k, g_cud_xn, g_h, n)
+        if !one { cu_mm(g_cud_k, g_kvn, ly.k, g_cud_xn, g_h, n) }
         cu_bias(g_cud_k, g_cul[li].k_bias, kvn, g_kvn, n)
         if ly.k_eq_v == 0 {
-            cu_mm(g_cud_v, g_kvn, ly.v, g_cud_xn, g_h, n)
+            if !one { cu_mm(g_cud_v, g_kvn, ly.v, g_cud_xn, g_h, n) }
             cu_bias(g_cud_v, g_cul[li].v_bias, kvn, g_kvn, n)
         }
     }
@@ -1299,8 +1457,14 @@ fn cu_layer(li: i64, n: i64, pos: i64) {
     // x = x + norm(o); the MLP's input
     cu_post(g_cud_x, g_cud_o, g_cul[li].n_att_out, ly.post_eps, 1.0, 1, g_cul[li].n_ffn_in, g_cud_xn, ly.gate, n)
     let inter = ly.inter
-    cu_mm(g_cud_gate, g_max_inter, ly.gate, g_cud_xn, g_h, n)
-    cu_mm(g_cud_up, g_max_inter, ly.up, g_cud_xn, g_h, n)
+    if g_cu_mlp_parts[li] != 0 && n < CU_TC_MIN {
+        mut g_cu_mq[0] = ly.gate
+        mut g_cu_mq[1] = ly.up
+        cu_mm_parts(g_cu_mlp_parts[li], 2, g_cu_mlp_rows[li], g_cud_xn, g_h, n, g_cu_mq[..2])
+    } else {
+        cu_mm(g_cud_gate, g_max_inter, ly.gate, g_cud_xn, g_h, n)
+        cu_mm(g_cud_up, g_max_inter, ly.up, g_cud_xn, g_h, n)
+    }
     let qm = cu_qmode(ly.down)
     if qm == CU_QM_Q8K && inter % 256 != 0 {
         mut qm = CU_QM_NONE

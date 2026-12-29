@@ -3582,9 +3582,9 @@ from the bf16 file).
   product of them is the CPU's to the last bit; `--bf16` keeps the
   file's values. A token's numbers do not depend on the block it comes
   in. On an RTX PRO 6000 (Blackwell, 96 GB): Gemma 4 E4B-it reads a
-  prompt of 790 tokens in 0.5 s and writes a token in 6.5 ms (the CPU
-  engine on 48 cores: 6.0 s and 42 ms); Muse Glimmer 1.5 30B from its
-  Q4_K file answers on the same GPU.
+  prompt of 790 tokens in 0.21 s and then writes a token in 7 ms (the
+  CPU engine on 48 cores: 6.0 s and 42 ms); Muse Glimmer 1.5 30B from
+  its Q4_K file: 0.53 s and 16 ms.
 - The tokenizer reads `tokenizer.json` (BPE with byte fallback, as
   Gemma's; byte-level, as GLM's, Qwen's, Qwen 3.5's, Llama 3's and Muse
   Glimmer's, with GPT-4o's expression) and gives the ids of the

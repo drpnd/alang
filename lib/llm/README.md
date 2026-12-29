@@ -493,6 +493,23 @@ and linear attention (Gemma 4 26B-A4B, GLM-4.5, GLM-5, DeepSeek, Qwen
   and a slot of `states.al` keeps a copy of the windows on the GPU, so
   the server goes back as on the CPU.
 
+On an RTX PRO 6000 (Blackwell Server Edition, 96 GB, driver 620.73),
+a prompt of 790 tokens and 128 tokens after it, with the GPU to
+itself:
+
+| | ready | the prompt | a token | a token after 2 tokens |
+|---|---|---|---|---|
+| Gemma 4 E4B-it, 8-bit (4.9 GiB on the GPU) | 1.9 s | 0.21 s | 7.1 ms | 6.8 ms |
+| Gemma 4 E4B-it, the CPU engine on its 48 cores | 0.25 s | 6.0 s | 42 ms | |
+| Muse Glimmer 1.5 30B, Q4_K (13.9 GiB) | 2.6 s | 0.53 s | 15.7 ms | 14.4 ms |
+
+(ready: from files in memory, `/tmp` there.) A token of Gemma 4 E4B
+takes the GPU 6.2 ms, of which the products, at about 1.5 TB/s of the
+1.6 its memory has, are some 3.5 ms; the relay launches its 760
+kernels in 0.9 ms while the GPU runs them. A prompt of 30,000 tokens
+(`--max-pos 32768`) takes about 14 s: the attention of a long prompt is
+the GPU's cores' work, not yet the tensor cores'.
+
 | Option or variable | |
 |---|---|
 | `--backend cuda` | the engine on the NVIDIA GPU |
