@@ -1211,7 +1211,8 @@ camera of an iPhone, and the pickers with a person, need a device.
 | `ios_notify_with(id, title, body, ms, thread, level)` | as `ios_notify`, in a thread and with a level: `"passive"` (no light, no sound), `"active"`, `"time-sensitive"` |
 | `ios_notify_drop(id)`, `ios_notify_drop_thread(thread)`, `ios_badge(n)` | what was read on the phone goes from the lock screen; the number on the icon |
 | `ios_file_pick(most, f)`; `ios_file_name(i)`, `ios_file_size(i)`, `ios_file_read(i, at, buf)` | files that the person chooses (copies of the app's own), read in pieces from any thread |
-| `ios_file_save(name, path, f)`, `ios_share(text, path)`, `ios_open(url)` | the person says where a file goes; the system's sheet; another app |
+| `ios_file_save(name, path, f)`, `ios_share(text, path)`, `ios_open(url)` | the person says where a file goes; the system's sheet; another app (an `https` address whose app is not there opens in Safari) |
+| `ios_open_app(url, f)` | the address only in an app that takes it, a universal link or a scheme: `f(1)`, or `f(0)` and nothing was opened ([addresses that open an app](#addresses-that-open-an-app)) |
 | `ios_position(ms, f)`, `ios_position_read(out)` | one reading, asked "while using the app" and never "always": `f(1)`, `f(0)` none in time, `f(-1)` no; latitude, longitude, error in meters, age, 1 when simulated |
 | `ios_find_in(rgba, w, h, what, f)`, `ios_found(i, out)` | where faces (1) or writing (2) are in a picture (Vision), as x, y, width, height; nothing says who it is or what is written |
 | `ios_sensitive_ready()`, `ios_sensitive(rgba, w, h, f)` | Apple's check for nudity on the device (SensitiveContentAnalysis): `f(1)`, `f(0)`, `f(-1)` off or not signed for it |
@@ -1384,13 +1385,14 @@ $ALANG_HOME/ios/alang-app.sh --plist Wallet.plist --entitlements Wallet.entitlem
 
 - `--plist FILE`: keys added to the Info.plist that Xcode makes
   (`UIBackgroundModes` with `remote-notification`, `fetch`,
-  `processing`; `BGTaskSchedulerPermittedIdentifiers`). An app with
+  `processing`; `BGTaskSchedulerPermittedIdentifiers`;
+  `CFBundleURLTypes` for the schemes of the app). An app with
   `:local` and keys of its own has `NSAppTransportSecurity` there
   itself, as `ios/app/Local.plist`.
 - `--entitlements FILE`: `aps-environment` (`development` or
   `production`) for remote notifications,
   `com.apple.developer.associated-domains` (`webcredentials:DOMAIN`) for
-  passkeys,
+  passkeys, `applinks:DOMAIN` for universal links,
   `com.apple.security.application-groups` for a folder that the app
   shares with its extensions, `keychain-access-groups` for keys they
   share. `alang-app.sh` puts them into the program as the simulator reads
@@ -1422,6 +1424,7 @@ then the event.
 | `fetch` | iOS asks the app to fetch what is new (background mode `fetch`): `f(n)`; `xcrun simctl push` of a notification with `content-available` comes this way in the simulator |
 | `token` | the device token of `ios_push_register()`: `f(1)` with its bytes in `ios_message()`, or `f(0)` with the reason |
 | `open` | the user opened a notification: `f(0)`, its JSON in `ios_message()` |
+| `url` | an address opened the app, a scheme of its own or a universal link: `f(0)`, the whole address, with what stands behind its `#`, as text in `ios_message()` ([addresses that open an app](#addresses-that-open-an-app)) |
 | `expire` | the time of a background task is over: `f(n)` |
 
 `push`, `fetch` and background tasks are work: iOS gives the app about
@@ -1459,7 +1462,8 @@ fn main() (r: i64) {
 ```
 
 - `ios/app/AlangApp.swift` gives the app `AlangAppDelegate`, which passes
-  the calls of iOS on. An app with a delegate of its own makes it a
+  the calls of iOS on, and `AlangScreen` passes on the addresses that
+  open the app (`Alang.url(url)` for an app that has Swift of its own). An app with a delegate of its own makes it a
   subclass of that one, or passes them on itself with `Alang.work(name,
   bytes) { result in ... }` and `Alang.event(name, x, bytes)`.
 - Background tasks: `ios_task(id, f)` in `main` for each `id` of
@@ -1478,6 +1482,64 @@ fn main() (r: i64) {
   `kind` (`app` or `extension`), `memory` (the bytes iOS counts against
   the process), `available` (what it may still take; 0 where there is no
   limit, as in the simulator).
+
+### Addresses that open an app
+
+An app gets what another one hands it as an address: an `https` link of
+its maker's domain (Apple's universal links), or a scheme of its own
+(`wallet://`). Both come as the event `url`, with the whole address, also
+what stands behind its `#`: a part that no server sees when the link is
+opened in a browser instead. When the address started the app, `main`
+runs first and the event comes after it. `ios_open_app(url, f)` hands an
+address to the app that takes it, and to nothing else: an `https`
+address goes only to an app of its domain, never to Safari in its place,
+so what was meant for an app is not handed to a web server's page.
+
+<!-- check: ios -->
+```alang
+import "lib/ios.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    ios_on_app("url", |x| {
+        let address = str_from(ios_message())    // https://wallet.example.org/hand#k=...
+        ios_log(str_cat("opened with ", address))
+    })
+    // hand a code to the wallet, or to nobody
+    ios_open_app("https://wallet.example.org/hand#k=abc", |ok| {
+        if ok == 0 { ios_alert("No wallet", "Install the wallet first.", 0) }
+    })
+    mut r = 0
+}
+```
+
+- A scheme: `CFBundleURLTypes` in the file of `--plist`, with
+  `CFBundleURLSchemes` naming it (`lib/tests/ios_wake.plist` has
+  `alangwake`). `xcrun simctl openurl booted "alangwake://x/#abc"` opens
+  the app in the simulator after the person said "Open" in the system's
+  question; an address that another app hands to it with `ios_open_app`
+  comes without one (`lib/tests/ios_open.al`). Any app may say it has a
+  scheme: what comes that way is not known to come from anyone in
+  particular.
+- A universal link: `applinks:wallet.example.org` in
+  `com.apple.developer.associated-domains` (`--entitlements`; a team of
+  the paid programme), and the domain serves
+  `https://wallet.example.org/.well-known/apple-app-site-association`
+  over HTTPS, as JSON, with no redirect. Apple's servers fetch it when
+  the app is installed, not the phone (`applinks:DOMAIN?mode=developer`
+  has a phone in developer mode fetch it itself):
+
+  ```json
+  {"applinks": {"details": [{"appIDs": ["TEAMID.com.example.wallet"],
+                             "components": [{"/": "/hand/*"}]}]}}
+  ```
+
+  Match the path: the part behind `#` comes to the app whatever the
+  components say of it. A file with `webcredentials` for
+  [passkeys](#notifications-files-the-position-a-map-video) has both
+  keys side by side. A link typed into Safari's address bar opens the
+  page, not the app: universal links open apps when they are tapped, or
+  given to `ios_open_app` and `ios_open`.
 
 ### An extension without a screen
 

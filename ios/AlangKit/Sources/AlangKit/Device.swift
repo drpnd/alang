@@ -207,6 +207,24 @@ public func ios_open(_ url: UnsafePointer<CChar>?) -> Bool {
     return true
 }
 
+@_cdecl("ios_open_app")
+public func ios_open_app(_ url: UnsafePointer<CChar>?, _ f: Int64) {
+    let answer = { (ok: Bool) in
+        if f != 0 { AlangHost.onMain { ios_call(f, ok ? 1 : 0) } }
+    }
+    guard let u = URL(string: AlangHost.string(url)), let scheme = u.scheme?.lowercased(), !scheme.isEmpty else {
+        answer(false)
+        return
+    }
+    // an address of the web goes to an app only as a universal link: else
+    // Safari would open it, and what was meant for an app would go to a
+    // server.  A scheme of an app's own opens that app, or nothing.
+    let web = scheme == "https" || scheme == "http"
+    AlangHost.onMain {
+        UIApplication.shared.open(u, options: web ? [.universalLinksOnly: true] : [:]) { ok in answer(ok) }
+    }
+}
+
 // --- the position, once (request 48) ---
 
 final class AlangPosition: NSObject, CLLocationManagerDelegate {

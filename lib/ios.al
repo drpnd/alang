@@ -387,6 +387,14 @@ extern fn ios_passkey_ready(f: i64)
 //                 ios_message(), or f(0) with the reason as text
 //   "open"        the user opened a notification: f(0), its userInfo as
 //                 JSON in ios_message()
+//   "url"         an address opened the app: a scheme of its own
+//                 (CFBundleURLTypes of its Info.plist) or a universal
+//                 link (https of a domain of its associated domains,
+//                 applinks:).  f(0), the whole address, with what stands
+//                 behind its # too, as text in ios_message().  When the
+//                 address started the app, main runs first and the event
+//                 comes after it; an address that came before the program
+//                 had a handler waits for one
 //   "expire"      the time of the background task n is over: f(n); the
 //                 task has ended as failed
 // Any other name is the app's own: Alang.call(name, bytes) of its Swift
@@ -626,8 +634,15 @@ extern fn ios_file_save(name: string, path: string, f: i64)
 extern fn ios_share(text: string, path: string)
 
 // Open the address in another app (Safari for https, Mail for mailto):
-// true when iOS got it.
+// true when iOS got it.  An https address whose app is not on the phone
+// opens in Safari: what is meant for an app goes with ios_open_app.
 extern fn ios_open(url: string) (r: bool)
+
+// Open the address only in an app that takes it: a universal link for
+// https (never Safari in its place), a scheme as it is.  f(1) when an app
+// took it, f(0) when none did, and then nothing was opened and nothing
+// left this app.
+extern fn ios_open_app(url: string, f: i64)
 
 // --- the position, once ---
 

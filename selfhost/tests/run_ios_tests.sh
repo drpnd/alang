@@ -15,9 +15,12 @@
 #   3. The life of an app (lib/tests/ios_wake.al): its keys of Info.plist
 #      and entitlements (ios/alang-xcode.py and ios/alang-app.sh), its
 #      events in front and behind, a start in the background for a push
-#      (xcrun simctl push) with the network on a thread, and its
-#      notification service extension (ios_wake_service.al), built with
-#      Xcode and run by a host of it (ios_service_host.swift).
+#      (xcrun simctl push) with the network on a thread, the addresses of
+#      its scheme that another app (lib/tests/ios_open.al) hands to it
+#      while it runs and to start it, ios_open_app, and its notification
+#      service extension
+#      (ios_wake_service.al), built with Xcode and run by a host of it
+#      (ios_service_host.swift).
 #   4. lib/udp.al and lib/quic.al against their checks of lib/tests, and
 #      the waits for a descriptor or a time, in the simulator.
 #   5. Every example that finishes by itself prints the same and ends with
@@ -427,6 +430,15 @@ if [ -n "$SIM_SDK" ]; then
         fail "ios/alang-app.sh: an app with keys and entitlements"
         cat "$TMPDIR/wake.log"
     fi
+    # the app that hands addresses to it
+    OPEN_APP=""
+    if "$ROOT/ios/alang-app.sh" --name OpenTest --id org.alang.opentest \
+            "$ROOT/lib/tests/ios_open.al" "$TMPDIR/openapp" > "$TMPDIR/open.log" 2>&1; then
+        OPEN_APP="$TMPDIR/openapp/OpenTest.app"
+    else
+        fail "the app of lib/tests/ios_open.al does not build"
+        cat "$TMPDIR/open.log"
+    fi
 fi
 
 if [ -n "$DEVICE" ] && [ -n "$WAKE_APP" ]; then
@@ -480,6 +492,59 @@ while True:
         wake_wait "$W" "event active 0" 10
         wake_has "$W" "behind another app and back: inactive, background, foreground, active" \
             "event inactive 0" "event background 0" "event foreground 0" "event active 0"
+        # addresses of the app's scheme, handed to it by the app of
+        # lib/tests/ios_open.al as one app hands them to another (one of
+        # xcrun simctl openurl waits for the person's "Open")
+        if [ -n "$OPEN_APP" ] && xcrun simctl install "$DEVICE" "$OPEN_APP" > "$TMPDIR/open.log" 2>&1; then
+            # while it runs, with what stands behind its #
+            rm -f "$W"
+            run_limited 20 "$TMPDIR/open.out" xcrun simctl launch --console-pty \
+                --terminate-running-process "$DEVICE" org.alang.opentest "alangwake://x/#abc"
+            wake_wait "$W" "url alangwake://x/#abc" 10
+            if tr -d '\r' < "$TMPDIR/open.out" | grep -qx "open 1"; then
+                pass "ios_open_app hands an address to the app of its scheme: f(1)"
+            else
+                fail "ios_open_app of an address of another app's scheme did not give f(1)"
+                cat "$TMPDIR/open.out"
+            fi
+            wake_has "$W" "an address of the app's scheme comes to it while it runs, with its #" \
+                "url alangwake://x/#abc"
+            # ios_open_app in the app: a scheme that no app has, an address
+            # of the web that no app takes, the app's own scheme
+            rm -f "$W"
+            run_limited 20 "$TMPDIR/open.out" xcrun simctl launch --console-pty \
+                --terminate-running-process "$DEVICE" org.alang.opentest "alangwake://test-open"
+            wake_wait "$W" "url alangwake://self/#me" 10
+            sleep 1
+            wake_has "$W" "ios_open_app: f(0) for a scheme that no app has and for the web, f(1) for its own" \
+                "open nobody 0" "open web 0" "open self 1" "url alangwake://self/#me"
+            if [ -f "$W" ] && ! awk '/^url alangwake:\/\/test-open$/ { s = 1; next }
+                    s && /^event background 0$/ { b = 1 } END { exit !b }' "$W"; then
+                pass "ios_open_app that gave f(0) left the app in front (no Safari)"
+            else
+                fail "ios_open_app took the app away from the front (Safari opened?)"
+            fi
+            # an address that starts the app: main first, then the event
+            xcrun simctl terminate "$DEVICE" $B > /dev/null 2>&1
+            sleep 1
+            rm -f "$W"
+            run_limited 20 "$TMPDIR/open.out" xcrun simctl launch --console-pty \
+                --terminate-running-process "$DEVICE" org.alang.opentest "alangwake://y/?q=1#cold"
+            wake_wait "$W" "url alangwake://y/?q=1#cold" 15
+            wake_has "$W" "an address of the app's scheme starts it, with its #" \
+                "main end" "url alangwake://y/?q=1#cold"
+            main_at="$(grep -nxF "main end" "$W" 2> /dev/null | head -1 | cut -d: -f1)"
+            url_at="$(grep -nxF "url alangwake://y/?q=1#cold" "$W" 2> /dev/null | head -1 | cut -d: -f1)"
+            if [ -n "$main_at" ] && [ -n "$url_at" ] && [ "$main_at" -lt "$url_at" ]; then
+                pass "the address that started the app comes after main"
+            else
+                fail "the address that started the app does not come after main"
+            fi
+            xcrun simctl uninstall "$DEVICE" org.alang.opentest > /dev/null 2>&1
+        else
+            fail "the app of lib/tests/ios_open.al does not install"
+            cat "$TMPDIR/open.log"
+        fi
         # a push to an app that does not run: iOS starts it in the
         # background, main runs, and xcrun simctl push of content-available
         # asks it to fetch

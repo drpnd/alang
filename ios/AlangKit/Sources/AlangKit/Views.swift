@@ -26,6 +26,12 @@ public struct AlangScreen: View {
                 .navigationDestination(for: Int64.self) { AlangPushed(id: $0) }
         }
         .preferredColorScheme(scheme)
+        // an address of the app's scheme, or a universal link: the event
+        // "url" (Alang.url)
+        .onOpenURL { Alang.url($0) }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let u = activity.webpageURL { Alang.url(u) }
+        }
         .onChange(of: nav.path) { old, new in
             for id in old where !new.contains(id) {
                 AlangHost.closed(id)

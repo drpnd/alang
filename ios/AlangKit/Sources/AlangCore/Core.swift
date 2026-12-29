@@ -92,6 +92,20 @@ public enum Alang {
         return AlangHost.fireApp(name, x, data)
     }
 
+    /// An address that opened the app: a scheme of its own (onOpenURL of
+    /// SwiftUI, application(_:open:options:) of a delegate) or a universal
+    /// link (the webpageURL of an NSUserActivity of the kind
+    /// NSUserActivityTypeBrowsingWeb).  The event "url" with the whole
+    /// address, what stands behind its # too, in ios_message(); when the
+    /// program has no handler for it yet, the address waits for one
+    /// (AlangScreen passes them on).
+    public static func url(_ u: URL) {
+        let data = Data(u.absoluteString.utf8)
+        AlangHost.onMain {
+            if !AlangHost.fireApp("url", 0, data) { AlangHost.keep("url", data) }
+        }
+    }
+
     /// The JSON of the userInfo of a notification, as the program gets it
     /// (ios_message() of "push" and "open").
     public static func json(_ info: [AnyHashable: Any]) -> Data {
@@ -148,6 +162,8 @@ package enum AlangHost {
     static var lent: UnsafeMutableRawPointer?  // the bytes of ios_message and the like
     static var lentCount = 0
     static var apps: [String: Int64] = [:]  // the handlers of ios_on_app
+    static var kept: [String: [Data]] = [:]  // events that came before their handler
+    static let mostKept = 16
     static var observers: [String: NSObjectProtocol] = [:]
     static var monitor: NWPathMonitor?
     static var network: Int64 = -1
@@ -192,6 +208,31 @@ package enum AlangHost {
         guard let f = lock.withLock({ apps[name] }) else { return false }
         lend(data) { ios_call(f, x) }
         return true
+    }
+
+    /// An event that came before the program had a handler for it (the
+    /// address that started the app): it waits for one, the last
+    /// mostKept of them.  On the main thread.
+    package static func keep(_ name: String, _ data: Data) {
+        var list = kept[name] ?? []
+        list.append(data)
+        if list.count > mostKept { list.removeFirst(list.count - mostKept) }
+        kept[name] = list
+    }
+
+    /// The events that waited for the handler of name, after the call
+    /// that gave it (after main when main gave it), in their order.
+    static func giveKept(_ name: String) {
+        DispatchQueue.main.async {
+            while let list = kept[name], let first = list.first {
+                kept[name] = list.count > 1 ? Array(list.dropFirst()) : nil
+                if !fireApp(name, 0, first) {
+                    // the handler went away again
+                    keep(name, first)
+                    return
+                }
+            }
+        }
     }
 
     /// The memory of the process as iOS counts it against its limit
@@ -259,7 +300,12 @@ package enum AlangHost {
 public func ios_on_app(_ name: UnsafePointer<CChar>?, _ f: Int64) {
     let n = AlangHost.string(name)
     AlangHost.lock.withLock { AlangHost.apps[n] = f == 0 ? nil : f }
-    if f != 0 { AlangHost.onMain { AlangHost.watch(n) } }
+    if f != 0 {
+        AlangHost.onMain {
+            AlangHost.watch(n)
+            if AlangHost.kept[n] != nil { AlangHost.giveKept(n) }
+        }
+    }
 }
 
 @_cdecl("ios_reply")

@@ -10,7 +10,11 @@
 //     it in the background, main runs, and the push is handled on a
 //     thread with a socket of lib/net.al to the test's server, whose port
 //     is in the push;
-//   - send a push with mutable-content: the extension's lines.
+//   - send a push with mutable-content: the extension's lines;
+//   - hand it addresses of its scheme alangwake from another app
+//     (ios_open.al), while it runs and to start it; alangwake://test-open
+//     has it open an address of a scheme that no app has, one of the web
+//     that no app takes, and one of its own (ios_open_app).
 //
 // Each line of what happened goes into wake.log of the app group
 // group.org.alang.waketest, which the extension writes too; the script
@@ -99,6 +103,19 @@ fn push_work(n: i64) (r: i64)
     mut r = 0
 }
 
+// ios_open_app for a scheme that no app has, an address of the web that
+// no app takes (Safari must not open it), and one of this app.
+fn open_apps()
+{
+    ios_open_app("alangnobody://x/#y", |ok| {
+        log(__str_cat("open nobody ", str_of_int(ok)))
+        ios_open_app("https://example.invalid/wallet#z", |web| {
+            log(__str_cat("open web ", str_of_int(web)))
+            ios_open_app("alangwake://self/#me", |own| log(__str_cat("open self ", str_of_int(own))))
+        })
+    })
+}
+
 fn event(name: string)
 {
     ios_on_app(name, |x| log(__str_cat(__str_cat("event ", name), __str_cat(" ", str_of_int(x)))))
@@ -139,6 +156,11 @@ fn main() (r: i64)
         }
     })
     ios_on_app("token", |ok| log(__str_cat("token ", str_of_int(ok))))
+    ios_on_app("url", |x| {
+        let address: string = str_from(ios_message())
+        log(__str_cat("url ", address))
+        if str_eq(address, "alangwake://test-open") { open_apps() }
+    })
     // a task of the Info.plist, and one that is not there
     log(__str_cat("task ", str_of_int(i64(ios_task("org.alang.waketest.refresh", |n| {
         log("task ran")
