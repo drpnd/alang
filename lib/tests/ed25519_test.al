@@ -8,6 +8,8 @@
 //   public SECRET            the public key
 //   sign SECRET M            the signature of M
 //   sign2 SECRET A M         the signature of A || M
+//   signpk SECRET A M        the signature of A || M and the public key
+//                            (ed25519_sign2_pk), on one line
 //   verify PK M SIG          1 or 0
 //   verify2 PK A M SIG       1 or 0
 
@@ -75,6 +77,13 @@ fn main() (r: i64) {
             let a: [u8] = bytes()
             mut e = ed25519_sign2(sig, secret, a, bytes())
             mut e = line_dash(sig)
+        }
+        if is(c, "signpk") {
+            let both: [u8] = make([u8], 96)
+            let secret: [u8] = bytes()
+            let a: [u8] = bytes()
+            mut e = ed25519_sign2_pk(both[0..64], both[64..96], secret, a, bytes())
+            mut e = line_dash(both)
         }
         if is(c, "verify") {
             let pk: [u8] = bytes()

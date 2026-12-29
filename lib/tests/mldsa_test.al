@@ -23,7 +23,8 @@ fn main() (r: i64) {
             mut e = line(pk)
             let d: [u8] = make([u8], 32)
             mut e = sha256(sk, d)
-            mut e = line(d)
+            // the hash of the secret key, which the test compares
+            mut e = line(public(d))
         }
         if is(c, "sign") {
             mut e = mldsa_keys(bytes(), pk, sk)

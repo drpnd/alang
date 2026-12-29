@@ -74,6 +74,9 @@ for i in range(24):
     a = b'app/statement/' + bytes([48 + i % 10])
     sig2 = ref.sign(s, a + m)
     ask(f'sign2 {h(s)} {h(a)} {h(m)}', sig2.hex())
+    # the signature that gives its public key: the same signature, and the
+    # key of ed25519_public
+    ask(f'signpk {h(s)} {h(a)} {h(m)}', sig2.hex() + pk.hex())
     ask(f'verify2 {h(pk)} {h(a)} {h(m)} {h(sig2)}', '1')
     ask(f'verify {h(pk)} {h(a + m)} {h(sig2)}', '1')
     ask(f'verify2 {h(pk)} {h(a[:-1])} {h(m)} {h(sig2)}', '0')

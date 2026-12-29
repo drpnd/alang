@@ -3978,7 +3978,11 @@ time and without a solver:
 The libraries say what is secret and where the protocols make a value
 public: `lib/secure.al` (X25519, ChaCha20-Poly1305, the keys of a
 connection), `lib/mlkem.al`, `lib/aes.al`, `lib/tls.al` with
-`lib/p256.al` and `lib/mldsa.al`, `lib/ed25519.al` (the secret of a key
+`lib/p256.al` and `lib/mldsa.al` (the seed of a key, its secret key and
+`rnd` of a signature; public are `rho`, the tests that pass over a number
+of the hash that is too large, the challenge, the hints, which are made
+only in a try that passed the other checks as FIPS 204 does, and the
+signature; the nonce of P-256 that is passed over), `lib/ed25519.al` (the secret of a key
 and of a signature), `lib/rsa.al` (the private exponent of a signature,
 and the PEM and DER it is read from, their shape public) with
 `lib/dkim.al` (the key of a signer), the hashes and HMAC, the key of `lib/blake2b.al`,

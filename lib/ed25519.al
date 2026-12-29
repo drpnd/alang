@@ -8,7 +8,9 @@
 //
 // ed25519_sign2(sig, secret, a, m) and ed25519_verify2(pk, a, m, sig) are
 // the same for the message a || m, without joining them (a: a label such
-// as "app/statement/1").  The secret is 32 random bytes (__random).
+// as "app/statement/1").  ed25519_sign_pk(sig, pk, secret, message) and
+// ed25519_sign2_pk give the public key with the signature, which a
+// signature works out anyway.  The secret is 32 random bytes (__random).
 //
 // Verification refuses a public key or R that does not decode, an S that
 // is not below the order L, and takes no cofactor: [S]B = R + [k]A, as the
@@ -500,6 +502,14 @@ fn ed25519_public_at(pk: i64, secret: *u8) (r: i64) secret secret {
 // The signature (64 bytes at sig) of the an bytes at a and the n bytes at
 // m, by the secret (32 bytes): 0.
 fn ed25519_sign_at(sig: i64, secret: *u8, a: i64, an: i64, m: i64, n: i64) (r: i64) secret secret {
+    mut r = ed25519_sign_pk_at(sig, 0, secret, a, an, m, n)
+}
+
+// The same, and the public key of the secret (32 bytes at pk; 0 for none),
+// which a signature works out anyway: a public key that a caller gives
+// is never used, since with a key that is not the secret's own two
+// signatures give the secret away.
+fn ed25519_sign_pk_at(sig: i64, pk_out: i64, secret: *u8, a: i64, an: i64, m: i64, n: i64) (r: i64) secret secret {
     let w: i64 = __alloca(4096)
     let sc: i64 = __alloca(32)
     let prefix: i64 = __alloca(32)
@@ -539,6 +549,9 @@ fn ed25519_sign_at(sig: i64, secret: *u8, a: i64, an: i64, m: i64, n: i64) (r: i
     mut r = ed25519_wipe(rs, 32)
     mut r = ed25519_wipe(h, 64)
     mut r = ed25519_wipe(st, 1488)
+    if pk_out != 0 {
+        for i in 0..32 { __byte_store(public(pk_out), i, __byte_load(public(pk), i)) }
+    }
     mut r = 0
 }
 
@@ -604,6 +617,24 @@ fn ed25519_verify(pk: [u8], message: [u8], sig: [u8]) (r: i64) {
     mut r = 0
     if pk.len == 32 && sig.len == 64 {
         mut r = ed25519_verify_at(pk.ptr, message.ptr, 0, message.ptr, message.len, sig.ptr)
+    }
+}
+
+// The signature and the public key (32 bytes) of the secret at once: as
+// ed25519_sign and ed25519_public, with one multiplication of the base
+// point less.  0, or -1 when a slice is too short.
+fn ed25519_sign_pk(sig: [u8], pk: [u8], secret: [u8], message: [u8]) (r: i64) secret secret {
+    mut r = -1
+    if sig.len >= 64 && pk.len >= 32 && secret.len == 32 {
+        mut r = ed25519_sign_pk_at(sig.ptr, pk.ptr, secret.ptr, message.ptr, 0, message.ptr, message.len)
+    }
+}
+
+// The same for the message a || m.
+fn ed25519_sign2_pk(sig: [u8], pk: [u8], secret: [u8], a: [u8], m: [u8]) (r: i64) secret secret {
+    mut r = -1
+    if sig.len >= 64 && pk.len >= 32 && secret.len == 32 {
+        mut r = ed25519_sign_pk_at(sig.ptr, pk.ptr, secret.ptr, a.ptr, a.len, m.ptr, m.len)
     }
 }
 

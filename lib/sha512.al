@@ -226,6 +226,10 @@ fn sha512(s: [u8], out: [u8]) (r: i64) {
     mut r = sha512_init(st)
     mut r = sha512_add(st, s.ptr, s.len)
     mut r = sha512_end(st, out.ptr)
+    // the text may be a secret (the seed of a key of Ed25519): nothing of
+    // it stays on the stack
+    mut r = sha512_zero(st, 1488)
+    mut r = 0
 }
 
 // The state of SHA-384: SHA-512 with other first words.
@@ -256,6 +260,8 @@ fn sha384(s: [u8], out: [u8]) (r: i64) {
     mut r = sha384_init(st)
     mut r = sha512_add(st, s.ptr, s.len)
     mut r = sha384_end(st, out.ptr)
+    mut r = sha512_zero(st, 1488)
+    mut r = 0
 }
 
 fn hmac_sha384_size() (r: i64) {

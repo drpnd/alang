@@ -495,7 +495,9 @@ fn p256_nonce(w: i64, k: i64, d: i64, h: i64) (r: i64) {
         mut r = hmac_sha256_add(st, v, 32)
         mut r = hmac_sha256_end(st, v)
         mut r = p256_read(f, v)
-        if p256_zero(f) == 0 && p256_below(w, 1, f) == 1 {
+        // whether a candidate is passed over (0, or not below n: about one
+        // in 2^32) may be known; the nonce that is taken is not
+        if public((p256_zero(f) == 0) & (p256_below(w, 1, f) == 1)) {
             mut found = 1
         } else {
             mut r = buf_copy(m, v, 32)

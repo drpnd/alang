@@ -298,9 +298,14 @@ fn tls_ml_key(key: [u8], ml: i64) (r: i64) {
         mut e = buf_copy(ml, full, 4032)
         mut r = 1
     } else if seed != 0 {
+        // the seed apart from the DER around it, whose shape is public
+        // (mldsa_keys says that its seed is secret)
+        let xi: i64 = __alloca(32)
+        mut e = buf_copy(xi, seed, 32)
         let pk: i64 = __malloc(1952)
-        mut e = mldsa_keys(view([u8], seed, 32), view([u8], pk, 1952), view([u8], ml, 4032))
+        mut e = mldsa_keys(view([u8], xi, 32), public(view([u8], pk, 1952)), view([u8], ml, 4032))
         mut e = __release(pk, 1952)
+        mut e = buf8wipe(xi, 32)
         mut r = 1
     }
 }
@@ -1452,7 +1457,8 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
         let msig: i64 = __malloc(3309)
         let rnd: i64 = __alloca(32)
         mut e = tls_random(t, rnd, 32)
-        mut e = mldsa_sign(view([u8], msig, 3309), view([u8], cfg.ml_key, 4032), view([u8], content, cn), view([u8], rnd, 0), view([u8], rnd, 32))
+        // the signature is sent: public (the key and rnd stay secret)
+        mut e = mldsa_sign(public(view([u8], msig, 3309)), view([u8], cfg.ml_key, 4032), view([u8], content, cn), view([u8], rnd, 0), view([u8], rnd, 32))
         mut e = tls_w16(b, 0x0905)
         mut t.sig = 0x0905
         mut e = tls_w16(b, 3309)
@@ -1462,7 +1468,8 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
         let digest: i64 = __alloca(32)
         let sig: i64 = __alloca(64)
         mut e = sha256(view([u8], content, cn), view([u8], digest, 32))
-        mut e = p256_sign_at(sig, cfg.ec_key, digest)
+        // the signature is sent: public
+        mut e = p256_sign_at(public(sig), cfg.ec_key, digest)
         mut e = tls_w16(b, 0x0403)
         mut t.sig = 0x0403
         mut e = tls_w16(b, 0)

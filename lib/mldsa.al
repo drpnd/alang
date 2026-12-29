@@ -300,11 +300,14 @@ fn mldsa_small(a: [i64], seed: i64, index: i64) (r: i64) {
         while i < 136 && n < 256 {
             let lo: i64 = blk[i] & 15
             let hi: i64 = blk[i] >> 4
-            if lo < 9 {
+            // whether a number of the hash is passed over (too large) may
+            // be known: the numbers that are taken are not, and the next
+            // try is another part of the hash (FIPS 204, 3.6.3)
+            if public(lo < 9) {
                 mut a[n] = 4 - lo
                 mut n = n + 1
             }
-            if hi < 9 && n < 256 {
+            if public(hi < 9) && n < 256 {
                 mut a[n] = 4 - hi
                 mut n = n + 1
             }
@@ -315,9 +318,11 @@ fn mldsa_small(a: [i64], seed: i64, index: i64) (r: i64) {
     for i in 0..256 {
         mut a[i] = a[i] + ((a[i] >> 63) & 8380417)
     }
-    for i in 0..64 {
-        mut s[i] = 0
-    }
+    // the seed of the secret vectors, and the state of SHAKE that took it
+    // in, stay nowhere
+    mut r = buf8wipe(s.ptr, 66)
+    mut r = buf8wipe(st.ptr, 200)
+    mut r = buf8wipe(blk.ptr, 136)
 }
 
 // The polynomial c of the challenge (SampleInBall of ct, 48 bytes): 49
@@ -386,7 +391,7 @@ fn mldsa_row(w: i64, i: i64, from: i64, o: [i64]) (r: i64) {
 
 // The keys of the seed xi (32 bytes): pk (1952 bytes) and sk (4032): 0, or
 // -1 when a slice is too short.
-fn mldsa_keys(seed: [u8], pk: [u8], sk: [u8]) (r: i64) {
+fn mldsa_keys(seed: [u8], pk: [u8], sk: [u8]) (r: i64) secret seed {
     mut r = -1
     if seed.len != 32 || pk.len < 1952 || sk.len < 4032 { return }
     let e: i64 = mldsa_setup()
@@ -398,15 +403,17 @@ fn mldsa_keys(seed: [u8], pk: [u8], sk: [u8]) (r: i64) {
     __byte_store(h, 33, 5)
     // rho, rho' and K
     mut e = mldsa_h(h, 34, h, 128)
-    mut e = mldsa_expand_a(w, h)
+    // rho is a part of the public key: the matrix of it is public
+    mut e = mldsa_expand_a(w, public(h))
     for i in 0..5 {
         mut e = mldsa_small(mldsa_poly(w, 30 + i), h + 32, i)
     }
     for i in 0..6 {
         mut e = mldsa_small(mldsa_poly(w, 35 + i), h + 32, 5 + i)
     }
-    // pk = rho, t1; sk = rho, K, tr, s1, s2, t0
-    mut e = buf8(pk.ptr, h, 32)
+    // pk = rho, t1; sk = rho, K, tr, s1, s2, t0.  The public key is
+    // public.
+    mut e = buf8(public(pk.ptr), h, 32)
     mut e = buf8(sk.ptr, h, 32)
     mut e = buf8(sk.ptr + 32, h + 96, 32)
     for i in 0..5 {
@@ -433,11 +440,11 @@ fn mldsa_keys(seed: [u8], pk: [u8], sk: [u8]) (r: i64) {
             mut t1[k] = (t[k] + 4095) >> 13
             mut t0[k] = 4096 - (t[k] - (t1[k] << 13))
         }
-        mut e = mldsa_put(pk.ptr + 32 + 320 * i, t1, 10)
+        mut e = mldsa_put(public(pk.ptr + 32 + 320 * i), t1, 10)
         mut e = mldsa_put(sk.ptr + 1536 + 416 * i, t0, 13)
     }
     // tr = H(pk, 64)
-    mut e = mldsa_h(pk.ptr, 1952, sk.ptr + 64, 64)
+    mut e = mldsa_h(public(pk.ptr), 1952, sk.ptr + 64, 64)
     mut e = buf8wipe(w, 100 * 2048)
     mut e = __release(w, 100 * 2048)
     mut e = buf8wipe(h, 136)
@@ -478,7 +485,7 @@ fn mldsa_mu(t: i64, msg: [u8], ctx: [u8], out: i64) (r: i64) {
 
 // The signature (3309 bytes) of msg with the context ctx (at most 255
 // bytes) and the 32 bytes rnd: 0, or -1 when a slice is too short.
-fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
+fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) secret sk, rnd {
     mut r = -1
     if sig.len < 3309 || sk.len != 4032 || ctx.len > 255 || rnd.len != 32 { return }
     let e: i64 = mldsa_setup()
@@ -489,7 +496,8 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
     let k: i64 = __alloca(136)
     let w1: i64 = __alloca(64 + 768)
     let skp: i64 = sk.ptr
-    mut e = mldsa_expand_a(w, skp)
+    // rho, the first 32 bytes of sk, is a part of the public key
+    mut e = mldsa_expand_a(w, public(skp))
     for i in 0..5 {
         let s: [i64] = mldsa_poly(w, 30 + i)
         mut e = mldsa_get(skp + 128 + 128 * i, s, 4)
@@ -546,7 +554,8 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
         // the challenge is a part of the signature
         let ct: i64 = sig.ptr
         mut e = mldsa_h(w1, 64 + 768, public(ct), 48)
-        mut e = mldsa_ball(c, ct)
+        // so is the polynomial c of it, which a verifier makes again
+        mut e = mldsa_ball(public(c), public(ct))
         mut e = mldsa_ntt(c, z)
         // z = y + c s1, r0 = LowBits(w - c s2)
         let ok: i64 = 1
@@ -558,7 +567,6 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
             // whether a try is refused may be known (FIPS 204, 3.6.3)
             if public(mldsa_norm(zj) >= 524288 - 196) { mut ok = 0 }
         }
-        let hints: i64 = 0
         for i in 0..6 {
             let cs2: [i64] = mldsa_poly(w, 63 + i)
             mut e = mldsa_mul(cs2, c, mldsa_poly(w, 35 + i), 0)
@@ -576,16 +584,25 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
             mut e = mldsa_mul(ct0, c, mldsa_poly(w, 41 + i), 0)
             mut e = mldsa_back(ct0, z)
             if public(mldsa_norm(ct0) >= 261888) { mut ok = 0 }
-            // the hint: HighBits(w - c s2 + c t0) != HighBits(w - c s2)
-            let h: [i64] = mldsa_poly(w, 76 + i)
-            let sum: [i64] = mldsa_poly(w, 87)
-            mut e = mldsa_addk(sum, cs2, ct0, 1)
-            for t in 0..256 {
-                mut h[t] = 0
-                // the hints are a part of the signature
-                if public(mldsa_high(sum[t]) != mldsa_high(cs2[t])) {
-                    mut h[t] = 1
-                    mut hints = hints + 1
+        }
+        // the hints only in a try that passed the other checks (FIPS 204,
+        // Algorithm 7): a try that is thrown away makes none, and branches
+        // on none
+        let hints: i64 = 0
+        if ok == 1 {
+            for i in 0..6 {
+                // HighBits(w - c s2 + c t0) != HighBits(w - c s2)
+                let cs2: [i64] = mldsa_poly(w, 63 + i)
+                let h: [i64] = mldsa_poly(w, 76 + i)
+                let sum: [i64] = mldsa_poly(w, 87)
+                mut e = mldsa_addk(sum, cs2, mldsa_poly(w, 69 + i), 1)
+                for t in 0..256 {
+                    mut h[t] = 0
+                    // the hints are a part of the signature
+                    if public(mldsa_high(sum[t]) != mldsa_high(cs2[t])) {
+                        mut h[t] = 1
+                        mut hints = hints + 1
+                    }
                 }
             }
         }
@@ -597,7 +614,8 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
         for j in 0..5 {
             let zj: [i64] = mldsa_poly(w, 58 + j)
             mut e = mldsa_unflip(zj, 524288)
-            mut e = mldsa_put(sig.ptr + 48 + 640 * j, zj, 20)
+            // z is a part of the signature
+            mut e = mldsa_put(public(sig.ptr + 48 + 640 * j), zj, 20)
         }
         let y: i64 = sig.ptr + 48 + 3200
         for i in 0..61 {
@@ -607,7 +625,8 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
         for i in 0..6 {
             let h: [i64] = mldsa_poly(w, 76 + i)
             for t in 0..256 {
-                if h[t] == 1 {
+                // the places of the hints are a part of the signature
+                if public(h[t] == 1) {
                     __byte_store(y, index, t)
                     mut index = index + 1
                 }
@@ -620,6 +639,10 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
     mut e = __release(w, 100 * 2048)
     mut e = buf8wipe(rho2, 64)
     mut e = buf8wipe(k, 136)
+    // rho'' with the counter, and the bytes of the last mask y: with the
+    // signature either gives the secret vector
+    mut e = buf8wipe(seed, 72)
+    mut e = buf8wipe(bytes, 640)
 }
 
 // 1 when sig (3309 bytes) is a signature of msg with the context ctx by
