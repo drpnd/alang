@@ -25,8 +25,8 @@
 //
 // Every kernel computes a token's numbers the same way whatever the
 // block it comes in: the norms by a row of their own, the attention of a
-// token and a head by pieces of 256 positions that begin where the
-// positions are multiples of 256.
+// token and a head by pieces of 64 positions that begin where the
+// positions are multiples of 64.
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -45,7 +45,7 @@
 #define ACT_SILU 1
 
 // The positions of a piece of the attention.
-#define ATT_PIECE 256
+#define ATT_PIECE 64
 
 // === Sums ===
 
@@ -1096,11 +1096,10 @@ EXT void k_heads(const float *qsrc, long qsstride, float *q, long qstride, float
 //              grid z)
 //   window     0: every position; else the last window positions
 //   scale      the scores times this
-EXT void k_att_part(float *part, const float *q, long qstride, const void *kc, const void *vc,
+EXT void __launch_bounds__(128) k_att_part(float *part, const float *q, long qstride, const void *kc, const void *vc,
 		    int f32, long rows, long base, int nh, int nkv, int hd, long pos0, int b0,
 		    int window, float scale, int npieces)
 {
-	__shared__ float qs[1024];
 	__shared__ float sc[ATT_PIECE];
 	__shared__ float red[32];
 	int h = blockIdx.y;
@@ -1126,22 +1125,44 @@ EXT void k_att_part(float *part, const float *q, long qstride, const void *kc, c
 	}
 	int n = (int)(e - a + 1);
 	int kvh = h / (nh / nkv);
-	const float *qh = q + b * qstride + h * hd;
-	for (int i = threadIdx.x; i < hd; i += blockDim.x)
-		qs[i] = qh[i];
-	__syncthreads();
 	int lane = threadIdx.x & 31, w = threadIdx.x >> 5, nw = blockDim.x >> 5;
+	// the query: 8 values of every 256 in each thread of a warp
+	const float *qh = q + b * qstride + h * hd;
+	float qr[4][8];
+#pragma unroll
+	for (int c = 0; c < 4; c++) {
+		int d = 256 * c + 8 * lane;
+#pragma unroll
+		for (int i = 0; i < 8; i++)
+			qr[c][i] = d + i < hd ? qh[d + i] : 0.0f;
+	}
 	long r0 = (long)kvh * rows + (a - base);
+	// the scores: a warp for every key, the key's values 8 a thread
 	for (int p = w; p < n; p += nw) {
 		float s = 0.0f;
-		if (f32) {
-			const float *kr = (const float *)kc + (r0 + p) * hd;
-			for (int i = lane; i < hd; i += 32)
-				s = fmaf(qs[i], kr[i], s);
-		} else {
-			const __nv_bfloat16 *kr = (const __nv_bfloat16 *)kc + (r0 + p) * hd;
-			for (int i = lane; i < hd; i += 32)
-				s = fmaf(qs[i], __bfloat162float(kr[i]), s);
+#pragma unroll
+		for (int c = 0; c < 4; c++) {
+			int d = 256 * c + 8 * lane;
+			if (d < hd) {
+				float kv[8];
+				if (f32) {
+					const float4 *kr = (const float4 *)((const float *)kc + (r0 + p) * hd + d);
+					float4 x0 = kr[0], x1 = kr[1];
+					kv[0] = x0.x; kv[1] = x0.y; kv[2] = x0.z; kv[3] = x0.w;
+					kv[4] = x1.x; kv[5] = x1.y; kv[6] = x1.z; kv[7] = x1.w;
+				} else {
+					uint4 x = *(const uint4 *)((const __nv_bfloat16 *)kc + (r0 + p) * hd + d);
+					unsigned u[4] = { x.x, x.y, x.z, x.w };
+#pragma unroll
+					for (int i = 0; i < 4; i++) {
+						kv[2 * i] = __uint_as_float(u[i] << 16);
+						kv[2 * i + 1] = __uint_as_float(u[i] & 0xffff0000u);
+					}
+				}
+#pragma unroll
+				for (int i = 0; i < 8; i++)
+					s = fmaf(qr[c][i], kv[i], s);
+			}
 		}
 		s = warp_sum(s);
 		if (lane == 0)
@@ -1160,18 +1181,27 @@ EXT void k_att_part(float *part, const float *q, long qstride, const void *kc, c
 	}
 	l = block_sum(l, red);
 	__syncthreads();
-	for (int i = threadIdx.x; i < hd; i += blockDim.x) {
-		float o = 0.0f;
+	// the values: two of a head a thread, the positions in their order
+	for (int i = 2 * threadIdx.x; i < hd; i += 2 * blockDim.x) {
+		float o0 = 0.0f, o1 = 0.0f;
 		if (f32) {
 			const float *vr = (const float *)vc + r0 * hd + i;
-			for (int p = 0; p < n; p++)
-				o = fmaf(sc[p], vr[(long)p * hd], o);
+			for (int p = 0; p < n; p++) {
+				float2 v = *(const float2 *)(vr + (long)p * hd);
+				o0 = fmaf(sc[p], v.x, o0);
+				o1 = fmaf(sc[p], v.y, o1);
+			}
 		} else {
 			const __nv_bfloat16 *vr = (const __nv_bfloat16 *)vc + r0 * hd + i;
-			for (int p = 0; p < n; p++)
-				o = fmaf(sc[p], __bfloat162float(vr[(long)p * hd]), o);
+			for (int p = 0; p < n; p++) {
+				unsigned u = *(const unsigned *)(vr + (long)p * hd);
+				o0 = fmaf(sc[p], __uint_as_float(u << 16), o0);
+				o1 = fmaf(sc[p], __uint_as_float(u & 0xffff0000u), o1);
+			}
 		}
-		out[2 + i] = o;
+		out[2 + i] = o0;
+		if (i + 1 < hd)
+			out[3 + i] = o1;
 	}
 	if (threadIdx.x == 0) {
 		out[0] = m;

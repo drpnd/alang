@@ -509,6 +509,53 @@ fn bench() {
         cuda_free(dd)
         mut i = i + 2
     }
+    // Q4_K and Q6_K rows (zero blocks) times a q8k vector
+    let kshapes = [6656, 6656, 17920, 6656, 6656, 17920, 202048, 6656]
+    mut i = 0
+    while i < kshapes.len {
+        let rows = kshapes[i]
+        let cols = kshapes[i + 1]
+        let nb = cols / 256
+        for kind in [4, 6] {
+            let bs = 144
+            if kind == 6 {
+                mut bs = 224
+            }
+            let w = cuda_alloc(rows * nb * bs)
+            let xk = cuda_alloc(nb * 304)
+            let dd = cuda_alloc(rows * 4)
+            cuda_zero(w, rows * nb * bs)
+            cuda_zero(xk, nb * 304)
+            mut g_args[0] = dd
+            mut g_args[1] = w
+            mut g_args[2] = xk
+            mut g_args[3] = rows
+            mut g_args[4] = cols
+            mut g_args[5] = 1
+            mut g_args[6] = rows
+            let k = g_k_mm_q4k
+            if kind == 6 {
+                mut k = g_k_mm_q6k
+            }
+            go(k, (rows + 3) / 4, 1, 128, 7)
+            cuda_mark(0)
+            for r in 0..20 {
+                go(k, (rows + 3) / 4, 1, 128, 7)
+            }
+            cuda_mark(1)
+            let ns = cuda_elapsed(0, 1) / 20
+            let bytes = rows * nb * 144
+            if kind == 6 {
+                mut bytes = rows * nb * 210
+            }
+            let gbs = bytes / ns
+            println(format("Q{kind}_K {rows} x {cols}, a token: {ns} ns, {gbs} GB/s of the file's blocks"))
+            cuda_free(w)
+            cuda_free(xk)
+            cuda_free(dd)
+        }
+        mut i = i + 2
+    }
 }
 
 fn main() (r: i64) {

@@ -30,7 +30,7 @@
 // Every product of an 8-bit matrix is the CPU engine's to the last bit
 // (cuda_kernels.cu), and every kernel computes a token's numbers as it
 // would alone, whatever the block: the norms, the attention (by pieces of
-// 256 positions) and the products.  So a token is the same whether it came
+// 64 positions) and the products.  So a token is the same whether it came
 // in a prompt of 512 or alone, as on the CPU; the two engines differ only
 // in the norms, the exponentials and the attention's sums.
 //
@@ -56,7 +56,7 @@ import "lib/llm/cuda_kernels.al"
 
 const CU_THREADS = 128          // the threads of most blocks
 const CU_TT = 4                 // the tokens a warp of a product takes at once
-const CU_PIECE = 256            // the positions of a piece of the attention
+const CU_PIECE = 64             // the positions of a piece of the attention (ATT_PIECE)
 const CU_STAGE = 67108864       // the bytes of the staging memory for the weights
 const CU_PART_MAX = 134217728   // the most bytes of the pieces of the attention
 const CU_Q6K_PAD = 224          // a Q6_K block on the GPU
@@ -779,8 +779,8 @@ fn cu_check_model() {
         if nkv < 1 || g_nh % nkv != 0 {
             let k = fail("the key heads do not divide the query heads")
         }
-        if g_layers[li].hd > 1024 {
-            let k = fail("the CUDA backend takes heads of 1024 values at most")
+        if g_layers[li].hd > 1024 || g_layers[li].hd % 8 != 0 {
+            let k = fail("the CUDA backend takes heads of 8 to 1024 values, in eights")
         }
     }
     if g_act != ACT_GELU && g_act != ACT_SILU {

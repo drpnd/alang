@@ -158,7 +158,7 @@ families has not been run yet.
 | `mlx_engine.al` | the layers of `model.al` with the arrays of `lib/mlx.al`: the weights onto the GPU (8-bit, or the file's), the caches, a block of tokens (`mlxe_start`, `mlxe_forward`) |
 | | **the engine on NVIDIA's GPUs** |
 | `cuda_engine.al` | the layers of `model.al` with kernels of its own on the GPU (`lib/cuda.al`): the weights onto the GPU (8-bit as the CPU engine makes them, the blocks of GGUF files, or the file's), the caches and their windows, a block of tokens (`cudae_start`, `cudae_forward`); `ALANG_CUDA_PROFILE=N` times every kernel, `ALANG_CUDA_SPAN=1` each forward pass |
-| `cuda_kernels.cu` | the kernels in CUDA C: the products of q8, Q4_K, Q6_K, Q4_0 and bf16 matrices (the 8-bit ones in the CPU's order, to the bit), norms that make the next product's 8-bit vector, the heads, the attention in pieces of 256 positions, the MLP, the logits |
+| `cuda_kernels.cu` | the kernels in CUDA C: the products of q8, Q4_K, Q6_K, Q4_0 and bf16 matrices (the 8-bit ones in the CPU's order, to the bit), norms that make the next product's 8-bit vector, the heads, the attention in pieces of 64 positions, the MLP, the logits |
 | `cuda_kernels.al`, `cuda_embed.sh` | the kernels as the text of PTX, which the driver compiles for its GPU; `cuda_embed.sh` writes it with `nvcc` after every change of `cuda_kernels.cu` |
 | | **templates** |
 | `turns.al` | the template for every family: the turns whose special tokens the tokenizer has |
@@ -473,8 +473,8 @@ and linear attention (Gemma 4 26B-A4B, GLM-4.5, GLM-5, DeepSeek, Qwen
   the GPU's own, so the two engines' logits differ in their last digits.
 - **A token's numbers do not depend on its block**, as on the CPU: every
   kernel computes a row of a token the same way whatever the block, the
-  attention of a token and a head in pieces of 256 positions that begin
-  at multiples of 256 and are joined in their order. A prompt runs in
+  attention of a token and a head in pieces of 64 positions that begin
+  at multiples of 64 and are joined in their order. A prompt runs in
   blocks of 512 tokens (`--batch` otherwise, `--trace` 32), and the
   server's answers do not depend on what it had in the cache.
 - **Fewer launches.** The norm at the end of a part of a layer adds it to
