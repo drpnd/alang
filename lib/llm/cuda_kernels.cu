@@ -496,6 +496,138 @@ EXT void k_mm_q8(float *dst, const int8_t *wb, const float *wsc, const int8_t *x
 	}
 }
 
+// q8 times q8 for blocks of many tokens, on the tensor cores: the same
+// numbers as k_mm_q8, to the bit.  An instruction mma of m16n8k32 takes
+// one block of 32 values of 16 tokens and 8 rows: its whole numbers are
+// those of the blocks, exact; each is made its term (times the two
+// scales) and added to its partial sum as the CPU adds it.  So that a
+// thread keeps one partial sum at a time, the blocks are taken by their
+// partial sum (j mod 8), in the order of the fold: 0 and 4 (the sum of
+// the two), 2 and 6, those two together, then 1, 5, 3, 7 the same way,
+// and the halves; then the blocks behind the groups of 8 one by one.  A
+// warp takes 32 tokens and 16 rows (2 x 2 tiles), 4 warps a block of the
+// grid along the rows.  Grid: (rows / 64, tokens / 32).
+
+#define TC_M 2              // the tiles of 16 tokens of a warp
+#define TC_N 2              // the tiles of 8 rows
+#define TC_E (TC_M * TC_N * 4)  // the values a thread keeps of a sum
+
+__device__ __forceinline__ void mma_s8(int *c, const unsigned *a, const unsigned *b)
+{
+	asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+		     "{%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%10, %11, %12, %13};\n"
+		     : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
+		     : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]),
+		       "r"(0), "r"(0), "r"(0), "r"(0));
+}
+
+// The terms of block j for the thread's values (token tile m, row tile n,
+// value i: token t0 + 16 m + g (+ 8 for i >= 2), row r0 + 8 n + 2 q + (i
+// & 1)), added to p.
+__device__ __forceinline__ void tc_block(float *p, int j, const int8_t *wb, const float *wsc, const int8_t *xb,
+					 const float *xsc, long r0, long t0, int rows, int ntok, int nb)
+{
+	int lane = threadIdx.x & 31, g = lane >> 2, q = lane & 3;
+	long rb = (long)nb * 32;
+	unsigned a[TC_M][4], b[TC_N][2];
+	float sx[TC_M][2], sw[TC_N][2];
+	for (int m = 0; m < TC_M; m++) {
+		long ta = t0 + 16 * m + g, tb = ta + 8;
+		const int8_t *xa = xb + ta * rb + 32 * (long)j + 4 * q;
+		const int8_t *xc = xb + tb * rb + 32 * (long)j + 4 * q;
+		bool ina = ta < ntok, inb = tb < ntok;
+		a[m][0] = ina ? *(const unsigned *)xa : 0;
+		a[m][1] = inb ? *(const unsigned *)xc : 0;
+		a[m][2] = ina ? *(const unsigned *)(xa + 16) : 0;
+		a[m][3] = inb ? *(const unsigned *)(xc + 16) : 0;
+		sx[m][0] = ina ? xsc[ta * nb + j] : 0.0f;
+		sx[m][1] = inb ? xsc[tb * nb + j] : 0.0f;
+	}
+	for (int n = 0; n < TC_N; n++) {
+		long rw = r0 + 8 * n + g;
+		const int8_t *wr = wb + rw * rb + 32 * (long)j + 4 * q;
+		bool in = rw < rows;
+		b[n][0] = in ? *(const unsigned *)wr : 0;
+		b[n][1] = in ? *(const unsigned *)(wr + 16) : 0;
+		long rs = r0 + 8 * n + 2 * q;
+		sw[n][0] = rs < rows ? wsc[rs * nb + j] : 0.0f;
+		sw[n][1] = rs + 1 < rows ? wsc[(rs + 1) * nb + j] : 0.0f;
+	}
+	for (int m = 0; m < TC_M; m++) {
+		for (int n = 0; n < TC_N; n++) {
+			int c[4];
+			mma_s8(c, a[m], b[n]);
+			float *pp = p + (m * TC_N + n) * 4;
+			for (int i = 0; i < 4; i++) {
+				float sc = __fmul_rn(sw[n][i & 1], sx[m][i >> 1]);
+				pp[i] = __fadd_rn(pp[i], __fmul_rn((float)c[i], sc));
+			}
+		}
+	}
+}
+
+// The partial sum of class cls (the blocks j = cls, cls + 8, ...) into p,
+// from 0.
+__device__ __forceinline__ void tc_class(float *p, int cls, int groups, const int8_t *wb, const float *wsc,
+					 const int8_t *xb, const float *xsc, long r0, long t0, int rows, int ntok, int nb)
+{
+	for (int e = 0; e < TC_E; e++)
+		p[e] = 0.0f;
+	for (int g = 0; g < groups; g++)
+		tc_block(p, 8 * g + cls, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+}
+
+EXT void __launch_bounds__(128) k_mm_q8_tc(float *dst, const int8_t *wb, const float *wsc, const int8_t *xb,
+				   const float *xsc, int rows, int cols, int ntok, long dstride)
+{
+	int lane = threadIdx.x & 31, g = lane >> 2, q = lane & 3;
+	long r0 = ((long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * 8 * TC_N;
+	long t0 = (long)blockIdx.y * 16 * TC_M;
+	if (r0 >= rows)
+		return;
+	int nb = (cols + 31) >> 5, groups = cols >> 8;
+	float p[TC_E], h0[TC_E], h1[TC_E], tot[TC_E];
+	// (0 + 4) + (2 + 6)
+	tc_class(p, 0, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		h0[e] = p[e];
+	tc_class(p, 4, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		h0[e] = __fadd_rn(h0[e], p[e]);
+	tc_class(p, 2, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		h1[e] = p[e];
+	tc_class(p, 6, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		tot[e] = __fadd_rn(h0[e], __fadd_rn(h1[e], p[e]));
+	// (1 + 5) + (3 + 7)
+	tc_class(p, 1, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		h0[e] = p[e];
+	tc_class(p, 5, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		h0[e] = __fadd_rn(h0[e], p[e]);
+	tc_class(p, 3, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		h1[e] = p[e];
+	tc_class(p, 7, groups, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int e = 0; e < TC_E; e++)
+		tot[e] = __fadd_rn(tot[e], __fadd_rn(h0[e], __fadd_rn(h1[e], p[e])));
+	// the blocks behind the groups, one by one
+	for (int j = 8 * groups; j < nb; j++)
+		tc_block(tot, j, wb, wsc, xb, xsc, r0, t0, rows, ntok, nb);
+	for (int m = 0; m < TC_M; m++) {
+		for (int n = 0; n < TC_N; n++) {
+			for (int i = 0; i < 4; i++) {
+				long t = t0 + 16 * m + g + 8 * (i >> 1);
+				long r = r0 + 8 * n + 2 * q + (i & 1);
+				if (t < ntok && r < rows)
+					dst[t * dstride + r] = tot[(m * TC_N + n) * 4 + i];
+			}
+		}
+	}
+}
+
 // Q4_0 times q8: the rows' 4-bit numbers (16 bytes for every block of 32:
 // value i < 16 the low half of byte i, value i >= 16 the high half of
 // byte i - 16, both less 8) at wb, rows * cols / 2 bytes, and the d of

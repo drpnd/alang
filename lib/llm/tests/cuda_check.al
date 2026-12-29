@@ -24,6 +24,7 @@ let g_k_q8: i64 = 0
 let g_k_wq8: i64 = 0
 let g_k_q8k: i64 = 0
 let g_k_mm_q8: i64 = 0
+let g_k_mm_q8_tc: i64 = 0
 let g_k_mm_q40: i64 = 0
 let g_k_mm_q4k: i64 = 0
 let g_k_mm_q6k: i64 = 0
@@ -215,6 +216,11 @@ fn check_q8(rows: i64, cols: i64, ntok: i64) {
     let gd = make([f32], ntok * rows)
     mut ok = cuda_get(gd.ptr, dd, ntok * rows * 4)
     check(ok && same_bits(cd.ptr, gd.ptr, ntok * rows * 4), format("{what}: the products"))
+    // the same on the tensor cores
+    cuda_zero(dd, ntok * rows * 4)
+    go(g_k_mm_q8_tc, (rows + 63) / 64, (ntok + 31) / 32, 128, 9)
+    mut ok = cuda_get(gd.ptr, dd, ntok * rows * 4)
+    check(ok && same_bits(cd.ptr, gd.ptr, ntok * rows * 4), format("{what}: the products on the tensor cores"))
     cuda_free(dw)
     cuda_free(dx)
     cuda_free(wb)
@@ -472,6 +478,30 @@ fn bench() {
         let ns = cuda_elapsed(0, 1) / 100
         let gbs = rows * nb * 36 / ns
         println(format("q8 {rows} x {cols}, a token: {ns} ns, {gbs} GB/s"))
+        // 512 tokens, by warps of 4 tokens and on the tensor cores
+        let nt = 512
+        let xb2 = cuda_alloc(nt * nb * 32)
+        let xs2 = cuda_alloc(nt * nb * 4)
+        let dd2 = cuda_alloc(nt * rows * 4)
+        cuda_zero(xb2, nt * nb * 32)
+        cuda_zero(xs2, nt * nb * 4)
+        mut g_args[0] = dd2
+        mut g_args[3] = xb2
+        mut g_args[4] = xs2
+        mut g_args[7] = nt
+        cuda_mark(0)
+        go(g_k_mm_q8, (rows + 3) / 4, nt / 4, 128, 9)
+        cuda_mark(1)
+        go(g_k_mm_q8_tc, (rows + 63) / 64, nt / 32, 128, 9)
+        cuda_mark(2)
+        let n1 = cuda_elapsed(0, 1)
+        let n2 = cuda_elapsed(1, 2)
+        let g1 = rows * cols / 1000 * nt / n1
+        let g2 = rows * cols / 1000 * nt / n2
+        println(format("  512 tokens: {n1} ns ({g1} T MAC/s); on the tensor cores {n2} ns ({g2} T MAC/s)"))
+        cuda_free(xb2)
+        cuda_free(xs2)
+        cuda_free(dd2)
         cuda_free(wb)
         cuda_free(ws)
         cuda_free(xb)
@@ -497,6 +527,7 @@ fn main() (r: i64) {
     mut g_k_wq8 = cuda_kernel(m, "k_wq8")
     mut g_k_q8k = cuda_kernel(m, "k_q8k")
     mut g_k_mm_q8 = cuda_kernel(m, "k_mm_q8")
+    mut g_k_mm_q8_tc = cuda_kernel(m, "k_mm_q8_tc")
     mut g_k_mm_q40 = cuda_kernel(m, "k_mm_q40")
     mut g_k_mm_q4k = cuda_kernel(m, "k_mm_q4k")
     mut g_k_mm_q6k = cuda_kernel(m, "k_mm_q6k")
@@ -515,7 +546,8 @@ fn main() (r: i64) {
     }
     // columns: below a block, a block, not a multiple of 32, of 256, and
     // the sizes of models; tokens: one, a few, more than a group of 4
-    let shapes = [1, 32, 1, 3, 64, 2, 5, 96, 1, 7, 200, 3, 33, 256, 5, 11, 288, 1, 6, 1000, 2, 64, 2560, 1, 17, 2560, 6, 9, 4128, 3, 130, 5120, 1, 4, 10240, 9]
+    let shapes = [1, 32, 1, 3, 64, 2, 5, 96, 1, 7, 200, 3, 33, 256, 5, 11, 288, 1, 6, 1000, 2, 64, 2560, 1, 17, 2560, 6, 9, 4128, 3, 130, 5120, 1, 4, 10240, 9,
+                  70, 2560, 33, 129, 1000, 64, 65, 2304, 17, 200, 5376, 50]
     let i = 0
     while i < shapes.len {
         check_q8(shapes[i], shapes[i + 1], shapes[i + 2])

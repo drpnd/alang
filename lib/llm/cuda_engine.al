@@ -61,6 +61,7 @@ const CU_STAGE = 67108864       // the bytes of the staging memory for the weigh
 const CU_PART_MAX = 134217728   // the most bytes of the pieces of the attention
 const CU_Q6K_PAD = 224          // a Q6_K block on the GPU
 const CU_LOGIT_PIECE = 4096     // the logits a block of k_logits takes
+const CU_TC_MIN = 16            // from this many tokens, q8 products on the tensor cores
 
 // The kinds of the source of k_wq8 (cuda_kernels.cu).
 const CU_SRC_BF16 = 0
@@ -78,6 +79,7 @@ let g_cuk_q8: i64 = 0
 let g_cuk_wq8: i64 = 0
 let g_cuk_q8k: i64 = 0
 let g_cuk_mm_q8: i64 = 0
+let g_cuk_mm_q8_tc: i64 = 0
 let g_cuk_mm_q40: i64 = 0
 let g_cuk_mm_q4k: i64 = 0
 let g_cuk_mm_q6k: i64 = 0
@@ -297,6 +299,7 @@ fn cu_kernels() {
     mut g_cuk_wq8 = cuda_kernel(m, "k_wq8")
     mut g_cuk_q8k = cuda_kernel(m, "k_q8k")
     mut g_cuk_mm_q8 = cuda_kernel(m, "k_mm_q8")
+    mut g_cuk_mm_q8_tc = cuda_kernel(m, "k_mm_q8_tc")
     mut g_cuk_mm_q40 = cuda_kernel(m, "k_mm_q40")
     mut g_cuk_mm_q4k = cuda_kernel(m, "k_mm_q4k")
     mut g_cuk_mm_q6k = cuda_kernel(m, "k_mm_q6k")
@@ -321,6 +324,7 @@ fn cu_kernels() {
     cu_prof_name(g_cuk_wq8, "k_wq8")
     cu_prof_name(g_cuk_q8k, "k_q8k")
     cu_prof_name(g_cuk_mm_q8, "k_mm_q8")
+    cu_prof_name(g_cuk_mm_q8_tc, "k_mm_q8_tc")
     cu_prof_name(g_cuk_mm_q40, "k_mm_q40")
     cu_prof_name(g_cuk_mm_q4k, "k_mm_q4k")
     cu_prof_name(g_cuk_mm_q6k, "k_mm_q6k")
@@ -493,7 +497,10 @@ fn cu_mm(dst: i64, dstride: i64, m: i64, x: i64, xstride: i64, n: i64) {
         mut g_cua[6] = cols
         mut g_cua[7] = n
         mut g_cua[8] = dstride
-        if form == MF_Q8 {
+        if form == MF_Q8 && n >= CU_TC_MIN {
+            // many tokens: on the tensor cores, the same bits
+            cu_go(g_cuk_mm_q8_tc, (rows + 63) / 64, (n + 31) / 32, 1, CU_THREADS, 9)
+        } else if form == MF_Q8 {
             cu_go(g_cuk_mm_q8, gx, gy, 1, CU_THREADS, 9)
         } else {
             cu_go(g_cuk_mm_q40, gx, gy, 1, CU_THREADS, 9)
