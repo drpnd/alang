@@ -17,6 +17,10 @@ alang is a data flow programming language with a self-hosting compiler.
     builds with the solver's answers (proved checks left out);
     `--verify` runs Z3 itself and builds with its answers; `--test`
     runs the `test fn`s of a file, each in a process of its own.
+    A function or a node says `needs(linux, mlx, "ssd")` for what its
+    host must have (`selfhost/parser/needs.al`): the compiler carries it
+    through the calls to the nodes of a graph, and each daemon checks it
+    against what its machine has (`lib/host.al`).
     Every program has the prelude (`selfhost/parser/prelude.al`):
     `Option<T>`, `Result<T, E>` and a few functions on them; a program
     that calls `format("n = {n}")` also gets the functions `__fmt_...`
@@ -151,7 +155,9 @@ every push.
   `run_qemu_tests.sh`
 - `lib/tests/run.sh` (libraries; `lib/tests/run.sh [PORT] json tls` runs
   the tests named; the test programs read their commands with
-  `lib/tests/input.al`), `dfvm/daemon/tests/run.sh` (dfvmd)
+  `lib/tests/input.al`), `dfvm/daemon/tests/run.sh` (dfvmd), and
+  `dfvm/daemon/tests/mixed.sh SSH_HOST`: one graph over this machine and
+  another one of another system (a Mac and a Linux server), by hand
 - `lib/llm/tests/run.sh`: the LLM library: its engines (the CPU's, and
   the GPU's where MLX is) on a tiny model of every family against
   Hugging Face's transformers, its tokenizers

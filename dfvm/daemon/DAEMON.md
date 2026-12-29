@@ -34,7 +34,7 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
       [--silence N] [--wait N] [--record MIB] [--read N]
       [--connections N] [--per-address N] [--store DIR]
-      [--net | --relay] [--hidden]
+      [--has LABELS] [--mlx DIR] [--net | --relay] [--hidden]
 dfvmd join CODE [--dir DIR]
 ```
 
@@ -54,6 +54,8 @@ dfvmd join CODE [--dir DIR]
 | `--connections` | 128 | how many connections may be open at once (2 to 4096) |
 | `--per-address` | 16 | how many of them one address may have that have not shown the token, once half of them are open (1 to 4096) |
 | `--store` | `ALANG_STORE`, else `~/.alang/store` | the folder of the store of objects, which the programs of the daemon share with it (see "The store") |
+| `--has` | | labels of this machine for the needs of nodes, words with commas: `ssd,a100` (see "Hosts that fit") |
+| `--mlx` | `mlx` next to `dfvm-as`, when it is there | the folder that `tools/mlx/build.sh --daemon DIR` made: programs whose extern fns need MLX are linked with it, and the daemon has the word `mlx` (see "Hosts that fit") |
 | `--net` | | be a node of the overlay network that `dfvmd join` has joined (see "The overlay network") |
 | `--relay` | | `--net`, and a relay of the network too (its certificate needs the role `relay`) |
 | `--hidden` | | give the map of the network no address: other nodes come through a relay |
@@ -116,11 +118,11 @@ on.
 
 | Request | Answer |
 |---|---|
-| `GET /v1` | `{"name":"dfvmd","system":"linux","processor":"x86-64","cpus":2,"runs":0,"max_runs":8,"max_seconds":600,"max_bytes":16777216}` |
+| `GET /v1` | `{"name":"dfvmd","system":"linux","processor":"x86-64","cpus":2,"runs":0,"max_runs":8,"max_seconds":600,"max_bytes":16777216,"has":["linux","x86_64","fuse","ssd"]}`: `has` are the words of "Hosts that fit" |
 | `POST /v1/programs` with the DFVM assembly as the body | 201 `{"id":ID}`, or 200 when the daemon has the program; 400 `{"error":...,"messages":...}` with the messages of the assembler, which calls the text `program` |
 | `GET /v1/programs/ID` | 200 when the daemon has the program, or 404 |
 | `DELETE /v1/programs/ID` | forgets it |
-| `POST /v1/programs/ID/run?arg=A&arg=B&seconds=N` with the standard input as the body | runs it, see below; 503 when `--runs` programs run |
+| `POST /v1/programs/ID/run?arg=A&arg=B&seconds=N` with the standard input as the body | runs it, see below; 503 when `--runs` programs run; 409 `{"error":...,"lacks":"ssd","has":...}` when the program needs what this machine lacks ("Hosts that fit") |
 | `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N,"standby":[...],"direct":true,"replicas":N}` | runs its graph on several hosts, see "Graphs over several hosts" |
 | `GET /v1/graphs/KEY/lines?from=N`, `DELETE /v1/graphs/KEY` | for a graph with a standby: goes on with its answer, and stops it; see "A graph that outlives its daemon" |
 | `GET /v1/runs` | `{"runs":[{"run":7,"program":ID,"ms":1200}]}` |
@@ -160,9 +162,11 @@ curl -N -H "$T" -X POST "http://127.0.0.1:3386/v1/programs/ID/run?arg=5"
 
 Every run is a process of its own, so a crash ends that run and nothing
 else. The program gets the name `program` and the arguments, its input, an
-environment with one variable (`ALANG_STORE`, the folder of the daemon's
-store of objects; a part of a graph also has the address of the daemon
+environment with the variables `ALANG_STORE`, the folder of the daemon's
+store of objects (a part of a graph also has the address of the daemon
 and a key, by which it asks for objects of other daemons: "The store"),
+and `ALANG_HAS`, the words of the machine (with `ALANG_FUSE_RELAY` on
+macOS, the relay of `lib/fuse.al`: "Hosts that fit"),
 no other open files (not the connections of other
 clients either, also when the daemon has more than 1024 descriptors), and
 the folder `DIR/files`.
@@ -316,6 +320,9 @@ at that moment still gets the reason.
 
 Functions of a page (`extern fn`) that a node on a daemon calls end its
 part with status 126 and a message: they are there only in the page.
+Those of `lib/web.al` say `needs(web)`, so a node that calls one is
+refused on a daemon at the start ("Hosts that fit"); so is a node that
+calls MLX on a daemon without it.
 
 All parts must see the same graph, so the program may not decide by its
 host which nodes and edges there are. The limits are 32 hosts, 1024 nodes
@@ -324,6 +331,69 @@ and edges of a graph that stands in another one (`SYNTAX.md`, "Graphs in
 graphs") are nodes and edges of the one graph that runs, with names like
 `stage.square` and `stage#1.mid`, and count for these limits; `@HOST/` in
 front of such a graph is the host of its nodes that name none.
+
+### Hosts that fit
+
+The same DFVM text runs on every daemon of a graph, and each translates
+it with its own `dfvm-as`, which writes the system calls of its machine:
+`write` is 4 with `svc #0x80` on macOS on aarch64, 1 with `syscall` on
+Linux on x86-64 (`dfvm/ASSEMBLY.md`, "System calls by name"). So a node
+runs on a Mac and on Linux alike, and values cross between them in one
+form. What runs only where the host has something says so in the
+program, `needs(...)` of a function or a node (`SYNTAX.md`, "The hosts
+that a node needs"):
+
+```
+extern fn amx_matmul(a: i64, b: i64) (r: i64) needs(mlx)    // lib/mlx.al
+fn save(t: Tile) (r: i64) needs(linux, "ssd") { ... }
+
+graph main {
+    frames() |> @gpu/infer |> @nas/save |> @workers[]/shade[needs(x86_64)] |> show
+}
+```
+
+A daemon knows its machine by the words of `lib/host.al`, and `GET /v1`
+shows them as `has`:
+
+| Word | The daemon has it |
+|---|---|
+| `macos`, `linux`, `freebsd` | its system |
+| `aarch64`, `x86_64` | its processor |
+| `fuse` | `lib/fuse.al` can mount here: on Linux `/dev/fuse` that its user may open and `fusermount3`, on FreeBSD `/dev/fuse`, on macOS the relay of `tools/fuse` |
+| `mlx` | `--mlx DIR`, or a folder `mlx` next to its `dfvm-as`, that `bash tools/mlx/build.sh --daemon DIR` made on a Mac with Apple silicon: a program whose extern fns need `mlx` is assembled for the C library and linked with MLX (`DIR/link`), and its nodes run on the GPU |
+| labels | `--has ssd,a100`: what the compiler cannot see, a disk, a card, a room |
+
+A page has `web` and `wasm`.
+
+The description of the graph has what each node needs (`"needs"`), and
+the hub sends the needs of the nodes of a part with its request. A daemon
+that lacks one refuses the part before anything of it runs (409, with
+`lacks` and `has`), and so does the hub for its own parts and for pages:
+
+- A host outside groups that does not fit ends the graph at its start;
+  the last line names the nodes and what they need:
+  `{"error":"infer needs mlx, which http://192.0.2.7:3386 lacks (it has linux,x86_64,fuse)","host":"gpu",...}`.
+- A host of a group that does not fit is lost for good, and the others
+  do the work: `{"host":"workers[0]","lost":"shade needs x86_64, which this daemon lacks (it has macos,aarch64,mlx)","moved":0}`.
+  When no host of the group fits, the graph ends: `no host of this group
+  is left: ...`. In the overlay network, `net:group:gpu` is every node of
+  the group, and those that do not fit are left out the same way.
+- A run (`/v1/programs/ID/run`) of a program without a graph whose `main`
+  needs what the machine lacks gets 409; `dfvm-as` itself refuses one
+  whose needs name another system or processor.
+
+The programs that a daemon runs get its words in `ALANG_HAS`, so
+`host_has("ssd")` of `lib/host.al` holds in them, and on macOS
+`ALANG_FUSE_RELAY`, since their environment has no `HOME`. A graph that
+runs as one program checks its nodes against what its machine has at the
+start.
+
+`dfvm/daemon/tests/mixed.sh SSH_HOST` runs one graph over this machine and
+another one reached through ssh, of another system: with a Mac hub and a
+Linux x86-64 daemon, the node that needs Linux ran there, the one that
+needs macOS on the Mac, the Mac was left out of a group whose node needs
+x86-64, and a graph with each node on the other machine was refused at
+its start.
 
 ### Groups of hosts
 

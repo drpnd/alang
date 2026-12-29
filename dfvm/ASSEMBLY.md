@@ -126,6 +126,7 @@ a signed 64-bit integer.
 | `.export @NAME TYPE ... : TYPE` | Lets the host call the function `@NAME` of this file. |
 | `.file "PATH"` | The code that follows comes from the alang file PATH (a string as in `push_str`, escapes included). Its line is not known until the next `.line`. |
 | `.line N` | The code that follows comes from line N of the file of the last `.file`; 0 is no line. |
+| `.needs @NAME NEEDS` | What a host must have for the function `@NAME`: words with commas and bars, `linux|freebsd,ssd` (see "What a host must have"). |
 
 Globals may be declared anywhere outside or inside functions; the compiler
 writes them all at the top.
@@ -451,12 +452,19 @@ and the names without `__` that the compiler turns into builtins
 | 190 | `clz` | 191 | `ctz` | 192 | `os_getpid` |
 | 193 | `os_proc_usage` | 194 | `os_mkdir` | 195 | `os_rename` |
 | 196 | `os_rmdir` | 197 | `os_readdir` | 198 | `os_create_new` |
-| 199 | `os_flock` | | | | |
+| 199 | `os_flock` | 200 | `target_has` | 201 | `os_getuid` |
+| 202 | `os_getgid` | 203 | `os_setsid` | 204 | `os_kill` |
+| 205 | `os_chdir` | 206 | `os_getrlimit` | 207 | `os_setitimer` |
+| 208 | `os_fcntl` | 209 | `os_ioctl` | 210 | `os_link` |
+| 211 | `os_fstat` | 212 | `os_wait_try` | 213 | `os_unmount` |
+| 214 | `os_sigmask` | 215 | `socket_shutdown` | 216 | `socket_sendmsg` |
+| 217 | `socket_recvmsg` | | | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
-one more system call by name; 169 to 173, 177 to 182 and 192 to 199 are
-system calls by name too, and 174 to 176 builtins of the runtime made of them (see "System calls
-by name"). The
+one more system call by name; 169 to 173, 177 to 182, 192 to 199 and 201
+to 217 are system calls by name too, and 174 to 176 builtins of the
+runtime made of them (see "System calls by name"). 200, `target_has`, is
+what the program has (see "What a host must have"). The
 builtins from 80 to 99, 140, 143, 144 and 168 are threads, atomic
 memory, the parallel loop, the close of channels, the workers of a
 scheduler, waiting for descriptors and the memory of a channel given
@@ -795,6 +803,21 @@ one more column there.
 | `os_readdir` | directory open to read, address of the room, bytes, address of 8 bytes | the bytes written, 0 at the end | the next entries of the directory, as many as fit, in the `struct dirent` of the system: `getdirentries64` on macOS (the name at +21, its length in 2 bytes at +18, its kind at +20; the room must hold an entry with the longest name, 1048 bytes), `getdents64` on Linux (the name at +19 ended by a zero byte, the kind at +18), `getdirentries` on FreeBSD (the name at +24, its length at +20, the kind at +18); the length of each entry is at +16 on all three, and the kinds are the same (4 a directory, 8 a file, 10 a link, 0 not known). macOS and FreeBSD write where they got to at the 8 bytes. `lib/os.al` reads the three (`os_dir_next`) |
 | `os_create_new` | path, permissions | file | `open` with `O_WRONLY`, `O_CREAT` and `O_EXCL`: a new file, or `-17` (`EEXIST`) when there is one at the path, also when two programs try at once |
 | `os_flock` | file, how (1 shared, 2 alone, 8 none; 4 more: do not wait) | 0 | `flock`, a lock on the whole file; the same numbers on every system |
+| `os_getuid`, `os_getgid` | none | the user, the group | `getuid`, `getgid` |
+| `os_setsid` | none | the number of the new session | `setsid`: a session and a group of processes of its own; an error for the leader of a group |
+| `os_kill` | process (`-N`: the group N, 0: this group), signal | 0 | `kill`; on macOS with its third argument 1, the POSIX way. The numbers of the signals are those of the system (`SIGTSTP` 18 on macOS and FreeBSD, 20 on Linux) |
+| `os_chdir` | path | 0 | `chdir`: another working folder |
+| `os_getrlimit` | resource, address of 16 bytes | 0 | `getrlimit`: the limit now and the highest; the numbers of the resources are those of the system (`RLIMIT_NOFILE` 8 on macOS and FreeBSD, 7 on Linux) |
+| `os_setitimer` | which, address of the new 32 bytes, address for the old (0: none) | 0 | `setitimer` |
+| `os_fcntl` | file, command, value | what the command gives | `fcntl`; the commands are those of the system (`F_GETFD` 1, `F_DUPFD` 0 on all; `F_GETPATH` 50 on macOS only) |
+| `os_ioctl` | file, request, address | what the request gives | `ioctl`; the requests are those of the system |
+| `os_link` | path, new path | 0 | `link`: a second name of the file, an error when there is a file at the new path; `linkat` on aarch64 Linux |
+| `os_fstat` | file, address of 256 bytes | 0 | `fstat`, in the `struct stat` of the system (`fstat64` on macOS, that of FreeBSD 12): the size at +96 on macOS, +48 on Linux, +72 on FreeBSD |
+| `os_wait_try` | process, address of 4 bytes | the number of the process that ended, 0 while it runs | `wait4(process, address, WNOHANG, 0)`, `os_wait` that does not wait |
+| `os_unmount` | path, flags | 0 | `unmount`; `umount2` on Linux. The flags are those of the system (`MNT_FORCE` 524288 on macOS and FreeBSD, 1 on Linux) |
+| `os_sigmask` | how, address of the set (0: none), address for the old one (0: none) | 0 | `sigprocmask`; `rt_sigprocmask` with sets of 8 bytes on Linux. How and the sets are those of the system (`SIG_BLOCK` 1 on macOS and FreeBSD, 0 on Linux; 4 bytes on macOS, 16 on FreeBSD) |
+| `socket_shutdown` | socket, how (0 receiving, 1 sending, 2 both) | 0 | `shutdown`: the other end reads the end of what comes |
+| `socket_sendmsg`, `socket_recvmsg` | socket, address of the message, flags | bytes | `sendmsg`, `recvmsg`, with the `struct msghdr` of the system (control messages: descriptors over a socket of the machine) |
 | `os_proc_usage` | process, address of 296 bytes | 0 | macOS only: what the kernel counts for the process (`proc_info` with `PROC_INFO_CALL_PIDRUSAGE` and `RUSAGE_INFO_V4`: the `rusage_info_v4` of `proc_pid_rusage`), among it the instructions that the processor ran for the program at +248 and the cycles it took at +256, all its threads together. The other systems have no such call: there the result is not 0 and nothing is written (`lib/perf.al` reads the two numbers) |
 
 Every result is negative when the call failed, as for `syscall`. The
@@ -830,6 +853,10 @@ What the assembler writes for each system:
 | `setitimer`, `sigreturn` (for `--profile`) | 83, 184 | 103, (the kernel's own code returns) | 38, 15 (`rt_sigreturn`) | |
 | `mkdir`, `rename`, `rmdir` | 136, 128, 137 | 34 (`mkdirat`), 38 (`renameat`), 35 (`unlinkat`) | 83, 82, 84 | 136, 128, 137 |
 | the entries of a directory, `flock` | 344 (`getdirentries64`), 131 | 61 (`getdents64`), 32 | 217 (`getdents64`), 73 | 554 (`getdirentries`), 131 |
+| `getuid`, `getgid`, `setsid`, `kill` | 24, 47, 147, 37 | 174, 176, 157, 129 | 102, 104, 112, 62 | 24, 47, 147, 37 |
+| `chdir`, `getrlimit`, `ioctl`, `link` | 12, 194, 54, 9 | 49, 163, 29, 37 (`linkat`) | 80, 97, 16, 86 | 12, 194, 54, 9 |
+| `fstat`, `unmount`, `sigprocmask` | 339 (`fstat64`), 159, 48 | 80, 39 (`umount2`), 135 (`rt_sigprocmask`) | 5, 166 (`umount2`), 14 (`rt_sigprocmask`) | 551, 22, 340 |
+| `shutdown`, `sendmsg`, `recvmsg` | 134, 28, 27 | 210, 211, 212 | 48, 46, 47 | 134, 28, 27 |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
 | Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
 | Flags of `open` in `os_create_new` | 2561 | 193 | 193 | 2561 |
@@ -846,7 +873,50 @@ What the assembler writes for each system:
 `wait4` and `dup2` (iOS does not let an app start processes); those of
 `os_mkdir`, `os_rename`, `os_rmdir`, `os_readdir` and `os_flock` are
 `mkdir`, `rename`, `rmdir`, `__getdirentries64` (which `readdir` of the
-C library calls) and `flock`.
+C library calls) and `flock`, and those of 201 to 217 the functions of
+their names (`getuid`, ..., `unmount`, `sigprocmask`, `shutdown`,
+`sendmsg`, `recvmsg`).
+
+A call that has no name is left to `syscall` with its number, which is
+that of one system: a library chooses it by `target_os` (as `lib/proc.al`
+does for `close_range`, `getcwd` and `prctl`), and the compiler warns on
+`__syscall` with a number written there unless the function says its
+system in `needs(...)` or the call is inside an `if` of `__target_os()`
+(`SYNTAX.md`, "The hosts that a node needs").
+
+### What a host must have
+
+A function of alang may say what the host of a node that calls it must
+have (`SYNTAX.md`, "The hosts that a node needs"). The compiler writes it
+for two things that the assembler and a daemon read:
+
+```
+.extern @amx_matmul i64 i64 : i64
+.needs @amx_matmul mlx
+.needs @main linux|freebsd,ssd
+```
+
+- `.needs @NAME NEEDS` behind the `.extern` of an extern fn that says
+  `needs(...)`. When its functions are linked in (an object file, the C
+  library, a page; not with `--host-stubs`, which gives them bodies), the
+  program has what they need: the builtin `target_has` (200) gives those
+  words, `"mlx"` in a program of `tools/mlx/build.sh`, `""` without such
+  functions. The assembler reads the `.needs` lines before the program
+  and writes `push_str` of the words in place of each `call_builtin
+  target_has 0`; bytecode calls no extern fn and gets `""`.
+- `.needs @main NEEDS` for a program without a graph whose `main` needs
+  something, with the functions that it calls. A need that names systems
+  or processors only must name those of the target, or the assembler
+  refuses the program: `dfvm-as: the program needs linux|freebsd, and
+  this is not the target (--target and the processor)`. A daemon refuses
+  to run a program whose need it lacks (`dfvm/daemon/DAEMON.md`, "Hosts
+  that fit").
+
+NEEDS are the words of `lib/host.al` with a comma between two that must
+both hold and a bar between alternatives: `macos`, `linux`, `freebsd`,
+`web`, `aarch64`, `x86_64`, `wasm`, `fuse`, `mlx` and labels of small
+letters, digits and `. _ -`. The needs of the nodes of a graph are in its
+description (`graph_needs`, `"needs"` of a node), not in `.needs` lines.
 
 Three builtins of the runtime (`selfhost/dfvm_rt.al`) are made of
 these, with the differences between the systems taken away:

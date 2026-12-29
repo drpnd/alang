@@ -62,6 +62,7 @@ The files in the order the compiler works:
 | `deadlock.al` | the check for graphs that wait for ever |
 | `repeat.al` | the globals that the nodes of a graph share, and whether a graph gives the same output in every run |
 | `memo.al` | the store in a graph: nodes that say `memo` (the rules that make the same value give the same result, the id of the program, a SHA-256 of its texts) and the sources and sinks of names of the store, for `lib/graph_store.al` |
+| `needs.al` | the hosts that a node needs: `needs(...)` of functions and nodes, carried through the calls (the facts of `repeat.al`, with the guards of `if host_has` and `if __target_os()`), checked for one host, `graph_needs` and the `.needs` lines; the warning on `__syscall` with a number |
 | `secrets.al` | the check that time does not depend on a secret |
 | `prove.al` | the proof obligations of contracts for an SMT solver (`--emit-vc`) |
 | `parser.al` | the command line and `main` |
@@ -140,6 +141,15 @@ functions after it (`dfvm_as/base.al`), and its code: in `dfvm_rt.al` when it ca
 `dfvm_rt_embed.sh`), else in the `..._builtin` functions of `aarch64.al`,
 `x86_64.al` and `wasm.al`. Describe it in `dfvm/ASSEMBLY.md` and
 `docs/guide/builtins.md`.
+
+**A new system call by name.** A builtin as above, and in
+`dfvm_as/systems.al` a `SYS_NAME` with its number on each system
+(`os_nr`: macOS, aarch64 Linux, x86-64 Linux, FreeBSD) and its case in
+`os_call` (which arguments, and the values that differ), its function of
+C in `os_cname` of `dfvm_as/aarch64.al` (`os_cint` when it gives 64
+bits), and its number of arguments in the list of `wasm.al`, where it
+fails with -38. Add its row to the table of numbers in
+`dfvm/ASSEMBLY.md` ("System calls by name").
 
 **A new error message.** Every part of the parser ends in `unexpected` or
 `expect_op`; the type pass reports with `error_at(line, message, name)`.

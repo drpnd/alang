@@ -25,6 +25,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 | `time.al` | clocks |
 | `sys.al` | the system and the processor the program runs on, random bytes |
 | `target.al` | the numbers of the systems and processors by name (`TARGET_LINUX`), for libraries that differ between them |
+| `host.al` | what this machine is and has, in the words of `needs(...)`: `host_has("mlx")`, `host_words`, and whether needs hold (`host_lacks`); `lib/graph.al` and `dfvmd` check the needs of nodes with it |
 | `proc.al` | start programs, wait for them, stop them |
 | `spawn.al` | coroutines whose memory goes back at their end |
 | `msg.al` | messages, blocks of bytes that coroutines hand to each other |

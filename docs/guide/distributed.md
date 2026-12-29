@@ -187,6 +187,72 @@ another server) may happen twice. The hub and hosts outside groups are
 not protected by groups: when one is lost, the graph ends, unless it has a
 standby.
 
+## Hosts that fit: Mac and Linux, MLX, FUSE
+
+The daemons of one graph may be different machines: a Mac with Apple
+silicon, a Linux server with x86-64. Each daemon translates the same DFVM
+text with its own assembler, which writes the system calls of its
+machine, so a node runs on either. What runs only where the host has
+something says so with `needs(...)`, behind the results of a function or
+in the brackets of a node:
+
+<!-- check: run env="ALANG_HAS=ssd" -->
+```alang
+import "lib/host.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n { chan_send(out, i) }
+}
+
+// a disk that only some machines have: a label of dfvmd --has
+fn save(x: i64) (r: i64) needs("ssd") { mut r = x }
+
+fn shade(x: i64) (r: i64) {
+    mut r = x * 2
+    // the GPU where there is one: a call inside if host_has does not count
+    if host_has("mlx") { mut r = r + 0 }
+}
+
+fn show(x: i64) { println(x) }
+
+graph main {
+    numbers(3) |> @disk/save |> @workers[]/shade |> show
+}
+```
+
+```output
+0
+2
+4
+```
+
+- The words are the systems `macos`, `linux`, `freebsd` and `web`, the
+  processors `aarch64` and `x86_64`, `fuse` and `mlx`, and labels in
+  quotes, which the user of a daemon gives it: `dfvmd --has ssd`. `A | B`
+  is one of them: `needs(linux | freebsd)`.
+- The compiler follows the calls of a node: a node that calls a function
+  of `lib/mlx.al` (they say `needs(mlx)`) needs `mlx`, one that calls
+  `lib/web.al` needs `web`, a page. A call inside `if host_has("mlx")`
+  (`lib/host.al`) or an `if` of `__target_os()` does not count, so code
+  that chooses at run time runs anywhere.
+- Two needs that no host has at once are an error at compile time:
+  `macos` and `linux` in one node, or on the nodes of one host.
+- Each daemon says what it has (`GET /v1`: `"has":["linux","x86_64",
+  "fuse","ssd"]`), and refuses a part whose nodes need more before any of
+  it runs. A host outside groups that does not fit ends the graph at its
+  start, with the node and what it needs; on a group the host is left out
+  and the others do the work.
+- Run as a program, the graph checks its nodes here at the start: without
+  `ALANG_HAS=ssd` the sample above ends with `graph main: save needs ssd,
+  which this machine lacks`.
+
+For MLX on a daemon, `bash tools/mlx/build.sh --daemon ~/.alang/bin/mlx`
+on a Mac with Apple silicon makes the folder that `dfvmd` (next to it)
+uses: programs whose nodes call MLX are linked with it and run on the GPU.
+A daemon whose programs mount file systems finds FUSE itself.
+`bash dfvm/daemon/tests/mixed.sh HOST` runs a graph over this machine
+and another one reached with ssh, a Mac and a Linux server.
+
 ## A copy for every value on a group
 
 `spawn NAME` ([a graph for every value](concurrency.md#a-graph-for-every-value-spawn))
@@ -482,6 +548,8 @@ at about 310 MB/s between two daemons of one M5 Max.
   seconds for it), input while a program runs, and calls
   of `export fn`s on a daemon are not there yet.
 - Nodes on a daemon cannot call functions of a page (`extern fn`): the
-  part ends with status 126.
+  part ends with status 126; those of `lib/web.al` say `needs(web)`, and
+  the graph is refused at its start
+  ([hosts that fit](#hosts-that-fit-mac-and-linux-mlx-fuse)).
 - Programs run with all rights of the daemon's user: no sandbox
   ([install](install.md#dfvmd-who-may-use-it)).

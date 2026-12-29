@@ -2122,6 +2122,10 @@ reduce.al:2: requires does not hold
   function, and the compiler does not look into it
   ([memo](concurrency.md#calls-that-are-remembered-memo)); the functions
   of `lib/store.al` that read objects say it.
+- `needs(linux, "ssd")` in the same place says what the host of a node
+  that calls the function must have: a system, a processor, `fuse`,
+  `mlx`, or a label of the daemon
+  ([hosts that fit](distributed.md#hosts-that-fit-mac-and-linux-mlx-fuse)).
 - The words are names elsewhere: a program with a function or a variable
   `assert`, `old`, `requires` keeps it.
 

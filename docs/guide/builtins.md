@@ -208,9 +208,23 @@ programs; these work in the interpreter too):
 | `__os_rename(from, to)` | 0 | a new name in one step; what was at `to` is replaced |
 | `__os_rmdir(path)` | 0 | an empty directory is gone |
 | `__os_readdir(fd, p, n, place)` | bytes written, 0 at the end | the next entries of the directory open at `fd`, in the format of the system; `os_dir_next` of `lib/os.al` reads them |
+| `__os_getuid()`, `__os_getgid()` | the user, the group | |
+| `__os_setsid()` | the new session | a session and a group of processes of its own (`setsid`) |
+| `__os_kill(pid, sig)` | 0 | a signal for the process, `-pid` for its group (`kill`); the numbers of signals are the system's |
+| `__os_chdir(path)` | 0 | another working folder |
+| `__os_getrlimit(which, p)` | 0 | a limit, 16 bytes at `p` (`getrlimit`); the numbers are the system's (`RLIMIT_NOFILE` 8 on macOS and FreeBSD, 7 on Linux) |
+| `__os_setitimer(which, new, old)` | 0 | a timer of the process (`setitimer`) |
+| `__os_fcntl(fd, cmd, v)`, `__os_ioctl(fd, req, p)` | what they give | `fcntl`, `ioctl`; the commands and requests are the system's |
+| `__os_link(from, to)` | 0 | a second name of a file, an error when `to` is there |
+| `__os_fstat(fd, p)` | 0 | what the system knows of the file, in its `struct stat` (256 bytes are enough) |
+| `__os_wait_try(pid, p)` | `pid`, or 0 while it runs | `__os_wait` that does not wait |
+| `__os_unmount(path, flags)` | 0 | `unmount`, `umount2` on Linux |
+| `__os_sigmask(how, set, old)` | 0 | the signals that wait (`sigprocmask`); how and the sets are the system's |
+| `__socket_shutdown(fd, how)` | 0 | no more receiving (0), sending (1) or both (2) |
+| `__socket_sendmsg(fd, m, flags)`, `__socket_recvmsg(fd, m, flags)` | bytes | with the `struct msghdr` of the system: descriptors over a socket |
 | `__poll(fds, count, ms)` | how many are ready | `struct pollfd` entries of 8 bytes |
 | `__fcntl_set_nonblock(fd)` | 0 | makes reads and writes not wait |
-| `__syscall(nr, args...)` | what the kernel returns | the numbers of one system; the program then runs only there |
+| `__syscall(nr, args...)` | what the kernel returns | the numbers of one system: the compiler warns unless the function says `needs(linux)` (or another system) or the call is in an `if` of `__target_os()` |
 
 `os_args()` gives the arguments of the program, the slice that `main`
 takes as `args: [string]` ([language](language.md#a-program)).
@@ -291,6 +305,7 @@ calls ([libraries](libraries.md#networks)).
 | `__mem_peak()` | the most memory the program has held at once, in bytes |
 | `__target_os()` | 0 macOS, 1 Linux, 2 FreeBSD, 3 web |
 | `__target_cpu()` | 0 aarch64, 1 x86-64, 2 web |
+| `__target_has()` | what the linked extern fns need: `"mlx"` in a program of `tools/mlx/build.sh`, else `""`; `host_has("mlx")` of `lib/host.al` asks it |
 | `__cpu_count()` | the processors the program may use |
 
 All of them work on every system, iOS and the web. Measure time with

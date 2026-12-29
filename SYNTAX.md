@@ -431,6 +431,17 @@ They are marked `(* planned *)`, and the compiler rejects them.
             | "state"                   (* "The state of a node" *)
             | "memo"                    (* "The store in a graph" *)
             | "fail" ":" ( "stop" | "skip" | "restart" "(" expression "," expression ")" | identifier )
+            | needs                     (* "The hosts that a node needs" *)
+
+    needs =
+            "needs" "(" need ( "," need )* ")"
+
+    need =
+            needword ( "|" needword )*
+
+    needword =                          (* macos linux freebsd web aarch64
+                                           x86_64 wasm fuse mlx, or a label *)
+            identifier | string
 
     (* FUNCTION / COROUTINE *)
 
@@ -474,8 +485,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
             | "secret" identifier { "," identifier }   (* parameters *)
             | "decreases" expression    (* a whole number *)
             | "repeatable"              (* "The store in a graph" *)
-            (* requires, ensures, invariant, decreases, secret and
-               repeatable are words only here *)
+            | needs                     (* "The hosts that a node needs" *)
+            (* requires, ensures, invariant, decreases, secret,
+               repeatable and needs are words only here *)
 
     fndef =
             [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ]
@@ -491,7 +503,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             (* self first: a value of the type, or self: *Self, its address *)
 
     externdef =
-            "extern" "fn" identifier funcargs [ retval ] [ "repeatable" ]
+            "extern" "fn" identifier funcargs [ retval ] ( "repeatable" | needs )*
 
     crdef =
             "coro" identifier [ generic_params ] funcargs [ retval ]
@@ -680,10 +692,10 @@ in one place only (`region` and `spawn` before a block or a node,
 `kernel` and `test` before `fn`, `const` before a name at the top of a file,
 `impl` before a type at the top of a file, `self` and `Self` in an impl
 block ("Methods"),
-`requires`, `ensures`, `decreases`, `secret` and `repeatable`
+`requires`, `ensures`, `decreases`, `secret`, `repeatable` and `needs`
 after the results of a function, `invariant` and `decreases` after the
-condition of a `while`, `ordered`, `by`, `state`, `memo` and `fail` in the
-brackets of a node,
+condition of a `while`, `ordered`, `by`, `state`, `memo`, `fail` and
+`needs` in the brackets of a node,
 `node`, `type`, `as`, `export`), and the names of `make`, `free`, `view`,
 `frame` ("Kernel functions"),
 `assert`, `old` ("Contracts") and `public` ("Secrets and time").
@@ -1103,6 +1115,8 @@ the program's own changes nothing.
   Started as a program, all nodes run in this process and the names do not
   matter. A `dfvmd` runs them on other daemons and in pages
   (`dfvm/daemon/DAEMON.md`, "Graphs over several hosts").
+- A node that needs something of its host says so with `needs(...)`, and
+  so do the functions that it calls ("The hosts that a node needs" below).
 - `@HOST[]/NODE` runs the node on every host of a group, and any of them may
   be lost while the graph runs: the others do its work, and each result
   comes once. Such a node reads one edge; it keeps nothing from one value
@@ -1868,6 +1882,71 @@ connection with a coroutine of its own is a graph of two nodes:
   `graph_threads(n)` sets how many.
 - `spawn` is a word only in front of a name on the same line: `spawn(x)`
   and `a |> spawn |> b` are a node of the name `spawn`.
+
+#### The hosts that a node needs
+
+Each daemon runs the same DFVM text and writes the system calls of its
+own machine (`dfvm/ASSEMBLY.md`, "System calls"), so a node runs on a Mac
+and on Linux alike. Some code runs only where the host has something: the
+GPU of a Mac through MLX, file systems in user space, the functions of a
+page, a system call of one system, a disk or a card that only some
+machines have. A function says so behind its results, a node in its
+brackets:
+
+    extern fn amx_matmul(a: i64, b: i64) (r: i64) needs(mlx)   // lib/mlx.al
+    fn mount_tiles(dir: string) (r: i64) needs(fuse) { ... }
+    fn cpu_temp() (r: i64) needs(linux) { mut r = __syscall(...) }
+
+    graph main {
+        frames() |> @gpu/infer |> @nas/save |> watch[needs("ssd")] |> sink("stdout")
+    }
+
+- The words: the systems `macos`, `linux`, `freebsd` and `web` (a page),
+  the processors `aarch64`, `x86_64` and `wasm`, `fuse` (file systems in
+  user space can be mounted, `lib/fuse.al`) and `mlx` (the program has the
+  functions of MLX, `lib/mlx.al`: a Mac with Apple silicon). A label in
+  quotes, `"ssd"`, is a word that a daemon gets from its user
+  (`dfvmd --has ssd`), of small letters, digits and `. _ -`. `A | B` is one
+  of them, a comma between two needs says both: `needs(linux | freebsd,
+  "ssd")`. Another word, a word in quotes and `needs()` are errors.
+- A node needs what its brackets say and what its code needs, with the
+  functions that it calls (a closure, a function of `map(F)` and the
+  handlers of a route too, and for `spawn` of a graph the nodes of that
+  graph). `infer` above calls `amx_matmul` and needs `mlx`.
+- A call inside an `if` that asks the host first does not count, so code
+  that chooses at run time runs anywhere: `if host_has("mlx") { ... }`
+  (`lib/host.al`, also `!host_has(...)` and its `else`, and `&&`), and an
+  `if` that compares `__target_os()` or `__target_cpu()` (both ways).
+  `lib/llm` runs its engine of the GPU so: a node that runs a model needs
+  no host with MLX.
+- Needs that no host has at once are an error: those of one node
+  (`a node needs what no host has at once (macos,linux): b`), and those of
+  the nodes of one host of a graph (`the nodes of the host far need what no
+  host has at once: a needs linux; b needs macos`). `mlx` is macOS on
+  aarch64, `web` WebAssembly, and a page mounts nothing.
+- `__syscall(N, ...)` with a number written there calls one system: the
+  number means another call on the others. The compiler warns unless the
+  function says its system in `needs(...)` or the call is inside an `if`
+  of `__target_os()`; the calls of every system have names
+  (`dfvm/ASSEMBLY.md`, "System calls").
+
+The function of the graph tells `lib/graph.al` what each node needs
+(`graph_needs`), and the description of the graph has it for the daemon:
+`"needs":"linux|freebsd,ssd"`. A daemon checks the needs of the nodes of
+each part against what its machine has before anything of it runs: a host
+outside groups that lacks one ends the graph at its start, with the node
+and what it needs; on a group the host is left out and the others do the
+work (`dfvm/daemon/DAEMON.md`, "Hosts that fit"). Started as a program, a
+graph checks every node here at its start:
+
+    graph main: twice needs linux, which this machine lacks (it has macos,aarch64,fuse)
+
+A program without a graph has the needs of `main` in its DFVM text
+(`.needs @main`): `dfvm-as` refuses it for a target of another system or
+processor, and a daemon whose machine lacks a need refuses to run it.
+`__target_has()` is the words that the extern fns of the program need
+whose functions are linked in (not stubs of `--host-stubs`): `"mlx"` in a
+program that `tools/mlx/build.sh` builds, `""` elsewhere.
 
 #### The live view
 
@@ -3854,6 +3933,11 @@ arguments, so that a node of a graph that says `memo` may call it ("The
 store in a graph"):
 
     extern fn blur(pixels: [f32], width: i64) (r: i64) repeatable
+
+`needs(...)` behind it says what the host of a node that calls it must
+have: `extern fn amx_matmul(a: i64, b: i64) (r: i64) needs(mlx)` in
+`lib/mlx.al`, `needs(web)` for the functions of a page in `lib/web.al`
+("The hosts that a node needs").
 
 On the web (`dfvm-as --exec --target=web`, see "The web" in
 `dfvm/ASSEMBLY.md`) JavaScript gets and gives its own values: a string
