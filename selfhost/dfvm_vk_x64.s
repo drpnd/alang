@@ -1956,8 +1956,6 @@ vec_matvec_q4k_avx2:
     vpsrlw ymm14, ymm14, 15         # 1 in every word
     CONST4 xmm13, 0x3F3F3F3F
     CONST4 xmm12, 0x03030303
-    CONST4 xmm11, 0x77800000        # 2^112
-    CONST4 xmm10, 0x00007FFF
 4:
     vxorps xmm0, xmm0, xmm0
     mov r10, rdx
@@ -1990,14 +1988,8 @@ vec_matvec_q4k_avx2:
     vpaddd xmm2, xmm2, xmm3
     vphaddd xmm2, xmm2, xmm2        # S, M
     vcvtdq2ps xmm2, xmm2
-    # d and dmin: the bits of the half floats moved into place, times 2^112
-    vpmovzxwd xmm3, qword ptr [rsi]
-    vpand xmm5, xmm3, xmm10
-    vpslld xmm5, xmm5, 13
-    vmulps xmm5, xmm5, xmm11
-    vpsrld xmm3, xmm3, 15
-    vpslld xmm3, xmm3, 31
-    vpor xmm5, xmm5, xmm3
+    # d and dmin (F16C: exact, and no f32 below the normal numbers)
+    vcvtph2ps xmm5, qword ptr [rsi]
     vbroadcastss xmm3, dword ptr [r10 + 288]
     vmulps xmm5, xmm5, xmm3         # d * e, dmin * e
     vmulps xmm5, xmm5, xmm2
@@ -2071,6 +2063,38 @@ vec_matvec_q4k_avx2:
     Q4K_SCALE_SSE (2 * \c + 1)
     Q4K_16_SSE xmm12, (64 * \c + 32)
     Q4K_16_SSE xmm13, (64 * \c + 48)
+.endm
+
+# the half floats in the low 16 bits of the lanes of \h as f32 in \d,
+# exact, with no arithmetic on f32 below the normal numbers (an x86
+# processor takes long for such): a normal number by its bits moved into
+# place, one below the normal numbers as its 10 bits made f32 times
+# 2^-24; \h is changed; uses eax, xmm9 to xmm13 (an infinity or NaN
+# becomes a large number)
+.macro F16_SSE d h
+    CONST4_SSE xmm12, 0x00007FFF
+    movdqa xmm9, \h
+    pand xmm9, xmm12                # the magnitude
+    movdqa \d, xmm9
+    pslld \d, 13
+    CONST4_SSE xmm12, 0x38000000    # 112 << 23
+    paddd \d, xmm12                 # a normal number
+    CONST4_SSE xmm12, 0x000003FF
+    movdqa xmm10, xmm9
+    pand xmm10, xmm12
+    cvtdq2ps xmm10, xmm10
+    CONST4_SSE xmm12, 0x33800000    # 2^-24
+    mulps xmm10, xmm12              # one below the normal numbers
+    psrld xmm9, 10
+    pxor xmm11, xmm11
+    pcmpeqd xmm9, xmm11             # the exponent is 0
+    pand xmm10, xmm9
+    pandn xmm9, \d
+    por xmm9, xmm10
+    movdqa \d, xmm9
+    psrld \h, 15
+    pslld \h, 31
+    por \d, \h
 .endm
 
 # a constant of 4 bytes in every lane of \x: uses eax
@@ -2152,15 +2176,7 @@ vec_matvec_q4k_sse2:
     # d and dmin
     movd xmm2, dword ptr [rsi]
     punpcklwd xmm2, xmm14
-    CONST4_SSE xmm12, 0x00007FFF
-    CONST4_SSE xmm13, 0x77800000
-    movdqa xmm3, xmm2
-    pand xmm3, xmm12
-    pslld xmm3, 13
-    mulps xmm3, xmm13
-    psrld xmm2, 15
-    pslld xmm2, 31
-    por xmm3, xmm2
+    F16_SSE xmm3, xmm2
     movss xmm2, dword ptr [r10 + 288]
     shufps xmm2, xmm2, 0
     mulps xmm3, xmm2
@@ -2183,8 +2199,9 @@ vec_matvec_q4k_sse2:
 
 # --------------------------------------------------- processor check
 #
-# Routine 13: 2 in eax when the processor has AVX2 and the system saves
-# the ymm registers, else 1.  The code in front of the two bodies of a
+# Routine 13: 2 in eax when the processor has AVX2 and F16C (the half
+# floats of vec_matvec_q4k) and the system saves the ymm registers, else
+# 1.  The code in front of the two bodies of a
 # kernel calls it once and keeps the answer in the data of the file (see
 # x64_vk_routine in dfvm_as.al).  It runs with the arguments of a kernel
 # in their registers and so keeps rdi, rsi, rdx, rcx, r8 and rbx (cpuid
@@ -2208,6 +2225,11 @@ vk_cpu_check:
     and eax, 6
     cmp eax, 6
     jne 9f
+    # F16C: bit 29 of ecx (with AVX2 on every processor, but asked)
+    mov eax, 1
+    cpuid
+    test ecx, 0x20000000
+    jz 9f
     # AVX2: leaf 7, bit 5 of ebx
     mov eax, 7
     xor ecx, ecx
