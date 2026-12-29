@@ -281,6 +281,8 @@ struct GraphNode {
     merr: i64,          //   1 for a function that gives a Result
     needs: string,      // what its host must have, in the words of
                         // lib/host.al ("macos,aarch64,mlx"), or 0
+    local: string,      // why it needs here, the machine that starts the
+                        // graph ("__os_open in load_rows"), or 0
     keeps: i64,         // a coroutine of the program that keeps nothing
                         // from one value to the next (the compiler says
                         // so, graph_keeps): 1 + the number of the

@@ -44,6 +44,15 @@
 // graph ".needs @main NEEDS", which the assembler compares with its
 // target and a daemon with what it has.
 //
+// Files, sockets and processes stay on the machine that starts the graph
+// (the host here): a node whose code opens a file, a socket or a process,
+// mounts, or uses the store (nd_local_name), and a source or a sink of the
+// library at another place than stdout, needs the word here, which only
+// that machine has.  The call that makes it so goes with the needs to
+// graph_needs, as the third argument ("__os_open in load_rows"), for what
+// a daemon says when such a node is on another host; on a group of hosts
+// it is an error at once.  Printing is no such call: a daemon passes it on.
+//
 // __syscall(N, ...) with N a number is a call of one system: a warning,
 // unless the function says the system in its needs or the call is inside
 // an if of __target_os() (nd_syscall).
@@ -52,11 +61,21 @@ const NEED_LABEL = 0        // the kinds of words (nd_word_kind)
 const NEED_SYSTEM = 1
 const NEED_PROCESSOR = 2
 const NEED_FOUND = 3
+const NEED_HERE = 4         // here: the machine that starts the graph
 const NEED_NONE = -1
 
-let g_nd_fix: i64 = 0       // the calls graph_needs that are written, 24
+let g_nd_fix: i64 = 0       // the calls graph_needs that are written, 32
 let g_nd_nfix: i64 = 0      //   bytes each: the graph, the node and the
-let g_nd_fix_cap: i64 = 0   //   string of the call, which nd_after_types sets
+let g_nd_fix_cap: i64 = 0   //   two strings of the call, the needs and why
+                            //   it needs here, which nd_after_types sets
+let g_nd_wlast: i64 = 0     // nd_write: the second string of its call
+let g_nd_why: string = 0    // nd_walk: the first call that keeps the code
+                            //   here, a text ("os_open in load_rows"),
+                            //   or 0
+let g_nd_user: i64 = 0      // nd_walk: the last function of the program
+let g_nd_entry: i64 = 0     //   on the way (not of lib/), and the first
+                            //   one of lib/ that the way goes into from
+                            //   it, or 0
 let g_nd_seen: i64 = 0      // nd_walk: by function, its stamp and how many
 let g_nd_stamp: i64 = 0     //   words its guard had
 let g_nd_out: string = 0    // nd_walk: the needs found, a text
@@ -70,6 +89,7 @@ fn nd_word_kind(w: string) (r: i64)
     if my_str_eq(w, "macos") + my_str_eq(w, "linux") + my_str_eq(w, "freebsd") + my_str_eq(w, "web") > 0 { mut r = NEED_SYSTEM }
     if my_str_eq(w, "aarch64") + my_str_eq(w, "x86_64") + my_str_eq(w, "wasm") > 0 { mut r = NEED_PROCESSOR }
     if my_str_eq(w, "fuse") + my_str_eq(w, "mlx") > 0 { mut r = NEED_FOUND }
+    if my_str_eq(w, "here") == 1 { mut r = NEED_HERE }
 }
 
 // 1 when s is a label: 1 to 32 small letters, digits and . _ -, the first
@@ -120,7 +140,7 @@ fn parse_needs() (r: string)
             if cur_type() == TK_IDENT {
                 mut w = cur_val()
                 if nd_word_kind(w) == NEED_NONE {
-                    mut e = error_at(line, "needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, or a label in quotes", w)
+                    mut e = error_at(line, "needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes", w)
                 }
                 mut ok = 1
             } else if cur_type() == TK_STR {
@@ -133,7 +153,7 @@ fn parse_needs() (r: string)
                 mut ok = 1
             }
             if ok == 0 {
-                mut e = unexpected("needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, or a label in quotes")
+                mut e = unexpected("needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes")
                 mut alt = 0
                 mut go = 0
             } else {
@@ -308,6 +328,8 @@ fn nd_walk(f: i64, guard: string) (r: i64)
     let v: i64 = 0
     let seen: i64 = 0
     let n: i64 = 0
+    let user: i64 = 0
+    let entry: i64 = 0
     mut r = 0
     if f > 0 && g_nd_depth < 512 {
         mut n = nd_guard_n(guard)
@@ -315,6 +337,14 @@ fn nd_walk(f: i64, guard: string) (r: i64)
         if seen < 0 || (seen >> 16) != g_nd_stamp || n < (seen & 65535) - 1 {
             mut r = eg_mput(g_nd_seen, f, (g_nd_stamp << 16) + n + 1)
             mut g_nd_depth = g_nd_depth + 1
+            mut user = g_nd_user
+            mut entry = g_nd_entry
+            if path_has(file_of(__mem_load(g_ast_line + f * 8)), "lib/") == 0 {
+                mut g_nd_user = f
+                mut g_nd_entry = 0
+            } else if g_nd_entry == 0 {
+                mut g_nd_entry = f
+            }
             mut r = nd_add(nd_own(f), guard)
             if g_rp_head != 0 {
                 mut p = eg_mget(g_rp_head, f)
@@ -323,10 +353,24 @@ fn nd_walk(f: i64, guard: string) (r: i64)
                     if __mem_load(p + 8) == RP_CALL {
                         mut v = __mem_load(p + 16)
                         mut r = nd_walk(v, nd_guard_join(guard, __mem_load(p + 32)))
+                    } else if __mem_load(p + 8) == RP_IO && g_nd_why == 0 {
+                        // files, sockets and processes stay here; what
+                        // lib/host.al looks at to say what this machine
+                        // has, any host may ask
+                        mut v = __mem_load(p + 16)
+                        if nd_local_name(v) == 1 && path_has(file_of(__mem_load(g_ast_line + f * 8)), "lib/host.al") == 0 {
+                            // the call of the program that leads to it:
+                            // "os_open in load_rows"
+                            mut g_nd_why = v
+                            if g_nd_entry != 0 { mut g_nd_why = ast_val(g_nd_entry) }
+                            if g_nd_user != 0 && ast_kind(g_nd_user) != ND_CLOSURE { mut g_nd_why = str_join(str_join(g_nd_why, " in "), ast_val(g_nd_user)) }
+                        }
                     }
                     mut p = __mem_load(p + 24)
                 }
             }
+            mut g_nd_user = user
+            mut g_nd_entry = entry
             mut g_nd_depth = g_nd_depth - 1
         }
     }
@@ -339,7 +383,44 @@ fn nd_begin() (r: i64)
     if g_nd_seen == 0 { mut g_nd_seen = eg_mnew() }
     mut g_nd_stamp = g_nd_stamp + 1
     mut g_nd_out = ""
+    mut g_nd_why = 0
+    mut g_nd_user = 0
+    mut g_nd_entry = 0
     mut r = 0
+}
+
+// 1 for a builtin of files, sockets and processes that keeps a node on the
+// machine that starts the graph (rp_io_name says which builtins are I/O):
+// it opens, reads or changes a file, a directory, a socket or a process,
+// or mounts.  Those that say what this run is (its number, its user, its
+// limits, its use of the processor), the bytes of chance, a pair of
+// sockets in the process, and waits for a descriptor (which came from
+// one of the others) are not among them.
+fn nd_local_name(name: string) (r: i64)
+{
+    mut r = rp_io_name(name)
+    if my_str_eq(name, "__os_getpid") + my_str_eq(name, "__os_getuid") + my_str_eq(name, "__os_getgid") + my_str_eq(name, "__os_getrlimit") > 0 { mut r = 0 }
+    if my_str_eq(name, "__os_rusage") + my_str_eq(name, "__os_proc_usage") + my_str_eq(name, "__os_entropy") + my_str_eq(name, "__mem_peak") > 0 { mut r = 0 }
+    if my_str_eq(name, "__os_sigmask") + my_str_eq(name, "__os_setitimer") + my_str_eq(name, "__socket_pair") > 0 { mut r = 0 }
+    if my_str_eq(name, "__poll") + my_str_eq(name, "__io_wait") + my_str_eq(name, "__io_wait_until") + my_str_eq(name, "__fcntl_set_nonblock") > 0 { mut r = 0 }
+}
+
+// A source or a sink of the library (kind PART_SOURCE or PART_SINK) whose
+// place is the expression a: at another place than stdout it stays here.
+fn nd_place(kind: i64, a: i64) (r: i64)
+{
+    let what: string = "source("
+    mut r = 0
+    if kind == PART_SINK { mut what = "sink(" }
+    if g_nd_why == 0 {
+        if a > 0 && ast_kind(a) == ND_STR {
+            if my_str_eq(ast_val(a), "stdout") == 0 {
+                mut g_nd_why = str_join(str_join(str_join(str_join(what, "\""), ast_val(a)), "\""), ")")
+            }
+        } else {
+            mut g_nd_why = str_join(what, "a place that is a value)")
+        }
+    }
 }
 
 // The code of the node nd of a graph (as rp_node_code finds it) into
@@ -364,6 +445,10 @@ fn nd_node_code(nd: i64, depth: i64) (r: i64)
             if __mem_load(hands + j * 8) != 0 { mut r = nd_walk(gp_function(__mem_load(hands + j * 8)), 0) }
             mut j = j + 1
         }
+    } else if kind == PART_SOURCE || kind == PART_SINK {
+        mut a = 0
+        if __mem_load(nd + GN_ARGS) != 0 { mut a = gp_arg(__mem_load(nd + GN_ARGS), 0) }
+        mut r = nd_place(kind, a)
     } else if kind > 0 {
         if __mem_load(nd + GN_ARGS) != 0 && kind != PART_DELAY && kind > PART_SINK {
             mut j = 0
@@ -477,40 +562,47 @@ fn nd_masks(text: string) (r: i64)
 fn nd_write(i: i64) (r: i64)
 {
     let f: i64 = 0
+    let w: i64 = 0
     mut r = emit_str("")
-    mut f = nd_write_also(i, r)
-    mut f = emit_call("graph_needs", gp_args(emit_ident(gp_node_var(i)), r, 0))
+    mut w = emit_str("")
+    mut g_nd_wlast = w
+    mut f = nd_write_also(i, r, w)
+    mut f = emit_call("graph_needs", gp_args(emit_ident(gp_node_var(i)), r, w))
     __mem_store(g_ast_line + f * 8, __mem_load(g_gp_node + i * 96 + GN_LINE))
     mut f = gp_stmt(f)
 }
 
 // The needs of node j of the open graph go into the string s of a call
-// graph_needs too: j is a node of a run that is one node (gp_write_chain).
-fn nd_write_also(j: i64, s: i64) (r: i64)
+// graph_needs too, and why it needs here into the string w: j is a node of
+// a run that is one node (gp_write_chain).
+fn nd_write_also(j: i64, s: i64, w: i64) (r: i64)
 {
     if g_nd_nfix >= g_nd_fix_cap {
         if g_nd_fix_cap == 0 {
             mut g_nd_fix_cap = 256
-            mut g_nd_fix = malloc(256 * 24)
+            mut g_nd_fix = malloc(256 * 32)
         } else {
-            mut g_nd_fix = grow_table(g_nd_fix, g_nd_fix_cap * 24)
+            mut g_nd_fix = grow_table(g_nd_fix, g_nd_fix_cap * 32)
             mut g_nd_fix_cap = g_nd_fix_cap * 2
         }
     }
-    __mem_store(g_nd_fix + g_nd_nfix * 24, g_gp_cur)
-    __mem_store(g_nd_fix + g_nd_nfix * 24 + 8, j)
-    __mem_store(g_nd_fix + g_nd_nfix * 24 + 16, s)
+    __mem_store(g_nd_fix + g_nd_nfix * 32, g_gp_cur)
+    __mem_store(g_nd_fix + g_nd_nfix * 32 + 8, j)
+    __mem_store(g_nd_fix + g_nd_nfix * 32 + 16, s)
+    __mem_store(g_nd_fix + g_nd_nfix * 32 + 24, w)
     mut g_nd_nfix = g_nd_nfix + 1
     mut r = 0
 }
 
 // The needs of node i of the graph with the record rec: its brackets and
-// its code.
+// its code, and here when its code keeps it on the machine that starts
+// the graph (why in g_nd_why).
 fn nd_of_node(rec: i64, i: i64) (r: string)
 {
     mut r = nd_begin()
     mut r = nd_add(nd_bracket(rec, i), 0)
     mut r = nd_node_code(__mem_load(rec + 40) + i * 96, 0)
+    if g_nd_why != 0 { mut r = nd_add("here", 0) }
     mut r = g_nd_out
 }
 
@@ -527,19 +619,28 @@ fn nd_after_types() (r: i64)
     let nd: i64 = 0
     let t: string = 0
     let s: i64 = 0
+    let w: i64 = 0
     let texts: i64 = 0
+    let whys: i64 = 0
     mut r = 0
     while g < g_gp_graphs {
         mut rec = g_gp_graph + g * 256
         mut n = __mem_load(rec + 48)
         mut texts = malloc(n * 8 + 8)
+        mut whys = malloc(n * 8 + 8)
         mut i = 0
         while i < n {
             mut nd = __mem_load(rec + 40) + i * 96
             mut t = nd_of_node(rec, i)
             __mem_store(texts + i * 8, t)
+            __mem_store(whys + i * 8, g_nd_why)
             if __byte_load(t, 0) != 0 && nd_masks(t) == 0 {
                 mut r = error_at(__mem_load(nd + GN_LINE), str_join(str_join("a node needs what no host has at once (", t), ")"), __mem_load(nd))
+            }
+            if g_nd_why != 0 && (__mem_load(nd + GN_FLAGS) & NODE_GROUP) != 0 {
+                mut r = error_at(__mem_load(nd + GN_LINE), str_join(str_join("files, sockets, processes and the store stay on the machine that starts the graph, and a node on a group of hosts runs on others (", g_nd_why), ")"), __mem_load(nd))
+            } else if nd_in("here", t) == 1 && (__mem_load(nd + GN_FLAGS) & NODE_GROUP) != 0 {
+                mut r = error_at(__mem_load(nd + GN_LINE), "a node that needs here runs on the machine that starts the graph, not on a group of hosts", __mem_load(nd))
             }
             mut i = i + 1
         }
@@ -547,13 +648,16 @@ fn nd_after_types() (r: i64)
         // into the calls graph_needs of this graph
         mut k = 0
         while k < g_nd_nfix {
-            if __mem_load(g_nd_fix + k * 24) == g {
-                mut i = __mem_load(g_nd_fix + k * 24 + 8)
-                mut s = __mem_load(g_nd_fix + k * 24 + 16)
+            if __mem_load(g_nd_fix + k * 32) == g {
+                mut i = __mem_load(g_nd_fix + k * 32 + 8)
+                mut s = __mem_load(g_nd_fix + k * 32 + 16)
+                mut w = __mem_load(g_nd_fix + k * 32 + 24)
                 mut t = __mem_load(texts + i * 8)
                 mut g_nd_out = ast_val(s)
                 mut r = nd_add(t, 0)
                 put_val(s, g_nd_out + 0)
+                // the first node of a run that keeps it here says why
+                if __byte_load(ast_val(w), 0) == 0 && __mem_load(whys + i * 8) != 0 { put_val(w, __mem_load(whys + i * 8)) }
             }
             mut k = k + 1
         }

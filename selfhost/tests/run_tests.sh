@@ -7894,13 +7894,13 @@ else
     FAIL=$((FAIL + 1))
 fi
 compile_fails "needs_unknown_word" 'fn f() (r: i64) needs(linx) { mut r = 1 }
-fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, or a label in quotes: linx'
+fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes: linx'
 compile_fails "needs_word_in_quotes" 'fn f() (r: i64) needs("mlx") { mut r = 1 }
 fn main() (r: i64) { mut r = f() }' 'line 1: this is a word of needs, written without quotes: mlx'
 compile_fails "needs_bad_label" 'fn f() (r: i64) needs("Big Disk") { mut r = 1 }
 fn main() (r: i64) { mut r = f() }' 'line 1: a label of needs has 1 to 32 small letters, digits and . _ -: Big Disk'
 compile_fails "needs_empty" 'fn f() (r: i64) needs() { mut r = 1 }
-fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, or a label in quotes, not: )'
+fn main() (r: i64) { mut r = f() }' 'line 1: needs takes macos, linux, freebsd, web, aarch64, x86_64, wasm, fuse, mlx, here, or a label in quotes, not: )'
 compile_fails "needs_of_a_while" 'fn f(x: i64) (r: i64) { while x > 0 needs(linux) { mut x = x - 1 } mut r = x }
 fn main() (r: i64) { mut r = f(1) }' 'line 1: requires, ensures, secret and needs stand after the results of a function, before its {'
 compile_fails "needs_node_conflict" "$NEEDS_PRE"'
@@ -7920,6 +7920,53 @@ graph main { rows(3) |> b[needs(linux), needs(fuse)] |> show }' 'a node says nee
 compile_only "needs_extern_and_repeatable" 'extern fn host_op(x: i64) (r: i64) needs(mlx) repeatable
 extern fn host_op2(x: i64) (r: i64) repeatable needs("gpu")
 fn main() (r: i64) { mut r = 0 }'
+# files, sockets, processes and the store stay on the machine that starts
+# the graph: here
+compile_fails "here_on_a_group" "$NEEDS_PRE"'
+import "lib/os.al"
+fn load(x: i64) (r: i64) { mut r = os_open("/etc/hosts") + x }
+graph main { rows(3) |> @workers[]/load |> show }' 'line 6: files, sockets, processes and the store stay on the machine that starts the graph, and a node on a group of hosts runs on others (os_open in load): load'
+compile_fails "here_said_on_a_group" "$NEEDS_PRE"'
+fn calm(x: i64) (r: i64) needs(here) { mut r = x }
+graph main { rows(3) |> @workers[]/calm |> show }' 'line 5: a node that needs here runs on the machine that starts the graph, not on a group of hosts: calm'
+compile_fails "here_sink_on_a_group" "$NEEDS_PRE"'
+graph main { rows(3) |> @workers[]/sink("file:/tmp/out") }' 'stay on the machine that starts the graph, and a node on a group of hosts runs on others (sink("file:/tmp/out")): sink'
+compile_and_run "here_runs_alone" "$NEEDS_PRE"'
+import "lib/os.al"
+fn load(x: i64) (r: i64) needs(here) { mut r = x * 2 }
+graph main { rows(3) |> @far/load |> show }' '0 2 4'
+TOTAL=$((TOTAL + 1))
+printf '%s\n' "$NEEDS_PRE"'
+import "lib/os.al"
+fn load(x: i64) (r: i64) {
+    let fd: i64 = os_open("/etc/hosts")
+    mut r = x
+    if fd >= 0 { os_close(fd) }
+}
+fn calm(x: i64) (r: i64) needs(here) { mut r = x }
+fn asks(x: i64) (r: i64) {
+    mut r = x
+    if host_has("fuse") { mut r = x + 1 }
+}
+fn says(x: i64) (r: i64) { println(x) mut r = x }
+graph main {
+    rows(3) |> @far/load |> @far/calm |> @far/asks |> @far/says |> sink("stdout")
+    source("file:/etc/hosts") |> show
+}' > "$TMPDIR/here_graph.al"
+if build_exe "$TMPDIR/here_graph.al" "$TMPDIR/here_graph" "$TMPDIR/here_graph.log" \
+    && "$TMPDIR/here_graph" --graph > "$TMPDIR/here_graph.json" \
+    && grep -q '"name":"load","host":"far","copies":1,"needs":"here","local":"os_open in load"' "$TMPDIR/here_graph.json" \
+    && grep -q '"name":"calm","host":"far","copies":1,"needs":"here",' "$TMPDIR/here_graph.json" \
+    && ! grep -q '"name":"asks",[^}]*needs' "$TMPDIR/here_graph.json" \
+    && ! grep -q '"name":"says",[^}]*needs' "$TMPDIR/here_graph.json" \
+    && ! grep -q '"name":"sink",[^}]*needs' "$TMPDIR/here_graph.json" \
+    && grep -q '"name":"source","host":"here","copies":1,"needs":"here","local":"source(\\"file:/etc/hosts\\")"' "$TMPDIR/here_graph.json"; then
+    echo "PASS: here_graph_description"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: here_graph_description"
+    FAIL=$((FAIL + 1))
+fi
 compile_warns "needs_syscall_number" 'fn f() (r: i64) { mut r = __syscall(20) }
 fn main() (r: i64) { mut r = f() }' "__syscall with a number is a call of one system" yes
 compile_warns "needs_syscall_in_if" 'fn f() (r: i64) {

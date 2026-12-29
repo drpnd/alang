@@ -14,6 +14,12 @@
 //                      not with stubs (dfvm-as --host-stubs)
 //   labels      the words of the variable ALANG_HAS, which a daemon gives
 //               the programs that it runs (dfvmd --has ssd,a100)
+//   here        the machine that starts the graph: files, sockets,
+//               processes and the store stay there.  A program that its
+//               user starts is here; one that a daemon runs is here when
+//               that daemon runs the graph or the program for its client
+//               (ALANG_HAS has the word), not when it runs a part of the
+//               graph of another daemon
 //
 // Needs are a text of these words: a comma between two that must both
 // hold, a bar between two of which one must: "linux|freebsd,fuse,ssd".
@@ -38,6 +44,7 @@ const HOST_LABEL = 0            // a word of ALANG_HAS or --has
 const HOST_SYSTEM = 1
 const HOST_PROCESSOR = 2
 const HOST_FOUND = 3            // fuse, mlx: what the host finds
+const HOST_HERE = 4             // here: the machine that starts the graph
 const HOST_NOWORD = -1          // no word: empty, too long, other bytes
 
 // The longest word.
@@ -89,6 +96,8 @@ fn host_kind(w: [u8]) (kind: i64) {
         mut kind = HOST_PROCESSOR
     } else if host_is(w, "fuse") || host_is(w, "mlx") {
         mut kind = HOST_FOUND
+    } else if host_is(w, "here") {
+        mut kind = HOST_HERE
     }
 }
 
@@ -249,18 +258,29 @@ fn host_has(word: string) (yes: bool) {
         }
     } else if kind == HOST_LABEL {
         mut yes = host_label(w)
+    } else if kind == HOST_HERE {
+        mut yes = host_here()
     }
 }
 
+// true when this program runs on the machine that starts its graph: it was
+// started by its user (no ALANG_HAS), or ALANG_HAS has the word here.
+fn host_here() (yes: bool) {
+    let has = host_env("ALANG_HAS")
+    mut yes = true
+    if has != 0 { mut yes = host_in(host_bytes("here"), host_bytes(has)) }
+}
+
 // What holds here for this program, as words with commas in b: the
-// system, the processor, fuse and mlx when they hold, and the labels of
-// ALANG_HAS.
+// system, the processor, fuse, mlx and here when they hold, and the labels
+// of ALANG_HAS.
 fn host_words(b: *Buf) {
     buf_str(b, host_system())
     buf_byte(b, ',')
     buf_str(b, host_processor())
     if host_fuse() { buf_str(b, ",fuse") }
     if host_mlx() { buf_str(b, ",mlx") }
+    if host_here() { buf_str(b, ",here") }
     let has = host_env("ALANG_HAS")
     if has != 0 {
         // the labels alone: a word of the system or what is found here

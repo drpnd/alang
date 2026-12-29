@@ -1,11 +1,12 @@
 """Hosts that fit the needs of nodes (DAEMON.md, "Hosts that fit"): what a
 daemon has (GET /v1, --has), parts whose nodes need more are refused
 before the graph starts, a group goes on without the hosts that do not
-fit, and a run of a program whose main needs more is refused.
+fit, a run of a program whose main needs more is refused, and a node that
+opens a file runs on the machine that starts the graph only.
 
-  python3 needs_check.py DFVMD DFVM_AS NEEDS.dfasm NEEDS_MAIN.dfasm PORT
+  python3 needs_check.py DFVMD DFVM_AS NEEDS.dfasm NEEDS_MAIN.dfasm PORT LOCAL.dfasm
 """
-import json, os, subprocess
+import json, os, subprocess, sys
 from daemons import *
 
 hub = Daemon('hub', port)
@@ -17,7 +18,7 @@ about = json.loads(hub.ask('GET', '/v1')[1])
 check('has: the system and the processor', about['has'][:2] == [about['system'], about['processor'].replace('-', '_')], about)
 about2 = json.loads(two.ask('GET', '/v1')[1])
 check('has: the labels', about2['has'][-2:] == ['ssd', 'big'], about2)
-for bad in ['linux', 'Big', 'ssd,,big', 'mlx']:
+for bad in ['linux', 'Big', 'ssd,,big', 'mlx', 'here']:
     p = subprocess.run([dfvmd, '--dir', os.path.join(work, 'bad'), '--port', str(port + 3), '--has', bad],
                        capture_output=True, text=True, timeout=10)
     check(f'--has {bad}: refused', p.returncode == 1 and '--has' in p.stderr, p.stderr)
@@ -53,5 +54,20 @@ s = two.open('POST', f'/v1/programs/{main}/run', headers='Connection: close\r\n'
 d = s.makefile('rb').read()
 s.close()
 check('run: where it fits', d.startswith(b'HTTP/1.1 200') and b'"out":"42\\n"' in d, d)
+
+# files stay on the machine that starts the graph
+local = os.path.abspath(sys.argv[6])
+prog = hub.load(local)
+two.load(local)
+g = Graph(hub, prog, {'disk': 'here', 'calc': two.place}).all()
+check('here: the file on the hub, the rest there', g.end.get('status') == 0 and g.out.split() == ['0', '10', '20'], (g.end, g.out))
+g = Graph(hub, prog, {'disk': 'here', 'calc': 'here'}).all()
+check('here: all on the hub', g.end.get('status') == 0 and g.out.split() == ['1', '11', '21'], (g.end, g.out))
+g = Graph(hub, prog, {'disk': two.place, 'calc': 'here'}).all()
+why = 'load (os_open in load) stays on the machine that starts the graph, where files, sockets, processes and the store are, and %s is another one' % two.place['url']
+check('here: refused on another daemon', why in g.end.get('error', ''), g.end)
+check('here: no value moved', all(e['values'] == 0 for e in g.end['edges']), g.end)
+g = Graph(hub, prog, {'disk': 'join', 'calc': 'here'}).all()
+check('here: refused on a page', 'load (os_open in load) stays on the machine that starts the graph, where files, sockets, processes and the store are, and a page is another one' in g.end.get('error', ''), g.end)
 
 finish('needs_check.py', [hub, two, three])

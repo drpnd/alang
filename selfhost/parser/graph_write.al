@@ -1430,7 +1430,7 @@ fn gp_write_chain(i: i64) (r: i64)
     mut q = nd_write(i)
     mut j = __mem_load(g_gp_fplan + i * 16)
     while j >= 0 {
-        mut f = nd_write_also(j, q)
+        mut f = nd_write_also(j, q, g_nd_wlast)
         mut j = __mem_load(g_gp_fplan + j * 16)
     }
     mut r = gp_stmt(emit_call("graph_in", gp_args(emit_ident(gp_node_var(i)), emit_ident(gp_edge_var(gp_first_edge(nd, 0))), 0)))

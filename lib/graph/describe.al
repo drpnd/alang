@@ -363,12 +363,16 @@ fn graph_node(name: string, host: string, copies: i64, at: i64) (r: i64) {
 }
 
 // What the host of node i must have: needs, in the words of lib/host.al
-// ("macos,aarch64,mlx").  The compiler writes this call for a node that
-// needs something (SYNTAX.md, "The hosts that a node needs").
-fn graph_needs(i: i64, needs: string) (r: i64) {
+// ("macos,aarch64,mlx"), and why it needs here, the machine that starts
+// the graph, when it does: the call of its code or the place of a source
+// that keeps it there ("__os_open in load_rows").  The compiler writes
+// this call for every node (SYNTAX.md, "The hosts that a node needs").
+fn graph_needs(i: i64, needs: string, why: string) (r: i64) {
     let n = graph_n(i)
     mut n.needs = 0
+    mut n.local = 0
     if __byte_load(needs, 0) != 0 { mut n.needs = needs }
+    if __byte_load(why, 0) != 0 { mut n.local = why }
     mut r = 0
 }
 
@@ -629,6 +633,20 @@ fn graph_json_ports(b: *Buf, first: i64) (r: i64) {
     mut r = n
 }
 
+// The text s into the string of JSON in b: \" and \\ for " and \, and
+// a space for any byte below 32.
+fn graph_json_text(b: *Buf, s: string) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    while __byte_load(s, i) != 0 {
+        let c: i64 = __byte_load(s, i)
+        if c == '"' || c == '\\' { mut r = buf_byte(b, '\\') }
+        if c < 32 { mut c = ' ' }
+        mut r = buf_byte(b, c)
+        mut i = i + 1
+    }
+}
+
 // The description of the graph as JSON in the buffer b.
 fn graph_json(b: *Buf) (r: i64) {
     let i: i64 = 0
@@ -673,6 +691,12 @@ fn graph_json(b: *Buf) (r: i64) {
             // it has
             mut r = buf_str(b, ",\"needs\":\"")
             mut r = buf_str(b, n.needs)
+            mut r = buf_byte(b, '"')
+        }
+        if n.local != 0 {
+            // why it stays on the machine that starts the graph
+            mut r = buf_str(b, ",\"local\":\"")
+            mut r = graph_json_text(b, n.local)
             mut r = buf_byte(b, '"')
         }
         if n.mcode != 0 {

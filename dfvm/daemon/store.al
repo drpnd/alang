@@ -243,7 +243,12 @@ fn obj_env(g: *Graph) (r: i64) {
             mut n = 3
         }
     }
-    mut n = n + has_env(r + n * 8)
+    // here, for a run or a part of a graph of this hub (needs.al)
+    let here: i64 = 1
+    if g != 0 {
+        if g.only_part == 1 { mut here = 0 }
+    }
+    mut n = n + has_env(r + n * 8, here)
     __mem_store(r + n * 8, 0)
 }
 

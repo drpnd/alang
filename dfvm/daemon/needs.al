@@ -14,6 +14,17 @@
 // {"error":...,"lacks":"..."}, before anything of it runs: the graph
 // fails at its start, or, on a group, goes on without this host.  The hub
 // does the same for its own parts and for pages (graph.al, hub_fit).
+//
+// Files, sockets, processes and the store stay on the machine that starts
+// the graph: the word here, which the compiler gives a node whose code
+// uses them (the call that does it is "local" in the description).  Only
+// the parts of the hub's own daemon have it; the hub refuses such a node
+// on another daemon or on a page before it asks for the part.  A program
+// that a daemon runs for its own client, alone or as a part of a graph of
+// this hub, has here in ALANG_HAS; a part for the graph of another daemon
+// has not.  An edge whose values are references to objects of the store
+// (Ref<T>, "refs" in the description) names objects of one machine, so
+// it does not go from one daemon to another (hub_refs).
 
 let g_has: *Buf = 0         // the words, "macos,aarch64,fuse,ssd"
 let g_has_labels: i64 = 0   // --has, a string, or 0
@@ -36,7 +47,7 @@ fn has_option(v: i64) (r: i64) {
                 mut r = die("--has: no labels of small letters, digits and . _ - with commas between them: ", v, 0)
             }
             if k != HOST_LABEL {
-                mut r = die("--has: the daemon finds its system, its processor, fuse and mlx itself: ", v, 0)
+                mut r = die("--has: the daemon finds its system, its processor, fuse, mlx and here itself: ", v, 0)
             }
             mut from = i + 1
         }
@@ -160,10 +171,16 @@ fn has_json(b: *Buf) (r: i64) {
 }
 
 // The variables of the environment of a program that say what this
-// machine has: their number (at most 2), each at env + 8 * i.
-fn has_env(env: i64) (r: i64) {
+// machine has: their number (at most 2), each at env + 8 * i.  here is 1
+// when the program runs for a client of this daemon (a run, or a part of
+// a graph of which this daemon is the hub): ALANG_HAS has the word here.
+fn has_env(env: i64, here: i64) (r: i64) {
     mut r = 0
-    __mem_store(env, cat("ALANG_HAS=", buf_ptr(g_has), 0))
+    if here == 1 {
+        __mem_store(env, cat("ALANG_HAS=", buf_ptr(g_has), ",here"))
+    } else {
+        __mem_store(env, cat("ALANG_HAS=", buf_ptr(g_has), 0))
+    }
     mut r = 1
     if g_fuse_relay != 0 {
         __mem_store(env + 8, cat("ALANG_FUSE_RELAY=", g_fuse_relay, 0))
@@ -312,31 +329,56 @@ fn hub_page_has() (r: string) {
 
 // The part p of this daemon (kind 1) or a page (kind 3) has what its nodes
 // need: 1.  Else it is lost for good (on a group the others go on), and
-// 0.  Another daemon checks for itself (has_part).
+// 0.  Another daemon checks for itself (has_part), but a node that needs
+// here the hub refuses there itself: only its own parts have here.
 fn hub_fit(p: *Part) (r: i64) {
     let lack: *Buf = __alloca(24)
+    let mine: *Buf = __alloca(24)
     let has: [u8] = buf_view(g_has)
     let place: string = "this daemon"
     mut r = 1
-    if p.needs != 0 && (p.kind == 1 || p.kind == 3) {
+    if p.needs != 0 && (p.kind == 1 || p.kind == 2 || p.kind == 3) {
+        let e: i64 = buf_init(mine, 64)
+        if p.kind == 1 {
+            mut e = buf_add(mine, has)
+            mut e = buf_str(mine, ",here")
+            mut has = buf_view(mine)
+        }
+        if p.kind == 2 {
+            // what it has, it says itself: here it has not
+            mut has = cs("")
+            mut place = p.url
+        }
         if p.kind == 3 {
             mut has = cs(hub_page_has())
             mut place = "a page"
         }
-        let e: i64 = buf_init(lack, 64)
-        if host_lacks(cs(p.needs), has, lack) > 0 {
+        mut e = buf_init(lack, 64)
+        let n: i64 = 0
+        if p.kind == 2 {
+            if needs_any(cs(p.needs), cs("here")) == 1 {
+                mut e = buf_str(lack, "here")
+                mut n = 1
+            }
+        } else {
+            mut n = host_lacks(cs(p.needs), has, lack)
+        }
+        if n > 0 {
             let why: i64 = hub_unfit_why(p, buf_view(lack), place, has)
             mut e = hub_fail(p, 1, why, 0, 0)
             mut e = cat_free(why)
             mut r = 0
         }
         mut e = buf_free(lack)
+        mut e = buf_free(mine)
     }
 }
 
 // Why the part p does not fit its place: "infer needs mlx, which PLACE
 // lacks (it has linux,x86_64)", with the nodes of p whose needs are among
-// lacks.  A text of its own.
+// lacks.  When it lacks here: "load stays on the machine that starts the
+// graph (__os_open in load_rows: files, sockets, processes and the store
+// are used there only), and PLACE is another one".  A text of its own.
 fn hub_unfit_why(p: *Part, lacks: [u8], place: string, has: [u8]) (r: i64) {
     let g: *Graph = p.gr
     let d: [u8] = buf_view(&g.desc)
@@ -345,6 +387,11 @@ fn hub_unfit_why(p: *Part, lacks: [u8], place: string, has: [u8]) (r: i64) {
     let k: i64 = 0
     let n: i64 = 0
     let e: i64 = buf_init(b, 256)
+    let here: i64 = 0
+    if host_in(cs("here"), lacks) {
+        mut here = 1
+        mut lacks = cs("here")
+    }
     if json_parse(d, desc) > 0 {
         let nodes: i64 = json_member(d, desc, 0, "nodes")
         while nodes >= 0 && k < json_count(desc, nodes) {
@@ -360,6 +407,14 @@ fn hub_unfit_why(p: *Part, lacks: [u8], place: string, has: [u8]) (r: i64) {
                     let name: i64 = hub_string(d, desc, json_member(d, desc, nd, "name"))
                     mut e = buf_str(b, name)
                     mut e = cat_free(name)
+                    let lw: i64 = json_member(d, desc, nd, "local")
+                    if here == 1 && lw >= 0 {
+                        let local: i64 = hub_string(d, desc, lw)
+                        mut e = buf_str(b, " (")
+                        mut e = buf_str(b, local)
+                        mut e = buf_byte(b, ')')
+                        mut e = cat_free(local)
+                    }
                     mut n = n + 1
                 }
                 mut e = cat_free(t)
@@ -371,21 +426,104 @@ fn hub_unfit_why(p: *Part, lacks: [u8], place: string, has: [u8]) (r: i64) {
     if n == 0 {
         mut e = buf_str(b, "its nodes")
     }
-    if n == 1 {
-        mut e = buf_str(b, " needs ")
+    if here == 1 {
+        if n == 1 {
+            mut e = buf_str(b, " stays")
+        } else {
+            mut e = buf_str(b, " stay")
+        }
+        mut e = buf_str(b, " on the machine that starts the graph, where files, sockets, processes and the store are, and ")
+        mut e = buf_str(b, place)
+        mut e = buf_str(b, " is another one")
     } else {
-        mut e = buf_str(b, " need ")
+        if n == 1 {
+            mut e = buf_str(b, " needs ")
+        } else {
+            mut e = buf_str(b, " need ")
+        }
+        mut e = buf_add(b, lacks)
+        mut e = buf_str(b, ", which ")
+        mut e = buf_str(b, place)
+        mut e = buf_str(b, " lacks (it has ")
+        mut e = buf_add(b, has)
+        mut e = buf_str(b, ")")
     }
-    mut e = buf_add(b, lacks)
-    mut e = buf_str(b, ", which ")
-    mut e = buf_str(b, place)
-    mut e = buf_str(b, " lacks (it has ")
-    mut e = buf_add(b, has)
-    mut e = buf_str(b, ")")
     mut e = buf_byte(b, 0)
     mut r = cat(buf_ptr(b), 0, 0)
     mut e = buf_free(b)
     mut e = __release(desc.ptr, desc.len * 8)
+}
+
+// An edge of the graph g whose values are references to objects of the
+// store ("refs" in its description d, the tape desc) between a part of
+// another daemon or a page and another part: a text that says which and
+// why, else 0.  A reference names an object of the store of one machine.
+fn hub_refs(g: *Graph, d: [u8], desc: [i64]) (r: i64) {
+    let edges: i64 = json_member(d, desc, 0, "edges")
+    let nodes: i64 = json_member(d, desc, 0, "nodes")
+    let x: i64 = 0
+    mut r = 0
+    while edges >= 0 && nodes >= 0 && x < json_count(desc, edges) && r == 0 {
+        let ed: i64 = json_item(desc, edges, x)
+        if json_member(d, desc, ed, "refs") >= 0 {
+            // the parts of the nodes that write or read the edge
+            let first: i64 = -1
+            let other: i64 = -1
+            let far: i64 = 0
+            let k: i64 = 0
+            while k < json_count(desc, nodes) {
+                let nd: i64 = json_item(desc, nodes, k)
+                if needs_port(d, desc, nd, "reads", x) == 1 || needs_port(d, desc, nd, "writes", x) == 1 {
+                    let host: i64 = hub_string(d, desc, json_member(d, desc, nd, "host"))
+                    let i: i64 = hub_find_host(g, cs(host))
+                    if i >= 0 {
+                        if hub_part(g, i).kind != 1 {
+                            mut far = 1
+                        }
+                        if first < 0 {
+                            mut first = i
+                        } else if i != first {
+                            mut other = i
+                        }
+                    }
+                    let e: i64 = cat_free(host)
+                }
+                mut k = k + 1
+            }
+            if other >= 0 && far == 1 {
+                let name: i64 = hub_string(d, desc, json_member(d, desc, ed, "name"))
+                let s: [u8] = cs(name)
+                let b = make(Buf)
+                let e: i64 = buf_init(b, 256)
+                mut e = buf_str(b, "the edge ")
+                mut e = buf_add(b, s)
+                mut e = buf_str(b, " goes between the hosts ")
+                mut e = buf_str(b, hub_part(g, first).hosts)
+                mut e = buf_str(b, " and ")
+                mut e = buf_str(b, hub_part(g, other).hosts)
+                mut e = buf_str(b, ", but its values are references to objects of the store, which are in the store of one machine: send the data itself")
+                mut e = buf_byte(b, 0)
+                mut r = cat(buf_ptr(b), 0, 0)
+                mut e = buf_free(b)
+                mut e = cat_free(name)
+            }
+        }
+        mut x = x + 1
+    }
+}
+
+// 1 when the list name ("reads", "writes") of the node nd of the
+// description has the edge x.
+fn needs_port(d: [u8], desc: [i64], nd: i64, name: string, x: i64) (r: i64) {
+    let l: i64 = json_member(d, desc, nd, name)
+    let k: i64 = 0
+    mut r = 0
+    while l >= 0 && k < json_count(desc, l) {
+        if json_int(d, desc, json_item(desc, l, k)) == x {
+            mut r = 1
+        }
+        mut k = k + 1
+    }
 }
 
 // 1 when one of the needs of the text t (with commas between them) is one

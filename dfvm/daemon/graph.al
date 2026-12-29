@@ -3983,6 +3983,15 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
                 mut e = refuse(c, 400, "the needs of a node make no sense")
             }
         }
+        // references to the store stay on one machine (needs.al)
+        if ok == 1 {
+            let why: i64 = hub_refs(g, d, desc)
+            if why != 0 {
+                mut ok = 0
+                mut e = refuse(c, 409, why)
+                mut e = cat_free(why)
+            }
+        }
         let others: i64 = json_member(s, tape, 0, "standby")
         if ok == 1 && others >= 0 {
             mut ok = stand_places(g, c, s, tape, others)
