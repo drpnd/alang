@@ -148,6 +148,7 @@ SHAPES = [
     ('window', window),
     ('merge', lambda v: v == [sum(sq)]),
     ('ordered', lambda v: v == sq),
+    ('one', lambda v: v == sq),
     ('bykey', None),
     ('spawn', lambda v: v == [sum(sq)]),
     ('zip', lambda v: v == [sq[i] * i for i in range(N)]),

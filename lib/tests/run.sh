@@ -86,7 +86,9 @@
 # slices, strings, addresses and enums on edges; graph_yield_check.py for
 # coroutines that yield as nodes, in a program without the import of
 # lib/graph.al; graph_spawn_check.py for spawn, a new coroutine or graph
-# for every value, and for the live view (--graph-live);
+# for every value, and for the live view (--graph-live); graph_order_test.al
+# for copies that keep the order of the values, on more workers than
+# there are processors;
 # graph_checkpoint_check.py for checkpoints of a whole graph, with the
 # programs of graph_checkpoint/ killed at random times; group_check.py
 # for a host of a group), lib/http.al with a server of its own
@@ -136,7 +138,7 @@ esac
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-TESTS="collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
+TESTS="collections json net sha256 ed25519 p256 mldsa cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_order graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
 WEB_TESTS="web_ws web_request"
 if [ $# -gt 0 ]; then
     for t in "$@"; do
@@ -391,6 +393,14 @@ sys.exit(0 if out.endswith(chr(10) + "0" + chr(10)) else 1)' "$WORK/threads_test
             with_web "$t" "$WORK/graph_types_test" "$WORK/records" ;;
         graph_spawn)
             with_web "$t" "$WORK/graph_spawn_test" "$WORK" ;;
+        graph_order)
+            # three runs, each with the 100000 values in their order
+            python3 -c 'import subprocess, sys
+for k in range(3):
+    out = subprocess.run([sys.argv[1]], stdout=subprocess.PIPE, timeout=120).stdout
+    if out != b"100000" + bytes([10]):
+        sys.exit("FAIL: graph_order_test printed %r, not 100000 (-1 - P: the value at the place P was not P)" % out.strip())
+print("graph_order_test: 3 runs of 100000 values in order")' "$WORK/graph_order_test" || failed ;;
         graph_joins)
             check "$t" "$WORK/graph_joins_test" "$WORK" "$((PORT + 31))" ;;
         graph_fail|graph_state)

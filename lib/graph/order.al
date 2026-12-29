@@ -127,7 +127,10 @@ coro graph_oworker(w: *GraphWork, n: *GraphNode) (r: stream<i32>) {
                 }
                 mut got = 0
                 if open == 1 && held == 0 {
-                    mut s = __chan_recv_b(n.room)
+                    // a token, 1: the copies take them at once, and
+                    // chan_recv_b gives 0 when another copy took the one
+                    // that it saw
+                    while __chan_recv_b(n.room) != 1 { }
                     mut held = 1
                 }
                 while got == 0 && open == 1 {

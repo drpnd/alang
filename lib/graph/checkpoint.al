@@ -60,10 +60,11 @@ const GRAPH_CK_GOES = 'W'           // a part: what goes over an edge
 const GRAPH_CK_OBJ = 80             // the bytes of a StoreObj (lib/store.al)
 
 // The words of the scheduler that say whether something runs
-// (selfhost/dfvm_rt.al, "The scheduler": SC_QUEUE_COUNT, SC_BUSY,
-// SC_STARTED, SC_IO_COUNT, SC_WORKERS), and in the record of a worker
-// its count of coroutines in its queue and of its steps (WK_COUNT,
-// WK_STEPS).
+// (selfhost/dfvm_rt.al, "The scheduler": SC_QUEUE, SC_QUEUE_COUNT,
+// SC_BUSY, SC_STARTED, SC_IO_COUNT, SC_WORKERS), and in the record of a
+// worker its count of coroutines in its queue and of its steps
+// (WK_COUNT, WK_STEPS).
+const GRAPH_SC_QUEUE = 24
 const GRAPH_SC_QUEUE_COUNT = 40
 const GRAPH_SC_BUSY = 104
 const GRAPH_SC_STARTED = 112
@@ -74,15 +75,18 @@ const GRAPH_WK_COUNT = 24
 const GRAPH_WK_STEPS = 32
 // The words of a coroutine (CO_WAIT, CO_WAIT_FOR, CO_LINK, CO_SLOTS): why
 // it waits (1 for room in a channel, 2 for a value), for what, its worker
-// while it runs, and its parameters.
+// while it runs (or the next one of the queue that it is in), and its
+// parameters.
 const GRAPH_CO_WAIT = 32
 const GRAPH_CO_WAIT_FOR = 40
 const GRAPH_CO_LINK = 56
 const GRAPH_CO_SLOTS = 72
-// The words of a channel (CH_TAIL, CH_COUNT, CH_SLOTS): where the next
-// value to read is, how many there are, and the slots.
+// The words of a channel (CH_TAIL, CH_COUNT, CH_CLOSED, CH_SLOTS; the
+// first word is how many values it holds): where the next value to read
+// is, how many there are, whether it is closed, and the slots.
 const GRAPH_CH_TAIL = 16
 const GRAPH_CH_COUNT = 24
+const GRAPH_CH_CLOSED = 40
 const GRAPH_CH_SLOTS = 80
 
 let g_gr_ck: string = 0     // the place of the checkpoints, or 0: none
@@ -688,7 +692,12 @@ fn graph_ck_idle(mine: i64) (r: i64) {
     let io: i64 = 0
     if g_gr_part != 0 { mut io = 1 }
     mut r = -1
-    if __atomic_load(q + GRAPH_SC_BUSY) == 1 && __atomic_load(q + GRAPH_SC_QUEUE_COUNT) == 0 && __atomic_load(q + GRAPH_SC_IO_COUNT) == io {
+    if __atomic_load(q + GRAPH_SC_STARTED) == 0 {
+        // one worker, which has no record: the scheduler runs the
+        // coroutines on this thread in turn (rt_sched_run in
+        // selfhost/dfvm_rt.al), and none of them runs while this one does
+        mut r = graph_ck_in_turn(q)
+    } else if __atomic_load(q + GRAPH_SC_BUSY) == 1 && __atomic_load(q + GRAPH_SC_QUEUE_COUNT) == 0 && __atomic_load(q + GRAPH_SC_IO_COUNT) == io {
         let sum: i64 = 0
         let ok: i64 = 1
         for k in 0..__atomic_load(q + GRAPH_SC_STARTED) {
@@ -697,6 +706,31 @@ fn graph_ck_idle(mine: i64) (r: i64) {
             if rec != mine { mut sum = sum + __atomic_load(rec + GRAPH_WK_STEPS) }
         }
         if ok == 1 { mut r = sum }
+    }
+}
+
+// 0 when every coroutine of the shared queue of q, which has all of them
+// but this one when they run in turn, waits for a channel that is still
+// full, or still empty and open; else -1.  (They are not on the waiting
+// lists of their channels then: each one looks again in its turn.)
+fn graph_ck_in_turn(q: i64) (r: i64) {
+    mut r = 0
+    let c: i64 = __mem_load(q + GRAPH_SC_QUEUE)
+    while c != 0 && r == 0 {
+        let why: i64 = __mem_load(c + GRAPH_CO_WAIT)
+        let waits: i64 = 0
+        if __coro_done(c) == 1 {
+            mut waits = 1
+        } else if why == 1 || why == 2 {
+            let ch: i64 = __mem_load(c + GRAPH_CO_WAIT_FOR)
+            if __mem_load(ch + GRAPH_CH_CLOSED) == 0 {
+                let n: i64 = __mem_load(ch + GRAPH_CH_COUNT)
+                if why == 1 && n >= __mem_load(ch) { mut waits = 1 }
+                if why == 2 && n == 0 { mut waits = 1 }
+            }
+        }
+        if waits == 0 { mut r = -1 }
+        mut c = __mem_load(c + GRAPH_CO_LINK)
     }
 }
 

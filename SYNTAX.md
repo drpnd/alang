@@ -1689,8 +1689,9 @@ kill or a reboot of the machine:
 
 - Every `SECONDS` the library takes a checkpoint at a quiet moment: the
   sources hold, and the other nodes take what is on the edges until each
-  one waits between two values. Then nothing runs, and the library takes
-  what the edges hold, the state of each copy of a node that has one,
+  one waits between two values (on one worker, `graph_threads(1)`, too,
+  where the coroutines run in turn). Then nothing runs, and the library
+  takes what the edges hold, the state of each copy of a node that has one,
   what each part of the library keeps (the sum of `reduce`, the window of
   `window`, the values that `zip` holds, ...), and where each source and
   each sink of a file is. The sources go on, and the checkpoint replaces
