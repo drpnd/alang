@@ -255,6 +255,8 @@ fn graph_got(p: i64, len: i64) (r: i64) {
     let count: i64 = __mem_load(p + 8) & 4294967295
     let e: *GraphEdge = 0
     let bad: i64 = 0
+    // checkpoints (checkpoint.al) count the frames that came
+    mut g_gr_fin = g_gr_fin + 1
     if kind == 'S' {
         mut g_gr_run = 1
         if len != g_gr_edges * 8 { mut bad = 1 }
@@ -266,6 +268,9 @@ fn graph_got(p: i64, len: i64) (r: i64) {
     } else if kind == 'W' {
         // every other part has ended well (graph_ends)
         if g_gr_word == 0 || __chan_send(g_gr_word, 1) != 1 { mut bad = 1 }
+    } else if kind == 'I' || kind == 'H' || kind == 'T' || kind == 'L' {
+        // checkpoints (checkpoint.al)
+        mut bad = graph_ck_frame(kind, count, p + 16, len)
     } else if i >= g_gr_edges { mut bad = 1 } else { mut e = &g_gr_edge[i] }
     if e != 0 {
         let came: i64 = e.came

@@ -78,6 +78,9 @@
 //   N   the nodes here have finished, and the part waits for the word W:
 //       it has names of the store to swap when the whole graph has ended
 //       well (sink("store:NAME"), lib/graph_store.al); Z follows the swap
+//   P   checkpoints: the part is quiet (checkpoint.al)
+//   Y   checkpoints: what the part keeps (count 1), or that it is not
+//       quiet any more (count 0)
 //
 // and from it:
 //
@@ -88,6 +91,10 @@
 //   C   count more values may be sent
 //   K   nobody reads this edge any more
 //   W   every other part has ended well: swap the names
+//   I   before S, when the daemon keeps checkpoints: count 1 when the part
+//       runs on the daemon of the hub, and what it kept at the checkpoint
+//       that the graph goes on from, or nothing (checkpoint.al)
+//   H   hold the sources, T say what you keep, L let the sources go on
 //
 // The payload of D and B are the values: 8 bytes each, or for messages 4
 // bytes length, 4 bytes 0, and the bytes with zeros up to a multiple of 8.

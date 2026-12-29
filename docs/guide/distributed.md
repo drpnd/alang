@@ -366,6 +366,34 @@ and it takes part again when it is back.
 answer, what is still lost and what it costs; setting it up is in
 [install](install.md#dfvmd-a-standby).
 
+## Checkpoints: a graph that goes on after a crash
+
+A standby needs a second daemon that follows every step. A cheaper way for
+a long graph is a checkpoint now and then: `"checkpoint"` in the request
+names a file on the machine of the hub, `DIR/checkpoints/NAME`, and
+`"every"` how many seconds lie between two checkpoints (60 without it):
+
+```bash
+curl -s -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
+     -d '{"hosts":{"left":"gpu1","right":"gpu2"},"args":["480"],"seconds":3600,"checkpoint":"nightly","every":60}'
+```
+
+When the hub, another daemon or the machine of one of them crashes, the
+graph stops, and the file stays. The same request, once the daemons are
+back, goes on from it, and says so:
+
+```
+{"checkpoint":41,"from":true}
+```
+
+The rules are those of a program that runs alone
+([checkpoints](concurrency.md#checkpoints-a-long-graph-that-goes-on-after-a-crash)):
+the nodes keep their state in what the library can save, and a sink of a
+file gets each value once. Files and connections stay on the machine of
+the hub: only nodes without `@HOST`, or on `"here"`, may read or write
+them, and the other hosts compute. A page, a standby and `"direct"` do not
+go with checkpoints. `DAEMON.md`, "Checkpoints", has the details.
+
 ## Large data: references to objects
 
 A message has at most 256 MiB, and every value between hosts passes the

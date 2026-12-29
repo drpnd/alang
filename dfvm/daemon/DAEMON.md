@@ -291,8 +291,8 @@ machine (M5 Max) a round trip takes 0.11 ms, a million numbers 0.4 s, and
 messages of 1 MiB go at 310 MB/s; before the connections were encrypted it
 was 530 MB/s.
 
-A part keeps no checkpoints of its graph (`SYNTAX.md`, "Checkpoints"):
-`graph_checkpoint` does nothing there.
+A part does not take `graph_checkpoint` of its program; the request
+says whether the graph has checkpoints ("Checkpoints").
 
 **Failure.** When a part ends before its nodes have finished (a crash,
 `graph_fail`, `__os_exit`), when the time is over, on `DELETE /v1/runs/N`
@@ -637,6 +637,53 @@ silent for a while may come back after its standby took over, without
 knowing it, and the new hub may call it as its own standby: of two daemons
 that have the graph, the one that has taken it over more often goes on
 with it, as the client came to that one later, and the other one stops.
+
+### Checkpoints
+
+With `"checkpoint"` in the request, the hub keeps the state of the graph
+in a file of its own machine every so many seconds, and a graph that a
+crash stopped goes on from there when the client asks for it again:
+
+```json
+{"hosts": {"left": "gpu1", "right": "gpu2"}, "args": ["480"],
+ "checkpoint": "nightly", "every": 60}
+```
+
+- The file is `DIR/checkpoints/NAME` of the hub (`NAME` of letters,
+  digits, `.`, `_` and `-`), and `every` the seconds between two
+  checkpoints (60 without it). Each checkpoint replaces the one before in
+  one step.
+- A checkpoint is taken at a quiet moment, as in a program that runs
+  alone (`SYNTAX.md`, "Checkpoints"): the hub tells every part to hold its
+  sources, and each part says when nothing runs there and each of its
+  nodes is between two values. When all have said so, and nothing has
+  come to them since, the hub takes what its queues hold and asks each
+  part for what it keeps; then it writes the file and lets the sources go
+  on. A value on its way between two hosts, in the queue of the hub or in
+  a part that has not taken or not sent it, is in the file once. With
+  much in flight this takes a few round trips.
+- A request for the same graph (its description; the program may be
+  another build of it) with the same arguments and the same name goes on
+  from the file. Its answer says so: `{"checkpoint":12,"from":true}`. A
+  file of another graph or of other arguments is refused with 409, and the
+  file stays. When the graph has ended well the file goes; when it stops,
+  for a crash of the hub or of another daemon, the time or `DELETE`, the
+  file stays for the next request.
+- The file is on the machine of the hub: after a crash of that daemon the
+  client asks it again when it is back. A client that copies the file to
+  `DIR/checkpoints/NAME` of another daemon may ask that one instead.
+- Files and connections stay on one machine: in such a graph only the
+  part of the hub itself (`"here"`, and hosts that are left out) may have
+  a source or a sink of a file or a socket; a part on another daemon that
+  has one stops the graph at its start with a message. A page, a standby
+  and edges directly between daemons do not go with checkpoints (400).
+  Hosts of groups keep nothing: at a quiet moment none of them has a value
+  in work.
+- What the parts printed after the last checkpoint comes again; values
+  that a sink of a file writes come once.
+- When no quiet moment comes while the sources hold (10 seconds, or
+  `every` when that is longer), they go on, and the answer says once
+  `{"checkpoint":null,"why":"..."}`.
 
 ### Between daemons
 

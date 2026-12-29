@@ -1729,8 +1729,10 @@ kill or a reboot of the machine:
 - The values are those that a record takes ("Record and replay"), and
   slices of numbers. `--graph-stats` says how many checkpoints were
   written, and how long the sources held.
-- A page and a part of a graph that a daemon runs keep no checkpoints:
-  there `graph_checkpoint` does nothing.
+- A page and a part of a graph that a daemon runs keep no checkpoints of
+  their own: there `graph_checkpoint` does nothing. A daemon keeps the
+  checkpoints of a graph over several hosts when its request says
+  `"checkpoint"` (`dfvm/daemon/DAEMON.md`, "Checkpoints").
 
 #### The store in a graph
 

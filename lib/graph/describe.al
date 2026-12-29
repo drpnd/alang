@@ -76,6 +76,7 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
         mut g_gr_word = 0
         if g_gr_ck_cli == 0 { mut g_gr_ck = 0 }
         mut g_gr_ckw = 0
+        mut g_gr_ck_tick = 0
         mut g_gr_ck_in = 0
         mut g_gr_ck_seq = 0
     }

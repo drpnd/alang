@@ -340,9 +340,20 @@ struct Graph {
     after_busy: i64,    // 1 while hub_after does the two
     memos: *HMemo,      // the nodes on groups that say memo
     nmemos: i64,        // how many
-    rec_foreign: i64    // again.al, on a daemon that begins to follow: how
+    rec_foreign: i64,   // again.al, on a daemon that begins to follow: how
                         // many parts of the records are still to come
                         // from the store of the hub (rec_copier)
+    ck_path: i64,       // checkpoint.al: the file of the checkpoints, or 0
+    ck_ms: i64,         //   the time between two (ms)
+    ck_state: i64,      //   0, 1 the sources hold, 2 T was said
+    ck_seq: i64,        //   the number of the last checkpoint
+    ck_from: i64,       //   the number of the one the graph went on from
+    ck_made: i64,       //   how many were written
+    ck_in: *Buf,        //   the checkpoint that the graph goes on from, or 0
+    ck_q: *Buf,         //   what the queues held at the last T
+    ck_bell: i64,       //   a socket pair that wakes hub_ckpoint
+    ck_ring: i64,
+    ck_told: i64        //   1 when the client heard that none came
 }
 
 // A part.  The fields from again on are for a graph with a standby.
@@ -431,8 +442,13 @@ struct Part {
                         // (replicas.al)
     unprot: i64,        // 1 when the client was told that its results
                         // have fewer copies than asked
-    needs: i64          // what its nodes need, a text of the words of
+    needs: i64,         // what its nodes need, a text of the words of
                         // lib/host.al, or 0 (needs.al)
+    ck_go: i64,         // checkpoint.al: 1 when it was told I and S
+    ck_quiet: i64,      //   1 when its last frame was P
+    ck_said: i64,       //   its answer to T: 1 what it keeps, 2 not
+                        //   quiet, 3 it does not take part
+    ck_blob: *Buf       //   what it keeps
 }
 
 // An edge.
@@ -701,6 +717,8 @@ fn hub_over_at(g: *Graph, why: string, host: i64) (r: i64) {
     if g.state < 2 {
         let good: i64 = i64(why == 0)
         mut g.state = 2
+        // a graph that has ended well needs its checkpoint no more
+        mut r = hub_ck_end(g, good)
         // a fetch that waits for the hub goes on (store.al)
         mut r = obj_over(g)
         if why != 0 {
@@ -1803,6 +1821,12 @@ fn hub_go(g: *Graph) (r: i64) {
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"started\":true}")
     mut r = hub_line(g, b)
+    // a graph that goes on from a checkpoint: what its edges held
+    // (checkpoint.al)
+    if g.ck_in != 0 {
+        mut r = hub_ck_line(g)
+        mut r = hub_ck_queues(g)
+    }
     while e < edges {
         mut r = hub_share(g, e, -1)
         mut e = e + 1
@@ -1813,6 +1837,14 @@ fn hub_go(g: *Graph) (r: i64) {
         }
         mut i = i + 1
     }
+    if g.ck_in != 0 {
+        mut e = 0
+        while e < edges {
+            mut r = hub_edge(g, e)
+            mut e = e + 1
+        }
+    }
+    mut r = hub_ck_start(g)
 }
 
 // The nodes of part i may run.
@@ -1822,6 +1854,8 @@ fn part_go(g: *Graph, i: i64) (r: i64) {
     let b = part_out(p)
     let group: i64 = p.group
     let e: i64 = 0
+    // with checkpoints the frame I comes first (checkpoint.al)
+    mut r = hub_ck_hello(g, p, b)
     mut r = hub_head(b, 'S', 0, 0, edges * 8)
     while e < edges {
         mut r = buf_bytes(b, i64(&hub_cell(g, e, i).untaken), 8)
@@ -2083,6 +2117,11 @@ fn hub_step(g: *Graph, p: *Part, f: i64, n: i64) (r: i64) {
     let ok: i64 = 0
     mut r = 0
     if g.state < 2 && (bits & 40) == 0 {
+        // checkpoints: P and Y, and any other frame says that the part
+        // is not quiet (checkpoint.al)
+        if g.ck_path != 0 {
+            mut ok = hub_ck_frame(g, p, kind, count, s)
+        }
         if kind == 'O' || kind == 'X' {
             if p.again == 1 {
                 mut r = again_text(g, p, kind, s)
@@ -3053,6 +3092,8 @@ fn hub_new(c: *Http, id: i64, args: i64, seconds: i64) (r: *Graph) {
     mut r.wake = __chan_create(1)
     mut r.behind_wake = __chan_create(1)
     mut r.timer_fd = -1
+    mut r.ck_bell = -1
+    mut r.ck_ring = -1
     let e: i64 = buf_init(&r.desc, 4096)
     mut e = buf_copy(i64(&r.id), id, 64)
     mut r.next = g_graphs
@@ -3971,6 +4012,10 @@ fn hub_start(c: *Http, t: *Load, id: i64) (r: *Graph) {
                 mut g.direct = 1
                 mut ok = direct_plan(g)
             }
+        }
+        // checkpoints (checkpoint.al)
+        if ok == 1 {
+            mut ok = hub_ck_ask(g, c, s, tape)
         }
     }
     mut e = buf_free(b)
