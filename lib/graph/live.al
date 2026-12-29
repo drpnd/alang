@@ -109,8 +109,9 @@ fn graph_live_in(b: *Buf, u: i64, at: i64) (r: i64) {
     mut r = buf_str(b, "]]")
 }
 
-// The copy c of a node in the sums a.
-fn graph_live_count(a: *GraphLive, c: *GraphCopy) (r: i64) {
+// The copy c of a node in the sums a: of the graph (t 0), or of the
+// copy t that spawn started.
+fn graph_live_count(a: *GraphLive, c: *GraphCopy, t: i64) (r: i64) {
     mut a.copies = a.copies + 1
     mut r = 0
     if c.co == 0 {
@@ -122,14 +123,16 @@ fn graph_live_count(a: *GraphLive, c: *GraphCopy) (r: i64) {
         let why: i64 = __mem_load(co + 32)
         // a coroutine that a send or a receive let go on keeps its
         // note until it runs again: what it waited for is there, so it
-        // may run (the words of a channel: ASSEMBLY.md).  The thread
-        // that looks every 2 ms (graph_sample) holds no lock, and the
-        // word +40 may be a value already: it looks into the channel
-        // only when it is one of an edge of the graph.
+        // may run (the words of a channel: ASSEMBLY.md).  A worker may
+        // run it meanwhile: it clears both words and its receive puts
+        // the value it took at +40.  So the word +40 is looked into only
+        // when it is the channel of an edge of the graph, or of the copy
+        // t, whose memory stays while the line holds the lock
+        // (graph_hold; graph_sample, every 2 ms, holds none).
         let ch: i64 = __mem_load(co + 40)
-        let look: i64 = 1
-        if g_gr_sampling == 1 {
-            if graph_main_chan(ch) == 0 { mut look = 0 }
+        let look: i64 = graph_main_chan(ch)
+        if look == 0 && t != 0 && g_gr_sampling == 0 {
+            mut look = graph_inst_chan(t, ch)
         }
         if (why == 1 || why == 2) && look == 1 {
             if __mem_load(ch + 40) != 0 { mut why = 0 }
@@ -330,6 +333,18 @@ fn graph_main_chan(ch: i64) (r: i64) {
     }
 }
 
+// 1 when ch is the channel of an edge of the copy t that spawn started.
+fn graph_inst_chan(t: *GraphInst, ch: i64) (r: i64) {
+    mut r = 0
+    if ch != 0 {
+        let eb: *GraphEdge = t.edge
+        for k in 0..t.edges {
+            let e = &eb[k]
+            if e.rd == ch || e.wr == ch { mut r = 1 }
+        }
+    }
+}
+
 // One look at the graph: what each copy of its nodes does, and which of
 // its edges are full.
 let g_gr_sampling: i64 = 0  // 1 while graph_sample looks
@@ -340,7 +355,7 @@ fn graph_sample() (r: i64) {
         let c = &g_gr_co[k]
         if c.node < 4294967296 {
             mut *a = GraphLive { copies: 0 }
-            mut r = graph_live_count(a, c)
+            mut r = graph_live_count(a, c, 0)
             let st: i64 = g_gr_stat + c.node * 64
             __mem_store(st, __mem_load(st) + a.run)
             __mem_store(st + 8, __mem_load(st + 8) + a.value)
@@ -596,7 +611,7 @@ fn graph_live_json(b: *Buf, end: i64) (r: i64) {
         mut *a = GraphLive { copies: 0 }
         for k in 0..g_gr_cos {
             let c = &g_gr_co[k]
-            if c.node == i { mut r = graph_live_count(a, c) }
+            if c.node == i { mut r = graph_live_count(a, c, 0) }
         }
         if i > 0 { mut r = buf_byte(b, ',') }
         mut r = graph_live_node(b, &g_gr_node[i], a, 0)
@@ -614,7 +629,7 @@ fn graph_live_json(b: *Buf, end: i64) (r: i64) {
                 let f: *GraphInst = s.first
                 for k in 0..t.cos {
                     let c = &cb[k]
-                    mut r = graph_live_count(&sums[c.node & 4294967295], c)
+                    mut r = graph_live_count(&sums[c.node & 4294967295], c, i64(t))
                 }
                 let eb: *GraphEdge = t.edge
                 for k in 0..t.edges { mut r = graph_live_edge(&sums[f.nodes + k], &eb[k]) }
