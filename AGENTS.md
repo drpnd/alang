@@ -69,7 +69,9 @@ its protocol, on macOS through the relay `tools/fuse/`), Apple's GPU
 `tools/mlx/alang_mlx.cpp`, programs built by `tools/mlx/build.sh`, MLX
 itself by `tools/mlx/install.sh`, with no Python),
 graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
-language models on the CPU and, with `--backend mlx`, on Apple's GPU
+language models (from safetensors files, or llama.cpp's GGUF files with
+weights of 4 to 8 bits: `lib/llm/gguf.al`) on the CPU and, with
+`--backend mlx`, on Apple's GPU
 through `lib/mlx.al`; its programs are built by `lib/llm/build.sh`), `dfvm/` (the DFVM format, the
 daemon `dfvmd` in `dfvm/daemon/`, the control plane `dfvm-control` in
 `dfvm/control/`, and `dfvm-store`, the store from the shell, in

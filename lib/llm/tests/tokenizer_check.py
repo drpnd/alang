@@ -178,7 +178,8 @@ def check(exe, tok_path, label, program_tok=None):
     size = tok.get_vocab_size()
     for i in range(120):
         ids.append([rnd.randrange(size) for _ in range(rnd.randint(1, 24))])
-    ids = [x for x in ids if x]
+    # (the program ends every text with a zero byte: none in a text)
+    ids = [x for x in ids if x and "\0" not in tok.decode(x, skip_special_tokens=True)]
     dec = subprocess.run([exe, "--tokenizer", program_tok, "--decode"],
                          input=("\n".join(" ".join(map(str, x)) for x in ids) + "\n").encode(),
                          capture_output=True, timeout=600).stdout.split(b"\0")

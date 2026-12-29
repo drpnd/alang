@@ -1,9 +1,11 @@
 # llm: a language model on the CPU or on Apple's GPU, in alang
 
-`llm` runs a language model as Hugging Face publishes it, on every core
-of the CPU: Gemma 4 (E2B, E4B, 12B, 26B-A4B, 31B), GLM-5 (5, 5.2, 5.3),
-GLM-4.5 to 4.7, DeepSeek-V3 and V3.2, Llama, Mistral, Qwen 2 and 3, and
-Qwen 3.5 (0.8B to 27B); or, with `--backend mlx`, on the GPU of a Mac
+`llm` runs a language model as Hugging Face publishes it, or as a GGUF
+file of llama.cpp, on every core of the CPU: Gemma 4 (E2B, E4B, 12B,
+26B-A4B, 31B), GLM-5 (5, 5.2, 5.3), GLM-4.5 to 4.7, DeepSeek-V3 and
+V3.2, Llama, Mistral, Qwen 2 and 3, Qwen 3.5 (0.8B to 27B) and Muse
+Glimmer (30B, 1.5 30B); from GGUF files Gemma 4 and Muse Glimmer, with
+weights of 4 to 8 bits; or, with `--backend mlx`, on the GPU of a Mac
 with Apple silicon through MLX (the families without experts and latent
 attention: Gemma 4 E2B, E4B, 12B, 31B, Llama, Mistral, Qwen, Qwen 3.5). It is a program of the LLM library,
 [`lib/llm`](../../lib/llm/README.md): its source, `llm.al`, is three
@@ -66,10 +68,29 @@ hf download google/gemma-4-12B-it --local-dir ~/models/gemma-4-12B-it
 | `google/gemma-4-31B-it` | 62 GB in 2 files | about 32 GiB |
 | `zai-org/GLM-5.3` | 755 GB in 141 files | about 18 GiB, and 41 MiB for every expert a token takes |
 | `Qwen/Qwen3.5-4B` | 9.3 GB in 2 files (with its model of images, which is not read) | 4.4 GiB, and 50 MiB of states (and up to 4 copies of them, for the server) |
+| `meta-models/Muse-Glimmer-1.5-30B` | 60 GB in 12 files | about 28 GiB |
+
+A GGUF file is a model too: its path is `MODEL` (`tokenizer.json`
+beside it is read if it is there, else the tokenizer in the file).
+Matrices of Q4_K, Q6_K and Q4_0 blocks are multiplied where they lie in
+the file, so the model needs about the memory of its file:
+
+```
+hf download meta-models/Muse-Glimmer-1.5-30B-GGUF Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+/tmp/llm ~/.cache/huggingface/hub/models--meta-models--Muse-Glimmer-1.5-30B-GGUF/snapshots/*/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --chat --think off
+hf download google/gemma-4-E4B-it-qat-q4_0-gguf gemma-4-E4B_q4_0-it.gguf
+/tmp/llm .../gemma-4-E4B_q4_0-it.gguf --chat
+```
+
+| GGUF file | Size | Its blocks | On a Linux machine with 32 GiB, 2 cores (Zen 3) |
+|---|---|---|---|
+| Muse Glimmer 1.5 30B, `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` | 15.7 GB | Q4_K | 1.6 tokens a second (618 ms a token: about the speed of the memory), a prompt at 560 ms a token |
+| Gemma 4 E4B-it, `gemma-4-E4B_q4_0-it.gguf` (Google's QAT) | 5.2 GB | Q4_0, the embeddings Q6_K | 8 tokens a second (from the bf16 file: 5.3) |
 
 The program maps the files and makes 8-bit copies of the matrices in
 memory of its own (none with `--bf16`, which computes with the weights of
-the file and is slower). The memory of E2B, E4B and Qwen 3.5 4B is
+the file and is slower; the blocks of a GGUF file are used as they lie,
+and with `--bf16` become f32 copies). The memory of E2B, E4B and Qwen 3.5 4B is
 measured; that of the others follows from the sizes of their matrices,
 and they have not run here: the machine this was written on has room for
 none of them. What is
@@ -85,8 +106,9 @@ checked instead, and how, is in the library's
 ```
 
 `--chat` is a conversation on the terminal in the
-turns of the model (Gemma 4's, GLM's, ChatML for Qwen, Llama 3's: those
-whose special tokens the tokenizer has; `--template NAME` names them).
+turns of the model (Gemma 4's, GLM's, ChatML for Qwen, Llama 3's, Muse
+Glimmer's: those whose special tokens the tokenizer has; `--template
+NAME` names them).
 On a terminal the message is typed into a line editor
 (`lib/lineedit.al`) with the keys of a shell: the arrows, Home and End,
 Ctrl-A, Ctrl-E, Ctrl-W, Ctrl-U, Ctrl-K, Ctrl-Y and the like, Up, Down and
@@ -105,7 +127,12 @@ either the program runs the token numbers of `--prompt` and prints the N
 tokens that follow. A GLM model first writes its thoughts and
 `</think>`, then its answer; `--effort low | high | max` sets how much it
 is asked to think. So does Qwen 3.5, and `--think off` has it answer at
-once, without thoughts.
+once, without thoughts. Muse Glimmer writes its thoughts as a message
+of its own (`<|start|>assistant to=self<|message|>...<|eom|>`), then the
+answer (`<|start|>assistant to=user<|message|>...`); `--think off` has
+it answer at once, `--effort low | medium | high | xhigh` sets its
+reasoning strength, and `--date YYYY-MM-DD` the date its system block
+says (today's without it).
 
 The models of Llama 2, Mistral and DeepSeek run from token numbers only:
 the library does not have their tokenizers yet.

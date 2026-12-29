@@ -424,3 +424,57 @@ def gguf_file(kind, cfg, state, path, ftype):
         back[name] = got.reshape(np.asarray(state[name]).shape)
     w.write(path)
     return back
+
+
+# ------------------------------------------------------- a tokenizer alone
+
+
+def tokenizer_gguf(tok_json, path, pre="inkling2"):
+    """A GGUF file with the tokenizer of tok_json in its settings and no
+    tensors, as convert_hf_to_gguf.py writes them: tokens by their ids,
+    their types (3 a special token, 4 another added one, 6 a byte of
+    byte fallback, 1 the others) and the merges; byte-level (gpt2, with
+    tokenizer.ggml.pre) when the pre-tokenizer is ByteLevel, else gemma4."""
+    import json
+    j = json.load(open(tok_json, encoding="utf-8"))
+    vocab = dict(j["model"]["vocab"])
+    types = {}
+    for a in j.get("added_tokens", []):
+        vocab[a["content"]] = a["id"]
+        types[a["id"]] = 3 if a.get("special") else 4
+    n = max(vocab.values()) + 1
+    tokens = [""] * n
+    for t, i in vocab.items():
+        tokens[i] = t
+    ttypes = []
+    for i, t in enumerate(tokens):
+        if i in types:
+            ttypes.append(types[i])
+        elif len(t) == 6 and t.startswith("<0x") and t.endswith(">"):
+            ttypes.append(6)
+        else:
+            ttypes.append(1)
+    merges = [m if isinstance(m, str) else m[0] + " " + m[1] for m in j["model"]["merges"]]
+    byte_level = "ByteLevel" in json.dumps(j.get("pre_tokenizer"))
+    w = Writer("muse-glimmer" if byte_level else "gemma4")
+    w.str("tokenizer.ggml.model", "gpt2" if byte_level else "gemma4")
+    if byte_level:
+        w.str("tokenizer.ggml.pre", pre)
+
+    def strs(key, values):
+        body = struct.pack("<IQ", 8, len(values)) + b"".join(
+            struct.pack("<Q", len(v.encode())) + v.encode() for v in values)
+        w.kv.append((key, 9, body))
+    strs("tokenizer.ggml.tokens", tokens)
+    w.arr("tokenizer.ggml.token_type", 5, "i", ttypes)
+    strs("tokenizer.ggml.merges", merges)
+    w.write(path)
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) >= 4 and sys.argv[1] == "--tokenizer":
+        tokenizer_gguf(sys.argv[2], sys.argv[3], *sys.argv[4:5])
+    else:
+        print("gguf_model.py --tokenizer TOKENIZER_JSON OUT.gguf [PRE]: the tokenizer alone as a GGUF file")
+        sys.exit(2)

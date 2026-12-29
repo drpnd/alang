@@ -7,7 +7,7 @@
 // DATA   n floats of 4 bytes (a), n floats of 4 bytes (b), n bf16 values
 //        of 2 bytes (w)
 // CASES  four words of 8 bytes: n, the number of cases, the size of OUT,
-//        0; then five words for every case: the kernel (1 to 21), the
+//        0; then five words for every case: the kernel (1 to 25), the
 //        first element, the number of elements (of rows for 18 and 21),
 //        the bits of a double for the kernels that take one float (the
 //        number of columns for 18 and 21), and 1 when the destination is

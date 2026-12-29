@@ -432,7 +432,8 @@ and the names without `__` that the compiler turns into builtins
 | 104 | `vec_sumsq_f32` | 109 | `vec_mul_f32` | 114 | `vec_fill_f32` |
 | 115 | `vec_matvec_bf16_f32` | 117 | `vec_tanh_f32` | 119 | `vec_f32_to_q8` |
 | 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | 120 | `vec_bf16_to_q8` |
-| 121 | `vec_matvec_q8` | | | | |
+| 121 | `vec_matvec_q8` | 122 | `vec_f32_to_q8k` | 123 | `vec_matvec_q4k` |
+| 124 | `vec_matvec_q6k` | 125 | `vec_matvec_q4_0` | | |
 | 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
 | 143 | `io_wait` | 144 | `chan_take` | 145 | `u2f` |
 | 146 | `f2u` | 147 | `print_num` | 148 | `str_fmt_u64` |
@@ -1176,6 +1177,10 @@ upper half of an f32.
 | 119 | `vec_f32_to_q8` | dst, a, n | 0; dst = the q8 vector of the n floats a[i] |
 | 120 | `vec_bf16_to_q8` | dst, src, n | 0; dst = the q8 vector of the n bf16 values src[i] |
 | 121 | `vec_matvec_q8` | dst, w, x, rows, cols | 0; dst[r] = the q8 dot product of row r of w and x (see "8-bit vectors") for r < rows |
+| 122 | `vec_f32_to_q8k` | dst, a, n | 0; dst = the q8k vector of the n floats a[i] (see "Blocks of GGUF files") |
+| 123 | `vec_matvec_q4k` | dst, w, x, rows, cols | 0; dst[r] = row r of w (Q4_K blocks) times the q8k vector x, for r < rows |
+| 124 | `vec_matvec_q6k` | dst, w, x, rows, cols | 0; dst[r] = row r of w (Q6_K blocks) times the q8k vector x |
+| 125 | `vec_matvec_q4_0` | dst, w, x, rows, cols | 0; dst[r] = row r of w (Q4_0 blocks) times the q8 vector x |
 
 An address needs no alignment. With `n` of 0 or less a kernel reads and
 writes nothing: a sum is 0, the maximum is minus infinity and its place
@@ -1247,6 +1252,57 @@ depend on the processor.
 
 With `cols` of 0 or less every `dst[r]` is 0. As for the other kernels,
 NEON, SSE2 and AVX2 code give the same bits.
+
+#### Blocks of GGUF files
+
+Kernels 122 to 125 multiply the weights of a model as llama.cpp's GGUF
+files keep them (ggml-common.h), in blocks with the scales they need,
+where they lie in the file. A row of `cols` values is `cols / 256` blocks
+(Q4_K, Q6_K) or `cols / 32` (Q4_0), one after the other, and the rows of
+a matrix one after the other. `f16` is an IEEE half float.
+
+| Block | Values | Bytes | What they hold |
+|---|---|---|---|
+| Q4_K | 256 | 144 | `d`, `dmin` (f16); 12 bytes of 8 scales and 8 mins of 6 bits; 128 bytes of 4-bit numbers `q`: part `2i` (32 values) the low halves of bytes `32i .. 32i+31`, part `2i+1` their high halves. Value `j` of part `k`: `d * scale_k * q - dmin * min_k`. For `k < 4` scale `k` is the low 6 bits of byte `k`, min `k` those of byte `k + 4`; for `k >= 4` scale `k` is the low 4 bits of byte `k + 4` with the top 2 bits of byte `k - 4` above them, min `k` the high 4 bits of byte `k + 4` with the top 2 bits of byte `k` above them |
+| Q6_K | 256 | 210 | 128 bytes of the low 4 bits of the values, 64 bytes of their high 2 bits, 16 scales (signed bytes), `d` (f16). Value `v` of half `h` (`v < 128`; `l = v mod 32`, `i = v / 32`): the low 4 bits are a half of byte `64h + l + 32 (i mod 2)` (the low half for `i < 2`), the high 2 bits are bits `2i` and `2i+1` of byte `128 + 32h + l`; value is `d * scale_(v / 16) * (q - 32)` |
+| Q4_0 | 32 | 18 | `d` (f16), 16 bytes; value `j` is `d * ((the low half of byte j) - 8)` for `j < 16`, `d * ((the high half of byte j - 16) - 8)` above |
+
+The vector they multiply is 8-bit too. A q8k vector of `n` values (a
+multiple of 256) is `n / 256` blocks of 304 bytes: the 256 signed bytes
+of its values, 16 sums of 16 of them (16-bit whole numbers: sum `k` of
+bytes `16k .. 16k+15`), its scale (f32) and 12 bytes of 0; value `i` of
+a block is byte `i` times the scale. `vec_f32_to_q8k` makes each block
+of 256 values as `vec_f32_to_q8` makes a block of 32 (the largest |v|
+over 127 for the scale, then every value over the scale, to the nearest,
+to even on a tie, within -127 .. 127); values behind the last whole
+block are not read. Q4_0 rows multiply a q8 vector (`vec_f32_to_q8`), as
+`vec_matvec_q8` does, with `d` for the scale of the row's block and the
+values less 8 for its bytes: the same steps and order of the sums.
+
+`vec_matvec_q4k` and `vec_matvec_q6k` take the blocks of a row in rising
+order, each with the block of `x` of the same values (bytes `b`, sums
+`s`, scale `e`):
+
+1. Q4_K: `S` is the sum over the parts `k` of `scale_k` times the sum of
+   `q * b` over the part, and `M` the sum over `k` of `min_k` times
+   `s[2k] + s[2k + 1]`. Q6_K: `S` is the sum over the parts `k` of
+   `scale_k` times (the sum of `(q + 32) * b` over the part, less `32 *
+   s[k]`), with `q + 32` the 6-bit number of the file. Whole numbers,
+   exact.
+2. Q4_K: the block's term is `(d * e) * S - (dmin * e) * M`; Q6_K:
+   `(d * e) * S`. `d` and `dmin` become f32 exactly, `S` and `M` f32 to
+   the nearest (to even on a tie), and every product and the difference
+   is one f32 rounding.
+3. The row's sum is the terms added one by one, from 0.
+
+So these too give the same bits with NEON, SSE2 and AVX2 (and
+`selfhost/tests/vec_reference.py` computes them). A `d` or `dmin` that
+is an infinity or NaN gives what the processor gives. The AVX2 code
+makes the half floats f32 with F16C, which the check of the processor
+asks for with AVX2 (no processor has AVX2 without it); the SSE2 code
+from their bits. Neither computes with an f32 below the normal numbers,
+which an x86 processor takes long for: half floats below the normal
+numbers are common as the `d` of a block.
 
 `vec_exp_f32`, `vec_tanh_f32` and `vec_gelu_tanh_f32` compute each
 element by a fixed list of f32 steps with the constants of the Cephes
@@ -2340,7 +2396,7 @@ ranges keeps for the next `os_alloc`.
   directories (`os_mkdir`, `os_rename`, `os_rmdir`, `os_readdir`,
   `os_create_new`, `os_flock`) fail with -38.
   `os_map_file` reads the file into new memory of `os_alloc`.
-- `syscall` and the vector kernels (101 to 121) are errors. A `.kernel`
+- `syscall` and the vector kernels (101 to 125) are errors. A `.kernel`
   is a function of WebAssembly whose vectors are two locals of type
   `v128` each (see "Kernel functions").
 - Nothing may wait for an event inside a call from the host: a program

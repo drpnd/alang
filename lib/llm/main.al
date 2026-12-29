@@ -394,7 +394,7 @@ fn main(args: [string]) (r: i64) {
 // tokenizer in a GGUF file (the file is mapped, its weights are not read).
 fn tk_open(path: i64) (r: i64) {
     if gguf_is(path) == 1 {
-        mut r = st_open(path)
+        mut r = gguf_read(path, 0)
         mut r = tk_load_text(gguf_tokenizer())
     } else {
         mut r = tk_load(path)

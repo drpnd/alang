@@ -398,17 +398,22 @@ fn st_known(ty: i64) (r: i64) {
     }
 }
 
-// Scale k (0 .. 7) and min k of the 12 bytes s of a Q4_K block, 6 bits
-// each: the scale in r, the min in g_q4k_min.
-let g_q4k_min: i64 = 0
-
+// Scale k (0 .. 7) of the 12 bytes s of a Q4_K block, 6 bits.  (The
+// workers make floats of blocks at once: no global holds a part.)
 fn q4k_scale(s: [u8], k: i64) (r: i64) {
     if k < 4 {
         mut r = s[k] & 63
-        mut g_q4k_min = s[k + 4] & 63
     } else {
         mut r = (s[k + 4] & 15) | ((s[k - 4] >> 6) << 4)
-        mut g_q4k_min = (s[k + 4] >> 4) | ((s[k] >> 6) << 4)
+    }
+}
+
+// Min k of the same, 6 bits.
+fn q4k_min(s: [u8], k: i64) (r: i64) {
+    if k < 4 {
+        mut r = s[k + 4] & 63
+    } else {
+        mut r = (s[k + 4] >> 4) | ((s[k] >> 6) << 4)
     }
 }
 
@@ -451,7 +456,7 @@ fn st_blocks_f32(d: [f32], src: i64, ty: i64) (r: i64) {
             let part: i64 = 0
             while part < 8 {
                 let sf: f64 = f64(q4k_scale(sc, part))
-                let mf: f64 = f64(g_q4k_min)
+                let mf: f64 = f64(q4k_min(sc, part))
                 let ds: f64 = dd * sf
                 let ms: f64 = dm * mf
                 let q0: i64 = o + 16 + (part / 2) * 32

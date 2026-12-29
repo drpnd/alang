@@ -32,6 +32,15 @@
 #    matrix moves them much further).
 #    And from the store (lib/store.al): the folder of a model linked into
 #    one with dfvm-store put --link, and copied into one, read by its name.
+#    And GGUF files of llama.cpp (gguf_model.py writes them as its
+#    convert_hf_to_gguf.py and llama-quantize do): Muse Glimmer and Gemma
+#    4 E2B, E4B, 12B and 31B with matrices in f32, f16, bf16, Q8_0, Q4_0,
+#    Q4_K, Q6_K and Q4_K_M's mix, against transformers with the weights
+#    the file stands for: with --bf16 --cache f32 every logit to 2e-4;
+#    by the kernels of the blocks (the default) the same bytes for every
+#    block size and number of workers, and the logits of the prompt within
+#    50%; and the tokenizer that a GGUF file has in its settings against
+#    the tokenizers library.
 # 4. The engine on Apple's GPU (--backend mlx), when the program has it
 #    (macOS with MLX: lib/llm/build.sh): every family it runs on its tiny
 #    model in f32 files with --bf16 --cache f32, whose products stay f32,
@@ -101,6 +110,31 @@ make() {
     [ -f "$M/trace.txt" ] || { tail -3 "$WORK/make.log"; return 1; }
 }
 
+# blocks LABEL: the kernels of the blocks of the GGUF file $M/model.gguf
+# (the default): the same bytes with --batch 1, three workers and
+# --alang-kernels, and the logits of the prompt within 50% of the
+# reference
+blocks() {
+    local label="$1" g="$M/model.gguf" f="$M/blk"
+    "$WORK/llm" "$g" --trace --tokens 10 --prompt "$PROMPT" > "$f.txt" 2> "$f.err" || { fail "$label - $(tail -1 "$f.err")"; return; }
+    "$WORK/llm" "$g" --trace --tokens 10 --prompt "$PROMPT" --batch 1 > "$f.b1" 2>> "$f.err"
+    "$WORK/llm" "$g" --trace --tokens 10 --prompt "$PROMPT" --workers 3 --batch 5 > "$f.w3" 2>> "$f.err"
+    "$WORK/llm" "$g" --trace --tokens 10 --prompt "$PROMPT" --alang-kernels > "$f.ak" 2>> "$f.err"
+    for v in b1 w3 ak; do
+        if ! cmp -s "$f.txt" "$f.$v"; then
+            fail "$label - other numbers with ${v/b1/--batch 1}"
+            diff "$f.txt" "$f.$v" | head -3
+            return
+        fi
+    done
+    if out=$(python3 "$T/hf_compare.py" "$M/trace.txt" "$f.txt" --rtol 0.5 --prompt 14); then
+        pass "$label - $(echo "$out" | tail -1)"
+    else
+        echo "$out" | head -5
+        fail "$label"
+    fi
+}
+
 # exact LABEL [options of the program]: --bf16 --cache f32 against the
 # reference in $M (the model is $M, or what MODEL names)
 exact() {
@@ -126,7 +160,7 @@ exact() {
 kv16() {
     local label="$1, the cache of bf16"
     shift
-    if ! "$WORK/llm" "$M" --bf16 --trace --tokens 10 --prompt "$PROMPT" --logits "$M/got16.f32" "$@" > "$M/got16.txt" 2> "$M/got16.err"; then
+    if ! "$WORK/llm" "${MODEL:-$M}" --bf16 --trace --tokens 10 --prompt "$PROMPT" --logits "$M/got16.f32" "$@" > "$M/got16.txt" 2> "$M/got16.err"; then
         fail "$label - $(tail -1 "$M/got16.err")"
         return
     fi
@@ -167,7 +201,7 @@ sub "test_mock.sh" bash "$ROOT/examples/llm/gemma4/cpu/test_mock.sh"
 
 echo "== the engine against transformers"
 for p in gemma4-e2b gemma4-e4b gemma4-12b gemma4-26b gemma4-31b glm5 glm5-groups deepseek-v32 deepseek-v3 \
-         deepseek-v3-plain glm4 llama llama3 llama-biases mistral qwen2 qwen3 qwen3.5 qwen3.5-27b; do
+         deepseek-v3-plain glm4 llama llama3 llama-biases mistral qwen2 qwen3 qwen3.5 qwen3.5-27b muse-glimmer; do
     if ! make "$p" "$WORK/$p"; then
         fail "$p - hf_model.py"
         continue
@@ -219,6 +253,38 @@ for p in gemma4-e4b gemma4-12b; do
         fail "$p, a prompt of 150 tokens - hf_model.py"
     fi
 done
+
+echo "== GGUF files"
+for p in muse-glimmer gemma4-e2b gemma4-e4b gemma4-12b gemma4-31b; do
+    types="f32 f16 bf16 q8_0 q4_0"
+    [ $p = muse-glimmer ] && types="f32 bf16 q8_0 q4_0 q4_k q6_k q4_k_m"
+    for t in $types; do
+        make "$p" "$WORK/$p" --gguf $t || { fail "$p, GGUF $t - hf_model.py"; continue; }
+        MODEL="$M/model.gguf" exact "$p, GGUF $t"
+        case $t in
+            f32)
+                MODEL="$M/model.gguf" exact "$p, GGUF $t, a token at a time, 3 workers" --batch 1 --workers 3
+                MODEL="$M/model.gguf" kv16 "$p, GGUF $t"
+                ;;
+            *) blocks "$p, GGUF $t, by the kernels of its blocks" ;;
+        esac
+    done
+done
+# the tokenizer of a GGUF file: in the forms of Muse Glimmer (byte-level,
+# GPT-4o's expression) and of Gemma 4 (byte fallback)
+if python3 "$T/tokenizer_check.py" --make gpt4o "$WORK/gpt4o.json" > /dev/null 2>&1 \
+    && python3 "$T/gguf_model.py" --tokenizer "$WORK/gpt4o.json" "$WORK/gpt4o.gguf" > /dev/null 2>&1; then
+    sub "tokenizer_check.py --gguf, GPT-4o" python3 "$T/tokenizer_check.py" "$WORK/llm" --gguf "$WORK/gpt4o.gguf" "$WORK/gpt4o.json"
+else
+    fail "the tokenizer of a GGUF file in GPT-4o's form - not written"
+fi
+if python3 -c "
+import sys; sys.path.insert(0, '$ROOT/examples/llm/gemma4/cpu'); import test_chat; test_chat.make_tokenizer('$WORK/gemma.json')" > /dev/null 2>&1 \
+    && python3 "$T/gguf_model.py" --tokenizer "$WORK/gemma.json" "$WORK/gemma.gguf" > /dev/null 2>&1; then
+    sub "tokenizer_check.py --gguf, Gemma" python3 "$T/tokenizer_check.py" "$WORK/llm" --gguf "$WORK/gemma.gguf" "$WORK/gemma.json"
+else
+    fail "the tokenizer of a GGUF file in Gemma's form - not written"
+fi
 
 echo "== models of the store"
 # The folder of a model linked into a store (dfvm-store put --link: every
@@ -312,7 +378,7 @@ if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt 2,5 > /dev/null 2> "$WORK/
     # two bf16 numbers then rounds the other way, which may change a tiny
     # model's answer; going back is the same with either cache)
     sub "chat_check.py --back --backend mlx" python3 "$T/chat_check.py" "$WORK/llm" "$PORT" --back --backend mlx --cache f32
-    for p in gemma4-26b glm5; do
+    for p in gemma4-26b glm5 muse-glimmer; do
         make "$p" "$WORK/$p" || { fail "$p - hf_model.py"; continue; }
         if "$WORK/llm" "$M" --backend mlx --tokens 1 --prompt "$PROMPT" > /dev/null 2> "$M/gpu.err"; then
             fail "$p on the GPU - not refused"

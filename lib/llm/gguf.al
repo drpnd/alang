@@ -489,6 +489,12 @@ fn gg_st_type(t: i64) (r: i64) {
 // and its tensors into g_tab, and write its settings as config.json has
 // them (gguf_config).  Returns path.
 fn gguf_open(path: i64) (r: i64) {
+    mut r = gguf_read(path, 1)
+}
+
+// The same with tensors == 1; with 0 only the settings (for the
+// tokenizer of the file: gguf_tokenizer).
+fn gguf_read(path: i64, tensors: i64) (r: i64) {
     let fd: i64 = __os_open(path, 0)
     if fd < 0 {
         mut r = fail_about(path, ": cannot open the file")
@@ -546,6 +552,9 @@ fn gguf_open(path: i64) (r: i64) {
         mut i = i + 1
     }
     mut g_gg_arch = gg_str("general.architecture")
+    if tensors == 0 {
+        return path
+    }
     let align: i64 = gg_int("general.alignment", 0, 32)
     if align < 1 || align > 65536 {
         mut r = fail_about(path, ": general.alignment of the GGUF file is not one")

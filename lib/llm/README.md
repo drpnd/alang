@@ -1,7 +1,8 @@
 # llm: a library for LLM inference in alang
 
 Everything a program that runs a language model needs: reading the
-model's `config.json` and safetensors files, the forward pass on every
+model's `config.json` and safetensors files (or llama.cpp's GGUF file,
+with weights in blocks of 4 to 8 bits), the forward pass on every
 core of the CPU for the families of models below, or on Apple's GPU
 through MLX (`--backend mlx`, the families without experts and latent
 attention), the tokenizer of `tokenizer.json`, a chat in the model's
@@ -32,10 +33,61 @@ which family it is.
 | Mistral | `mistral` | Mistral 7B and its like | the plain decoder with a window in every layer |
 | Qwen | `qwen2`, `qwen3` | Qwen 2, 2.5, 3 | biases (Qwen 2), norms of the heads (Qwen 3), a window from a layer on |
 | Qwen 3.5 | `qwen3_5` | Qwen 3.5 0.8B, 2B, 4B, 9B, 27B | linear attention (Gated DeltaNet) in three layers of four: a state of a fixed size for each head in place of the keys and values of the positions; attention in every fourth layer with a gate on each head's output, norms of the heads and a quarter of a head turned; norms that multiply by 1 + their weights; an output layer of its own or the embeddings |
+| Muse Glimmer | `muse_glimmer` | Muse Glimmer 30B, 1.5 30B | embeddings with a norm; a gate of its own on every head's attention (a matrix beside q); norms of the heads without weights, the queries times a factor; three layers of four with a window of 2048 and the rotation, the fourth seeing everything and turning nothing; norms behind both parts with an eps of their own; the logits times a factor before their soft cap |
+
+## GGUF files
+
+A GGUF file of llama.cpp is a model too (`gguf.al`): its settings, its
+tokenizer and its tensors in one file, the matrices often in blocks of 4
+to 8 bits with the scales they need. The families of
+`general.architecture` that the engine reads are `gemma4` (Gemma 4 E2B,
+E4B, 12B, 31B) and `muse-glimmer`. Every tensor gets the name of the
+checkpoint of Hugging Face it was made from, with its shape, and the
+settings are written as `config.json` has them, so the family's file
+reads a GGUF file as it reads the checkpoint; what llama.cpp changed it
+says (`"gguf_file": true`): Muse Glimmer's norms there are the numbers
+they multiply by, its q and k matrices have their rows pair by pair for
+llama.cpp's rotation of neighbours, which the engine turns so too
+(`ROPE_PAIRS`), and q_norm and k_norm hold its factor of the queries.
+
+| Type of a matrix | How the engine computes with it |
+|---|---|
+| Q4_K, Q6_K (blocks of 256) | where they lie in the file, never copied: the vector becomes 8-bit in blocks of 256 (q8k), and `__vec_matvec_q4k`, `__vec_matvec_q6k` (builtins 123, 124) multiply them |
+| Q4_0 (blocks of 32) | the same with a q8 vector, `__vec_matvec_q4_0` (125) |
+| Q8_0 | an 8-bit copy as for other weights, without a rounding (a block of 32 has a scale and a byte a value there too) |
+| f32, f16, bf16 | as from a safetensors file |
+
+With `--bf16` every block becomes an f32 copy: the numbers of the file,
+slow, and as much memory as the floats need. The embeddings are read a
+row at a time as floats from the file, whatever their type.
+`dfvm/ASSEMBLY.md`, "Blocks of GGUF files", defines the blocks and the
+products to the bit; NEON, SSE2 and AVX2 give the same bits.
+
+The tokenizer is the `tokenizer.json` beside the file, or `--tokenizer
+FILE`, or else the one in the file's settings (`tokenizer.ggml.*`): the
+library writes it as a `tokenizer.json` (`gguf_tokenizer`), byte-level
+with the expression that `tokenizer.ggml.pre` names (`inkling2`,
+`gpt-4o` and `llama4`: GPT-4o's; `llama-bpe`: Llama 3's; `qwen2`:
+Qwen's) or Gemma's with bytes; `--encode` and `--decode` take a GGUF
+file for `--tokenizer` too.
+
+Muse Glimmer 1.5 30B from Meta's Q4_K file (15.7 GB, every matrix
+Q4_K), on a Linux machine with 32 GiB and 2 cores (AMD EPYC, Zen 3):
+
+| | |
+|---|---|
+| ready | 0.05 s (the file is mapped; the system has it in memory after a first read) |
+| a token | 618 ms (1.6 tokens a second): 15.7 GB a token at about the speed of the memory |
+| the prompt | 560 ms a token (each matrix once for every token of a block) |
+| the chat | the tokenizer of the file, its turns: "Name three primary colors." with `--think off`: "Red, blue, and yellow." |
+
+Google's QAT file of Gemma 4 E4B-it (Q4_0, its embeddings Q6_K, 5.2
+GB) there: 8.0 tokens a second; from its bf16 file, with 8-bit copies,
+5.3.
 
 Only the text model is run: the parts of a model for images and sound
-(Gemma 4's vision and audio towers, Qwen 3.5's model of images) are left
-in the file. Not there: GLM-5.3-Flash (`glm5_next`: linear attention of
+(Gemma 4's vision and audio towers, Qwen 3.5's and Muse Glimmer's models
+of images) are left in the file. Not there: GLM-5.3-Flash (`glm5_next`: linear attention of
 another kind and several residual streams), Qwen 3.5's models with
 experts (`qwen3_5_moe`: 35B-A3B and larger), rotations of the kind
 `yarn`, the layer of GLM-5, DeepSeek and Qwen 3.5 that predicts a second
@@ -48,8 +100,11 @@ model of a family with random weights (hidden size 64, 4 to 10 layers,
 every feature of the family switched on), writes it as the checkpoints
 are written, and says what transformers computes with it. With `--bf16`
 the engine gives the same tokens and the same logits to 2e-5 at every
-position, for all 19 shapes, also from files in parts, f32, f16 and fp8
-files. The names and shapes of the tensors, the settings and the
+position, for all 20 shapes, also from files in parts, f32, f16 and fp8
+files, and from GGUF files that `tests/gguf_model.py` writes as
+llama.cpp writes them (Muse Glimmer and Gemma 4 with matrices of f32,
+f16, bf16, Q8_0, Q4_0, Q4_K, Q6_K and Q4_K_M's mix; the blocks it writes
+decode to the numbers of llama.cpp's gguf-py, bit for bit). The names and shapes of the tensors, the settings and the
 tokenizers of the real checkpoints (Gemma 4 12B, 26B-A4B and 31B, GLM-5.3,
 Qwen 3.5 9B and 27B) were read from their headers and `config.json` on
 Hugging Face. Gemma 4 E2B and E4B ran as real models with the engine
@@ -58,8 +113,13 @@ on the mock models. Qwen 3.5 4B ran as a real model: a prompt of 70
 tokens and 20 after it give the tokens of transformers (which computed
 in f32 with the bf16 weights) on both engines, and with `--bf16` on the
 CPU the same next token at all 90 positions, the largest logit of each
-within 5e-6 of transformers' and every logit of the last within 2e-6. A
-real model of the other families has not been run yet.
+within 5e-6 of transformers' and every logit of the last within 2e-6.
+Muse Glimmer 1.5 30B ran from Meta's Q4_K GGUF file (its layout read
+from the file and from llama.cpp's converter: the rows of q and k, the
+norms, q_norm and k_norm; a row of its q matrix there is the row of the
+bf16 checkpoint to the rounding of 4 bits) and answers in its turns, and
+so did Gemma 4 E4B-it from Google's Q4_0 file. A real model of the other
+families has not been run yet.
 
 ## Files
 
@@ -71,7 +131,8 @@ real model of the other families has not been run yet.
 | `chat.al` | `--chat`: a conversation, the answer as it comes; a message typed on the terminal with the keys of a shell and several lines if wanted (`lib/lineedit.al`), or one per line of the standard input; Ctrl-C stops an answer; the tokens of a turn (`tt_add`, `seg_*`); `--encode`, `--decode` |
 | `serve.al` | `--serve`: OpenAI's chat completions over HTTP/1.1 on `lib/http.al`, `lib/json.al` and `lib/net.al`, with sampling (`temperature`, `top_p`, `top_k`, `seed`) and stop strings; the server is a graph, `srv_graph`: listeners, `spawn srv_conn` for every connection, the model |
 | `tokenizer.al`, `bytelevel.al`, `unicode.al` | a `tokenizer.json` of Hugging Face's tokenizers with a BPE model: with byte fallback (Gemma), or byte-level with the text split by a regular expression (GLM, Qwen, Llama 3, GPT-2): the same ids as the `tokenizers` library; tokens written as UTF-8 text |
-| `safetensors.al` | `st_open` maps a model's file or all its parts and reads the headers; tensors by name (a hash), of the types bf16, f32, f16, fp8 and f64. A model of the store (`lib/store.al`): `st_open_store` maps every tensor where the store has it, and `st_file` gives the file of an entry beside the model |
+| `safetensors.al` | `st_open` maps a model's file or all its parts and reads the headers; tensors by name (a hash), of the types bf16, f32, f16, fp8 and f64, and the blocks of GGUF files (Q4_0, Q8_0, Q4_K, Q6_K) as floats. A model of the store (`lib/store.al`): `st_open_store` maps every tensor where the store has it, and `st_file` gives the file of an entry beside the model |
+| `gguf.al` | a GGUF file (`st_open` takes one): its settings, its tensors under the names of Hugging Face's checkpoints, its settings as `config.json` (`gguf_config`), its tokenizer as `tokenizer.json` (`gguf_tokenizer`) |
 | `vec.al` | vectors of f32 as slices (each step a vector kernel of the DFVM), `exp64` and `sincos` |
 | `text.al` | printing, `fail`, texts as slices, numbers in text, arguments |
 | | **the backends** |
@@ -88,18 +149,19 @@ real model of the other families has not been run yet.
 | `states.al` | where a block may start again when the model has layers of linear attention, or layers with a window whose caches keep only their last positions (for both engines) |
 | `cache.al` | the caches of keys and values (for both engines): bf16 or f32 (`--cache`), every position of a layer that sees them all, the window and as much again of a layer with a window; the CPU's copies of the windows for `states.al` |
 | `ffn.al` | the MLP, experts of two kinds, Gemma 4's per-layer inputs |
-| `gemma4.al`, `glm5.al`, `decoder.al` | the families: the tables from `config.json` and the tensors |
+| `gemma4.al`, `glm5.al`, `decoder.al`, `glimmer.al` | the families: the tables from `config.json` and the tensors |
 | `config.al` | `config.json` through `lib/json.al` |
 | `kernels.al` | three kernel functions the engine adds to `lib/kernels.al` (`kdelta`: a token through the state of a head of linear attention) |
 | | **the engine on Apple's GPU** |
 | `mlx_engine.al` | the layers of `model.al` with the arrays of `lib/mlx.al`: the weights onto the GPU (8-bit, or the file's), the caches, a block of tokens (`mlxe_start`, `mlxe_forward`) |
 | | **templates** |
 | `turns.al` | the template for every family: the turns whose special tokens the tokenizer has |
-| `turns_gemma4.al`, `turns_glm.al`, `turns_chatml.al` | the turns of Gemma 4, of GLM, of ChatML (Qwen) and Llama 3 |
+| `turns_gemma4.al`, `turns_glm.al`, `turns_chatml.al`, `turns_muse.al` | the turns of Gemma 4, of GLM, of ChatML (Qwen) and Llama 3, of Muse Glimmer |
 | `gemma4_turns.al` | the template of a program for Gemma 4 alone |
 | | **tests** |
 | `tests/run.sh` | everything below, with one line of result each |
 | `tests/hf_model.py`, `hf_compare.py` | a tiny model of a family and the reference of transformers; the comparison (of both engines) |
+| `tests/gguf_model.py` | a tiny model as a GGUF file, as llama.cpp writes them (`hf_model.py --gguf TYPE`), and a tokenizer alone as one |
 | `tests/tokenizer_check.py`, `chat_check.py` | the byte-level tokenizer and the turns against the `tokenizers` library |
 | `tests/unicode_tables.py` | writes `unicode.al` |
 | `tests/serve_check.py` | the server of a program with a real model, checked with OpenAI's Python client (`--backend mlx` behind the port: on the GPU) |
@@ -199,6 +261,8 @@ takes the greedy token; the server samples from `g_logits`.
   and `decoder.al` fill the tables from `config.json` and check every
   tensor's shape against them. A new family in the form of one of these
   is a file like `decoder.al`.
+- **Blocks of GGUF files.** Q4_K, Q6_K and Q4_0 matrices stay where they
+  lie in the file and are multiplied as they are ("GGUF files" above).
 - **8-bit weights.** At the start every matrix that multiplies a vector
   becomes 8-bit (a scale for every 32 weights and a signed byte per
   weight) in memory of the program's own: half the bytes of bf16 to read
@@ -253,9 +317,9 @@ takes the greedy token; the server samples from `g_logits`.
 
 | Option | |
 |---|---|
-| `--bf16` | compute with the weights of the file as floats (no 8-bit copies) |
+| `--bf16` | compute with the weights of the file as floats (no 8-bit copies; the blocks of a GGUF file as f32 copies) |
 | `--workers W` | use W threads (default: one per processor, less two when there are 8 or more) |
-| `--alang-kernels` | the matrix kernels written in alang (`lib/kernels.al`) in place of the assembler's: the same bits |
+| `--alang-kernels` | the matrix kernels written in alang (`lib/kernels.al`) in place of the assembler's: the same bits (the blocks of GGUF files have the assembler's alone) |
 | `--block-kib K` | a worker takes K KiB of weights at a time |
 | `--shared S` | Gemma 4 without `config.json`: the last S layers share keys and values |
 | `--cache bf16` or `f32` | the type of the caches of keys and values (default bf16; both engines) |
@@ -395,7 +459,7 @@ and gives the ids of the `tokenizers` library:
 | Kind | Whose | |
 |---|---|---|
 | with byte fallback | Gemma | spaces as `▁`, the whole text one word, characters that are no token as `<0xHH>` bytes |
-| byte-level | GLM, Qwen, Llama 3, GPT-2 and their like | the text split by the file's regular expression (cl100k's, Qwen's, Qwen 3.5's with the marks of Unicode in words, or GPT-2's, which `bytelevel.al` has as code), merges within a piece from its bytes, `ignore_merges` |
+| byte-level | GLM, Qwen, Llama 3, Muse Glimmer, GPT-2 and their like | the text split by the file's regular expression (cl100k's, Qwen's, Qwen 3.5's with the marks of Unicode in words, GPT-4o's with words by their capitals and the endings of English behind them, or GPT-2's, which `bytelevel.al` has as code), merges within a piece from its bytes, `ignore_merges` |
 
 The tokens of `added_tokens` (`<bos>`, `<|user|>`, ...) are found by
 their texts for the turns and are never made from a text that is
@@ -427,6 +491,9 @@ those of `--template NAME`:
 ```
 gemma4   <bos><|turn>system\n{system}<turn|>\n
          <|turn>user\n{message}<turn|>\n<|turn>model\n{answer}<turn|>\n...
+muse     <|begin_of_text|><|start|>system<|message|>{the template's block, with {system}}<|eot|>
+         <|start|>user<|message|>{message}<|eot|><|start|>assistant to=self<|message|>{thoughts}<|eom|>
+         <|start|>assistant to=user<|message|>{answer}<|eot|>...
 glm      [gMASK]<sop><|system|>Reasoning Effort: Max<|system|>{system}
          <|user|>{message}<|assistant|><think>{thoughts}</think>{answer}<|user|>...
 llama3   <|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n{system}<|eot_id|>
@@ -449,6 +516,13 @@ the answer's text holds its thoughts, `</think>` and the answer;
 `--think off` gives it empty thoughts (`<think>\n\n</think>\n\n`), so it
 answers at once. Its template trims every message, and of an answer
 earlier in the conversation keeps what follows its last `</think>`.
+Muse Glimmer's system block is its template's: who the model is, its
+knowledge cutoff, the date (`--date`, else today's), the system message,
+"Reasoning strength: N." (`--effort low | medium | high | xhigh`: 8, 32,
+256, 512) and the recipients of its messages; the model writes its
+thoughts as a message to itself, then the answer as one to the user, and
+the chat writes `<|start|>`, `<|message|>` and `<|eom|>` of the answer as
+their text. `--think off` starts the answer as one to the user.
 
 ## What the programs do
 

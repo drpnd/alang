@@ -54,6 +54,9 @@ A vector is the address of its first f32 and a count `n` (for a slice
 | `__vec_matvec_bf16_f32(d, w, x, rows, cols)` | a bf16 matrix (rows one after the other) times `x` |
 | `__vec_f32_to_q8(d, a, n)`, `__vec_bf16_to_q8(d, src, n)` | to 8-bit vectors: a scale per 32 values, then the bytes |
 | `__vec_matvec_q8(d, w, x, rows, cols)` | a q8 matrix times a q8 vector |
+| `__vec_f32_to_q8k(d, a, n)` | to an 8-bit vector in blocks of 256 (q8k: the bytes, the sums of 16 of them, a scale) |
+| `__vec_matvec_q4k(d, w, x, rows, cols)`, `__vec_matvec_q6k` | a matrix of llama.cpp's Q4_K or Q6_K blocks (as a GGUF file has it) times a q8k vector |
+| `__vec_matvec_q4_0(d, w, x, rows, cols)` | a matrix of Q4_0 blocks times a q8 vector |
 | `sqrt(x)` | the square root of a float |
 
 A destination may be a source (`__vec_add_f32(y, y, x, n)`); other

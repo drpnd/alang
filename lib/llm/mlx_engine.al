@@ -279,7 +279,7 @@ fn mx_type(ty: i64) (t: i64) {
         mut t = MLX_F16
     } else {
         mut t = -1
-        let k = fail("the MLX backend reads matrices of bf16, f16 and f32 (not fp8): --backend cpu")
+        let k = fail("the MLX backend reads matrices of bf16, f16 and f32 (not fp8, nor the blocks of GGUF files): --backend cpu")
     }
 }
 
@@ -398,6 +398,9 @@ fn mx_rope(x: MlxArray, s: i64, pos: i64) (r: MlxArray) {
 // Stop unless the engine runs the model: every layer of attention per
 // head and an MLP.
 fn mx_check_model() {
+    if g_family == FAM_GLIMMER {
+        let k = fail("the MLX backend does not run Muse Glimmer: --backend cpu")
+    }
     for li in 0..g_nl {
         if g_layers[li].att == ATT_MLA {
             let k = fail("the MLX backend does not run latent attention (GLM-5, DeepSeek): --backend cpu")

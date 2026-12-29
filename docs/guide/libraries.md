@@ -71,7 +71,7 @@ that before you use one.
 | `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn, lineedit |
 | `lib/mlx.al` | arrays on Apple's GPU with MLX: operations, reductions, norms, and kernels of Metal Shading Language written in the program (macOS on Apple silicon; built by `tools/mlx/build.sh`, [below](#apples-gpu-mlx-and-metal)) | str, buf |
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
-| `lib/llm/` | language models on the CPU, and on Apple's GPU with MLX (`--backend mlx`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen, Qwen 3.5 from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx |
+| `lib/llm/` | language models on the CPU, and on Apple's GPU with MLX (`--backend mlx`): Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen, Qwen 3.5, Muse Glimmer from their safetensors files, and Gemma 4 and Muse Glimmer from the GGUF files of llama.cpp (4 to 8 bits a weight); tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net, mlx |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas; the app's life (a start in the background, remote notifications, background tasks, the network's changes) and its extensions | |
 
@@ -3428,9 +3428,11 @@ of 64 bits takes 217 ms to make and 26 ms to check on ristretto255 (G1:
 ## Language models
 
 `lib/llm/` runs a language model as Hugging Face publishes it (a folder
-with `config.json`, the safetensors file or files and `tokenizer.json`)
-on every core of the CPU, or on Apple's GPU through MLX. A program of it
-is three imports and a name:
+with `config.json`, the safetensors file or files and `tokenizer.json`),
+or as llama.cpp's GGUF file (one file with the settings, the tokenizer
+and the weights in blocks of 4 to 8 bits), on every core of the CPU, or
+(safetensors) on Apple's GPU through MLX. A program of it is three
+imports and a name:
 
 <!-- check: skip -->
 ```alang
@@ -3454,6 +3456,7 @@ bash examples/llm/build.sh /tmp/llm
 /tmp/llm ~/models/gemma-4-12B-it --chat --backend mlx       # on Apple's GPU
 /tmp/llm ~/models/gemma-4-12B-it --serve --port 8080
 /tmp/llm ~/models/gemma-4-12B-it --prompt 2,818,5279 --tokens 20
+/tmp/llm ~/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --chat --think off
 ```
 
 The chat reads with the line editor
@@ -3492,6 +3495,21 @@ host has no function amx_gpu".
 | Llama, Mistral | `llama`, `mistral` | Llama 2 and 3, SmolLM2, Mistral 7B (Llama 3 with its chat; the others from token numbers) |
 | Qwen | `qwen2`, `qwen3` | Qwen 2, 2.5, 3 |
 | Qwen 3.5 | `qwen3_5` | 0.8B, 2B, 4B, 9B, 27B: linear attention (Gated DeltaNet) in three layers of four, a gate on the attention of the fourth |
+| Muse Glimmer | `muse_glimmer` | 30B and 1.5 30B (the text): a gate on every head's attention, windows of 2048 in three layers of four and no rotation in the fourth |
+
+From a GGUF file (`general.architecture`): `gemma4` (E2B, E4B, 12B, 31B)
+and `muse-glimmer`. The tensors get the names of Hugging Face's
+checkpoints and the settings become those of `config.json`
+(`lib/llm/gguf.al`), so a family reads both; the tokenizer comes from
+`tokenizer.json` beside the file, or else from the file itself. Matrices
+of Q4_K, Q6_K and Q4_0 blocks are multiplied as they lie in the file,
+with the vector made 8-bit (builtins 122 to 125, `dfvm/ASSEMBLY.md`,
+"Blocks of GGUF files"); Q8_0 becomes the engine's 8-bit copy without a
+rounding; f32, f16 and bf16 as from safetensors files. Muse Glimmer 1.5
+30B from Meta's Q4_K file (15.7 GB) on a Linux machine with 32 GiB and
+2 cores (Zen 3): 1.6 tokens a second, about the speed of its memory;
+Google's Q4_0 file of Gemma 4 E4B-it there: 8 tokens a second (5.3
+from the bf16 file).
 
 - The engine makes 8-bit copies of the matrices at the start (a byte a
   weight; an expert's when a token first takes it) and multiplies them on
@@ -3509,10 +3527,13 @@ host has no function amx_gpu".
   24 ms). Qwen 3.5 4B: 779 tokens in 0.8 s (the CPU: 5.5 s), then 17 ms
   a token (4-bit: 11 ms; the CPU: 22 ms).
 - The tokenizer reads `tokenizer.json` (BPE with byte fallback, as
-  Gemma's; byte-level, as GLM's, Qwen's, Qwen 3.5's and Llama 3's) and
-  gives the ids of the `tokenizers` library. The chat and the server
-  write the turns of the model: Gemma 4's, GLM's (with `<think>`),
-  ChatML (Qwen 3.5's with `<think>`; `--think off` for none), Llama 3's.
+  Gemma's; byte-level, as GLM's, Qwen's, Qwen 3.5's, Llama 3's and Muse
+  Glimmer's, with GPT-4o's expression) and gives the ids of the
+  `tokenizers` library. The chat and the server write the turns of the
+  model: Gemma 4's, GLM's (with `<think>`), ChatML (Qwen 3.5's with
+  `<think>`; `--think off` for none), Llama 3's, Muse Glimmer's (its
+  system block; `--think off` answers at once, `--effort` sets its
+  reasoning strength).
 - The caches of keys and values are bf16 on both engines (`--cache
   f32`: the numbers of before), and a layer with a window (Gemma 4's
   local layers see the last 512 positions) keeps only the window and as
@@ -3544,7 +3565,11 @@ host has no function amx_gpu".
   files: to 1e-5; `bash lib/llm/tests/run.sh`, which needs python3 with
   torch and transformers). Gemma 4 E2B and E4B and Qwen 3.5 4B have run
   as real models (Qwen 3.5 4B with `--bf16`: transformers' next token at
-  every position, its logits to 5e-6); the others have not yet.
+  every position, its logits to 5e-6), and from GGUF files Muse Glimmer
+  1.5 30B and Gemma 4 E4B-it; the others have not yet. GGUF files of the
+  tiny models are written as llama.cpp writes them
+  (`lib/llm/tests/gguf_model.py`), and the blocks they decode equal those
+  of llama.cpp's gguf-py.
 
 ## Apple's GPU: MLX and Metal
 
