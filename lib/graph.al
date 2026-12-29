@@ -283,6 +283,11 @@ struct GraphNode {
                         // lib/host.al ("macos,aarch64,mlx"), or 0
     local: string,      // why it needs here, the machine that starts the
                         // graph ("__os_open in load_rows"), or 0
+    mfar: i64,          // memo on another host (lib/graph_store.al): 1
+                        // the node that runs F there, whose calls are
+                        // kept here; 2 and 3 its nodes here that look a
+                        // value up and keep what came (memo is then
+                        // their GraphMemoFar); 0 for any other node
     keeps: i64,         // a coroutine of the program that keeps nothing
                         // from one value to the next (the compiler says
                         // so, graph_keeps): 1 + the number of the
@@ -487,6 +492,10 @@ let g_gr_slot_room: i64 = 0 // how many slots fit into the two tables
 let g_gr_memo_f: i64 = 0    // lib/graph_store.al: the function that calls
                             //   F of a node that says memo, or gives what
                             //   the call gave before (graph_memo_call)
+let g_gr_memo_run: i64 = 0  //   the one that calls F of such a node on
+                            //   another host (graph_memo_run)
+let g_gr_memo_mk: i64 = 0   //   and the one that makes the coroutine of a
+                            //   node of it here (graph_memo_make)
 let g_gr_end_f: i64 = 0     // lib/graph_store.al: the function that swaps
                             //   the names of the sinks of the store when
                             //   the graph has ended well (graph_store_end)

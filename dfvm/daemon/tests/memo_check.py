@@ -5,13 +5,15 @@ graph"): nodes that say memo, and sink("store:NAME").
   python3 memo_check.py DFVMD DFVM_AS MEMO.dfasm PROG.dfasm PORT
 
 The hub on PORT, the daemons of the hosts left and right on PORT + 1 and
-PORT + 2, each with a store of its own; the graph is tests/memo.al.
+PORT + 2, each with a store of its own; the group crowd has both; the
+graph is tests/memo.al.
 
 - A second run of the same graph runs none of its nodes that say memo, on
-  the host left and on the hub; more rows run only the new ones.  The
-  records are in the store of the daemon that ran the node.
-- The name of a sink is in the store of the daemon where the sink runs,
-  and moves once for each run that ends well.
+  the host left, on the group and on the hub; more rows run only the new
+  ones.  The records are in the store of the hub, the machine that starts
+  the graph, whichever host ran the node.
+- The names of the sinks are in the store of the hub, and move once for
+  each run that ends well.
 - A graph that fails after its sinks have all they get, one whose client
   goes away, one that is stopped and one that loses its hub change no
   name.
@@ -35,7 +37,7 @@ ids = {}
 
 
 def body(args, seconds=60, **more):
-    hosts = {'left': a.place, 'right': b.place}
+    hosts = {'left': a.place, 'right': b.place, 'crowd': [a.place, b.place]}
     return json.dumps({'hosts': hosts, 'args': [str(x) for x in args], 'seconds': seconds, **more}).encode()
 
 
@@ -78,7 +80,7 @@ def sums(n):
 
 
 def state():
-    return versions(a, 'd/sums'), versions(b, 'd/sums'), versions(hub, 'd/sums'), versions(hub, 'd/squares')
+    return versions(a, 'd/sums'), versions(b, 'd/sums'), versions(hub, 'd/sums'), versions(hub, 'd/squares'), versions(hub, 'd/cubes')
 
 
 def quiet():
@@ -94,32 +96,35 @@ try:
     check('first status', g.end.get('status') == 0, g.lines[-3:])
     check('first render', ran(g, 'render') == list(range(8)), g.err)
     check('first square', ran(g, 'square') == list(range(8)), g.err)
-    check('first names', state() == ([], [1], [], [1]), state())
-    got = blob_of(b, 'd/sums')
+    check('first cube', ran(g, 'cube') == list(range(8)), g.err)
+    check('first names', state() == ([], [], [1], [1], [1]), state())
+    got = blob_of(hub, 'd/sums')
     check('first sums', list(struct.unpack('<8d', got)) == sums(8), got)
     got = blob_of(hub, 'd/squares')
     check('first squares', list(struct.unpack('<8q', got)) == [k * k for k in range(8)], got)
-    check('first records', (records(a), records(hub), records(b)) == (8, 8, 0), (records(a), records(hub), records(b)))
+    got = blob_of(hub, 'd/cubes')
+    check('first cubes', sorted(struct.unpack('<8q', got)) == [k * k * k for k in range(8)], got)
+    check('first records', (records(a), records(hub), records(b)) == (0, 24, 0), (records(a), records(hub), records(b)))
 
     g = run(8)
     check('second status', g.end.get('status') == 0, g.lines[-3:])
-    check('second runs none', ran(g, 'render') == [] and ran(g, 'square') == [], g.err)
-    check('second names', state() == ([], [1, 2], [], [1, 2]), state())
-    check('second sums', list(struct.unpack('<8d', blob_of(b, 'd/sums'))) == sums(8))
+    check('second runs none', ran(g, 'render') == [] and ran(g, 'square') == [] and ran(g, 'cube') == [], g.err)
+    check('second names', state() == ([], [], [1, 2], [1, 2], [1, 2]), state())
+    check('second sums', list(struct.unpack('<8d', blob_of(hub, 'd/sums'))) == sums(8))
 
     # --- more rows: only the new ones run
     g = run(11)
     check('more status', g.end.get('status') == 0, g.lines[-3:])
-    check('more render', ran(g, 'render') == [8, 9, 10] and ran(g, 'square') == [8, 9, 10], g.err)
-    check('more sums', list(struct.unpack('<11d', blob_of(b, 'd/sums'))) == sums(11))
-    check('more names', state() == ([], [1, 2, 3], [], [1, 2, 3]), state())
+    check('more render', ran(g, 'render') == [8, 9, 10] and ran(g, 'square') == [8, 9, 10] and ran(g, 'cube') == [8, 9, 10], g.err)
+    check('more sums', list(struct.unpack('<11d', blob_of(hub, 'd/sums'))) == sums(11))
+    check('more names', state() == ([], [], [1, 2, 3], [1, 2, 3], [1, 2, 3]), state())
     check('quiet', quiet(), (parts(), hub.runs(), a.runs(), b.runs()))
 
     # --- a graph that fails when its sinks have all they get
     before = state()
     g = run(12, 1)
     check('fail status', g.end.get('status') != 0 and 'boom' in json.dumps(g.lines), g.lines[-3:])
-    check('fail ran', ran(g, 'render') == [11] and ran(g, 'square') == [11], g.err)
+    check('fail ran', ran(g, 'render') == [11] and ran(g, 'square') == [11] and ran(g, 'cube') == [11], g.err)
     check('fail names', state() == before, (state(), before))
     check('fail quiet', quiet(), (parts(), hub.runs(), a.runs(), b.runs()))
 
@@ -162,9 +167,9 @@ try:
     # --- and after all that a good run moves the names once
     g = run(12)
     check('again status', g.end.get('status') == 0, g.lines[-3:])
-    check('again runs none', ran(g, 'render') == [] and ran(g, 'square') == [], g.err)
-    check('again names', state() == ([], before[1] + [before[1][-1] + 1], [], before[3] + [before[3][-1] + 1]), (state(), before))
-    check('again sums', list(struct.unpack('<12d', blob_of(b, 'd/sums'))) == sums(12))
+    check('again runs none', ran(g, 'render') == [] and ran(g, 'square') == [] and ran(g, 'cube') == [], g.err)
+    check('again names', state() == ([], [], before[2] + [before[2][-1] + 1], before[3] + [before[3][-1] + 1], before[4] + [before[4][-1] + 1]), (state(), before))
+    check('again sums', list(struct.unpack('<12d', blob_of(hub, 'd/sums'))) == sums(12))
 
     # --- a standby: the hub says that it cannot
     before = state()

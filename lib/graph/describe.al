@@ -1041,6 +1041,9 @@ fn graph_copy_of(i: i64) (r: i64) {
         mut r = __coro_create(graph_spawner, from, s)
     } else if n.first != 0 && n.started == 0 {
         mut r = n.first
+    } else if n.mfar >= 2 {
+        // a node of memo on another host (lib/graph_store.al)
+        mut r = __call_fn(g_gr_memo_mk, i)
     } else {
         mut r = __call_fn(n.made)
     }

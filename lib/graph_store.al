@@ -43,11 +43,10 @@
 // in this store any more is no record, and the call runs.  When two copies
 // get the same value at once, the second one waits for the first.
 // --graph-stats and the live view say how many calls were hits and how
-// many ran.  A node on a group of hosts that a daemon runs
-// (@HOST[]/NAME[memo]) keeps nothing here: the daemon that runs the graph
-// looks each value up before it gives it to a host, and keeps what the
-// host sent for it, in its own store (dfvm/daemon/DAEMON.md, "The store
-// in a graph").
+// many ran.  A node on another host (@HOST/NAME[memo], @HOST[]/NAME[memo])
+// keeps its calls here all the same, in the store of the machine that
+// starts the graph: files and the store stay there ("Memo on another host"
+// below).
 //
 // Import it as import "lib/graph_store.al" where a program wants it by
 // hand.
@@ -83,7 +82,32 @@ struct GraphMemo {
     gen: i64,           // counts the calls that have ended, for the calls
                         // that wait for one
     busy: i64,          // the calls that run now: 40 bytes each, the four
-    nbusy: i64          //   words of the key and 1; and how many fit
+    nbusy: i64,         //   words of the key and 1; and how many fit
+    floats: i64         // 1 when the code computes with floats
+}
+
+// A node that says memo on another host (=== Memo on another host ===).
+struct GraphMemoFar {
+    m: *GraphMemo,      // the code, the key and the kinds of the values
+    kind: i64,          // what the node was written as: GRAPH_PART_MAP,
+                        // GRAPH_PART_FILTER or GRAPH_PART_RESULTS
+    node: i64,          // the node that runs F on its hosts
+    inp: i64,           // the edge that it read
+    ask: i64,           // the edges NAME.ask and NAME.done (messages)
+    done: i64,
+    out0: i64,          // the edges that it wrote; out1 -1 for none
+    out1: i64,
+    lock: i64,          // a word: 1 while a coroutine looks at what
+                        // follows
+    base: i64,          // the number of the first value in vals
+    vals: *Buf,         // for each value from base on, 24 bytes: its bytes
+                        // (memory of its own, or 0 once it is done), how
+                        // many, and the message of NAME.done that came
+                        // for it (0: none yet)
+    next: i64,          // NAME.keep: the number of the next value to send
+                        // on, in the order of the values
+    procs: *Buf         // the processors of the hosts whose results came,
+                        // each behind a byte 10, and that of this machine
 }
 
 // A source or a sink of a name of the store.
@@ -545,8 +569,8 @@ fn graph_memo_edge(e: *GraphEdge, refs: string) (r: GraphMemoEdge) {
 // Node i says memo (the compiler writes this call for NAME[memo]): id is
 // the id of the program, code the name of the code of the node in it,
 // floats 1 when the code computes with floats, err 1 for a function that
-// gives a Result, refs and refs1 where the references are in a value of
-// the first and the second edge that the node writes.
+// gives a Result and 2 for filter(F), refs and refs1 where the references
+// are in a value of the first and the second edge that the node writes.
 fn graph_memo(i: i64, id: string, code: string, floats: i64, err: i64, refs: string, refs1: string) (r: i64) {
     let n = graph_n(i)
     let m: *GraphMemo = graph_mem(__size_of(GraphMemo))
@@ -554,7 +578,9 @@ fn graph_memo(i: i64, id: string, code: string, floats: i64, err: i64, refs: str
     mut m.node = n
     mut m.code = graph_keep_str(__str_cat(__str_cat(id, "/"), code))
     mut m.at = ""
-    mut m.err = err
+    mut m.err = 0
+    if err == 1 { mut m.err = 1 }
+    mut m.floats = floats
     mut m.by = os_env("USER")
     if m.by == 0 { mut m.by = "?" }
     let rd = graph_p(n.reads)
@@ -567,25 +593,24 @@ fn graph_memo(i: i64, id: string, code: string, floats: i64, err: i64, refs: str
     }
     mut m.nbusy = 64
     mut m.busy = graph_mem(m.nbusy * 40)
-    if graph_here(n.host) == 1 && g_gr_show == 0 {
+    let far: i64 = 0
+    if n.group == 1 || graph_same(n.host, "here") == 0 { mut far = 1 }
+    if (far == 1 || graph_here(n.host) == 1) && g_gr_show == 0 && graph_here("here") == 1 {
         // the folder of the store, before the threads of the graph start
         // (not for --graph, which only describes the graph)
         if let Err(e) = store_dir() { mut r = graph_fail(__str_cat(__str_cat(n.name, ": "), e)) }
-        if floats == 1 {
-            mut m.at = store_processor()
-            mut m.by = graph_keep_str(__str_cat(__str_cat(m.by, " on "), m.at))
-        }
     }
-    // for the description of the graph
-    mut n.mcode = m.code
-    mut n.mfloats = floats
-    mut n.merr = err
-    // On a host of a group that a daemon runs, the calls are not kept
-    // here: the daemon that runs the graph looks a value up before it
-    // gives it to a host, and keeps what came back.
-    if n.group == 0 || g_gr_part == 0 {
-        mut n.memo = i64(m)
-        mut g_gr_memo_f = graph_memo_call
+    if floats == 1 && g_gr_show == 0 && graph_here(n.host) == 1 {
+        mut m.at = store_processor()
+        if far == 0 { mut m.by = graph_keep_str(__str_cat(__str_cat(m.by, " on "), m.at)) }
+    }
+    mut n.memo = i64(m)
+    mut g_gr_memo_f = graph_memo_call
+    if far == 1 {
+        let kind: i64 = GRAPH_PART_MAP
+        if err == 1 { mut kind = GRAPH_PART_RESULTS }
+        if err == 2 { mut kind = GRAPH_PART_FILTER }
+        mut r = graph_memo_far(i, m, kind)
     }
     mut r = 0
 }
@@ -729,11 +754,11 @@ fn graph_memo_keep(m: *GraphMemo, p: *GraphPart, key: StoreObj, x: i64, took: i6
     let v: i64 = x
     let e: *GraphMemoEdge = &m.out0
     let w: i64 = __alloca(8)
-    if p.kind == 4 {
+    if p.kind == GRAPH_PART_FILTER {
         mut v = 0
         if x != 0 { mut v = 1 }
     }
-    if p.kind == 23 {
+    if p.kind == GRAPH_PART_RESULTS {
         mut port = __mem_load(x)
         mut v = __mem_load(x + 8)
         // a call that gave Err is done again the next time
@@ -745,11 +770,21 @@ fn graph_memo_keep(m: *GraphMemo, p: *GraphPart, key: StoreObj, x: i64, took: i6
     let at: i64 = w
     let n: i64 = 8
     __mem_store(w, v)
-    if p.kind != 4 {
+    if p.kind != GRAPH_PART_FILTER {
         let (a, k) = graph_memo_bytes(e, v, w)
         mut at = a
         mut n = k
     }
+    graph_memo_record(m, key, port, at, n, took, p.kind != GRAPH_PART_FILTER, m.by)
+}
+
+// The record of the call key: it sent the n bytes at the address at to its
+// edge port (0, or 1 for the Err of a Result), in took nanoseconds; refs
+// is true when they are a value of that edge, whose references to objects
+// the record names (false: the 0 or 1 of a filter); by says who did it.
+fn graph_memo_record(m: *GraphMemo, key: StoreObj, port: i64, at: i64, n: i64, took: i64, refs_too: bool, by: string) {
+    let e: *GraphMemoEdge = &m.out0
+    if port == 1 { mut e = &m.out1 }
     let b = make(Buf)
     buf_init(b, 32 + n)
     let head: i64 = __alloca(16)
@@ -761,7 +796,7 @@ fn graph_memo_keep(m: *GraphMemo, p: *GraphPart, key: StoreObj, x: i64, took: i6
     // the objects that the value names
     let refs: [StoreObj] = make([StoreObj], e.nrefs)
     let nr: i64 = 0
-    if p.kind != 4 {
+    if refs_too {
         for k in 0..e.nrefs {
             let off: i64 = __mem_load(e.refs + k * 16)
             let what: i64 = __mem_load(e.refs + k * 16 + 8)
@@ -789,7 +824,7 @@ fn graph_memo_keep(m: *GraphMemo, p: *GraphPart, key: StoreObj, x: i64, took: i6
         for k in 0..nr {
             mut exact[k] = refs[k]
         }
-        if let Err(why) = memo_put(key, result, data, exact, m.code, m.by, took) {
+        if let Err(why) = memo_put(key, result, data, exact, m.code, by, took) {
             str_free(why)
         }
         if nr > 0 { free(exact) }
@@ -844,4 +879,454 @@ fn graph_memo_call(m: *GraphMemo, p: *GraphPart, f: i64, v: i64) (r: i64) {
     graph_memo_keep(m, p, key, r, __clock_ns() - t0)
     graph_memo_leave(m, key)
     __atomic_add(&n.misses, 1)
+}
+
+// === Memo on another host ===
+//
+// A node on another host, @far/f[memo] or @workers[]/f[memo], runs F there,
+// but its calls are kept here, in the store of the machine that starts the
+// graph, since files and the store stay there.  graph_memo makes three
+// nodes of it, with two edges of messages between them:
+//
+//   IN |> f.ask |> f.ask |> @far/f |> f.done |> f.keep |> OUT
+//
+// - f.ask, here, looks each value up.  A call that was done before goes on
+//   to f.done with what it gave, and no host gets the value.  Any other
+//   value goes to the hosts in a message: its number in the order of the
+//   values, and its bytes.
+// - f, on its hosts, runs F for each such value and sends a message of
+//   what F gave to f.done: the number, the edge that it went to, its
+//   bytes, how long the call took and the processor of the host.
+// - f.keep, here, keeps what came from a host in the memo table, and sends
+//   the values on to the edges of f in the order in which they came to
+//   f.ask.
+//
+// With floats the key of a call has the processor of the host that does
+// it.  f.ask looks a value up with each processor from which a result has
+// come, and with that of this machine: the first values of a run with a
+// host of another processor go to the hosts.
+//
+// The messages:
+//   f.ask    the number, the count n of bytes, the n bytes of the value
+//   f.done   the number, 1 for a hit, the edge (0, or 1 for the Err of a
+//            Result), the count n of bytes, the nanoseconds of the call,
+//            the count k of bytes of the processor, the n bytes of what
+//            was sent (the 0 or 1 of a filter), the k bytes
+
+// Node i, whose code is that of the memo record m and which was written as
+// a part of this kind, runs on another host: the nodes and edges above.
+fn graph_memo_far(i: i64, m: *GraphMemo, kind: i64) (r: i64) {
+    let n = graph_n(i)
+    if n.order == GRAPH_BY_KEY { mut r = graph_fail(__str_cat(n.name, ": memo on another host does not go with by F yet")) }
+    if g_gr_mk != 0 { mut r = graph_fail(__str_cat(n.name, ": a graph that spawn starts has no node that says memo")) }
+    let f: *GraphMemoFar = graph_mem(__size_of(GraphMemoFar))
+    mut f.m = m
+    mut f.kind = kind
+    mut f.node = i
+    let rd = graph_p(n.reads)
+    mut f.inp = rd.edge
+    let ein = graph_e(f.inp)
+    let wr = graph_p(n.writes)
+    mut f.out0 = wr.edge
+    mut f.out1 = -1
+    if wr.next != 0 {
+        let wr1 = graph_p(wr.next)
+        mut f.out1 = wr1.edge
+    }
+    let short: string = n.short
+    let at: i64 = n.at
+    let size: i64 = ein.size
+    mut f.vals = graph_mem(24)
+    if buf_init(f.vals, 24 * 64) == 0 { mut r = graph_fail("not enough memory") }
+    mut f.procs = graph_mem(24)
+    if buf_init(f.procs, 64) == 0 { mut r = graph_fail("not enough memory") }
+    if m.floats == 1 && g_gr_show == 0 && graph_here("here") == 1 {
+        buf_byte(f.procs, 10)
+        buf_str(f.procs, store_processor())
+    }
+    // the edges between here and the hosts, and the two nodes here
+    mut f.ask = graph_edge(__str_cat(short, ".ask"), "msg", size, 0, -1)
+    mut f.done = graph_edge(__str_cat(short, ".done"), "msg", size, 0, -1)
+    let a: i64 = graph_node(__str_cat(short, ".ask"), "here", 1, at)
+    let k: i64 = graph_node(__str_cat(short, ".keep"), "here", 1, at)
+    // (the table of nodes may have moved)
+    let node = graph_n(i)
+    let na = graph_n(a)
+    mut na.mfar = 2
+    mut na.memo = i64(f)
+    mut r = graph_in(a, f.inp)
+    mut r = graph_out(a, f.ask)
+    mut r = graph_out(a, f.done)
+    let nk = graph_n(k)
+    mut nk.mfar = 3
+    mut nk.memo = i64(f)
+    mut r = graph_in(k, f.done)
+    // f.keep writes what the node wrote, and the node reads f.ask and
+    // writes f.done
+    mut nk.writes = node.writes
+    mut node.writes = 0
+    mut node.reads = 0
+    mut r = graph_in(i, f.ask)
+    mut r = graph_out(i, f.done)
+    mut node.mfar = 1
+    // the hub keeps no calls of it: they are kept here
+    mut node.mcode = 0
+    mut g_gr_memo_run = graph_memo_run
+    mut g_gr_memo_mk = graph_memo_make
+    mut r = 0
+}
+
+// The coroutine of the copy of node i, f.ask or f.keep (graph_copy_of).
+fn graph_memo_make(i: i64) (r: i64) {
+    let n = graph_n(i)
+    let f: *GraphMemoFar = n.memo
+    if n.mfar == 2 {
+        mut r = __coro_create(graph_memo_asker, f, graph_reads(f.inp), graph_writes(f.ask), graph_writes(f.done), graph_mem(64 * 8))
+    } else {
+        let o1: i64 = 0
+        if f.out1 >= 0 { mut o1 = graph_writes(f.out1) }
+        mut r = __coro_create(graph_memo_keeper, f, graph_reads(f.done), graph_writes(f.out0), o1, graph_mem(64 * 8))
+    }
+}
+
+// The bytes of a value of the kind e at the address at (n of them) are
+// copied into memory of their own.
+fn graph_memo_copy(at: i64, n: i64) (r: i64) {
+    mut r = __malloc(n + 8)
+    if r == 0 { let f: i64 = graph_fail("not enough memory") }
+    if n > 0 { msg_move(r, at, n) }
+}
+
+// The value v of the kind e is let go.
+fn graph_memo_drop(e: *GraphMemoEdge, v: i64) {
+    if v != 0 {
+        if e.box > 0 { __heap_free(v, e.box) }
+        if e.is_msg == 1 { msg_free(v) }
+    }
+}
+
+// f.ask: each value of the edge from looks its call up; a hit goes to
+// done, any other value to the hosts (ask).  got has room for 64 words.
+coro graph_memo_asker(f: *GraphMemoFar, from: i64, ask: i64, done: i64, got: i64) {
+    let m: *GraphMemo = f.m
+    let n: *GraphNode = graph_n(f.node)
+    let w: i64 = got + 63 * 8
+    while __chan_wait_recv(from) == 1 {
+        let k: i64 = __chan_recv_n(from, got, 63)
+        for j in 0..k {
+            let v: i64 = __mem_load(got + j * 8)
+            let (at, len) = graph_memo_bytes(&m.src, v, w)
+            let copy: i64 = graph_memo_copy(at, len)
+            let (seq, procs) = graph_memo_number(f, copy, len)
+            let d: i64 = graph_memo_look(f, seq, copy, len, procs)
+            if procs.len > 0 { free(procs) }
+            if d != 0 {
+                __atomic_add(&n.hits, 1)
+                if __chan_send_b(done, d) != 1 { msg_free(d) }
+            } else {
+                let a: msg = msg_new(16 + len)
+                if a == 0 { let s: i64 = graph_fail("not enough memory") }
+                __mem_store(i64(a) + 16, seq)
+                __mem_store(i64(a) + 24, len)
+                if len > 0 { msg_move(i64(a) + 32, copy, len) }
+                if __chan_send_b(ask, i64(a)) != 1 { msg_free(a) }
+            }
+            // what F would have taken
+            graph_memo_drop(&m.src, v)
+        }
+    }
+}
+
+// The next number in the order of the values, for the value whose bytes
+// are the len at copy, and a copy of the processors of the hosts that sent
+// results.
+fn graph_memo_number(f: *GraphMemoFar, copy: i64, len: i64) (seq: i64, procs: [u8]) {
+    let e: i64 = __alloca(24)
+    __mem_store(e, copy)
+    __mem_store(e + 8, len)
+    __mem_store(e + 16, 0)
+    while __atomic_swap(&f.lock, 1) != 0 { }
+    mut seq = f.base + buf_len(f.vals) / 24
+    if buf_add(f.vals, view([u8], e, 24)) == 0 { let s: i64 = graph_fail("not enough memory") }
+    let n: i64 = buf_len(f.procs)
+    mut procs = make([u8], n)
+    if n > 0 { msg_move(procs.ptr, buf_ptr(f.procs), n) }
+    __atomic_store(&f.lock, 0)
+}
+
+// The message of f.done for the value number seq, whose bytes are the len
+// at copy, when the memo table has its call with one of the processors
+// procs (or without one): else 0.
+fn graph_memo_look(f: *GraphMemoFar, seq: i64, copy: i64, len: i64, procs: [u8]) (d: i64) {
+    let m: *GraphMemo = f.m
+    mut d = 0
+    if m.floats == 0 {
+        mut d = graph_memo_find(m, "", seq, copy, len)
+        return
+    }
+    // each processor behind a byte 10
+    let from: i64 = 0
+    for j in 0..procs.len + 1 {
+        if d == 0 && (j == procs.len || procs[j] == 10) {
+            if j > from {
+                let at: string = graph_memo_text(procs[from..j])
+                mut d = graph_memo_find(m, at, seq, copy, len)
+                str_free(at)
+            }
+            mut from = j + 1
+        }
+    }
+}
+
+// The message of f.done for the value number seq when the memo table has
+// its call with the processor at: else 0.
+fn graph_memo_find(m: *GraphMemo, at: string, seq: i64, copy: i64, len: i64) (d: i64) {
+    mut d = 0
+    let key: StoreObj = memo_key(m.code, at, m.src.type, copy, len)
+    if let Ok(rec) = memo_get(key) {
+        mut d = graph_memo_hit(seq, rec)
+        memo_free(rec)
+    }
+}
+
+// The bytes b as a string of their own.
+fn graph_memo_text(b: [u8]) (s: string) {
+    mut s = __malloc(b.len + 1)
+    if s == 0 { let f: i64 = graph_fail("not enough memory") }
+    if b.len > 0 { msg_move(s + 0, b.ptr, b.len) }
+    __byte_store(s, b.len, 0)
+}
+
+// The message of f.done for the value number seq from the record rec of
+// its call, or 0 when the record has no result here.
+fn graph_memo_hit(seq: i64, rec: Memo) (d: i64) {
+    mut d = 0
+    let o: StoreObj = rec.result
+    if o.len < 16 {
+        return
+    }
+    let got: Result<i64, string> = Ok(i64(rec.data.ptr))
+    if rec.data.len == 0 {
+        mut got = store_view_bytes(o, 0, o.len)
+    }
+    if let Ok(at) = got {
+        let port: i64 = __mem_load(at)
+        let n: i64 = __mem_load(at + 8)
+        if n >= 0 && 16 + n <= o.len && (port == 0 || port == 1) {
+            let a: msg = msg_new(48 + n)
+            if a == 0 { let f: i64 = graph_fail("not enough memory") }
+            let p: i64 = i64(a) + 16
+            __mem_store(p, seq)
+            __mem_store(p + 8, 1)
+            __mem_store(p + 16, port)
+            __mem_store(p + 24, n)
+            __mem_store(p + 32, 0)
+            __mem_store(p + 40, 0)
+            if n > 0 { msg_move(p + 48, at + 16, n) }
+            mut d = i64(a)
+        }
+        if rec.data.len == 0 { store_unmap(o) }
+    }
+}
+
+// F of the node on its host for the message a of f.ask (graph_step_memo of
+// lib/graph.al): the message of f.done.  The part p was written as the
+// kind p.mfar.
+fn graph_memo_run(m: *GraphMemo, p: *GraphPart, f: i64, a: i64) (d: i64) {
+    let seq: i64 = __mem_load(a + 16)
+    let len: i64 = __mem_load(a + 24)
+    let (v, ok) = graph_memo_word(&m.src, a + 32, len)
+    if !ok { let s: i64 = graph_fail(__str_cat(p.name, ": a value from the machine that starts the graph does not fit its edge")) }
+    msg_free(a)
+    let t0: i64 = __clock_ns()
+    let x: i64 = __call_fn(f, v)
+    let took: i64 = __clock_ns() - t0
+    let port: i64 = 0
+    let w: i64 = x
+    let e: *GraphMemoEdge = &m.out0
+    let tmp: i64 = __alloca(8)
+    let at: i64 = tmp
+    let n: i64 = 8
+    if p.mfar == GRAPH_PART_FILTER {
+        // the value goes on from the machine that starts the graph
+        mut w = 0
+        if x != 0 { mut w = 1 }
+        __mem_store(tmp, w)
+        graph_memo_drop(&m.src, v)
+    } else {
+        if p.mfar == GRAPH_PART_RESULTS {
+            mut port = __mem_load(x)
+            mut w = __mem_load(x + 8)
+            __heap_free(x, 16)
+            if port == 1 { mut e = &m.out1 }
+        }
+        let (b, k) = graph_memo_bytes(e, w, tmp)
+        mut at = b
+        mut n = k
+    }
+    // the processor of this host, when the code computes with floats
+    if m.floats == 1 && __byte_load(m.at, 0) == 0 { mut m.at = store_processor() }
+    let plen: i64 = __str_len(m.at)
+    let out: msg = msg_new(48 + n + plen)
+    if out == 0 { let s: i64 = graph_fail("not enough memory") }
+    let q: i64 = i64(out) + 16
+    __mem_store(q, seq)
+    __mem_store(q + 8, 0)
+    __mem_store(q + 16, port)
+    __mem_store(q + 24, n)
+    __mem_store(q + 32, took)
+    __mem_store(q + 40, plen)
+    if n > 0 { msg_move(q + 48, at, n) }
+    if plen > 0 { msg_move(q + 48 + n, m.at + 0, plen) }
+    if p.mfar != GRAPH_PART_FILTER { graph_memo_drop(e, w) }
+    mut d = i64(out)
+}
+
+// f.keep: what came for each value (done) is kept when a host did it, and
+// goes on to the edges of the node in the order of the values.  got has
+// room for 64 words.
+coro graph_memo_keeper(f: *GraphMemoFar, done: i64, out0: i64, out1: i64, got: i64) {
+    while __chan_wait_recv(done) == 1 {
+        let k: i64 = __chan_recv_n(done, got, 64)
+        for j in 0..k {
+            graph_memo_came(f, __mem_load(got + j * 8))
+        }
+        graph_memo_on(f, out0, out1)
+    }
+}
+
+// The message d of f.done came: it waits in the table for its turn.
+fn graph_memo_came(f: *GraphMemoFar, d: i64) {
+    let seq: i64 = __mem_load(d + 16)
+    while __atomic_swap(&f.lock, 1) != 0 { }
+    let at: i64 = seq - f.base
+    let bad: bool = seq < f.next || at < 0 || at * 24 >= buf_len(f.vals)
+    if !bad {
+        let e: i64 = buf_ptr(f.vals) + at * 24
+        if __mem_load(e + 16) != 0 {
+            mut bad = true
+        } else {
+            __mem_store(e + 16, d)
+        }
+    }
+    __atomic_store(&f.lock, 0)
+    if bad { let s: i64 = graph_fail("memo on another host: what F gave came twice, or for no value") }
+}
+
+// f.keep: the values whose results have come, from the next one on in
+// their order, go on.
+fn graph_memo_on(f: *GraphMemoFar, out0: i64, out1: i64) {
+    let go: bool = true
+    while go {
+        let d: i64 = 0
+        let copy: i64 = 0
+        let len: i64 = 0
+        while __atomic_swap(&f.lock, 1) != 0 { }
+        let at: i64 = f.next - f.base
+        if at * 24 < buf_len(f.vals) {
+            let e: i64 = buf_ptr(f.vals) + at * 24
+            mut d = __mem_load(e + 16)
+            if d != 0 {
+                mut copy = __mem_load(e)
+                mut len = __mem_load(e + 8)
+                __mem_store(e, 0)
+                __mem_store(e + 8, 0)
+                mut f.next = f.next + 1
+                // the front of the table, once it is long, goes
+                if at >= 1023 {
+                    let left: i64 = buf_len(f.vals) - (at + 1) * 24
+                    if left > 0 { msg_move(buf_ptr(f.vals), e + 24, left) }
+                    buf_cut(f.vals, left)
+                    mut f.base = f.next
+                }
+            }
+        }
+        __atomic_store(&f.lock, 0)
+        if d == 0 {
+            mut go = false
+        } else {
+            graph_memo_out(f, d, copy, len, out0, out1)
+            __release(copy, len + 8)
+            msg_free(d)
+        }
+    }
+}
+
+// What came in the message d of f.done for the value whose bytes are the
+// len at copy: kept when a host did it, and sent on.
+fn graph_memo_out(f: *GraphMemoFar, d: i64, copy: i64, len: i64, out0: i64, out1: i64) {
+    let m: *GraphMemo = f.m
+    let n: *GraphNode = graph_n(f.node)
+    let q: i64 = d + 16
+    let hit: i64 = __mem_load(q + 8)
+    let port: i64 = __mem_load(q + 16)
+    let k: i64 = __mem_load(q + 24)
+    let took: i64 = __mem_load(q + 32)
+    let plen: i64 = __mem_load(q + 40)
+    let at: i64 = q + 48
+    if hit == 0 {
+        __atomic_add(&n.misses, 1)
+        // its processor: the key has it with floats
+        let proc: string = ""
+        let by: string = m.by
+        if m.floats == 1 {
+            mut proc = graph_memo_text(view([u8], at + k, plen))
+            mut by = __str_cat(__str_cat(m.by, " on "), proc)
+            graph_memo_proc(f, proc)
+        }
+        if !(port == 1 && m.err == 1) {
+            let key: StoreObj = memo_key(m.code, proc, m.src.type, copy, len)
+            graph_memo_record(m, key, port, at, k, took, f.kind != GRAPH_PART_FILTER, by)
+        }
+        if m.floats == 1 {
+            str_free(proc)
+            str_free(by)
+        }
+    }
+    // the value goes on
+    if f.kind == GRAPH_PART_FILTER {
+        if k == 8 && __mem_load(at) != 0 {
+            let (v, ok) = graph_memo_word(&m.src, copy, len)
+            if ok {
+                if __chan_send_b(out0, v) != 1 { graph_memo_drop(&m.src, v) }
+            }
+        }
+    } else {
+        let e: *GraphMemoEdge = &m.out0
+        let ch: i64 = out0
+        if port == 1 {
+            mut e = &m.out1
+            mut ch = out1
+        }
+        let (v, ok) = graph_memo_word(e, at, k)
+        if !ok { let s: i64 = graph_fail(__str_cat(n.name, ": what a host sent does not fit its edge")) }
+        if ch == 0 || __chan_send_b(ch, v) != 1 { graph_memo_drop(e, v) }
+    }
+}
+
+// A result came from a host with the processor proc: f.ask looks values up
+// with it from now on.
+fn graph_memo_proc(f: *GraphMemoFar, proc: string) {
+    let n: i64 = __str_len(proc)
+    while __atomic_swap(&f.lock, 1) != 0 { }
+    let b: [u8] = buf_view(f.procs)
+    let have: bool = false
+    let from: i64 = 0
+    for j in 0..b.len + 1 {
+        if j == b.len || b[j] == 10 {
+            if j - from == n && n > 0 {
+                let same: bool = true
+                for x in 0..n {
+                    if b[from + x] != __byte_load(proc, x) { mut same = false }
+                }
+                if same { mut have = true }
+            }
+            mut from = j + 1
+        }
+    }
+    if !have && buf_len(f.procs) < 4096 {
+        buf_byte(f.procs, 10)
+        buf_str(f.procs, proc)
+    }
+    __atomic_store(&f.lock, 0)
 }

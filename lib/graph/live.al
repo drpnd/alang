@@ -183,7 +183,7 @@ fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
         mut r = buf_str(b, ",\"failed\":")
         mut r = buf_num(b, n.fails)
     }
-    if n.memo != 0 {
+    if n.memo != 0 && n.mfar < 2 {
         mut r = buf_str(b, ",\"memo\":{\"hits\":")
         mut r = buf_num(b, __atomic_load(&n.hits))
         mut r = buf_str(b, ",\"misses\":")
@@ -505,8 +505,9 @@ fn graph_stats() (r: i64) {
                 mut r = buf_str(b, "  failed ")
                 mut r = buf_num(b, n.fails)
             }
-            if n.memo != 0 {
+            if n.memo != 0 && n.mfar < 2 {
                 // the calls that the memo table had, and those that ran
+                // (memo on another host: those of the node itself)
                 mut r = buf_str(b, "  memo ")
                 mut r = buf_num(b, __atomic_load(&n.hits))
                 mut r = buf_str(b, " hits, ")

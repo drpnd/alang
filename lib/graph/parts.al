@@ -99,7 +99,11 @@ struct GraphPart {
     pj: i64,            //   the edge it sends to (graph_flow), and how
     psent: i64,         //   many of those values are sent
     pm: i64,            // zip: the values of the first edge in its batch,
-    pgot: i64           //   and how many of the second edge it has
+    pgot: i64,          //   and how many of the second edge it has
+    mfar: i64           // memo on another host: the kind that the node
+                        //   was written as (map, filter, a Result), whose
+                        //   calls are kept on the machine that starts the
+                        //   graph; the part is a map of messages
 }
 
 // The channels of the ports that begin with first, from the address at
@@ -206,6 +210,12 @@ fn graph_part_new(kind: i64, i: i64, f: i64, x: i64, y: i64, z: i64) (p: *GraphP
     let room: i64 = (nin + nout * 3 + 2) * 8 + (nout + 1) * 512
     let m: i64 = graph_mem(room)
     mut *p = GraphPart { kind: kind, node: i, f: f, x: x, nin: nin, nout: nout, open: nout, type: "i64", name: n.name, y: y, z: z, memo: n.memo }
+    if n.mfar == 1 {
+        // memo on another host (lib/graph_store.al): a message for each
+        // value that is looked up, a message of what F gave
+        mut p.mfar = kind
+        mut p.kind = GRAPH_PART_MAP
+    }
     if n.fail > GRAPH_FAIL_STOP && __target_os() != TARGET_WEB { mut p.guard = 1 }
     mut p.ins = m
     mut p.outs = m + (nin + 1) * 8
@@ -419,6 +429,13 @@ fn graph_step_memo(p: *GraphPart, m: i64) (r: i64) {
     let to: i64 = p.buf + 512
     let k: i64 = 0
     mut r = 0
+    if p.mfar != 0 {
+        // on another host: g_gr_memo_run(RECORD, PART, F, a) runs F for the
+        // message a and gives the message of what it gave
+        for i in 0..m { __mem_store(to + i * 8, __call_fn(g_gr_memo_run, p.memo, i64(p), f, __mem_load(at + i * 8))) }
+        __mem_store(p.count, m)
+        mut kind = 0
+    }
     if kind == GRAPH_PART_MAP {
         for i in 0..m { __mem_store(to + i * 8, __call_fn(g_gr_memo_f, p.memo, i64(p), f, __mem_load(at + i * 8))) }
         __mem_store(p.count, m)

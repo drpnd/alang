@@ -476,6 +476,7 @@ fn mm_code_name(i: i64) (r: string)
 
 // Node i of the open graph says memo (gp_write, after graph_node):
 //   graph_memo(graph.nI, ID, CODE, FLOATS, ERR, REFS, REFS1)
+// ERR is 1 for a function that gives a Result, 2 for filter(F).
 fn mm_write(i: i64) (r: i64)
 {
     let nd: i64 = 0
@@ -501,6 +502,9 @@ fn mm_write(i: i64) (r: i64)
         // second
         if __mem_load(nd + GN_PART) == 0 { mut err = 1 }
     }
+    // filter(F): the value goes on when F gives true (graph_memo, and on
+    // another host graph_memo_far, tell it from map(F) by this)
+    if __mem_load(nd + GN_PART) == PART_FILTER { mut err = 2 }
     mut fl = emit_int(0)
     if g_mm_nfix >= g_mm_fix_cap {
         if g_mm_fix_cap == 0 {
