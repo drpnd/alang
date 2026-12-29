@@ -370,13 +370,12 @@ fn graph_ck_fail(text: string, text2: string) (r: i64) {
     mut r = graph_fail(buf_ptr(b))
 }
 
-// Before the channels of the edges are made (graph_link): what cannot be
-// in a graph with checkpoints, the shape, and the checkpoint that is
-// there, if one is.
+// After the channels of the edges are made (graph_link), in a graph that
+// runs as one program: what cannot be in a graph with checkpoints, the
+// shape, and the checkpoint that is there, if one is.  (A page and a part
+// that a daemon runs keep none.)
 fn graph_ck_prepare() (r: i64) {
     mut r = 0
-    if __target_os() == TARGET_WEB { mut r = graph_fail("a page keeps no checkpoints of a graph") }
-    if g_gr_part != 0 { mut r = graph_fail("checkpoints are for a graph that runs as one program; a daemon keeps those of its graphs") }
     if g_gr_record != 0 || g_gr_replay != 0 { mut r = graph_fail("--graph-record and --graph-replay do not go with checkpoints") }
     for k in 0..g_gr_edges {
         let e = &g_gr_edge[k]

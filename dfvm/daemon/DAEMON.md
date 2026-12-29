@@ -291,6 +291,9 @@ machine (M5 Max) a round trip takes 0.11 ms, a million numbers 0.4 s, and
 messages of 1 MiB go at 310 MB/s; before the connections were encrypted it
 was 530 MB/s.
 
+A part keeps no checkpoints of its graph (`SYNTAX.md`, "Checkpoints"):
+`graph_checkpoint` does nothing there.
+
 **Failure.** When a part ends before its nodes have finished (a crash,
 `graph_fail`, `__os_exit`), when the time is over, on `DELETE /v1/runs/N`
 and when the client leaves, the hub stops all parts. So it does when a

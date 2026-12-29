@@ -1643,7 +1643,8 @@ graph main {
 The node is written without its last argument; the struct holds numbers,
 `bool` and structs of those, and starts as all 0. The 3 was counted when
 it failed, and that count is gone with it. With `by F` each key stays with
-the state of its copy (SYNTAX.md, "The state of a node").
+the state of its copy (SYNTAX.md, "The state of a node"). A source may
+have state too, which says what it sends next (the next section).
 
 A function that gives a `Result` may write two edges: the payloads of `Ok`
 go to the first, those of `Err` to the second:
@@ -1682,6 +1683,66 @@ not a number: x
 empty
 59
 ```
+
+### Checkpoints: a long graph that goes on after a crash
+
+A graph that runs for hours can keep its state in a file from time to
+time, and go on from there when its program is started again after a
+crash, a kill or a reboot. One line in the graph says where and how often:
+
+```alang
+struct Next { n: i64 }
+
+// the numbers below n, from where the state says: it changes the state
+// after the yield, so the state is what comes next
+coro numbers(n: i64, st: *Next) (r: stream<i64>) {
+    while st.n < n {
+        yield st.n
+        mut st.n = st.n + 1
+    }
+}
+
+// keeps nothing from one value to the next
+coro square(from: stream<i64>) (to: stream<i64>) {
+    for v in from { yield v * v }
+}
+
+graph main {
+    let k: i64 = graph_checkpoint("file:squares.ck", 60)
+    numbers[state](5) |> square |> reduce(|v, s| v + s, 0) |> sink("stdout")
+}
+```
+
+```output
+30
+```
+
+Every 60 seconds the sources hold, the rest of the graph runs dry, and
+the library writes what the edges hold and what each node keeps; then the
+sources go on. A program that finds `squares.ck` when it starts goes on
+from it, and the file goes when the graph has ended well. So a program
+needs nothing else to survive a crash: no flag, no daemon, no network,
+which is what an app on a phone wants. `--graph-checkpoint=file:PATH,SECONDS`
+says the same from the command line, and `--graph-checkpoint=off` turns it
+off; `--graph-stats` says how long the sources held (about a millisecond
+for a fast graph).
+
+The library has to know what every node keeps, so a graph with
+checkpoints takes:
+
+- functions and the parts of the library (`reduce`, `scan`, `window`,
+  `zip`, `join`, ...; not `window_ms`, `timeout` and `debounce`);
+- nodes with `state`, and sources with `state` like `numbers` above;
+- coroutines that keep nothing from one value to the next: `let`s, one
+  loop `for v in EDGE`, and nothing in the loop that changes a variable
+  from outside it, as `square`;
+- sources of files, of the store and `ticks`, and sinks of files and
+  stdout. A sink of a file gets each value once; stdout prints again
+  what it printed after the last checkpoint.
+
+Anything else, such as a coroutine that counts in a variable of its own,
+stops the graph at its start with a message that names the node and says
+what to do (SYNTAX.md, "Checkpoints").
 
 ### Calls that are remembered: memo
 

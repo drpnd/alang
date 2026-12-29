@@ -1620,6 +1620,23 @@ struct to the library with `state` in its brackets:
   of it. The coroutine reads one edge; with `by F` each key stays with the
   state of its copy. `ordered`, `spawn`, a group of hosts, a graph in a
   graph and a graph that `spawn` starts take no `state`.
+- A source may have state too: a coroutine that reads no edge and yields
+  the values of one. Its state says what it sends next, so it changes
+  the state after the yield:
+
+      struct Next { n: i64 }
+
+      coro numbers(n: i64, st: *Next) (r: stream<i64>) {
+          while st.n < n {
+              yield st.n
+              mut st.n = st.n + 1
+          }
+      }
+
+  A worker of the library hands its values on to the edge. When the
+  source waits to send its next value, all before it is on the edge, and
+  the library copies the state aside; a source that starts again after a
+  failure, or from a checkpoint ("Checkpoints"), begins with it.
 
 #### A function that gives a Result
 
@@ -1648,6 +1665,72 @@ gives the output of the recorded run, also when its files, its clock or
 its connections give other values now. Numbers, `bool`, strings, messages
 and structs of numbers go into a record; an edge of slices or addresses is
 refused. Both are for a graph that runs as one program.
+
+#### Checkpoints
+
+A graph that runs long may keep its state in a file from time to time,
+and go on from there when its program is started again after a crash, a
+kill or a reboot of the machine:
+
+    struct Seen { n: i64 }
+
+    coro count(from: stream<Event>, st: *Seen) (to: stream<i64>) {
+        for e in from {
+            mut st.n = st.n + 1
+            yield st.n
+        }
+    }
+
+    graph main {
+        let k: i64 = graph_checkpoint("file:events.ck", 60)
+        source("file:events.bin") |> parse |> count[4, by user_of, state] |> sink("file:counts.bin")
+    }
+
+- Every `SECONDS` the library takes a checkpoint at a quiet moment: the
+  sources hold, and the other nodes take what is on the edges until each
+  one waits between two values. Then nothing runs, and the library takes
+  what the edges hold, the state of each copy of a node that has one,
+  what each part of the library keeps (the sum of `reduce`, the window of
+  `window`, the values that `zip` holds, ...), and where each source and
+  each sink of a file is. The sources go on, and the checkpoint replaces
+  the one before in the file in one step. The graph stands still for about
+  as long as a value takes from a source to a sink, once in `SECONDS`.
+- `PROGRAM --graph-checkpoint=file:PATH[,SECONDS] ARGUMENTS` says the same
+  from the command line (60 seconds without them) and wins over the
+  program; `--graph-checkpoint=off` turns checkpoints off.
+- A program that finds a checkpoint at its place when it starts goes on
+  from it, when the checkpoint is of the same graph (its nodes with their
+  copies and the sizes of their state, its edges with their types and
+  sizes) and of the same arguments; a new build of the program, with a
+  fix, is the same graph. Else the program stops with a message and
+  changes nothing. When the graph has ended well, the checkpoint is
+  removed.
+- What may be in such a graph: functions, the parts of the library but
+  `window_ms`, `timeout` and `debounce` (a pause would change what they
+  send), nodes with state, `spawn`, and coroutines that keep nothing from
+  one value to the next. The compiler sees that a coroutine keeps nothing
+  when its body is `let`s, then a loop `for v in E` over one of its
+  parameters, then anything, and the loop changes no variable that is
+  declared outside it, nor a place through one, and takes no other value
+  of `E`. Any other node stops the graph at its start with a message that
+  names it: give it `state`, or write it so.
+- Sources: `source("file:PATH")` goes on from the first value that it had
+  not sent (refused when the size of the file, or its first or its last
+  64 KiB before that place, changed), `source("store:NAME")` with the same
+  object at the same value, `ticks` with the next tick, and a source with
+  state as its state says. `source("stdin")`, sockets and sources of the
+  program without state are refused.
+- Sinks: `sink("file:PATH")` is cut back to its length at the checkpoint,
+  so that every value lands in it once; `sink("stdout")` prints again
+  what it printed after the last checkpoint. Sinks of sockets and of the
+  store are refused. What a node does besides, a file that it writes
+  itself or a request to another server, it does again for the values
+  after the checkpoint.
+- The values are those that a record takes ("Record and replay"), and
+  slices of numbers. `--graph-stats` says how many checkpoints were
+  written, and how long the sources held.
+- A page and a part of a graph that a daemon runs keep no checkpoints:
+  there `graph_checkpoint` does nothing.
 
 #### The store in a graph
 

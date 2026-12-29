@@ -795,7 +795,7 @@ fn graph_link() (r: i64) {
     }
     // checkpoints (checkpoint.al): what cannot be in such a graph, and the
     // checkpoint that it goes on from, whose edges hold what they held
-    if g_gr_ck != 0 { mut r = graph_ck_prepare() }
+    if g_gr_ck != 0 && g_gr_part == 0 && __target_os() != TARGET_WEB { mut r = graph_ck_prepare() }
     if g_gr_ck_in != 0 {
         mut r = graph_ck_edges_in()
     } else {
