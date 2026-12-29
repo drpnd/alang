@@ -3,6 +3,7 @@
 bytelevel.al) against the tokenizers library.
 
     python3 lib/llm/tests/tokenizer_check.py PROGRAM [TOKENIZER_JSON ...]
+    python3 lib/llm/tests/tokenizer_check.py PROGRAM --gguf MODEL.gguf TOKENIZER_JSON
     python3 lib/llm/tests/tokenizer_check.py --make STYLE OUT.json
 
 PROGRAM is a program of the library (examples/llm, gemma4_fast): its
@@ -19,7 +20,8 @@ piece; style qwen), Qwen 3.5's (Qwen's with marks in words; style
 qwen35), GPT-2's (ByteLevel with its own expression; style gpt2) and
 GPT-4o's (o200k: words by their capitals with the endings of English;
 style gpt4o, as Muse Glimmer has it).  With files (the tokenizer.json of zai-org/GLM-5.3,
-Qwen/Qwen3-8B, ...) it checks those.  --make writes one of the small
+Qwen/Qwen3-8B, ...) it checks those; with --gguf the tokenizer that a
+GGUF file has in its settings against the tokenizer.json of its model.  --make writes one of the small
 tokenizers (for chat_check.py).  Needs python3 with tokenizers.
 
 Qwen's tokenizer first brings the text into the form NFC (a letter and
@@ -143,9 +145,12 @@ def texts():
     return [t for t in out if "\0" not in t]
 
 
-def check(exe, tok_path, label):
+def check(exe, tok_path, label, program_tok=None):
+    """PROGRAM with the tokenizer program_tok (tok_path unless given: a
+    GGUF file) against the tokenizers library with tok_path."""
     from tokenizers import Tokenizer
     tok = Tokenizer.from_file(tok_path)
+    program_tok = program_tok or tok_path
     work = tempfile.mkdtemp()
     atexit.register(shutil.rmtree, work, ignore_errors=True)
     ts = texts()
@@ -153,7 +158,7 @@ def check(exe, tok_path, label):
         ts = [t for t in ts if unicodedata.normalize("NFC", t) == t]
     inp = os.path.join(work, "texts.bin")
     open(inp, "wb").write(b"\0".join(t.encode("utf-8") for t in ts))
-    out = subprocess.run([exe, "--tokenizer", tok_path, "--encode", inp], capture_output=True, timeout=600)
+    out = subprocess.run([exe, "--tokenizer", program_tok, "--encode", inp], capture_output=True, timeout=600)
     if out.returncode != 0:
         print("FAIL: %s: --encode ended with %d: %s" % (label, out.returncode, out.stderr.decode(errors="replace")[-300:]))
         return 1
@@ -174,7 +179,7 @@ def check(exe, tok_path, label):
     for i in range(120):
         ids.append([rnd.randrange(size) for _ in range(rnd.randint(1, 24))])
     ids = [x for x in ids if x]
-    dec = subprocess.run([exe, "--tokenizer", tok_path, "--decode"],
+    dec = subprocess.run([exe, "--tokenizer", program_tok, "--decode"],
                          input=("\n".join(" ".join(map(str, x)) for x in ids) + "\n").encode(),
                          capture_output=True, timeout=600).stdout.split(b"\0")
     dbad = 0
@@ -201,6 +206,9 @@ def main():
         return 0
     exe = sys.argv[1]
     fails = 0
+    if len(sys.argv) > 3 and sys.argv[2] == "--gguf":
+        # the tokenizer in a GGUF file against the tokenizer.json of its model
+        return check(exe, sys.argv[4], sys.argv[3] + " (its own tokenizer)", sys.argv[3])
     if len(sys.argv) > 2:
         for path in sys.argv[2:]:
             fails += check(exe, path, path)

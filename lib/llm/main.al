@@ -40,7 +40,8 @@
 //                 which has its options)
 //   --logits F    write the logits after the last token of the run into
 //                 the file F (g_vocab floats of 4 bytes), for the tests
-//   --tokenizer F the tokenizer.json (default: the one next to MODEL)
+//   --tokenizer F the tokenizer.json (default: the one next to MODEL; for
+//                 a GGUF file without one, the tokens and merges in it)
 //   --encode F    the ids of the texts of file F (separated by zero bytes),
 //                 one line each; --decode writes the text of the ids on
 //                 each line of the standard input (for the tests)
@@ -177,7 +178,7 @@ fn main(args: [string]) (r: i64) {
         if tokenizer == 0 {
             mut r = fail("--encode needs --tokenizer FILE")
         }
-        mut r = tk_load(tokenizer)
+        mut r = tk_open(tokenizer)
         mut r = encode_file(encode)
         __os_exit(0)
     }
@@ -185,7 +186,7 @@ fn main(args: [string]) (r: i64) {
         if tokenizer == 0 {
             mut r = fail("--decode needs --tokenizer FILE")
         }
-        mut r = tk_load(tokenizer)
+        mut r = tk_open(tokenizer)
         mut r = decode_lines()
         __os_exit(0)
     }
@@ -247,9 +248,23 @@ fn main(args: [string]) (r: i64) {
             mut r = mem_copy(tp[sl..], view([u8], "tokenizer.json", 15))
             // (of a model of the store: the file the store has for it)
             mut tokenizer = st_file(i64(tp.ptr))
+            // a GGUF file without one beside it: the file's own
+            if g_gguf == 1 {
+                let fd: i64 = __os_open(tokenizer, 0)
+                if fd >= 0 {
+                    mut r = __os_close(fd)
+                } else {
+                    mut tokenizer = -1
+                }
+            }
         }
         let tt0: i64 = __clock_ns()
-        mut r = tk_load(tokenizer)
+        if tokenizer == -1 || (g_gguf == 1 && gguf_is(tokenizer) == 1) {
+            // (the tokenizer of the model's own GGUF file)
+            mut r = tk_load_text(gguf_tokenizer())
+        } else {
+            mut r = tk_load(tokenizer)
+        }
         let tt1: i64 = __clock_ns()
         mut r = put_str(2, "tokenizer: ")
         mut r = put_num(2, g_tk_n)
@@ -373,4 +388,15 @@ fn main(args: [string]) (r: i64) {
         mut r = put_str(2, " tokens per second)\n")
     }
     mut r = 0
+}
+
+// The tokenizer of --encode and --decode: a tokenizer.json, or the
+// tokenizer in a GGUF file (the file is mapped, its weights are not read).
+fn tk_open(path: i64) (r: i64) {
+    if gguf_is(path) == 1 {
+        mut r = st_open(path)
+        mut r = tk_load_text(gguf_tokenizer())
+    } else {
+        mut r = tk_load(path)
+    }
 }

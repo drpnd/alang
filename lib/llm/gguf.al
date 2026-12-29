@@ -927,3 +927,152 @@ fn gg_config_gemma4(b: *Buf) (r: i64) {
     mut r = json_put_key(b, "tie_word_embeddings")
     mut r = buf_str(b, "true}}")
 }
+
+// === The tokenizer of the file ===
+//
+// A GGUF file has its tokenizer in its settings: tokenizer.ggml.model
+// (gpt2: byte-level BPE, the pieces of the text by the expression that
+// tokenizer.ggml.pre names; gemma4: BPE of SentencePiece's kind, with
+// bytes for what no token has), tokenizer.ggml.tokens, .token_type (3 a
+// special token, 4 one of the user's, 6 a byte) and .merges.  The
+// library writes them as a tokenizer.json (gguf_tokenizer) for
+// tokenizer.al.  The expressions of tokenizer.ggml.pre: inkling2, gpt-4o
+// and llama4 GPT-4o's (o200k), llama-bpe Llama 3's (cl100k), qwen2
+// Qwen's.
+
+// The expression of the pieces of a byte-level tokenizer whose
+// tokenizer.ggml.pre is pre, and 1 in g_gg_ignore when it takes a piece
+// that is a token as it is (ignore_merges); 0 for one the library does
+// not know.
+let g_gg_ignore: i64 = 0
+
+fn gg_regex(pre: [u8]) (r: string) {
+    mut r = 0
+    mut g_gg_ignore = 1
+    if text_is(pre, "inkling2") == 1 || text_is(pre, "gpt-4o") == 1 || text_is(pre, "llama4") == 1 {
+        mut r = "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+    } else if text_is(pre, "llama-bpe") == 1 {
+        mut r = "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+    } else if text_is(pre, "qwen2") == 1 {
+        mut r = "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+        mut g_gg_ignore = 0
+    }
+}
+
+// The entry of the list key of texts, or the end of the program.
+fn gg_texts(key: string) (r: i64) {
+    mut r = gg_find(key)
+    if r < 0 || g_gg_kv[r * GG_KV + GK_TYPE] != GGV_ARR || g_gg_kv[r * GG_KV + GK_ITEM] != GGV_STR {
+        let e: i64 = fail_about(key, " is not in the GGUF file: give --tokenizer tokenizer.json")
+    }
+}
+
+// The tokenizer of the GGUF file as the text of a tokenizer.json.
+fn gguf_tokenizer() (r: [u8]) {
+    let kind: [u8] = gg_str("tokenizer.ggml.model")
+    let bytes: i64 = 0
+    let rx: string = 0
+    if text_is(kind, "gpt2") == 1 {
+        mut bytes = 1
+        mut rx = gg_regex(gg_str("tokenizer.ggml.pre"))
+        if rx == 0 {
+            let e: i64 = fail("the GGUF file's tokenizer splits the text in a way the library does not have (tokenizer.ggml.pre): give --tokenizer tokenizer.json")
+        }
+    } else if text_is(kind, "gemma4") == 0 && text_is(kind, "llama") == 0 {
+        let e: i64 = fail("the GGUF file's tokenizer is of a kind the library does not read (tokenizer.ggml.model gpt2, gemma4 and llama are): give --tokenizer tokenizer.json")
+    }
+    let tk: i64 = gg_texts("tokenizer.ggml.tokens")
+    let mg: i64 = gg_texts("tokenizer.ggml.merges")
+    let ty: i64 = gg_find("tokenizer.ggml.token_type")
+    let n: i64 = g_gg_kv[tk * GG_KV + GK_LEN]
+    let types: i64 = 0
+    if ty >= 0 && g_gg_kv[ty * GG_KV + GK_TYPE] == GGV_ARR && g_gg_kv[ty * GG_KV + GK_LEN] == n && gg_size(g_gg_kv[ty * GG_KV + GK_ITEM]) == 4 {
+        mut types = g_gg_kv[ty * GG_KV + GK_VAL]
+    }
+    let b = make(Buf)
+    let ok: i64 = buf_init(b, n * 24 + 1048576)
+    if ok == 0 {
+        let e: i64 = fail("no memory for the tokenizer")
+    }
+    let e: i64 = buf_str(b, "{\"model\":{\"type\":\"BPE\",")
+    if bytes == 1 && g_gg_ignore == 1 {
+        mut e = buf_str(b, "\"ignore_merges\":true,")
+    }
+    if bytes == 0 {
+        mut e = buf_str(b, "\"byte_fallback\":true,\"unk_token\":\"<unk>\",")
+    }
+    // the vocabulary: every token (of a byte-level one, all but the
+    // special and the user's tokens, which added_tokens has)
+    mut e = buf_str(b, "\"vocab\":{")
+    let p: i64 = g_gg_kv[tk * GG_KV + GK_VAL]
+    let i: i64 = 0
+    let first: i64 = 1
+    while i < n {
+        let len: i64 = gg_u(p, 8)
+        let t: i64 = 1
+        if types != 0 {
+            mut t = gg_u(types + i * 4, 4)
+        }
+        if bytes == 0 || (t != 3 && t != 4) {
+            if first == 0 {
+                mut e = buf_byte(b, ',')
+            }
+            mut first = 0
+            mut e = json_put_str(b, view([u8], p + 8, len))
+            mut e = buf_byte(b, ':')
+            mut e = buf_num(b, i)
+        }
+        mut p = p + 8 + len
+        mut i = i + 1
+    }
+    mut e = buf_str(b, "},\"merges\":[")
+    mut p = g_gg_kv[mg * GG_KV + GK_VAL]
+    let nm: i64 = g_gg_kv[mg * GG_KV + GK_LEN]
+    mut i = 0
+    while i < nm {
+        let len: i64 = gg_u(p, 8)
+        if i > 0 {
+            mut e = buf_byte(b, ',')
+        }
+        mut e = json_put_str(b, view([u8], p + 8, len))
+        mut p = p + 8 + len
+        mut i = i + 1
+    }
+    mut e = buf_str(b, "]},\"added_tokens\":[")
+    // the special tokens and the user's
+    mut p = g_gg_kv[tk * GG_KV + GK_VAL]
+    mut i = 0
+    mut first = 1
+    while i < n {
+        let len: i64 = gg_u(p, 8)
+        let t: i64 = 1
+        if types != 0 {
+            mut t = gg_u(types + i * 4, 4)
+        }
+        if t == 3 || t == 4 {
+            if first == 0 {
+                mut e = buf_byte(b, ',')
+            }
+            mut first = 0
+            mut e = buf_str(b, "{\"id\":")
+            mut e = buf_num(b, i)
+            mut e = buf_str(b, ",\"content\":")
+            mut e = json_put_str(b, view([u8], p + 8, len))
+            if t == 3 {
+                mut e = buf_str(b, ",\"special\":true}")
+            } else {
+                mut e = buf_str(b, ",\"special\":false}")
+            }
+        }
+        mut p = p + 8 + len
+        mut i = i + 1
+    }
+    mut e = buf_byte(b, ']')
+    if bytes == 1 {
+        mut e = buf_str(b, ",\"pre_tokenizer\":{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"Split\",\"pattern\":{\"Regex\":")
+        mut e = json_put_cstr(b, rx)
+        mut e = buf_str(b, "},\"behavior\":\"Isolated\",\"invert\":false},{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":true,\"use_regex\":false}]}")
+    }
+    mut e = buf_byte(b, '}')
+    mut r = buf_view(b)
+}

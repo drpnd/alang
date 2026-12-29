@@ -622,7 +622,12 @@ fn tk_load(path: i64) (r: i64) {
         mut r = fail("cannot map the tokenizer")
     }
     mut r = __os_close(fd)
-    let s: [u8] = view([u8], m, size)
+    mut r = tk_load_text(view([u8], m, size))
+}
+
+// The tokenizer from the text of a tokenizer.json (a GGUF file's,
+// gguf_tokenizer in gguf.al).
+fn tk_load_text(s: [u8]) (r: i64) {
     mut g_tk_tmp = make([u8], 65536 * 3)
     let top: i64 = js_ws(s, 0)
     let model: i64 = js_member(s, top, "model")
