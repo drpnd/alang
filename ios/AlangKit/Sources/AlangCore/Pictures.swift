@@ -27,8 +27,37 @@ package final class AlangPicked: @unchecked Sendable {
     package var data: Data?  // the bytes of a picture
     package var image: CGImage?  // a picture of the camera
     package var url: URL?  // a video, in the temporary folder of the app
+    /// The file itself as it was picked or taken (ios_file_read), with the
+    /// camera's notes: a copy of the app's own, named as it is (.heic,
+    /// .jpeg, .mov).
+    package var file: URL?
 
     package init() {}
+}
+
+/// A new folder of its own for the files of one item that is picked or
+/// taken, in the temporary folder of the app: their names stay as they
+/// were.
+package func alangPickFolder() -> URL? {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("alang-picked", isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    do {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    } catch {
+        return nil
+    }
+    return folder
+}
+
+/// A name for a file: name with its ending as the type of the file says
+/// (".heic", ".jpeg", ".mov"); the letters a name cannot have left out.
+package func alangFileName(_ name: String?, _ ending: String) -> String {
+    var base = (name ?? "").filter { $0 != "/" && $0 != ":" && $0 != "\0" }
+    if base.isEmpty || base.hasPrefix(".") { base = "item" }
+    let e = ending.lowercased()
+    if e.isEmpty || base.lowercased().hasSuffix("." + e) { return base }
+    return base + "." + e
 }
 
 /// The most points of a picture that is opened, and the most on a side.

@@ -75,6 +75,77 @@ fn done()
     finish()
 }
 
+// --- the files themselves of what was picked or taken (request 57) ---
+
+extern fn test_pick_file(path: string, name: string)
+extern fn test_notes(data: [u8]) (r: string)
+extern fn test_camera_file(path: string) (r: string)
+
+// The bytes of file i, read with ios_file_read in pieces of 1000.
+fn file_bytes(i: i64) (r: [u8])
+{
+    let size = ios_file_size(i)
+    if size < 0 { mut size = 0 }
+    mut r = make([u8], size)
+    let piece: [u8] = make([u8], 1000)
+    let at: i64 = 0
+    while at < size {
+        let n = ios_file_read(i, at, piece)
+        if n <= 0 { break }
+        for k in 0..n { mut r[at + k] = piece[k] }
+        mut at = at + n
+    }
+    free(piece)
+}
+
+fn same_bytes(a: [u8], b: [u8]) (yes: bool)
+{
+    mut yes = a.len == b.len
+    if !yes { return }
+    for i in 0..a.len {
+        if a[i] != b[i] {
+            mut yes = false
+            return
+        }
+    }
+}
+
+// lib/tests/pictures/place.heic: 640 by 480, written with ImageIO as an
+// iPhone writes a photo, with a place (35.68123 N, 139.76712 E), the
+// model "test camera" and the time it was taken in its notes.
+fn test_picked_files()
+{
+    let folder = test_env("ALANG_TEST_PICTURES")
+    if str_len(folder) == 0 { return }
+    let path = format("{folder}/place.heic")
+    let original = os_read_file(path)
+    same("the photo has its place in its Exif", test_notes(original),
+        "place 35.68123 139.76712, model test camera, taken 2026:12:29 10:20:30")
+    test_pick_file(path, "IMG_0001")
+    same("a picked photo's file: its name ends as the file does", ios_file_name(0), "IMG_0001.heic")
+    check("its size", ios_file_size(0) == original.len)
+    check("its bytes, as they were picked", same_bytes(file_bytes(0), original))
+    check("no second file", ios_file_size(1) == -1 && str_len(ios_file_name(1)) == 0)
+    // what goes to others has none of it
+    mut g_waiting = g_waiting + 1
+    ios_picture_open(0, 0, |ok| {
+        let (w, h) = ios_picture_size()
+        let rgba: [u8] = make([u8], w * h * 4)
+        check("the photo opens", ok == 1 && w == 640 && h == 480 && ios_picture_rgba(rgba))
+        ios_jpeg(rgba, w, h, 80, |made| {
+            let j: [u8] = ios_answer_data()
+            same("what ios_jpeg makes of it has no Exif", test_notes(j), "none")
+            check("nor any other note", jpeg_plain(j))
+            done()
+        })
+    })
+    // the camera's picture as a file: HEIC with the camera's notes
+    let made = test_camera_file(path)
+    check("the camera's picture: a file of HEIC", str_ends(made, ".heic"))
+    same("with the camera's notes, and no place", test_notes(os_read_file(made)),
+        "model test camera, taken 2026:12:29 10:20:30")
+}
+
 // --- what a view says (request 56D) ---
 
 extern fn test_insets(text: string) (r: string)
@@ -1352,6 +1423,7 @@ fn main() (r: i64)
     test_find()
     test_main_thread()
     test_looks()
+    test_picked_files()
     // views of their own on the screen, after the checks of the screens
     mut g_waiting = g_waiting + 1
     ios_after(2000, |t| {

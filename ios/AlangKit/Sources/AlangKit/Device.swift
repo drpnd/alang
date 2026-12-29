@@ -88,8 +88,9 @@ public func ios_badge(_ n: Int64) {
 // --- files in and out, sharing (request 42b) ---
 
 extension AlangHost {
-    /// The files that ios_file_pick gave (copies of the app's own).
-    static var files: [URL] = []
+    /// The files that ios_file_pick, ios_pick or ios_camera gave last
+    /// (copies of the app's own); nil for an item without one.
+    static var files: [URL?] = []
 }
 
 final class AlangDocuments: NSObject, UIDocumentPickerDelegate {
@@ -105,7 +106,7 @@ final class AlangDocuments: NSObject, UIDocumentPickerDelegate {
             return
         }
         let list = most > 0 ? Array(urls.prefix(most)) : urls
-        AlangHost.lock.withLock { AlangHost.files = list }
+        AlangHost.lock.withLock { AlangHost.files = list.map { Optional($0) } }
         ios_call(f, Int64(list.count))
     }
 

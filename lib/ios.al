@@ -545,10 +545,21 @@ extern fn ios_pick(what: i64, most: i64, f: i64)
 // A picture (what 1) or a video (2; 3 either) from the camera alone, with
 // no way to the library: f(1), f(0) when the person gave up, f(-1) when
 // the device has no camera (the simulator) or the person said no.  The
-// app's Info.plist has NSCameraUsageDescription.
+// app's Info.plist has NSCameraUsageDescription.  The file of the item
+// (ios_file_read) is the picture as the camera took it, HEIC (or JPEG),
+// with the camera's notes (the time, the device, its settings), or the
+// video; with what + IOS_WITH_PLACE also the place of the device, when the
+// app may know it (ios_position) and iOS knows it from the last five
+// minutes, else none.
 extern fn ios_camera(what: i64, f: i64)
 
-// What ios_pick or ios_camera gave, item i (from 0).
+const IOS_WITH_PLACE = 4        // ios_camera: the place in the notes of the picture
+
+// What ios_pick or ios_camera gave, item i (from 0).  The file itself of
+// item i, as it was picked or taken, is file i of ios_file_name,
+// ios_file_size and ios_file_read: the original, with its notes, for the
+// person's own keeping; what goes to others is made anew with ios_jpeg or
+// ios_video_make.
 struct IosPicked {
     kind: i64,          // 1 a picture, 2 a video
     width: i64,         // points, as it is to be shown
@@ -669,7 +680,11 @@ extern fn ios_file_pick(most: i64, f: i64)
 // The name and the size of file i, and its bytes from at on into buf: as
 // many as fit, 0 at its end, -1 when there is no such file.  ios_file_read
 // may be called from any thread (ios_thread), in pieces, for files of any
-// size.
+// size.  The files are those of the last ios_file_pick, ios_pick or
+// ios_camera: of the latter two the files of their items, byte for byte
+// as the library has them (a photo of an iPhone: HEIC with its Exif) or
+// as the camera took them, under a name that ends as the file does
+// (".heic", ".jpeg", ".mov"); "" and -1 for an item without one.
 extern fn ios_file_name(i: i64) (r: string)
 extern fn ios_file_size(i: i64) (r: i64)
 extern fn ios_file_read(i: i64, at: i64, buf: [u8]) (n: i64)

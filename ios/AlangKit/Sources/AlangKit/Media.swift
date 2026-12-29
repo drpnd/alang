@@ -6,6 +6,7 @@
 // (Pictures.swift), for an extension too.
 
 import AVFoundation
+import CoreLocation
 import ImageIO
 import PhotosUI
 import SwiftUI
@@ -135,6 +136,9 @@ final class AlangPickerDelegate: NSObject, PHPickerViewControllerDelegate, UIIma
 {
     static let shared = AlangPickerDelegate()
     var f: Int64 = 0
+    /// ios_camera with 4: a picture with the place, when the app may know
+    /// it
+    var place = false
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
@@ -144,17 +148,16 @@ final class AlangPickerDelegate: NSObject, PHPickerViewControllerDelegate, UIIma
         for (i, r) in results.enumerated() {
             let p = r.itemProvider
             group.enter()
+            let name = p.suggestedName
             if p.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                 p.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
                     defer { group.leave() }
-                    guard let url else { return }
                     // the file goes when this call ends: a copy of the app's own
-                    let copy = FileManager.default.temporaryDirectory
-                        .appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
-                    guard (try? FileManager.default.copyItem(at: url, to: copy)) != nil else { return }
+                    guard let url, let copy = alangKeep(url, name) else { return }
                     group.enter()
                     Task {
                         let item = await alangVideoItem(copy)
+                        item.file = copy
                         DispatchQueue.main.async {
                             items[i] = item
                             group.leave()
@@ -162,8 +165,14 @@ final class AlangPickerDelegate: NSObject, PHPickerViewControllerDelegate, UIIma
                     }
                 }
             } else {
-                p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    let item = data.map(alangPictureItem)
+                // the file as it is in the library (HEIC, JPEG, ...), with
+                // its notes: the picker gives the current version as it is
+                p.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+                    var item: AlangPicked?
+                    if let url, let copy = alangKeep(url, name), let data = try? Data(contentsOf: copy) {
+                        item = alangPictureItem(data)
+                        item?.file = copy
+                    }
                     DispatchQueue.main.async {
                         items[i] = item
                         group.leave()
@@ -173,6 +182,7 @@ final class AlangPickerDelegate: NSObject, PHPickerViewControllerDelegate, UIIma
         }
         group.notify(queue: .main) {
             AlangHost.picked = items.compactMap { $0 }
+            AlangHost.pickedFiles()
             ios_call(f, Int64(AlangHost.picked.count))
         }
     }
@@ -183,10 +193,13 @@ final class AlangPickerDelegate: NSObject, PHPickerViewControllerDelegate, UIIma
         picker.dismiss(animated: true)
         let f = self.f
         if let url = info[.mediaURL] as? URL {
+            let copy = alangKeep(url, "VID_" + alangStamp())
             Task {
-                let item = await alangVideoItem(url)
+                let item = await alangVideoItem(copy ?? url)
+                item.file = copy
                 DispatchQueue.main.async {
                     AlangHost.picked = [item]
+                    AlangHost.pickedFiles()
                     ios_call(f, 1)
                 }
             }
@@ -205,17 +218,123 @@ final class AlangPickerDelegate: NSObject, PHPickerViewControllerDelegate, UIIma
             p.image = upright.cgImage
             p.width = Int64(upright.cgImage?.width ?? 0)
             p.height = Int64(upright.cgImage?.height ?? 0)
+            // the file: the picture as the camera took it, with its notes
+            p.file = alangCameraFile(image, info[.mediaMetadata] as? [String: Any], place)
+            if let file = p.file {
+                p.bytes = Int64((try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0)
+            }
             item = p
         }
         AlangHost.picked = item.map { [$0] } ?? []
+        AlangHost.pickedFiles()
         ios_call(f, Int64(AlangHost.picked.count))
     }
 
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
         picker.dismiss(animated: true)
         AlangHost.picked = []
+        AlangHost.pickedFiles()
         ios_call(f, 0)
     }
+}
+
+extension AlangHost {
+    /// The files of ios_file_name, ios_file_size and ios_file_read are
+    /// those of what was picked or taken last.
+    static func pickedFiles() {
+        let list = picked.map(\.file)
+        lock.withLock { files = list }
+    }
+}
+
+/// A copy of the app's own of the file at url, in a folder of its own,
+/// under the name (and the ending of url); nil when it cannot be made.
+func alangKeep(_ url: URL, _ name: String?) -> URL? {
+    guard let folder = alangPickFolder() else { return nil }
+    let base = name ?? url.deletingPathExtension().lastPathComponent
+    let copy = folder.appendingPathComponent(alangFileName(base, url.pathExtension))
+    do {
+        try FileManager.default.copyItem(at: url, to: copy)
+    } catch {
+        return nil
+    }
+    return copy
+}
+
+/// The time now as a part of a name: 20261230_053012.
+func alangStamp() -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "yyyyMMdd_HHmmss"
+    return f.string(from: Date())
+}
+
+/// A picture of the camera as a file: HEIC (or JPEG where HEIC cannot be
+/// written) of the picture as the camera took it, with its notes
+/// (mediaMetadata: the time, the device, the settings, how it is turned),
+/// and the place of the device only with place, when the app may know it
+/// and knows it from the last minutes.
+func alangCameraFile(_ image: UIImage, _ notes: [String: Any]?, _ place: Bool) -> URL? {
+    guard let cg = image.cgImage, let folder = alangPickFolder() else { return nil }
+    var props: [CFString: Any] = [:]
+    for (k, v) in notes ?? [:] { props[k as CFString] = v }
+    if props[kCGImagePropertyOrientation] == nil {
+        props[kCGImagePropertyOrientation] = alangOrientation(image.imageOrientation)
+    }
+    if place, let gps = alangPlaceNow() { props[kCGImagePropertyGPSDictionary] = gps }
+    props[kCGImageDestinationLossyCompressionQuality] = 0.9
+    let stamp = alangStamp()
+    for (type, ending) in [(UTType.heic, "heic"), (UTType.jpeg, "jpeg")] {
+        let url = folder.appendingPathComponent("IMG_" + stamp + "." + ending)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
+        else { continue }
+        CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        if CGImageDestinationFinalize(dest) { return url }
+        try? FileManager.default.removeItem(at: url)
+    }
+    return nil
+}
+
+/// The orientation of EXIF of a picture of UIKit.
+func alangOrientation(_ o: UIImage.Orientation) -> Int {
+    switch o {
+    case .up: return 1
+    case .upMirrored: return 2
+    case .down: return 3
+    case .downMirrored: return 4
+    case .leftMirrored: return 5
+    case .right: return 6
+    case .rightMirrored: return 7
+    case .left: return 8
+    @unknown default: return 1
+    }
+}
+
+/// The place of the device as GPS of EXIF: only when the app may know it
+/// and iOS knows it from the last five minutes.
+func alangPlaceNow() -> [CFString: Any]? {
+    let m = CLLocationManager()
+    let status = m.authorizationStatus
+    guard status == .authorizedWhenInUse || status == .authorizedAlways, let at = m.location,
+        at.horizontalAccuracy >= 0, -at.timestamp.timeIntervalSinceNow < 300
+    else { return nil }
+    let utc = DateFormatter()
+    utc.locale = Locale(identifier: "en_US_POSIX")
+    utc.timeZone = TimeZone(identifier: "UTC")
+    utc.dateFormat = "yyyy:MM:dd"
+    let day = utc.string(from: at.timestamp)
+    utc.dateFormat = "HH:mm:ss"
+    return [
+        kCGImagePropertyGPSLatitude: abs(at.coordinate.latitude),
+        kCGImagePropertyGPSLatitudeRef: at.coordinate.latitude >= 0 ? "N" : "S",
+        kCGImagePropertyGPSLongitude: abs(at.coordinate.longitude),
+        kCGImagePropertyGPSLongitudeRef: at.coordinate.longitude >= 0 ? "E" : "W",
+        kCGImagePropertyGPSAltitude: abs(at.altitude),
+        kCGImagePropertyGPSAltitudeRef: at.altitude >= 0 ? 0 : 1,
+        kCGImagePropertyGPSHPositioningError: at.horizontalAccuracy,
+        kCGImagePropertyGPSDateStamp: day,
+        kCGImagePropertyGPSTimeStamp: utc.string(from: at.timestamp),
+    ]
 }
 
 func alangVideoItem(_ url: URL) async -> AlangPicked {
@@ -261,8 +380,10 @@ public func ios_camera(_ what: Int64, _ f: Int64) {
     }
     let picker = UIImagePickerController()
     picker.sourceType = .camera
-    picker.mediaTypes = what == 1 ? [UTType.image.identifier] : what == 2 ? [UTType.movie.identifier]
+    let kind = what & 3
+    picker.mediaTypes = kind == 1 ? [UTType.image.identifier] : kind == 2 ? [UTType.movie.identifier]
         : [UTType.image.identifier, UTType.movie.identifier]
+    AlangPickerDelegate.shared.place = what & 4 != 0
     AlangPickerDelegate.shared.f = f
     picker.delegate = AlangPickerDelegate.shared
     front.present(picker, animated: true)

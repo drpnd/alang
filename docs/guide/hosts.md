@@ -1268,10 +1268,28 @@ fn main() (r: i64) {
 | `ios_pick(what, most, f)` | the system's picker (no right to the library is needed): pictures (1), videos (2) or both (3), at most `most`; `f(n)` |
 | `ios_camera(what, f)` | a picture or a video from the camera alone: `f(1)`, `f(0)` given up, `f(-1)` no camera |
 | `ios_picked(i, p)` | item `i` into an `IosPicked`: `kind` (1 picture, 2 video), `width`, `height` (as shown), `bytes`, `ms` |
+| `ios_file_name(i)`, `ios_file_size(i)`, `ios_file_read(i, at, buf)` | the file itself of item `i` (below) |
 | `ios_picture_open(i, most, f)`, `ios_picture_read(bytes, most, f)` | opened by the system (JPEG, HEIC, PNG, WebP) on a thread, upright, no side longer than `most`; the size is read first, and more than 100,000,000 points or a side above 32768 is refused before the points are unpacked |
 | `ios_picture_size()`, `ios_picture_rgba(out)` | its width and height; its points, RGBA |
 | `ios_jpeg(rgba, w, h, quality, f)` | a JPEG with no segment but those a picture needs (no Exif, JFIF, XMP, ICC or comment): `f(1)`, its bytes in `ios_answer_data()` |
 | `ios_set_picture(v, bytes)` | a view `image` shows the picture (style `fill` = `"1"` fills it), opened on a thread |
+
+The file itself of item `i` of `ios_pick` and `ios_camera` is file `i` of
+`ios_file_name`, `ios_file_size` and `ios_file_read`, as for
+`ios_file_pick`: byte for byte as the library has it (a photo of an
+iPhone is HEIC with its Exif, the place too), or as the camera took it
+(a picture in HEIC, or JPEG where HEIC cannot be written, with the
+camera's notes; a video as its file), under a name that ends as the file
+does (`IMG_0001.heic`, `.jpeg`, `.mov`). It is for the person's own
+keeping, a vault that they read themselves; what goes to others is the
+picture made anew. The camera's notes have no place unless `what` has
+`IOS_WITH_PLACE` and the app may know where the device is
+(`ios_position`) and iOS knows it from the last five minutes. Tried in
+the simulator: a HEIC photo with a place, picked, comes back byte for
+byte, and what `ios_jpeg` makes of it has no Exif
+(`lib/tests/ios_test.al`, and by hand with the picker,
+`lib/tests/ios_pick.al`); the file of the camera was written from a
+picture with its notes, without a camera (the simulator has none).
 
 The app's Info.plist has `NSCameraUsageDescription` for the scanner and
 the camera (iOS ends an app that asks without it; `--plist`, as

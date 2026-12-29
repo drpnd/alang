@@ -14,6 +14,7 @@
 //                      that Passkey.swift writes of what iOS gives
 
 import AVFoundation
+import ImageIO
 import SwiftUI
 import UserNotifications
 
@@ -156,6 +157,58 @@ public func test_flow(_ sizes: UnsafePointer<CChar>?, _ width: Double, _ spacing
     let (points, size) = AlangFlow.place(list, CGFloat(width), CGFloat(spacing), h)
     let p = points.map { number(Double($0.x)) + "," + number(Double($0.y)) }.joined(separator: " ")
     return AlangHost.give(p + " / " + number(Double(size.width)) + "x" + number(Double(size.height)))
+}
+
+/// What ios_pick gives for the file at path, picked under name: one
+/// picture, its file kept as ios_pick keeps it.
+@_cdecl("test_pick_file")
+public func test_pick_file(_ path: UnsafePointer<CChar>?, _ name: UnsafePointer<CChar>?) {
+    let url = URL(fileURLWithPath: AlangHost.string(path))
+    AlangHost.picked = []
+    if let copy = alangKeep(url, AlangHost.string(name)), let data = try? Data(contentsOf: copy) {
+        let item = alangPictureItem(data)
+        item.file = copy
+        AlangHost.picked = [item]
+    }
+    AlangHost.pickedFiles()
+}
+
+/// What the notes of the picture of these bytes say: "place LAT LON",
+/// "model M", "taken T", or "none"; "no picture".
+@_cdecl("test_notes")
+public func test_notes(_ data: UnsafePointer<UInt8>?, _ count: Int64) -> UnsafePointer<CChar>? {
+    let bytes = data.map { Data(bytes: $0, count: Int(max(count, 0))) } ?? Data()
+    guard let s = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(s) > 0,
+        let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any]
+    else { return AlangHost.give("no picture") }
+    var parts: [String] = []
+    if let gps = p[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+        let lat = gps[kCGImagePropertyGPSLatitude] as? Double, let lon = gps[kCGImagePropertyGPSLongitude] as? Double
+    {
+        parts.append("place \(lat) \(lon)")
+    }
+    if let tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any], let m = tiff[kCGImagePropertyTIFFModel] as? String {
+        parts.append("model \(m)")
+    }
+    if let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any],
+        let t = exif[kCGImagePropertyExifDateTimeOriginal] as? String
+    {
+        parts.append("taken \(t)")
+    }
+    return AlangHost.give(parts.isEmpty ? "none" : parts.joined(separator: ", "))
+}
+
+/// The file that ios_camera writes of the picture at path, with the
+/// notes of that file as the camera gives them (without a place): its
+/// path, "" when none was written.
+@_cdecl("test_camera_file")
+public func test_camera_file(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    let url = URL(fileURLWithPath: AlangHost.string(path))
+    guard let image = UIImage(contentsOfFile: url.path), let s = CGImageSourceCreateWithURL(url as CFURL, nil),
+        var notes = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [String: Any]
+    else { return AlangHost.give("") }
+    notes[kCGImagePropertyGPSDictionary as String] = nil
+    return AlangHost.give(alangCameraFile(image, notes, false)?.path ?? "")
 }
 
 /// The field of ios_focus (0: none).
