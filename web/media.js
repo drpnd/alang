@@ -123,7 +123,7 @@ export function videoMilliseconds(b) {
 // --- what the person picked or took ---
 
 // { kind: 1 picture, 2 video, 3 another file, width, height, bytes, ms, file }
-async function describe(file) {
+export async function describe(file) {
     const kind = file.type.startsWith("image/") ? 1 : file.type.startsWith("video/") ? 2 : 3;
     const item = { kind, width: 0, height: 0, bytes: file.size, ms: 0, file };
     try {
@@ -146,33 +146,6 @@ async function describe(file) {
     return item;
 }
 
-// The files of an element input of type file, which the person chooses:
-// what is "image/*", "video/*" or both; capture asks for the camera.
-// Gives the items, [] when the person gave up.
-export function chooseFiles(doc, accept, most, capture) {
-    return new Promise((done) => {
-        const input = doc.createElement("input");
-        input.type = "file";
-        input.accept = accept;
-        input.multiple = most !== 1;
-        if (capture) input.setAttribute("capture", "environment");
-        input.style.display = "none";
-        doc.body.append(input);
-        let over = false;
-        const end = async (files) => {
-            if (over) return;
-            over = true;
-            input.remove();
-            const list = [...files].slice(0, most > 0 ? most : undefined);
-            done(await Promise.all(list.map(describe)));
-        };
-        input.addEventListener("change", () => end(input.files || []));
-        input.addEventListener("cancel", () => end([]));
-        input.click();
-    });
-}
-
-export const acceptOf = (what) => (what === 1 ? "image/*" : what === 2 ? "video/*" : "image/*,video/*");
 
 // --- a picture opened: its points ---
 

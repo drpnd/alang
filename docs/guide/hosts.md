@@ -170,11 +170,16 @@ python3 "$ALANG_HOME"/web/serve.py site 8000      # then open http://localhost:8
 
 `alang-web.sh SOURCE.al OUT` compiles the program into `OUT/NAME.wasm`
 (the name of the source), copies the files of `web/` that a page needs
-(`alang.js`, `page.js`, `start.js`, `keys.js`; with `--worker` also those
-of a worker), the folder of `--site` as it is (or one file as
-`index.html` with `--page`), and writes `files.json`. A page must come
-from a web server (`file://` cannot load modules). Checked for this guide
-in a browser: three clicks show 3.
+(`alang.js`, `page.js`, `start.js`, `keys.js`, `media.js`, `video.js`;
+with `--worker` also those of a worker), the folder of `--site` as it is
+(or one file as `index.html` with `--page`), and writes `files.json`. A
+page must come from a web server (`file://` cannot load modules). Checked
+for this guide in a browser: three clicks show 3.
+
+`page.js` loads `keys.js`, `media.js` and `video.js` the first time the
+program makes a key, takes the camera, a picture, a file or a video: a
+page whose program does none of these needs only `alang.js` and
+`page.js` next to its `.wasm`, as in the quick start.
 
 ### A page without a script of its own
 

@@ -8,9 +8,63 @@
 // The functions here are the `extern fn`s of lib/web.al.
 
 import { load } from "./alang.js";
-import { keyDrop, keyMac, keyMake } from "./keys.js";
-import { acceptOf, chooseFiles, jpegOf, openPicture, pictureHead, pointsOf } from "./media.js";
-import { makeVideo, videoReady } from "./video.js";
+
+// The parts that only some programs use are modules of their own, loaded
+// at their first use (keys.js, media.js, video.js): the page of a program
+// that makes no keys and takes no pictures, files or video needs only
+// alang.js and page.js.  A part that did not come is asked for again at
+// its next use.
+const parts = new Map();
+const part = (name) => {
+    let p = parts.get(name);
+    if (!p) {
+        p = import(`./${name}.js`);
+        p.catch(() => parts.delete(name));
+        parts.set(name, p);
+    }
+    return p;
+};
+let mediaHere = null;           // media.js once it came, for the functions that do not wait
+const media = () => part("media").then((m) => (mediaHere = m));
+
+// A file of the person, as an item of web_picked_info: { kind: 1 picture,
+// 2 video, 3 another file, width, height, bytes, ms, file }; the sizes of
+// pictures and the lengths of videos come from media.js.
+const plainItem = (file) => ({
+    kind: file.type.startsWith("image/") ? 1 : file.type.startsWith("video/") ? 2 : 3,
+    width: 0, height: 0, bytes: file.size, ms: 0, file,
+});
+const itemsOf = (files) => (files.length === 0 ? Promise.resolve([])
+    : media().then((m) => Promise.all(files.map(m.describe)), () => files.map(plainItem)));
+
+// The files that the person chooses in an element input of type file:
+// accept is "image/*", "video/*", both, or what web_file_pick was given;
+// capture asks for the camera.  The input is clicked now, in the click of
+// the person that the browser wants for it.  Gives the items, [] when the
+// person gave up.
+function chooseFiles(doc, accept, most, capture) {
+    return new Promise((done) => {
+        const input = doc.createElement("input");
+        input.type = "file";
+        input.accept = accept;
+        input.multiple = most !== 1;
+        if (capture) input.setAttribute("capture", "environment");
+        input.style.display = "none";
+        doc.body.append(input);
+        let over = false;
+        const end = (files) => {
+            if (over) return;
+            over = true;
+            input.remove();
+            done(itemsOf([...files].slice(0, most > 0 ? most : undefined)));
+        };
+        input.addEventListener("change", () => end(input.files || []));
+        input.addEventListener("cancel", () => end([]));
+        input.click();
+    });
+}
+
+const acceptOf = (what) => (what === 1 ? "image/*" : what === 2 ? "video/*" : "image/*,video/*");
 
 // The shared memory between a program in a worker and its helper: the
 // bytes of one answer, in pieces of this size.
@@ -404,10 +458,7 @@ export class Page {
                 element.addEventListener(name, (event) => {
                     if (event.type === "drop" && event.dataTransfer) {
                         // the files that were dropped, as those of web_file_pick
-                        page.picked = [...event.dataTransfer.files].map((file) => ({
-                            kind: file.type.startsWith("image/") ? 1 : file.type.startsWith("video/") ? 2 : 3,
-                            width: 0, height: 0, bytes: file.size, ms: 0, file,
-                        }));
+                        page.picked = [...event.dataTransfer.files].map(plainItem);
                     }
                     const before = [page.event, page.target];
                     [page.event, page.target] = [event, element];
@@ -600,10 +651,11 @@ export class Page {
                 return prf.first.length;
             },
             web_key_make: (name, f) => {
-                keyMake(name).then((r) => r, () => -5).then((r) => page.call(f, r));
+                part("keys").then((k) => k.keyMake(name)).then((r) => r, () => -5).then((r) => page.call(f, r));
             },
             web_key_mac: (name, data, f) => {
-                keyMac(name, data.slice()).then((mac) => mac, () => undefined).then((mac) => {
+                const bytes = data.slice();
+                part("keys").then((k) => k.keyMac(name, bytes)).then((mac) => mac, () => undefined).then((mac) => {
                     page.data = mac || null;
                     try {
                         page.call(f, mac ? 32 : mac === null ? 0 : -5);
@@ -613,7 +665,7 @@ export class Page {
                 });
             },
             web_key_drop: (name, f) => {
-                keyDrop(name).then((r) => r, () => -5).then((r) => page.call(f, r));
+                part("keys").then((k) => k.keyDrop(name)).then((r) => r, () => -5).then((r) => page.call(f, r));
             },
             web_passkey_ready: (f) => {
                 const PKC = globalThis.PublicKeyCredential;
@@ -642,7 +694,7 @@ export class Page {
             },
             web_camera: (e, facing, f) => {
                 const video = el(e);
-                const media = globalThis.navigator && navigator.mediaDevices;
+                const devices = globalThis.navigator && navigator.mediaDevices;
                 const fail = (error) => {
                     page.answer = (error && error.name ? error.name + ": " : "") + (error && error.message ? error.message : String(error));
                     try {
@@ -651,24 +703,26 @@ export class Page {
                         page.answer = "";
                     }
                 };
-                if (!media || !media.getUserMedia) {
+                if (!devices || !devices.getUserMedia) {
                     setTimeout(() => fail(new DOMException("this browser has no camera here (a page that is not https)", "NotSupportedError")), 0);
                     return;
                 }
-                media.getUserMedia({ video: facing ? { facingMode: facing } : true, audio: false })
+                // media.js reads the frames (web_camera_read)
+                media()
+                    .then(() => devices.getUserMedia({ video: facing ? { facingMode: facing } : true, audio: false }))
                     .then(async (stream) => {
                         video.muted = true;
                         video.playsInline = true;
                         video.srcObject = stream;
                         await video.play();
-                        page.call(f, 1);
-                    }, fail);
+                    })
+                    .then(() => page.call(f, 1), fail);
             },
             web_camera_read: (e, width, height, rgba) => {
                 const video = el(e);
-                if (!video.srcObject || video.readyState < 2 || width <= 0 || height <= 0
+                if (!mediaHere || !video.srcObject || video.readyState < 2 || width <= 0 || height <= 0
                     || rgba.length !== width * height * 4) return false;
-                rgba.set(pointsOf(video, width, height));
+                rgba.set(mediaHere.pointsOf(video, width, height));
                 return true;
             },
             web_camera_stop: (e) => {
@@ -698,7 +752,8 @@ export class Page {
             },
             web_picture_open: (i, most, f) => {
                 const item = page.picked[i];
-                (item ? item.file.arrayBuffer().then((b) => openPicture(new Uint8Array(b), most)) : Promise.resolve(null))
+                (item ? Promise.all([item.file.arrayBuffer(), media()]).then(([b, m]) => m.openPicture(new Uint8Array(b), most))
+                    : Promise.resolve(null))
                     .catch(() => null)
                     .then((bitmap) => {
                         if (page.picture) page.picture.close();
@@ -707,7 +762,8 @@ export class Page {
                     });
             },
             web_picture_read: (data, most, f) => {
-                openPicture(data.slice(), most).catch(() => null).then((bitmap) => {
+                const bytes = data.slice();
+                media().then((m) => m.openPicture(bytes, most)).catch(() => null).then((bitmap) => {
                     if (page.picture) page.picture.close();
                     page.picture = bitmap;
                     page.call(f, bitmap ? 1 : 0);
@@ -717,13 +773,15 @@ export class Page {
             web_picture_height: () => (page.picture ? page.picture.height : 0),
             web_picture_rgba: (out) => {
                 const p = page.picture;
-                if (!p || out.length !== p.width * p.height * 4) return false;
-                out.set(pointsOf(p, p.width, p.height));
+                // a picture is there only through media.js
+                if (!p || !mediaHere || out.length !== p.width * p.height * 4) return false;
+                out.set(mediaHere.pointsOf(p, p.width, p.height));
                 return true;
             },
             web_jpeg: (rgba, width, height, quality, f) => {
                 const ok = width > 0 && height > 0 && rgba.length === width * height * 4;
-                (ok ? jpegOf(rgba.slice(), width, height, quality) : Promise.resolve(null))
+                const points = ok ? rgba.slice() : null;
+                (ok ? media().then((m) => m.jpegOf(points, width, height, quality)) : Promise.resolve(null))
                     .catch(() => null)
                     .then((bytes) => {
                         page.data = bytes;
@@ -736,10 +794,20 @@ export class Page {
             },
             web_set_picture: (e, data) => {
                 const img = el(e);
-                const head = pictureHead(data.subarray(0, 1 << 16));
-                if (img.alangAddress) URL.revokeObjectURL(img.alangAddress);
-                img.alangAddress = URL.createObjectURL(new Blob([data.slice()], { type: head ? head.type : "image/jpeg" }));
-                img.src = img.alangAddress;
+                const bytes = data.slice();
+                const shown = (img.alangShown || 0) + 1;
+                img.alangShown = shown;
+                const show = (head) => {
+                    if (img.alangAddress) URL.revokeObjectURL(img.alangAddress);
+                    img.alangAddress = URL.createObjectURL(new Blob([bytes], { type: head ? head.type : "image/jpeg" }));
+                    img.src = img.alangAddress;
+                };
+                // media.js knows the kind of the picture: now when it is
+                // here, else when it came, and then only the last picture
+                // given to the element is shown
+                const headOf = (m) => m.pictureHead(bytes.subarray(0, 1 << 16));
+                if (mediaHere) show(headOf(mediaHere));
+                else media().then(headOf, () => null).then((head) => { if (img.alangShown === shown) show(head); });
             },
             web_push_register: (key, f) => {
                 const sw = globalThis.navigator && navigator.serviceWorker;
@@ -863,7 +931,9 @@ export class Page {
                 w.helper.postMessage({ files: page.picked.map((item) => item.file) });
                 return true;
             },
-            web_video_ready: (f) => { videoReady().then((ok) => page.call(f, ok ? 1 : 0)); },
+            web_video_ready: (f) => {
+                part("video").then((v) => v.videoReady(), () => false).then((ok) => page.call(f, ok ? 1 : 0));
+            },
             web_video_frames: (f) => { page.frameFn = f; },
             web_on_progress: (f) => { page.progressFn = f; },
             web_frame_width: () => (page.frame ? page.frame.width : 0),
@@ -896,8 +966,8 @@ export class Page {
                     }
                 } : null;
                 const progress = (k) => { if (page.progressFn) page.call(page.progressFn, k); };
-                item.file.arrayBuffer()
-                    .then((b) => makeVideo(new Uint8Array(b), fromMs, toMs, lines, mostBytes, frame, progress, () => making.stopped))
+                Promise.all([item.file.arrayBuffer(), part("video")])
+                    .then(([b, v]) => v.makeVideo(new Uint8Array(b), fromMs, toMs, lines, mostBytes, frame, progress, () => making.stopped))
                     .catch((e) => {
                         console.error("web_video_make:", e);
                         return null;
