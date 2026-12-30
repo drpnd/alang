@@ -58,6 +58,8 @@ const GRAPH_CK_ZIP = 'Z'            // what a copy of zip has in its hands
 const GRAPH_CK_CAME = 'R'           // a part: what came over an edge
 const GRAPH_CK_GOES = 'W'           // a part: what goes over an edge
 const GRAPH_CK_OBJ = 80             // the bytes of a StoreObj (lib/store.al)
+const GRAPH_CK_BATCH = 64           // the values of a batch at most, for
+                                    // which a part has room (GRAPH_BATCH)
 
 // The words of the scheduler that say whether something runs
 // (selfhost/dfvm_rt.al, "The scheduler": SC_QUEUE, SC_QUEUE_COUNT,
@@ -102,6 +104,8 @@ let g_gr_ck_old2: i64 = 0   //   when nobody can wait for them any more
 let g_gr_ck_in: *Buf = 0    // the checkpoint that the graph goes on from
 let g_gr_ck_ents: i64 = 0   //   where its entries begin, how many there
 let g_gr_ck_nents: i64 = 0  //   are
+let g_gr_ck_lim: i64 = 0    //   and where what is read of it ends: the
+                            //   checkpoint, or the entry that is read
 let g_gr_ck_seq: i64 = 0    // the number of the last checkpoint
 let g_gr_ck_tick: i64 = 0  // the channel that graph_ck_clock sends to
 let g_gr_ck_bell: i64 = -1  // a socket pair: graph_ck_clock waits on the
@@ -242,15 +246,67 @@ fn graph_ck_val(b: *Buf, e: *GraphEdge, v: i64) (r: i64) {
     }
 }
 
+// The checkpoint to go on from is damaged: a part of it is missing, or a
+// length or a count in it is not one that a checkpoint has.  The graph
+// stops, and does not read with them.
+fn graph_ck_bad() (r: i64) {
+    if g_gr_ckpart == 1 {
+        mut r = graph_fail("the checkpoint that the daemon gave is damaged, so the part cannot go on from it")
+    } else {
+        mut r = graph_ck_fail("the checkpoint ", " is damaged, a part of it is missing or not what it was: remove it, or give another place")
+    }
+}
+
+// The n bytes at p are in the checkpoint, in the entry of it that is read
+// (g_gr_ck_lim); else the graph stops.
+fn graph_ck_in(p: i64, n: i64) (r: i64) {
+    mut r = 0
+    if n < 0 || n > g_gr_ck_lim - p { mut r = graph_ck_bad() }
+}
+
+// A length of 4 bytes at p in the checkpoint, and a number of 8.
+fn graph_ck_in32(p: i64) (r: i64) {
+    mut r = graph_ck_in(p, 4)
+    mut r = graph_rec_get32(p)
+}
+fn graph_ck_in64(p: i64) (r: i64) {
+    mut r = graph_ck_in(p, 8)
+    mut r = graph_ck_get64(p)
+}
+
+// A count of 8 bytes at p in the checkpoint, which is 0 to most.
+fn graph_ck_count(p: i64, most: i64) (r: i64) {
+    mut r = graph_ck_in64(p)
+    if r < 0 || r > most { mut r = graph_ck_bad() }
+}
+
+// The count entries at p are whole, each its head and its bytes, and end
+// where the checkpoint ends.
+fn graph_ck_entries(p: i64, count: i64, end: i64) (r: i64) {
+    mut g_gr_ck_lim = end
+    let at: i64 = p
+    for k in 0..count {
+        mut r = graph_ck_in(at, 16)
+        let len: i64 = graph_rec_get32(at + 12)
+        mut r = graph_ck_in(at + 16, len)
+        mut at = at + 16 + len
+    }
+    if at != end { mut r = graph_ck_bad() }
+    mut r = 0
+}
+
 // A value of the edge e from its n bytes at p: a new message, struct or
-// string, or the number.
+// string, or the number.  The bytes are in the checkpoint, and as many as
+// a value of the edge has.
 fn graph_ck_unval(e: *GraphEdge, p: i64, n: i64) (v: i64) {
-    let s: i64 = 0
+    let s: i64 = graph_ck_in(p, n)
     let es: i64 = 0
     if e.norec == 1 { mut es = graph_ck_esize(e) }
     if es > 0 {
         // a slice: its elements in memory of their own, as window makes it
+        if n < 8 { mut s = graph_ck_bad() }
         let count: i64 = graph_ck_get64(p)
+        if count < 0 || count > (n - 8) / es || 8 + count * es != n { mut s = graph_ck_bad() }
         let size: i64 = count * es
         if size == 0 { mut size = 1 }
         let data: i64 = __malloc(size)
@@ -264,6 +320,7 @@ fn graph_ck_unval(e: *GraphEdge, p: i64, n: i64) (v: i64) {
         if v == 0 { mut s = graph_fail("not enough memory") }
         mut s = msg_move(v + 16, p, n)
     } else if e.box > 0 {
+        if n != e.box { mut s = graph_ck_bad() }
         mut v = graph_box(p, e.box)
     } else if graph_same(e.type, "string") == 1 {
         mut v = __malloc(n + 1)
@@ -271,6 +328,7 @@ fn graph_ck_unval(e: *GraphEdge, p: i64, n: i64) (v: i64) {
         mut s = msg_move(v, p, n)
         __byte_store(v, n, 0)
     } else {
+        if n != 8 { mut s = graph_ck_bad() }
         mut v = graph_ck_get64(p)
     }
 }
@@ -445,12 +503,14 @@ fn graph_ck_read() (r: i64) {
             }
         }
         mut at = at + 4 + n
-        let argc: i64 = graph_rec_get32(at)
+        mut g_gr_ck_lim = end
+        let argc: i64 = graph_ck_in32(at)
         mut at = at + 4
         let same: i64 = 1
         if argc != g_gr_argc - 1 { mut same = 0 }
         for k in 0..argc {
-            let len: i64 = graph_rec_get32(at)
+            let len: i64 = graph_ck_in32(at)
+            mut r = graph_ck_in(at + 4, len)
             if same == 1 {
                 let a: i64 = __mem_load(g_gr_argv + (k + 1) * 8)
                 if __str_len(a) != len { mut same = 0 }
@@ -463,15 +523,17 @@ fn graph_ck_read() (r: i64) {
             mut at = at + 4 + len
         }
         if same == 0 { mut r = graph_ck_fail("the checkpoint ", " is of a run with other arguments: remove it, or give another place") }
-        mut g_gr_ck_nents = graph_rec_get32(at)
+        mut g_gr_ck_nents = graph_ck_in32(at)
         mut g_gr_ck_ents = at + 4
+        mut r = graph_ck_entries(g_gr_ck_ents, g_gr_ck_nents, end)
         mut g_gr_ck_in = b
         mut g_gr_ck_from = g_gr_ck_seq
     }
 }
 
 // The entry of the kind for a and b in the checkpoint to go on from: the
-// address of its bytes, and their length; 0 when there is none.
+// address of its bytes, and their length; 0 when there is none.  What is
+// read then is in those bytes (graph_ck_in).
 fn graph_ck_find(kind: i64, a: i64, b: i64) (p: i64, n: i64) {
     mut p = 0
     mut n = 0
@@ -482,10 +544,36 @@ fn graph_ck_find(kind: i64, a: i64, b: i64) (p: i64, n: i64) {
         if __byte_load(at, 0) == kind && graph_rec_get32(at + 4) == a && graph_rec_get32(at + 8) == b {
             mut p = at + 16
             mut n = len
+            mut g_gr_ck_lim = p + n
         }
         mut at = at + 16 + len
         mut k = k + 1
     }
+}
+
+// The values that the edges held at the checkpoint go into them: the
+// entries 'E', each of an edge of this graph.
+fn graph_ck_edge_values() (r: i64) {
+    let at: i64 = g_gr_ck_ents
+    for k in 0..g_gr_ck_nents {
+        let len: i64 = graph_rec_get32(at + 12)
+        if __byte_load(at, 0) == GRAPH_CK_EDGE {
+            let x: i64 = graph_rec_get32(at + 4)
+            if x >= g_gr_edges { mut r = graph_ck_bad() }
+            let e = graph_e(x)
+            let m: i64 = graph_rec_get32(at + 8)
+            let p: i64 = at + 16
+            mut g_gr_ck_lim = p + len
+            for j in 0..m {
+                let n: i64 = graph_ck_in32(p)
+                let v: i64 = graph_ck_unval(e, p + 4, n)
+                if e.rd == 0 || __chan_send(e.rd, v) != 1 { mut r = graph_fail(__str_cat(e.name, ": no room for the values of the edge at the checkpoint")) }
+                mut p = p + 4 + n
+            }
+        }
+        mut at = at + 16 + len
+    }
+    mut r = 0
 }
 
 // In place of the first values of the edges (graph_firsts_in): what the
@@ -498,23 +586,7 @@ fn graph_ck_edges_in() (r: i64) {
         mut e.first = 0
     }
     mut g_gr_fpn = 0
-    let at: i64 = g_gr_ck_ents
-    for k in 0..g_gr_ck_nents {
-        let len: i64 = graph_rec_get32(at + 12)
-        if __byte_load(at, 0) == GRAPH_CK_EDGE {
-            let e = graph_e(graph_rec_get32(at + 4))
-            let m: i64 = graph_rec_get32(at + 8)
-            let p: i64 = at + 16
-            for j in 0..m {
-                let n: i64 = graph_rec_get32(p)
-                let v: i64 = graph_ck_unval(e, p + 4, n)
-                if e.rd == 0 || __chan_send(e.rd, v) != 1 { mut r = graph_fail(__str_cat(e.name, ": no room for the values of the edge at the checkpoint")) }
-                mut p = p + 4 + n
-            }
-        }
-        mut at = at + 16 + len
-    }
-    mut r = 0
+    mut r = graph_ck_edge_values()
 }
 
 // --- the nodes ----------------------------------------------------------------------
@@ -866,13 +938,14 @@ fn graph_ck_resend(i: i64, k: i64, p: *GraphPart) (r: i64) {
     mut r = 0
     let (at, len) = graph_ck_find(GRAPH_CK_SEND, i, k)
     if at != 0 {
+        if p.kind == GRAPH_PART_ZIP { mut r = graph_ck_bad() }
         let q: i64 = at
         for j in 0..p.nout {
-            let m: i64 = graph_ck_get64(q)
+            let m: i64 = graph_ck_count(q, GRAPH_CK_BATCH)
             mut q = q + 8
             let e = graph_ck_port_edge(n.writes, j)
             for x in 0..m {
-                let vn: i64 = graph_rec_get32(q)
+                let vn: i64 = graph_ck_in32(q)
                 __mem_store(p.buf + (j + 1) * 512 + x * 8, graph_ck_unval(e, q + 4, vn))
                 mut q = q + 4 + vn
             }
@@ -884,31 +957,32 @@ fn graph_ck_resend(i: i64, k: i64, p: *GraphPart) (r: i64) {
     }
     let (za, zlen) = graph_ck_find(GRAPH_CK_ZIP, i, k)
     if za != 0 {
-        mut p.pend = graph_ck_get64(za)
+        mut p.pend = graph_ck_in64(za)
+        if p.kind != GRAPH_PART_ZIP || p.pend < 1 || p.pend > 2 { mut r = graph_ck_bad() }
         let q: i64 = za + 8
         if p.pend == 1 {
-            mut p.pm = graph_ck_get64(q)
-            mut p.pgot = graph_ck_get64(q + 8)
+            mut p.pm = graph_ck_count(q, GRAPH_CK_BATCH)
+            mut p.pgot = graph_ck_count(q + 8, GRAPH_CK_BATCH)
             mut q = q + 16
             let ea = graph_ck_port_edge(n.reads, 0)
             let eb = graph_ck_port_edge(n.reads, 1)
             for j in 0..p.pm {
-                let vn: i64 = graph_rec_get32(q)
+                let vn: i64 = graph_ck_in32(q)
                 __mem_store(p.buf + j * 8, graph_ck_unval(ea, q + 4, vn))
                 mut q = q + 4 + vn
             }
             for j in 0..p.pgot {
-                let vn: i64 = graph_rec_get32(q)
+                let vn: i64 = graph_ck_in32(q)
                 __mem_store(p.buf + 512 + j * 8, graph_ck_unval(eb, q + 4, vn))
                 mut q = q + 4 + vn
             }
         } else {
             let eo = graph_ck_port_edge(n.writes, 0)
-            mut p.pgot = graph_ck_get64(q)
+            mut p.pgot = graph_ck_count(q, GRAPH_CK_BATCH)
             mut p.psent = 0
             mut q = q + 8
             for j in 0..p.pgot {
-                let vn: i64 = graph_rec_get32(q)
+                let vn: i64 = graph_ck_in32(q)
                 __mem_store(p.buf + j * 8, graph_ck_unval(eo, q + 4, vn))
                 mut q = q + 4 + vn
             }
@@ -1019,7 +1093,8 @@ fn graph_ck_restore(c: *GraphCopy, i: i64, k: i64) (r: i64) {
     if c.st != 0 {
         let st: *GraphState = c.st
         let (at, len) = graph_ck_find(GRAPH_CK_STATE, i, k)
-        if at != 0 && len == st.size {
+        if at != 0 {
+            if len != st.size { mut r = graph_ck_bad() }
             mut r = msg_move(st.live, at, len)
             mut r = msg_move(st.saved, at, len)
         }
@@ -1030,16 +1105,17 @@ fn graph_ck_restore(c: *GraphCopy, i: i64, k: i64) (r: i64) {
         let (at, len) = graph_ck_find(GRAPH_CK_PART, i, k)
         if at != 0 {
             if kind == GRAPH_PART_REDUCE || kind == GRAPH_PART_SCAN {
-                mut p.x = graph_ck_unval(graph_ck_port_edge(n.writes, 0), at + 4, graph_rec_get32(at))
+                mut p.x = graph_ck_unval(graph_ck_port_edge(n.writes, 0), at + 4, graph_ck_in32(at))
             } else if kind == GRAPH_PART_CONCAT {
-                mut p.kin = graph_ck_get64(at)
+                mut p.kin = graph_ck_count(at, p.nin)
             } else if kind == GRAPH_PART_WINDOW {
                 let e = graph_ck_port_edge(n.reads, 0)
-                let wn: i64 = graph_ck_get64(at)
+                // (a window has room for its N values, p.x, and no more)
+                let wn: i64 = graph_ck_count(at, p.x)
                 let q: i64 = at + 8
                 for j in 0..wn {
                     if p.in_msg == 1 && p.in_box == 0 {
-                        let m: i64 = graph_rec_get32(q)
+                        let m: i64 = graph_ck_in32(q)
                         let v: i64 = graph_ck_unval(e, q + 4, m)
                         let one: i64 = __malloc(8)
                         __mem_store(one, v)
@@ -1049,7 +1125,9 @@ fn graph_ck_restore(c: *GraphCopy, i: i64, k: i64) (r: i64) {
                     } else {
                         // the bytes of the element, as graph_win_put puts them
                         let v: i64 = 0
+                        mut r = graph_ck_in(q, p.y)
                         if p.in_box > 0 {
+                            mut r = graph_ck_in(q, p.in_box)
                             mut v = graph_box(q, p.in_box)
                         } else if p.z == 1 {
                             mut v = __f64_bits(f64(__mem_load_f32(q)))
@@ -1064,11 +1142,11 @@ fn graph_ck_restore(c: *GraphCopy, i: i64, k: i64) (r: i64) {
                 mut p.keep = __malloc(48)
                 if p.keep == 0 { mut r = graph_fail("not enough memory") }
                 for j in 0..6 { __mem_store(p.keep + j * 8, 0) }
-                mut p.have = graph_ck_get64(at)
+                mut p.have = graph_ck_count(at, 3)
                 let q: i64 = at + 8
                 for j in 0..2 {
                     if (p.have >> j) & 1 == 1 {
-                        let m: i64 = graph_rec_get32(q)
+                        let m: i64 = graph_ck_in32(q)
                         __mem_store(p.keep + j * 8, graph_ck_unval(graph_ck_port_edge(n.reads, j), q + 4, m))
                         mut q = q + 4 + m
                     }
@@ -1082,28 +1160,29 @@ fn graph_ck_restore(c: *GraphCopy, i: i64, k: i64) (r: i64) {
                 for j in 0..6 { __mem_store(p.keep + j * 8, 0) }
                 let q: i64 = at
                 for j in 0..2 {
-                    let cnt: i64 = graph_ck_get64(q)
+                    // (a ring of the size values, and where its next one goes)
+                    let cnt: i64 = graph_ck_count(q, size)
                     __mem_store(p.keep + 16 + j * 8, cnt)
-                    __mem_store(p.keep + 32 + j * 8, graph_ck_get64(q + 8))
+                    __mem_store(p.keep + 32 + j * 8, graph_ck_count(q + 8, size - 1))
                     mut q = q + 16
                     let e = graph_ck_port_edge(n.reads, j)
                     for m in 0..cnt {
                         let slot: i64 = p.keepr + (j * size + m) * 16
-                        __mem_store(slot + 8, graph_ck_get64(q))
-                        let vn: i64 = graph_rec_get32(q + 8)
+                        __mem_store(slot + 8, graph_ck_in64(q))
+                        let vn: i64 = graph_ck_in32(q + 8)
                         __mem_store(slot, graph_ck_unval(e, q + 12, vn))
                         mut q = q + 12 + vn
                     }
                 }
             } else if kind == GRAPH_PART_SOURCE && graph_uri_kind(p.x) == GRAPH_URI_FILE {
-                mut p.ckpos = graph_ck_get64(at)
+                mut p.ckpos = graph_ck_count(at, 0x7fffffffffffffff)
                 mut p.ckon = 1
                 let (h, size) = graph_ck_file_mark(p.x + 5, p.ckpos)
-                if size < p.ckpos || h != graph_ck_get64(at + 8) {
+                if size < p.ckpos || h != graph_ck_in64(at + 8) {
                     mut r = graph_fail(__str_cat(__str_cat(__str_cat(n.name, ": the file "), p.x + 5), " is not what it was at the checkpoint, so the source cannot go on where it was"))
                 }
             } else {
-                mut p.ckpos = graph_ck_get64(at)
+                mut p.ckpos = graph_ck_count(at, 0x7fffffffffffffff)
                 mut p.ckon = 1
                 if kind == GRAPH_PART_SOURCE && len >= 8 + GRAPH_CK_OBJ {
                     mut p.keep = __malloc(GRAPH_CK_OBJ)
@@ -1439,6 +1518,7 @@ fn graph_ck_frame(kind: i64, count: i64, p: i64, len: i64) (r: i64) {
                     mut g_gr_ck_in = b
                     mut g_gr_ck_nents = graph_rec_get32(buf_ptr(b) + 4)
                     mut g_gr_ck_ents = buf_ptr(b) + 8
+                    mut s = graph_ck_entries(g_gr_ck_ents, g_gr_ck_nents, buf_ptr(b) + len)
                     mut s = graph_ck_part_edges_in()
                 }
             }
@@ -1469,23 +1549,7 @@ fn graph_ck_part_edges_in() (r: i64) {
         }
     }
     mut g_gr_fpn = 0
-    let at: i64 = g_gr_ck_ents
-    for k in 0..g_gr_ck_nents {
-        let len: i64 = graph_rec_get32(at + 12)
-        if __byte_load(at, 0) == GRAPH_CK_EDGE {
-            let e = graph_e(graph_rec_get32(at + 4))
-            let m: i64 = graph_rec_get32(at + 8)
-            let p: i64 = at + 16
-            for j in 0..m {
-                let n: i64 = graph_rec_get32(p)
-                let v: i64 = graph_ck_unval(e, p + 4, n)
-                if e.rd == 0 || __chan_send(e.rd, v) != 1 { mut r = graph_fail(__str_cat(e.name, ": no room for the values of the edge at the checkpoint")) }
-                mut p = p + 4 + n
-            }
-        }
-        mut at = at + 16 + len
-    }
-    mut r = 0
+    mut r = graph_ck_edge_values()
 }
 
 // What this part keeps: the payload of the frame Y.

@@ -11,7 +11,8 @@ PROGRAM is lib/tests/graph_checkpoint_test.al built; the programs of
 lib/tests/graph_checkpoint/ are built here, with COMPILER and DFVM_AS
 (and the FLAGS of dfvm-as), from the top of the repository.  Each runs in
 WORK, the folder of its files.  CK_ROUNDS (2) says how often each one is
-run to its end, SEED which kills.
+run to its end, SEED which kills, CK_DAMAGE (12) how many checkpoints
+with bytes changed at random each of four programs is given.
 """
 import os, random, shutil, signal, struct, subprocess, sys, time
 
@@ -234,6 +235,110 @@ if built.get('merge') and built.get('loop'):
     s, out, err = run(os.path.join(work, 'merge'), '--graph-checkpoint=file:loop.ck,1')
     check('another graph', s == 1 and 'the checkpoint file:loop.ck is of another graph' in err, (s, err))
     remove('loop.ck')
+
+# --- a checkpoint that is damaged ------------------------------------------------------
+#
+# A checkpoint that is cut off, or in which a length or a count is not
+# what it was, is refused with a message (status 1): the library used to
+# read with such a length, outside the file.  Where the damage may leave
+# a checkpoint that reads well (other values, another state), the program
+# may go on; it never ends by a signal.
+
+REFUSED_CK = ('is damaged, a part of it is missing or not what it was', 'that is no checkpoint of a graph',
+              'is of another graph', 'is of a run with other arguments', 'is of another version of the library')
+
+def entries(d):
+    """where the count of the arguments is, where that of the entries, and of each entry where it begins"""
+    at = 16
+    at += 4 + struct.unpack_from('<I', d, at)[0]
+    argc_at = at
+    argc = struct.unpack_from('<I', d, at)[0]
+    at += 4
+    for _ in range(argc):
+        at += 4 + struct.unpack_from('<I', d, at)[0]
+    count_at = at
+    n = struct.unpack_from('<I', d, at)[0]
+    at += 4
+    ents = []
+    for _ in range(n):
+        ents.append(at)
+        at += 16 + struct.unpack_from('<I', d, at + 12)[0]
+    return argc_at, count_at, ents, at
+
+def put32(d, at, v):
+    return d[:at] + struct.pack('<I', v & 0xffffffff) + d[at + 4:]
+
+def put64(d, at, v):
+    return d[:at] + struct.pack('<Q', v & 0xffffffffffffffff) + d[at + 8:]
+
+damage = int(os.environ.get('CK_DAMAGE', '12'))
+for name, args in (('main', ('20000',)), ('window', ()), ('zip', ()), ('bykey', ())):
+    exe = prog if name == 'main' else os.path.join(work, name)
+    if name != 'main' and not built.get(name):
+        continue
+    ck = os.path.join(work, name + '.ck')
+    remove(name + '.ck', name + '.out', 'sums.bin')
+    p = subprocess.Popen([exe, *args], cwd=work, stderr=subprocess.PIPE)
+    t = time.time()
+    while not os.path.exists(ck) and time.time() - t < 20 and p.poll() is None:
+        time.sleep(0.02)
+    time.sleep(0.3)
+    p.send_signal(signal.SIGKILL)
+    p.communicate()
+    check('damaged %s: has a checkpoint' % name, os.path.exists(ck))
+    if not os.path.exists(ck):
+        continue
+    good = open(ck, 'rb').read()
+    argc_at, count_at, ents, end = entries(good)
+    check('damaged %s: the test reads the checkpoint as the library wrote it' % name, end == len(good) and len(ents) > 0, (end, len(good), len(ents)))
+    # refused: cut off, a byte more, counts and lengths of the file itself
+    must = [('cut at %d' % n, good[:n]) for n in sorted({0, 3, 15, 19, 20, argc_at, argc_at + 2, count_at, count_at + 3,
+                                                           len(good) - 9, len(good) - 1}
+                                                          | {e + k for e in ents for k in (0, 7, 16)}) if 0 <= n < len(good)]
+    must.append(('a byte more', good + b'\0'))
+    must.append(('arguments without end', put32(good, argc_at, 0xffffffff)))
+    if args:
+        must.append(('the length of an argument', put32(good, argc_at + 4, 0xfffffff0)))
+    for v in (len(ents) + 1, len(ents) - 1, 0xffffffff):
+        must.append(('%d entries' % v, put32(good, count_at, v)))
+    kinds = {}
+    for e in ents:
+        kind = good[e:e + 1].decode()
+        kinds[kind] = kinds.get(kind, 0) + 1
+        must.append(('entry %s at %d: its length' % (kind, e), put32(good, e + 12, 0xfffffff0)))
+        if kind == 'E':
+            must.append(('entry E at %d: an edge that is not there' % e, put32(good, e + 4, 0x7fffffff)))
+            must.append(('entry E at %d: values without end' % e, put32(good, e + 8, 0xffffffff)))
+            if struct.unpack_from('<I', good, e + 8)[0] > 0:
+                must.append(('entry E at %d: the length of a value' % e, put32(good, e + 16, 0x7ffffff0)))
+    for what, bad in must:
+        open(ck, 'wb').write(bad)
+        s, out, err = run(exe, *args, seconds=60)
+        check('damaged %s, %s' % (name, what), s == 1 and err.startswith('graph main: ') and any(m in err for m in REFUSED_CK), (s, err[-300:]))
+    # never a signal: counts inside the entries, and bytes at random
+    may = []
+    for e in ents:
+        kind = good[e:e + 1].decode()
+        # (the entries that follow may still be read as entries, by chance)
+        may.append(('entry %s at %d: 4 bytes more' % (kind, e), put32(good, e + 12, struct.unpack_from('<I', good, e + 12)[0] + 4)))
+        if kind != 'E' and struct.unpack_from('<I', good, e + 12)[0] >= 8:
+            for v in (-1, 65, 1 << 40, 1 << 62):
+                may.append(('entry %s at %d: %d in its first number' % (kind, e, v), put64(good, e + 16, v)))
+    for k in range(damage):
+        bad = bytearray(good)
+        for _ in range(rnd.randrange(1, 4)):
+            at = rnd.randrange(8, len(bad))
+            if rnd.random() < 0.5:
+                bad[at] = rnd.randrange(256)
+            else:
+                bad[at:at + 4] = struct.pack('<I', rnd.choice((0, 1, 0xffffffff, 0x7fffffff, rnd.randrange(1 << 32))))[:len(bad) - at]
+        may.append(('bytes at random %d' % k, bytes(bad)))
+    for what, bad in may:
+        open(ck, 'wb').write(bad)
+        s, out, err = run(exe, *args, seconds=2)
+        check('damaged %s, %s' % (name, what), s is None or s >= 0, (s, err[-300:]))
+    print(name, 'damaged: %d refused, %d more tried; its entries: %s' % (len(must), len(may), kinds))
+    remove(name + '.ck', name + '.out', 'sums.bin')
 
 # --- what cannot be in a graph with checkpoints --------------------------------------
 

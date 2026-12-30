@@ -83,7 +83,86 @@ try:
     hub.start()
     g = Graph(hub, id, body=body(N + 1, WORK, name='t2'))
     check('other arguments', g.status == 409 and 'other arguments' in g.error, (g.status, getattr(g, 'error', None)))
+
+    # a checkpoint that is damaged: a part cut off, lengths and counts that
+    # are wrong, down to what the other daemons kept of their edges (which
+    # the hub reads itself).  It is refused, and the hub is there
+    # afterwards; it used to read with those lengths, outside the file.
+    good = open(ck('t2'), 'rb').read()
     os.remove(ck('t2'))
+    u32 = lambda d, at: struct.unpack_from('<I', d, at)[0]
+    put32 = lambda d, at, v: d[:at] + struct.pack('<I', v & 0xffffffff) + d[at + 4:]
+    put64 = lambda d, at, v: d[:at] + struct.pack('<Q', v & 0xffffffffffffffff) + d[at + 8:]
+    desc_at = 16
+    args_at = desc_at + 4 + u32(good, desc_at)
+    edges_at = args_at + 4 + u32(good, args_at)
+    at = edges_at + 4
+    edge_at = []
+    for e in range(u32(good, edges_at)):
+        edge_at.append(at)
+        at += 16 + struct.unpack_from('<q', good, at + 8)[0]
+    parts_at = at
+    at += 4
+    kept = []       # of each part: where its name, where the length of what it kept
+    for i in range(u32(good, parts_at)):
+        blob = at + 4 + u32(good, at)
+        kept.append((at, blob))
+        at = blob + 4 + u32(good, blob)
+    check('damaged: the test reads the file as the hub wrote it', at == len(good) and len(kept) >= 2, (at, len(good), len(kept)))
+    cases = [('cut at %d' % n, good[:n]) for n in sorted({0, 3, 15, 16, 20, args_at, args_at + 3, edges_at, edges_at + 4,
+                                                           parts_at - 1, parts_at, parts_at + 4, len(good) - 9, len(good) - 1}
+                                                          | {b + k for _, b in kept for k in (0, 4, 8, 12, 30)})
+             if 0 <= n < len(good)]
+    cases.append(('a byte more', good + b'\0'))
+    for name, where in (('description', desc_at), ('arguments', args_at)):
+        cases.append(('the length of the %s' % name, put32(good, where, 0xffffffff)))
+    for v in (0, 1, len(edge_at) + 1, 0xffffffff):
+        cases.append(('%d edges' % v, put32(good, edges_at, v)))
+    for e, where in enumerate(edge_at):
+        count, size = struct.unpack_from('<qq', good, where)
+        for v in (count + 1, 1 << 40, -1):
+            cases.append(('edge %d: %d values' % (e, v), put64(good, where, v)))
+        for v in (size + 8, size + 16, 1 << 62, -8, (1 << 64) - 16):
+            cases.append(('edge %d: %d bytes' % (e, v), put64(good, where + 8, v)))
+    for v in (len(kept) + 1, 0xffffffff):
+        cases.append(('%d parts' % v, put32(good, parts_at, v)))
+    for i, (name, blob) in enumerate(kept):
+        cases.append(('part %d: the length of its name' % i, put32(good, name, 0xfffffff0)))
+        cases.append(('part %d: the length of what it kept' % i, put32(good, blob, 0xfffffff0)))
+        n = u32(good, blob)
+        if n >= 8:
+            cases.append(('part %d: entries without end' % i, put32(good, blob + 8, 0xffffffff)))
+            q = blob + 12
+            for k in range(u32(good, blob + 8)):
+                cases.append(('part %d, entry %d: its length' % (i, k), put32(good, q + 12, 0xfffffff0)))
+                if good[q:q + 1] in (b'R', b'W'):
+                    cases.append(('part %d, entry %d: values without end' % (i, k), put32(good, q + 8, 0xffffffff)))
+                    if u32(good, q + 8) > 0:
+                        cases.append(('part %d, entry %d: the length of a value' % (i, k), put32(good, q + 16, 0x7ffffff0)))
+                        cases.append(('part %d, entry %d: a value of 4 bytes' % (i, k), put32(good, q + 16, 4)))
+                q += 16 + u32(good, q + 12)
+    for name, bad in cases:
+        open(ck('t2'), 'wb').write(bad)
+        try:
+            g = Graph(hub, id, body=body(N, WORK, name='t2'))
+            check('damaged, ' + name, g.status == 409 and ('the checkpoint is damaged' in g.error or 'no checkpoint of a graph' in g.error
+                                                         or 'of another graph' in g.error or 'other arguments' in g.error),
+                  (g.status, getattr(g, 'error', None) or g.lines[:2]))
+            if g.status != 409:
+                g.all()
+        except Exception as e:
+            check('damaged, ' + name, False, 'the hub: %r' % e)
+        if hub.p.poll() is not None:
+            check('damaged, %s: the hub is there' % name, False, hub.p.returncode)
+            hub.start()
+    if os.path.exists(ck('t2')):
+        os.remove(ck('t2'))
+    # and the checkpoint as it was is one to go on from
+    open(ck('t2'), 'wb').write(good)
+    g = Graph(hub, id, body=body(N, WORK, name='t2')).all()
+    v = out()
+    check('damaged: the file as it was', g.end.get('status') == 0 and len(v) == N and v[-1] == sums(N)[-1]
+          and any(l.get('from') is True for l in g.lines if 'checkpoint' in l), (g.end, len(v)))
     for b, want in ((body(10, 1, name='../x'), 'checkpoint: a name'),
                     (body(10, 1, every=0), 'every: the seconds'),
                     (body(10, 1, standby=[left.place]), 'a graph with a standby has no checkpoints'),

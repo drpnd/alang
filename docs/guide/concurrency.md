@@ -1744,6 +1744,13 @@ Anything else, such as a coroutine that counts in a variable of its own,
 stops the graph at its start with a message that names the node and says
 what to do (SYNTAX.md, "Checkpoints").
 
+A checkpoint of another graph or of other arguments is refused with a
+message, and so is one that is damaged (a part of it missing, a length
+that is not what it was): the program stops and changes nothing, and the
+person removes the file or names another place. Keep the file where only
+the program writes: it is the state of the graph, and the graph goes on
+with whatever values it holds.
+
 ### Calls that are remembered: memo
 
 A node that is a function of one value may say `memo` in its brackets: a

@@ -683,7 +683,10 @@ crash stopped goes on from there when the client asks for it again:
   another build of it) with the same arguments and the same name goes on
   from the file. Its answer says so: `{"checkpoint":12,"from":true}`. A
   file of another graph or of other arguments is refused with 409, and the
-  file stays. When the graph has ended well the file goes; when it stops,
+  file stays; so is a file that is damaged, a part of it missing or a
+  length or a count in it not what it was, down to what the other daemons
+  kept of their edges ("the checkpoint is damaged"): the hub checks all of
+  the file before it starts a part. When the graph has ended well the file goes; when it stops,
   for a crash of the hub or of another daemon, the time or `DELETE`, the
   file stays for the next request.
 - The file is on the machine of the hub: after a crash of that daemon the
