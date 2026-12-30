@@ -2583,7 +2583,10 @@ fn store_piece(o: StoreObj, ga: i64, gb: i64) (r: Result<[u8], string>) {
         mut last = g
     }
     if ga < 0 || ga >= last {
-        return Err(format("the object {hex} has no groups {ga} to {gb}"))
+        store_piece_end(o, text)
+        let none: string = format("the object {hex} has no groups {ga} to {gb}")
+        str_free(hex)
+        return Err(none)
     }
     let from: i64 = ga * B3_GROUP
     let to: i64 = last * B3_GROUP
@@ -2606,7 +2609,10 @@ fn store_piece(o: StoreObj, ga: i64, gb: i64) (r: Result<[u8], string>) {
             os_close(fd)
         }
         if ob.len == 0 {
-            return Err(format("the object {hex} has no hash tree on this machine"))
+            store_piece_end(o, text)
+            let none: string = format("the object {hex} has no hash tree on this machine")
+            str_free(hex)
+            return Err(none)
         }
         mut nn = blake3_proof(make([u8], 0), ob, g, ga, last)
     }
@@ -2624,6 +2630,15 @@ fn store_piece(o: StoreObj, ga: i64, gb: i64) (r: Result<[u8], string>) {
         __os_release(i64(ob.ptr), ob_size)
     }
     store_copy(i64(piece.ptr) + STORE_PIECE_HEAD + nn, base + from, to - from)
+    store_piece_end(o, text)
+    str_free(hex)
+    mut r = Ok(piece)
+}
+
+// What store_piece had of the object o is given back: the text of a tree,
+// or the use of the map of a blob.  Also when there is no such piece: a
+// map that is in use stays for good.
+fn store_piece_end(o: StoreObj, text: [u8]) {
     if o.kind == STORE_TREE {
         if text.len > 0 {
             free(text)
@@ -2631,8 +2646,6 @@ fn store_piece(o: StoreObj, ga: i64, gb: i64) (r: Result<[u8], string>) {
     } else {
         store_unmap(o)
     }
-    str_free(hex)
-    mut r = Ok(piece)
 }
 
 // The file of the groups that an object being fetched has: one byte for

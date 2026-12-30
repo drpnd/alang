@@ -134,6 +134,50 @@ def main():
                     bad += 1
                     if bad <= 3:
                         print(f"FAIL time {rule} at {s}: {got[i] if i < len(got) else '(nothing)'}, want {w}")
+    # the text of a time in a year of other than four digits
+    far = {-62198755200: "0 -1-01-01 00:00:00", -62135596801: "0 0-12-31 23:59:59", -30610224000: "0 1000-01-01 00:00:00",
+           -30610224001: "0 999-12-31 23:59:59", 253402300800: "0 10000-01-01 00:00:00",
+           1767189296: "0 2025-12-31 13:54:56"}
+    got = run(command, "UTC", [str(s) for s in far])
+    for i, (s, w) in enumerate(far.items()):
+        checks += 1
+        if i >= len(got) or got[i] != w:
+            fails += 1
+            print(f"FAIL time text at {s}: {got[i] if i < len(got) else '(nothing)'}, want {w}")
+    # files of a zone that are damaged (TZ=/PATH): the place is UTC then,
+    # and nothing in front of the file or behind it is read.  The counts of
+    # the first header were added up as they stood: negative ones put the
+    # second header in front of the file.
+    if not web:
+        import struct, tempfile
+        good = open("/usr/share/zoneinfo/Europe/Berlin", "rb").read() if os.path.exists("/usr/share/zoneinfo/Europe/Berlin") else b""
+        cases = []
+        if good[:4] == b"TZif" and good[4:5] >= b"2":
+            for k in range(6):
+                for v in (-1, -2147483648, -100000, 2147483647):
+                    cases.append(good[:20 + 4 * k] + struct.pack(">i", v) + good[24 + 4 * k:])
+            v1 = 44 + sum(c * m for c, m in zip(struct.unpack(">6i", good[20:44]), (1, 1, 8, 5, 6, 1)))
+            for k in range(6):
+                for v in (-1, -2147483648, 2147483647, 1000000):
+                    cases.append(good[:v1 + 20 + 4 * k] + struct.pack(">i", v) + good[v1 + 24 + 4 * k:])
+            cases += [good[:n] for n in (0, 4, 43, 44, 45, v1, v1 + 43, v1 + 44, v1 + 60, len(good) - 1)]
+            for _ in range(200):
+                d = bytearray(good)
+                for _ in range(rng.randrange(1, 4)):
+                    d[rng.randrange(4, min(len(d), v1 + 44 + 64))] = rng.randrange(256)
+                cases.append(bytes(d))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "zone")
+            for i, d in enumerate(cases):
+                open(path, "wb").write(d)
+                out = subprocess.run(command, input="1750000000\n", capture_output=True, text=True,
+                                     env=dict(os.environ, TZ=path), timeout=60)
+                line = out.stdout.split("\n")[0].split(" ")
+                checks += 1
+                # an offset of whole minutes within a day and a time, or UTC
+                if out.returncode != 0 or len(line) != 3 or not line[0].lstrip("-").isdigit() or abs(int(line[0])) > 1560:
+                    fails += 1
+                    print(f"FAIL time: a damaged file of a zone ({i}): status {out.returncode}, {out.stdout[:80]!r} {out.stderr[-200:]!r}")
     # dates
     days = [rng.randrange(-800000, 800000) for _ in range(500)] + [-1, 0, 59, 60, -719468, 10957, 11016]
     got = run(command, "UTC", [f"civil {d}" for d in days])

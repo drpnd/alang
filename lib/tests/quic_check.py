@@ -327,6 +327,12 @@ deno = shutil.which('deno')
 if deno and subprocess.run([deno, 'eval', '--unstable-net', 'Deno.exit(typeof Deno.QuicEndpoint === "function" ? 0 : 1)'],
                            capture_output=True).returncode != 0:
     deno = None
+why_not = 'no deno with QUIC here'
+if deno and not has_ipv6():
+    # deno's client opens a socket of IPv6 also for an address of IPv4
+    # ("Address family not supported by protocol" in a container without)
+    why_not = 'no IPv6 here, which the QUIC of deno needs'
+    deno = None
 if deno:
     # deno's client, this server
     p, ok = server(3)
@@ -368,7 +374,7 @@ if deno:
     d.kill()
     d.wait()
 else:
-    print('quic: no deno with QUIC here, its checks left out')
+    print('quic: %s, its checks left out' % why_not)
 
 # --- with the client of OpenSSL ---
 

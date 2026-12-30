@@ -133,7 +133,8 @@ for n, seed in sizes:
               and read(obj_file(got, top='outboard')) == ob)
     else:
         check(f'put: no outboard for {n} bytes', not os.path.exists(obj_file(got, top='outboard')))
-    check(f'put: the file of {n} bytes cannot be written', not os.access(obj_file(got), os.W_OK))
+    # (its mode says so: os.access answers for the user, and root may write anything)
+    check(f'put: the file of {n} bytes cannot be written', os.stat(obj_file(got)).st_mode & 0o222 == 0)
     check(f'put again: the same id for {n} bytes', one(f'put {n} {seed}') == got)
     check(f'writer: the same id for {n} bytes', one(f'writer {n} {seed}') == got)
     o = f'b:{got}:{n}'

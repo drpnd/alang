@@ -87,10 +87,19 @@ fn buf_copy(d: i64, s: string, n: i64) (r: i64) {
     mut r = n
 }
 
-// Room for n more bytes; 1, or 0 when the kernel had no memory.
+// The most bytes of a buffer, 2^47: more than a machine has, and far
+// below the sizes that wrap around when they are doubled.
+const BUF_MOST = 0x800000000000
+
+// Room for n more bytes; 1, or 0 when the kernel had no memory.  A count
+// that no memory holds (a length that came from outside, read as it
+// stood) is 0 at once: it used to double the size for ever, or, where the
+// sum wrapped around, to say 1 with no room made.
 fn buf_room(b: *Buf, n: i64) (r: i64) {
     mut r = 1
-    if b.len + n > b.cap {
+    if n > BUF_MOST - b.len {
+        mut r = 0
+    } else if b.len + n > b.cap {
         let cap = b.cap * 2
         if cap < 64 {
             mut cap = 64
@@ -188,13 +197,18 @@ fn buf_num(b: *Buf, v: i64) (r: i64) {
     mut r = buf_bytes(b, t + i + 1, 31 - i)
 }
 
-// v in lower-case hexadecimal, at least digits digits (v >= 0).
+// v in lower-case hexadecimal, at least digits digits (v >= 0; 32 digits
+// at most, which is the block that they are written in).
 fn buf_hex(b: *Buf, v: i64, digits: i64) (r: i64) {
     let t: i64 = __alloca(32)
     let i: i64 = 31
     let n: i64 = v
     let k: i64 = 0
-    while n != 0 || k < digits {
+    let want: i64 = digits
+    if want > 32 {
+        mut want = 32
+    }
+    while n != 0 || k < want {
         let d: i64 = n & 15
         if d < 10 {
             __byte_store(t, i, 48 + d)
