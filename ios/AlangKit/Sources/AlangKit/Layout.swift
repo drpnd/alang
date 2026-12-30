@@ -1,8 +1,10 @@
 // What a view of AlangKit says beyond its kind (request 56D): a row whose
 // views go on in the next line (the kind "flow"), the fields that
-// ios_focus puts the cursor into, the color of a screen to its edges, the
-// size of the window and of the letters (ios_info, the event "size"), and
-// what VoiceOver says out of turn (ios_say).
+// ios_focus puts the cursor into, the color of a screen to its edges, a
+// picture as the ground of a view, the colors of a progress, the bars
+// that the keyboard covers (request 60), the size of the window and of
+// the letters (ios_info, the event "size"), and what VoiceOver says out of
+// turn (ios_say).
 
 import SwiftUI
 import UIKit
@@ -20,6 +22,146 @@ struct AlangGround: View {
     var body: some View {
         if let s = view.styles["background"], let c = AlangColor(s) {
             c.color.ignoresSafeArea()
+        }
+    }
+}
+
+/// The picture of the image view id as the ground of a view (the style
+/// "behind"): it fills the view, cut at its round corners, and does not
+/// make it larger.  One picture serves many views; a picture given to the
+/// image later is shown then.
+struct AlangBehind: View {
+    let id: Int64
+    let corner: CGFloat
+
+    var body: some View {
+        if let image = AlangHost.views[id] {
+            Picture(image: image, corner: corner)
+        }
+    }
+
+    /// The middle of the picture in the shape of the view (so that nothing
+    /// of it stands over the view, nor makes VoiceOver's frame of a button
+    /// larger).
+    struct Picture: View {
+        @ObservedObject var image: AlangView
+        let corner: CGFloat
+
+        var body: some View {
+            if let p = image.picture {
+                GeometryReader { g in
+                    if g.size.width > 0, g.size.height > 0 {
+                        Image(decorative: AlangStyle.cut(p, Double(g.size.width / g.size.height)), scale: 1)
+                            .resizable()
+                            .clipShape(RoundedRectangle(cornerRadius: corner))
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// A progress whose part that is not filled has a color of the program
+/// (its style "background"); the part filled has the tint ("color").
+struct AlangTrack: ProgressViewStyle {
+    let track: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        let done = min(max(configuration.fractionCompleted ?? 0, 0), 1)
+        Capsule()
+            .fill(track)
+            .frame(height: 4)
+            .overlay(alignment: .leading) {
+                GeometryReader { g in
+                    Capsule().fill(.tint).frame(width: g.size.width * done)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityValue(Text(done, format: .percent.precision(.fractionLength(0))))
+    }
+}
+
+/// Where the keyboard on the screen is: a column with a bar that it covers
+/// (the style "keyboard" = "over") makes room for it itself.
+final class AlangKeyboard: ObservableObject {
+    static let shared = AlangKeyboard()
+    /// The top of the keyboard in the points of the window, while it
+    /// covers some of it (a keyboard with keys shows none, or only a bar of
+    /// words to choose); nil while it is away.
+    @Published private(set) var top: CGFloat?
+    /// The points of the window it covers, from below.
+    private(set) var cover: CGFloat = 0
+
+    private init() {
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            self?.moved(note, away: false)
+        }
+        center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: nil) {
+            [weak self] note in
+            self?.moved(note, away: true)
+        }
+    }
+
+    private func moved(_ note: Notification, away: Bool) {
+        guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return }
+        let r = window.convert(end, from: window.screen.coordinateSpace)
+        cover = away || r.height <= 0 ? 0 : max(window.bounds.maxY - r.minY, 0)
+        let now: CGFloat? = cover > 0.5 ? r.minY : nil
+        guard now != top else { return }
+        // with the keyboard, as long as it takes
+        let time = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        withAnimation(time > 0 ? .easeOut(duration: time) : nil) { top = now }
+    }
+}
+
+/// A column with bars at the bottom of the screen, which stay above the
+/// keyboard.  A bar with the style "keyboard" = "over" stays under it
+/// instead, as the tabs of an app do: the column leaves the keyboard to
+/// itself, and the views above that bar get room below them as far as the
+/// keyboard reaches over it, so that a bar of theirs (the field of a
+/// conversation) stands right on the keys.
+struct AlangBarColumn: View {
+    @ObservedObject var view: AlangView
+    let align: HorizontalAlignment
+    let spacing: CGFloat
+    @ObservedObject private var keyboard = AlangKeyboard.shared
+    /// The top of the bars under the keyboard, in the points of the window.
+    @State private var under: CGFloat = 0
+
+    var body: some View {
+        let over = view.children.filter { $0.kind == "bar" && $0.styles["keyboard"] == "over" }
+        if over.isEmpty {
+            views
+        } else {
+            VStack(spacing: 0) {
+                views
+                    .padding(.bottom, keyboard.top.map { max(under - $0, 0) } ?? 0)
+                VStack(spacing: 0) {
+                    ForEach(over) { AlangViewBody(view: $0) }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { under = $0 }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+        }
+    }
+
+    /// The views of the column, and the bars above the keyboard below them.
+    var views: some View {
+        VStack(alignment: align, spacing: spacing) {
+            ForEach(view.children.filter { $0.kind != "bar" }) { AlangViewBody(view: $0) }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ForEach(view.children.filter { $0.kind == "bar" && $0.styles["keyboard"] != "over" }) {
+                AlangViewBody(view: $0)
+            }
         }
     }
 }

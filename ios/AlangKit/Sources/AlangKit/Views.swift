@@ -16,7 +16,10 @@ public struct AlangScreen: View {
     @ObservedObject private var root = AlangHost.root
     @Environment(\.dynamicTypeSize) private var letters
 
-    public init() {}
+    public init() {
+        // the keyboard is followed from the start (AlangBarColumn)
+        _ = AlangKeyboard.shared
+    }
 
     public var body: some View {
         NavigationStack(path: $nav.path) {
@@ -125,7 +128,7 @@ struct AlangViewBody: View {
             }
         } else {
             content
-                .modifier(AlangStyle(styles: view.styles))
+                .modifier(AlangStyle(styles: view.styles, kind: view.kind))
                 .modifier(AlangCommon(view: view))
         }
     }
@@ -204,13 +207,8 @@ struct AlangViewBody: View {
         case "column":
             if view.children.contains(where: { $0.kind == "bar" }) {
                 // a bar stays at the bottom of the screen, above the keyboard
-                VStack(alignment: align, spacing: spacing) {
-                    ForEach(view.children.filter { $0.kind != "bar" }) { AlangViewBody(view: $0) }
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    ForEach(view.children.filter { $0.kind == "bar" }) { AlangViewBody(view: $0) }
-                }
+                // (or under it)
+                AlangBarColumn(view: view, align: align, spacing: spacing)
             } else {
                 VStack(alignment: align, spacing: spacing) {
                     ForEach(view.children) { AlangViewBody(view: $0) }
@@ -223,7 +221,20 @@ struct AlangViewBody: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .background(.bar)
+            // its ground reaches the edges of the screen below it and at
+            // its sides: iOS's material of bars, or the style "background"
+            // in its place (and the picture of "behind" under that), which
+            // goes on behind the keyboard, so that nothing of what scrolls
+            // is seen beside the keys
+            .alangIf(AlangColor(view.styles["background"] ?? "") == nil && AlangStyle.behind(view.styles) == nil) {
+                $0.background(.bar)
+            }
+            .alangIf(AlangColor(view.styles["background"] ?? "") != nil) {
+                $0.background { AlangColor(view.styles["background"]!)!.color.ignoresSafeArea() }
+            }
+            .alangIf(AlangStyle.behind(view.styles) != nil) {
+                $0.background { AlangBehind(id: AlangStyle.behind(view.styles)!, corner: 0).ignoresSafeArea() }
+            }
         case "talk":
             AlangTalk(view: view, spacing: view.styles["spacing"] == nil ? 8 : spacing, align: align)
         case "tabs":
@@ -293,10 +304,19 @@ struct AlangViewBody: View {
                 // the frame)
                 Image(decorative: AlangStyle.cut(picture, w / h), scale: 1)
                     .resizable()
+            } else if let picture = view.picture, view.styles["fill"] != "1" {
+                // the whole picture, with the round corners of "corner"
+                // where it is (not those of its frame)
+                Image(decorative: picture, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .alangIf(Double(view.styles["corner"] ?? "") != nil) {
+                        $0.clipShape(RoundedRectangle(cornerRadius: CGFloat(Double(view.styles["corner"]!)!)))
+                    }
             } else if let picture = view.picture {
                 Image(decorative: picture, scale: 1)
                     .resizable()
-                    .aspectRatio(contentMode: view.styles["fill"] == "1" ? .fill : .fit)
+                    .aspectRatio(contentMode: .fill)
             } else {
                 Image(systemName: view.text.isEmpty ? "questionmark" : view.text)
             }
@@ -339,6 +359,10 @@ struct AlangViewBody: View {
         case "progress":
             if view.value < view.low {
                 ProgressView()
+            } else if let track = AlangColor(view.styles["background"] ?? "") {
+                // the part that is not filled in the color of "background"
+                ProgressView(value: min(view.value, view.high) - view.low, total: view.high - view.low)
+                    .progressViewStyle(AlangTrack(track: track.color))
             } else {
                 ProgressView(value: min(view.value, view.high) - view.low, total: view.high - view.low)
             }
@@ -422,13 +446,14 @@ struct AlangCommon: ViewModifier {
 
     func body(content: Content) -> some View {
         // A view that is tapped is one button for VoiceOver, which reads
-        // the texts in it, or its label.
+        // the texts in it, or its label: one with a label is that button
+        // also when nothing in it is read (a symbol, a drawing).
         content
             .disabled(!view.enabled)
             .alangIf(view.handlers["tap"] != nil && !AlangCommon.controls.contains(view.kind)) {
                 $0.contentShape(Rectangle())
                     .onTapGesture { AlangHost.fire(view, "tap") }
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: view.label.isEmpty ? .combine : .ignore)
                     .accessibilityAddTraits(.isButton)
             }
             // a picture with a label is one for VoiceOver, as large as it
@@ -738,9 +763,12 @@ struct AlangCanvas: View {
 }
 
 /// ios_style: font, weight, color, width, height, fill, padding,
-/// background, border, corner.
+/// background, behind, border, corner.  A bar draws its background and
+/// picture itself (to the edges of the screen), and a progress takes its
+/// color as its tint and its background as the part not filled.
 struct AlangStyle: ViewModifier {
     let styles: [String: String]
+    var kind = ""
 
     func body(content: Content) -> some View {
         content
@@ -749,6 +777,7 @@ struct AlangStyle: ViewModifier {
                 $0.fontWeight(AlangStyle.weight(styles["weight"]))
             }
             .alangIf(color("color") != nil) { $0.foregroundStyle(color("color")!) }
+            .alangIf(kind == "progress" && color("color") != nil) { $0.tint(color("color")!) }
             .alangIf(number("width") != nil || number("height") != nil) {
                 $0.frame(width: number("width"), height: number("height"))
             }
@@ -759,10 +788,14 @@ struct AlangStyle: ViewModifier {
             .alangIf(AlangStyle.insets(styles["padding"]) != nil) {
                 $0.padding(AlangStyle.insets(styles["padding"])!)
             }
-            .alangIf(color("background") != nil) {
+            .alangIf(color("background") != nil && kind != "bar" && kind != "progress") {
                 $0.background(
                     RoundedRectangle(cornerRadius: number("corner") ?? 0)
                         .fill(color("background")!))
+            }
+            // a picture under the background (which lies over it)
+            .alangIf(AlangStyle.behind(styles) != nil && kind != "bar") {
+                $0.background { AlangBehind(id: AlangStyle.behind(styles)!, corner: number("corner") ?? 0) }
             }
             .alangIf(AlangStyle.border(styles["border"]) != nil) {
                 $0.overlay(
@@ -816,6 +849,14 @@ struct AlangStyle: ViewModifier {
         return picture.cropping(to: r) ?? picture
     }
 
+    /// The style "behind": the number of an image view whose picture is
+    /// the ground of the view.
+    static func behind(_ styles: [String: String]) -> Int64? {
+        guard let s = styles["behind"], let id = Int64(s.trimmingCharacters(in: .whitespaces)), id > 0
+        else { return nil }
+        return id
+    }
+
     /// The style "weight" of the letters.
     static func weight(_ text: String?) -> Font.Weight? {
         switch text {
@@ -831,6 +872,8 @@ struct AlangStyle: ViewModifier {
         switch styles["font"] {
         case "largetitle": return .largeTitle
         case "title": return .title
+        case "title2": return .title2
+        case "title3": return .title3
         case "headline": return .headline
         case "subheadline": return .subheadline
         case "body": return .body

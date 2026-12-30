@@ -871,7 +871,10 @@ export class Page {
             },
             web_push_register: (key, f) => {
                 const sw = globalThis.navigator && navigator.serviceWorker;
+                let ended = false;
                 const fail = (error) => {
+                    if (ended) return;
+                    ended = true;
                     page.answer = (error && error.name ? error.name + ": " : "") + (error && error.message ? error.message : String(error));
                     try {
                         page.call(f, 0);
@@ -883,15 +886,45 @@ export class Page {
                     setTimeout(() => fail(new DOMException("no service worker here", "NotSupportedError")), 0);
                     return;
                 }
-                sw.ready.then((reg) => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64u(key) }))
-                    .then((sub) => {
-                        page.answer = JSON.stringify(sub.toJSON());
-                        try {
-                            page.call(f, 1);
-                        } finally {
-                            page.answer = "";
+                // serviceWorker.ready never comes for a page that registered
+                // no service worker, or whose service worker could not be
+                // installed: f(0) when there has been none for five seconds,
+                // or none has started in thirty (one that is installed,
+                // fetching the files of its release, may take that long)
+                let ready = false, none = 0, tries = 0;
+                const watch = setInterval(() => {
+                    if (ready || ended) {
+                        clearInterval(watch);
+                        return;
+                    }
+                    tries++;
+                    Promise.resolve(sw.getRegistration()).then((reg) => {
+                        none = reg ? 0 : none + 1;
+                        if (ready || ended) return;
+                        if (none >= 5) {
+                            clearInterval(watch);
+                            fail(new DOMException("no service worker is registered for this page", "InvalidStateError"));
+                        } else if (tries >= 30) {
+                            clearInterval(watch);
+                            fail(new DOMException("the service worker of this page did not start", "TimeoutError"));
                         }
-                    }, fail);
+                    }, () => {});
+                }, 1000);
+                sw.ready.then((reg) => {
+                    ready = true;
+                    clearInterval(watch);
+                    if (ended) return null;
+                    return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64u(key) });
+                }).then((sub) => {
+                    if (ended || !sub) return;
+                    ended = true;
+                    page.answer = JSON.stringify(sub.toJSON());
+                    try {
+                        page.call(f, 1);
+                    } finally {
+                        page.answer = "";
+                    }
+                }, fail);
             },
             web_push_drop: (f) => {
                 const sw = globalThis.navigator && navigator.serviceWorker;
@@ -1099,7 +1132,8 @@ export class Page {
 
 // What the browser says of the person and the page (web_info): the
 // languages in the person's order, the region, the hours of a clock, the
-// time zone, and whether the page has shared memory.
+// time zone, whether the page has shared memory, runs from the home
+// screen, has what it kept deleted after a week, and can have pushes.
 export function pageInfo(name) {
     const nav = globalThis.navigator || {};
     try {
@@ -1123,6 +1157,15 @@ export function pageInfo(name) {
             const own = ["standalone", "fullscreen", "minimal-ui", "window-controls-overlay"]
                 .some((mode) => media(`(display-mode: ${mode})`).matches);
             return own || nav.standalone === true ? "1" : "0";
+        }
+        case "push": {
+            // whether pushes can come: "1" where the browser has them and
+            // the person allowed notifications, "ask" where they were not
+            // asked yet, "0" where they refused or the browser has none
+            // (Safari of an iPhone in a tab: only from the home screen)
+            if (!globalThis.PushManager || !(nav.serviceWorker || globalThis.registration)) return "0";
+            const permission = globalThis.Notification ? globalThis.Notification.permission : "default";
+            return permission === "granted" ? "1" : permission === "denied" ? "0" : "ask";
         }
         case "evicts": {
             // Safari and the browsers of iOS (WebKit) delete what a site

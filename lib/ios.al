@@ -97,6 +97,9 @@ extern fn ios_root() (r: i64)
 //   "bar"             a row at the bottom of the screen that it is in (the
 //                     root, a screen of ios_push), which stays above the
 //                     keyboard: the field and the button of a conversation
+//                     (with the style "keyboard" = "over" under it: the
+//                     tabs of an app); its ground is iOS's material of
+//                     bars, or its style "background"
 //   "tabs"            screens beside each other, a tab for each at the
 //                     bottom: each view in it is a screen, and its styles
 //                     "tab" (the text), "symbol" (of SF Symbols) and "badge"
@@ -177,7 +180,8 @@ extern fn ios_set_enabled(v: i64, on: bool)
 // a field or a secure field is also the gray text it shows while it is
 // empty, unless ios_set_hint gives another one.  A view with a handler of
 // "tap" that is not a control is one button for VoiceOver, with the
-// texts in it.
+// texts in it, or with its label: a button of that name also when nothing
+// in it is read (a symbol, a drawing).
 extern fn ios_set_label(v: i64, text: string)
 
 // The gray text of a field, a secure field or a field that grows while it
@@ -191,9 +195,21 @@ extern fn ios_set_hint(v: i64, text: string)
 //                           background of ios_root(), of a screen of
 //                           ios_push and of a sheet reaches the edges of
 //                           the screen, behind the clock and under the bar
-//                           at the bottom
-//   "font"                  "largetitle", "title", "headline", "body",
-//                           "callout", "caption", "footnote", "mono"
+//                           at the bottom; that of a "bar" takes the place
+//                           of iOS's material of bars and reaches the lower
+//                           edge of the screen, also behind the keyboard
+//                           ("clear": no ground at all); "color" of a
+//                           "progress" is the part filled, and its
+//                           "background" the rest
+//   "behind"                the number of an "image" (ios_new) whose
+//                           picture is the ground of v: it fills v, cut at
+//                           its "corner", and does not make v larger; one
+//                           picture serves many views, and "background"
+//                           lies over it (a color that lets it through
+//                           darkens it)
+//   "font"                  "largetitle", "title", "title2", "title3",
+//                           "headline", "body", "callout", "caption",
+//                           "footnote", "mono"
 //   "weight"                of the letters of any font: "regular",
 //                           "medium", "semibold", "bold"
 //   "padding"               points of room around v: "8" on every side,
@@ -201,7 +217,8 @@ extern fn ios_set_hint(v: i64, text: string)
 //                           "8 16 4" above, at the sides, below, "8 16 4
 //                           0" above, right, below, left (as in CSS)
 //   "corner"                points: round corners of its background, its
-//                           border, and of a picture that fills
+//                           border, the picture behind it, and of a picture
+//                           of an image (one shown whole too)
 //   "border"                a line around v: its width in points and its
 //                           color, "1 #d0d6da/#30383d"
 //   "width", "height"       points
@@ -229,6 +246,11 @@ extern fn ios_set_hint(v: i64, text: string)
 //                           over and nothing else.  Of a text or a
 //                           title: "1 2", at most two lines, then it ends
 //                           with "…"
+//   "keyboard"              of a bar: "over", the keyboard covers it (the
+//                           tabs of an app), and a bar of the views above
+//                           it (the field of a conversation) stands right
+//                           on the keys; without it a bar stays above the
+//                           keyboard
 //   "edge"                  of a field, a secure field or an editor: "0",
 //                           no frame and no ground of its own (a field in
 //                           a box of the program)

@@ -339,9 +339,12 @@ fn main() (r: i64) {
 `"0"` in a tab), `evicts` (`"1"` in a browser that deletes what a site
 kept after seven days of use without a visit: Safari and the browsers of
 iOS, all of them WebKit; a page from the home screen counts its own days
-of use). A page that keeps what matters tells the person to put it on the
+of use), `push` (`"1"` where the browser has pushes and the person allowed
+notifications, `"ask"` where they were not asked yet, `"0"` where they
+refused or the browser has no pushes, as Safari of an iPhone in a tab).
+A page that keeps what matters tells the person to put it on the
 home screen when `evicts` is `"1"` and `standalone` is `"0"`, and nobody
-else. A program in a worker has `web_info` too (`standalone` is `""`
+else; one offers its switch for pushes where `push` is not `"0"`. A program in a worker has `web_info` too (`standalone` is `""`
 there). `time_zone_minutes(s)` of `lib/time.al` gives the browser's
 minutes ahead of UTC there ([libraries](libraries.md#the-time-of-a-place)).
 
@@ -522,7 +525,10 @@ fn main() (r: i64) {
 On the page, `web_notify_allow(f)` asks the person (in the handler of a
 click), and `web_push_register(key, f)` subscribes with the public key of
 the server (VAPID, base64url): `f(1)` with the subscription as JSON in
-`web_answer()`, for the server; `web_push_drop(f)` ends it. The server
+`web_answer()`, for the server; `f(0)` with the reason, also when the page
+has had no service worker for five seconds (it registered none, or its
+service worker could not be installed) or none started in thirty;
+`web_push_drop(f)` ends it. The server
 sends its pushes with Web Push (RFC 8030, the encryption of RFC 8291).
 Safari on an iPhone gets pushes only for a web app that the person put on
 the home screen (a manifest with `"display": "standalone"`).
@@ -1049,7 +1055,8 @@ open Counter.xcodeproj
   message, f)` with OK, or OK and Cancel (`f(1)`, `f(0)`).
 - Styles (`ios_style`): `color`, `background` (the colors of the web:
   `#204060`, `rgb(32 64 96 / 50%)`, `teal`), `font` (`largetitle`,
-  `title`, `headline`, `body`, `caption`, `mono`, ...), `padding`,
+  `title`, `title2`, `title3`, `headline`, `body`, `caption`, `mono`,
+  ...), `padding`,
   `corner`, `width`, `height`, `align`, `spacing`, `picker`
   (`segmented`, `wheel`, ...), `list` (`plain`, `grouped`), and `scheme`
   (`dark`, `light`) of `ios_root()`. The root has a padding of 16.
@@ -1131,7 +1138,13 @@ fn main() (r: i64) {
   front; there is nothing to scroll then, and `ios_scroll_to` leaves
   them where they are.
 - `bar`: a row at the bottom of the screen it is in (the root, or a screen
-  of `ios_push`), above the keyboard. A `field` with the style `lines` =
+  of `ios_push`), above the keyboard. Its ground is iOS's material of
+  bars, or its `background`, which takes the place of the material and
+  reaches the lower edge of the screen, behind the keyboard too: a bar of
+  the page's color has no edge, and nothing that scrolls is seen through
+  it (`clear`: no ground). With `keyboard` = `"over"` the keyboard covers
+  the bar, as it covers the tabs of an app, and a bar of the views above
+  it (the field of a conversation) stands right on the keys. A `field` with the style `lines` =
   `"1 6"` grows from one line to six as the person writes, then scrolls;
   return is a new line in it, from the keyboard on the screen and from one
   with keys alike, so a button sends (and command-return on a keyboard
@@ -1226,12 +1239,22 @@ fn main() (r: i64) {
   the bottom.
 - An `image` with `fill` = `"1"` and a `width` and a `height` shows the
   middle of its picture in that frame, cut at its edges (and at the
-  round corners of `corner`).
+  round corners of `corner`); one without `fill` shows its picture whole,
+  with the round corners of `corner` too.
+- `behind` = the number of an `image`: its picture is the ground of the
+  view, filling it and cut at its `corner`, without making it larger (a
+  button of one line and one of three, a card); one picture serves many
+  views, and a `background` lies over it, so that a color that lets it
+  through darkens it.
+- A `progress` has its `color` in the part filled and its `background`
+  in the rest.
 - What VoiceOver is told: `heading` = `"1"` (it goes from heading to
   heading), `chosen` = `"1"` (selected: which of three buttons is the
   one), `hidden` = `"1"` (nothing of the view, a symbol that it would read
   by its name), `on` = `"1"` or `off` = `"1"` (a switch of the program's
-  own, on or off); a picture with `ios_set_label` is one with that text.
+  own, on or off); a picture with `ios_set_label` is one with that text,
+  and so is a view with `tap`: a button of that name, also when nothing in
+  it is read (a symbol that is `hidden`, a drawing).
   `ios_say(text)` reads out what has just changed, an answer that came.
 - `ios_focus(v)` puts the cursor into a field, a secure field or an
   editor (one not on the screen yet gets it when it comes), and

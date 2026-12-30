@@ -134,8 +134,9 @@ case ":\$PATH:" in
     *":$PREFIX/bin:"*) ;;
     *) export PATH="$PREFIX/bin:\$PATH" ;;
 esac
-# the tools are those of the sources in ALANG_HOME, or say so
-if [ -r "$PREFIX/SOURCE" ] && [ "\$(cat "$ROOT/selfhost/parser.al" "$ROOT"/selfhost/parser/*.al "$ROOT/selfhost/dfvm_as.al" "$ROOT"/selfhost/dfvm_as/*.al "$ROOT"/dfvm/daemon/*.al 2> /dev/null | cksum)" != "\$(sed -n 2p "$PREFIX/SOURCE")" ]; then
+# the tools are those of the sources in ALANG_HOME, or say so (the files
+# in the order of LC_ALL=C, whatever the language of the shell)
+if [ -r "$PREFIX/SOURCE" ] && [ "\$(LC_ALL=C sh -c 'cat "\$1/selfhost/parser.al" "\$1"/selfhost/parser/*.al "\$1/selfhost/dfvm_as.al" "\$1"/selfhost/dfvm_as/*.al "\$1"/dfvm/daemon/*.al 2> /dev/null | cksum' sh "$ROOT")" != "\$(sed -n 2p "$PREFIX/SOURCE")" ]; then
     echo "alang: the tools in $PREFIX/bin are older than the sources in $ROOT (\$(cat "$PREFIX/VERSION" 2> /dev/null)): run $ROOT/docs/guide/install.sh again" >&2
 fi
 EOF
@@ -143,10 +144,12 @@ git -C "$ROOT" log -1 --format='%h %cd %s' --date=short > "$PREFIX/VERSION" 2> /
     || echo unknown > "$PREFIX/VERSION"
 # what the tools were built from: the size of the compiler's source (the
 # compiler compares it after a syntax error) and the checksums of the
-# sources of the three tools (env.sh compares them)
+# sources of the three tools (env.sh compares them), of the files in the
+# order of LC_ALL=C: the order of the names of a pattern follows the
+# language of the shell, and so would the sum
 {
     cat "$ROOT/selfhost/parser.al" "$ROOT"/selfhost/parser/*.al | wc -c | tr -d ' '
-    cat "$ROOT/selfhost/parser.al" "$ROOT"/selfhost/parser/*.al "$ROOT/selfhost/dfvm_as.al" "$ROOT"/selfhost/dfvm_as/*.al "$ROOT"/dfvm/daemon/*.al | cksum
+    LC_ALL=C sh -c 'cat "$1/selfhost/parser.al" "$1"/selfhost/parser/*.al "$1/selfhost/dfvm_as.al" "$1"/selfhost/dfvm_as/*.al "$1"/dfvm/daemon/*.al | cksum' sh "$ROOT"
 } > "$PREFIX/SOURCE"
 
 # the guide and the manual as HTML pages

@@ -304,7 +304,10 @@ extern fn web_forward(name: string) needs(web)
 // when the page runs from the home screen or as an app of its own, "0"
 // when in a tab; "" in a worker), "evicts" ("1" in a browser that deletes
 // what a site kept after seven days of use without a visit: Safari and the
-// browsers of iOS, but for a page from the home screen; "0" elsewhere);
+// browsers of iOS, but for a page from the home screen; "0" elsewhere),
+// "push" ("1" where the browser has pushes and the person allowed
+// notifications, "ask" where they were not asked yet, "0" where they
+// refused or the browser has no pushes, as Safari of an iPhone in a tab);
 // "" for what it does not say.
 extern fn web_info(name: string) (r: string) needs(web)
 
@@ -547,8 +550,11 @@ extern fn web_badge(n: i64) needs(web)
 // Subscribe to pushes with the public key of the server (VAPID, the 65
 // bytes of its point of P-256 in base64url): f(1) with the subscription as
 // JSON in web_answer ({"endpoint": ..., "keys": {"p256dh": ..., "auth":
-// ...}}), which goes to the server; f(0) with the reason.  The pushes come
-// to the program of the service worker as the event "push".
+// ...}}), which goes to the server; f(0) with the reason, also when the
+// page has had no service worker for five seconds (it registered none, or
+// its service worker could not be installed) or none started in thirty.
+// The pushes come to the program of the service worker as the event
+// "push".
 extern fn web_push_register(key: string, f: i64) needs(web)
 
 // No more pushes: f(1), f(0) when it could not be undone.

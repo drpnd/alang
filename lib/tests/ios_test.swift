@@ -10,6 +10,13 @@
 //   test_env(name)     a variable of the environment, "" for none
 //   test_repeat_video(path, times, out), test_video_sound(path)   a long
 //                      video with sound, and what is in a video's sound
+//   test_talk_place()  where the scroll of a talk is
+//   test_ax(label)     the element of VoiceOver of that label: its traits
+//                      and its frame
+//   test_keyboard()    whether the keyboard is up, and how high
+//   test_smooth_start(step, frames), test_smooth()   the highest scroll
+//                      view scrolled frame by frame, and the frames that
+//                      came late
 //   test_passkey_options(kind, json)   the options as Passkey.swift reads
 //                      them, one line
 //   test_passkey_registration(...), test_passkey_assertion(...)   the JSON
@@ -522,6 +529,126 @@ public func test_talk_place() -> UnsafePointer<CChar>? {
     let i = s.adjustedContentInset
     func n(_ x: CGFloat) -> String { String(format: "%.1f", Double(x)) }
     return AlangHost.give("\(n(s.contentOffset.y)) \(n(i.top)) \(n(i.bottom)) \(n(s.contentSize.height)) \(n(s.bounds.height)) \(n(frame.minY)) \(n(frame.maxY))")
+}
+
+/// The elements of VoiceOver in the app's windows whose label is label:
+/// "N TRAITS X Y W H" of the first (N how many there are; TRAITS button,
+/// header, image, selected, joined by ",", or "-"; its frame in points of
+/// the screen), "0" when there is none.
+@_cdecl("test_ax")
+public func test_ax(_ label: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    let want = AlangHost.string(label)
+    var found: [NSObject] = []
+    func walk(_ o: NSObject, _ depth: Int) {
+        guard depth < 80, !o.accessibilityElementsHidden else { return }
+        if let v = o as? UIView, v.isHidden || v.alpha == 0 { return }
+        if o.isAccessibilityElement {
+            if o.accessibilityLabel == want { found.append(o) }
+            return
+        }
+        if let list = o.accessibilityElements as? [NSObject] {
+            list.forEach { walk($0, depth + 1) }
+        } else if let v = o as? UIView {
+            v.subviews.forEach { walk($0, depth + 1) }
+        }
+    }
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+        scene.windows.forEach { walk($0, 0) }
+    }
+    guard let first = found.first else { return AlangHost.give("0") }
+    let t = first.accessibilityTraits
+    var traits: [String] = []
+    if t.contains(.button) { traits.append("button") }
+    if t.contains(.header) { traits.append("header") }
+    if t.contains(.image) { traits.append("image") }
+    if t.contains(.selected) { traits.append("selected") }
+    let f = first.accessibilityFrame
+    func n(_ x: CGFloat) -> String { String(format: "%.1f", Double(x)) }
+    return AlangHost.give(
+        "\(found.count) \(traits.isEmpty ? "-" : traits.joined(separator: ",")) \(n(f.minX)) \(n(f.minY)) \(n(f.width)) \(n(f.height))")
+}
+
+/// The keyboard on the screen as AlangKit follows it: "UP COVER" (1 when
+/// it is up, and the points of the window it covers from below).
+@_cdecl("test_keyboard")
+public func test_keyboard() -> UnsafePointer<CChar>? {
+    let k = AlangKeyboard.shared
+    return AlangHost.give("\(k.top != nil ? 1 : 0) \(String(format: "%.1f", Double(k.cover)))")
+}
+
+/// Scrolling the highest scroll view, step points each frame (back at
+/// either end), for a number of frames.
+private final class Smooth: NSObject {
+    static var now: Smooth?
+    let scroll: UIScrollView
+    var step: CGFloat
+    let frames: Int
+    var times: [CFTimeInterval] = []
+    var period: CFTimeInterval = 0
+    var result = ""
+    var link: CADisplayLink?
+
+    init(scroll: UIScrollView, step: CGFloat, frames: Int) {
+        self.scroll = scroll
+        self.step = step
+        self.frames = frames
+    }
+
+    @objc func tick(_ l: CADisplayLink) {
+        times.append(l.timestamp)
+        period = l.duration
+        if times.count > frames {
+            l.invalidate()
+            link = nil
+            var late = 0
+            var most: CFTimeInterval = 0
+            for i in 1..<times.count {
+                let d = times[i] - times[i - 1]
+                if d > period * 1.5 { late += 1 }
+                most = max(most, d)
+            }
+            let mean = (times[times.count - 1] - times[0]) / Double(times.count - 1)
+            result = "\(frames) \(late) " + String(format: "%.2f %.2f %.2f", mean * 1000, most * 1000, period * 1000)
+            return
+        }
+        let low = -scroll.adjustedContentInset.top
+        let high = max(scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height, low)
+        var y = scroll.contentOffset.y + step
+        if y > high || y < low {
+            step = -step
+            y = min(max(y, low), high)
+        }
+        scroll.contentOffset.y = y
+    }
+}
+
+/// Start scrolling the highest scroll view (not a field) by step points
+/// each frame for frames frames; test_smooth() says how it went.
+@_cdecl("test_smooth_start")
+public func test_smooth_start(_ step: Double, _ frames: Int64) {
+    var found: [UIScrollView] = []
+    func walk(_ v: UIView) {
+        if let s = v as? UIScrollView, !(v is UITextView), v.window != nil, !v.isHidden { found.append(s) }
+        v.subviews.forEach(walk)
+    }
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+        scene.windows.forEach(walk)
+    }
+    guard let s = found.max(by: { $0.contentSize.height < $1.contentSize.height }) else { return }
+    let m = Smooth(scroll: s, step: CGFloat(step), frames: Int(frames))
+    let link = CADisplayLink(target: m, selector: #selector(Smooth.tick))
+    m.link = link
+    Smooth.now = m
+    link.add(to: .main, forMode: .common)
+}
+
+/// How the scroll of test_smooth_start went: "FRAMES LATE MEAN MOST
+/// PERIOD" (frames that came more than half a frame late; the mean and
+/// the longest time between frames, and the time of a frame, in ms); ""
+/// until it ended.
+@_cdecl("test_smooth")
+public func test_smooth() -> UnsafePointer<CChar>? {
+    AlangHost.give(Smooth.now?.result ?? "")
 }
 
 @_cdecl("test_env")

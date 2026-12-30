@@ -18,6 +18,11 @@
 #      of a conversation (lib/tests/ios_talk.al) keeps its end and its
 #      place, with ten thousand messages and with 1, 5, 11 and 200, also
 #      when the app comes back from behind Settings (ALANG_TEST_SHORT).
+#      The ground of a bar, a picture behind views, a bar that the keyboard
+#      covers, the colors of a progress, the sizes of letters, the corners
+#      of a picture shown whole and VoiceOver's button of a view with a
+#      label (lib/tests/ios_ground.al), in light and in dark, with
+#      pictures of the screen that lib/tests/ios_shot.py looks at.
 #      With IOS_TEAM the examples are also built for a device and signed by
 #      Xcode with that team.
 #   3. The life of an app (lib/tests/ios_wake.al): its keys of Info.plist
@@ -139,6 +144,34 @@ talk_away() {
             k=$((k + 1))
         fi
         sleep 0.1
+    done
+}
+
+# ground_shots OUT PID NAME ROOT: while the process PID runs, take a
+# picture of the screen whenever its output OUT has a new line "shot SHOT
+# CHECK ..." and have lib/tests/ios_shot.py look at it (ROOT: the color of
+# the page as shown); a line "pass" or "FAIL" for each, NAME before it.
+ground_shots() {
+    local out="$1" pid="$2" name="$3" root="$4" seen=0 n line w
+    while :; do
+        n="$(grep -a -c '^shot ' "$out" 2> /dev/null)"
+        while [ "$seen" -lt "${n:-0}" ]; do
+            seen=$((seen + 1))
+            line="$(grep -a '^shot ' "$out" | sed -n "${seen}p" | tr -d '\r')"
+            set -- $line
+            local shot="$2"
+            shift 2
+            xcrun simctl io "$DEVICE" screenshot "$TMPDIR/ground-$shot.png" > /dev/null 2>&1
+            w="$(grep -a '^screen ' "$out" | head -1 | tr -d '\r' | awk '{ print $2 }')"
+            if python3 "$ROOT/lib/tests/ios_shot.py" "$TMPDIR/ground-$shot.png" "$w" "$root" "$@" \
+                    > "$TMPDIR/shot.out" 2>&1; then
+                echo "pass $name $shot: $(cat "$TMPDIR/shot.out")"
+            else
+                echo "FAIL $name $shot: $(cat "$TMPDIR/shot.out")"
+            fi
+        done
+        kill -0 "$pid" 2> /dev/null || break
+        sleep 0.2
     done
 }
 
@@ -484,6 +517,43 @@ if [ -n "$DEVICE" ]; then
     else
         fail "lib/tests/ios_talk.al: the app does not build"
         cat "$TMPDIR/talk.log"
+    fi
+    # the ground of a bar, a picture behind views, a bar under the
+    # keyboard and the small things of request 60, in light and in dark,
+    # with pictures of the screen (lib/tests/ios_ground.al, ios_shot.py)
+    if "$ROOT/ios/alang-app.sh" --name GroundTest --id org.alang.groundtest "$ROOT/lib/tests/ios_ground.al" \
+            "$TMPDIR/ground" "$ROOT/ios/app/AlangApp.swift" "$ROOT/lib/tests/ios_test.swift" \
+            > "$TMPDIR/ground.log" 2>&1 \
+        && xcrun simctl install "$DEVICE" "$TMPDIR/ground/GroundTest.app" >> "$TMPDIR/ground.log" 2>&1; then
+        appearance="$(xcrun simctl ui "$DEVICE" appearance 2> /dev/null)"
+        for mode in light dark; do
+            xcrun simctl ui "$DEVICE" appearance $mode > /dev/null 2>&1
+            if [ $mode = dark ]; then color='#182136'; else color='#f9f6f0'; fi
+            for page in bar behind small tabs; do
+                rm -f "$TMPDIR/ground.out"
+                SIMCTL_CHILD_ALANG_TEST_GROUND=$page run_limited 90 "$TMPDIR/ground.out" \
+                    xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.groundtest &
+                ground_shots "$TMPDIR/ground.out" $! "$page ($mode)" "$color" > "$TMPDIR/shots.out"
+                wait
+                result="$(grep -a -E "checks passed" "$TMPDIR/ground.out" | tr -d '\r')"
+                if [ -n "$result" ] && [ "${result%% of *}" = "$(echo "$result" | sed 's/.* of \([0-9]*\) .*/\1/')" ] \
+                    && ! grep -a -q "^FAIL" "$TMPDIR/ground.out" && ! grep -q "^FAIL" "$TMPDIR/shots.out" \
+                    && [ "$(grep -c "^pass" "$TMPDIR/shots.out")" -ge 1 ]; then
+                    pass "request 60, $page in $mode: $result, $(grep -c "^pass" "$TMPDIR/shots.out") pictures of the screen"
+                else
+                    fail "request 60, $page in $mode"
+                    cat "$TMPDIR/shots.out"
+                    grep -a -v "^objc\[" "$TMPDIR/ground.out" | tr -d '\r' | head -20
+                fi
+            done
+        done
+        case "$appearance" in
+            light|dark) xcrun simctl ui "$DEVICE" appearance "$appearance" > /dev/null 2>&1 ;;
+        esac
+        xcrun simctl uninstall "$DEVICE" org.alang.groundtest > /dev/null 2>&1
+    else
+        fail "lib/tests/ios_ground.al: the app does not build"
+        tail -20 "$TMPDIR/ground.log"
     fi
 fi
 

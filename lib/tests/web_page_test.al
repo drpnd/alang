@@ -19,7 +19,10 @@
 //   copy     a click on #copy copies "an invitation" (#copied: what f got)
 //   address  #home: web_info of "standalone" and "evicts"; a step "chat",
 //            then what stands behind the # of the address taken away
-//            (#before and #after: web_url), then a step "photo"
+//            (#before and #after: web_url), then a step "photo"; #push:
+//            web_info of "push", and with &push=1 #pushreg what f of
+//            web_push_register got on this page without a service worker
+//            ("OK REASON")
 //   keys     #msg sends its text on return ([TEXT] in #sent), not while a
 //            word of an input method is chosen; #held: web_held of the last
 //            key; #above puts fifty lines above those of #lines and keeps
@@ -593,6 +596,15 @@ fn address()
     let standalone = web_info("standalone")
     let evicts = web_info("evicts")
     show("#home", format("{standalone} {evicts}"))
+    // pushes (request 60 c, d): whether they can come, and a page with no
+    // service worker, whose subscription ends after some seconds
+    show("#push", web_info("push"))
+    if str_eq(param("push"), "1") {
+        web_push_register("BAAA", |ok| {
+            let why = web_answer()
+            show("#pushreg", format("{ok} {why}"))
+        })
+    }
     web_forward("chat")
     show("#before", web_url())
     web_hash_clear()
