@@ -56,7 +56,7 @@ daemon|dfvmd, the daemon (slow)|dfvm/daemon/tests/run.sh
 ios|iOS: the simulator (macOS, slow)|selfhost/tests/run_ios_tests.sh
 gemma|the Gemma engines against their references|selfhost/tests/run_gemma_check.sh
 mlx|lib/mlx.al and examples/mlx on the GPU of Apple silicon, against NumPy (macOS, needs MLX: tools/mlx/install.sh)|examples/mlx/tests/run.sh
-cuda|lib/cuda.al, examples/cuda and the kernels of lib/llm on an NVIDIA GPU, against the CPU's (Linux with NVIDIA's driver)|examples/cuda/tests/run.sh
+cuda|lib/cuda.al, examples/cuda and the kernels of lib/llm on an NVIDIA GPU, against those of the CPU (Linux with the driver of NVIDIA)|examples/cuda/tests/run.sh
 llm|the LLM library against transformers and tokenizers (needs torch)|lib/llm/tests/run.sh
 qemu|machine code for other processors under QEMU|selfhost/tests/run_qemu_tests.sh
 '

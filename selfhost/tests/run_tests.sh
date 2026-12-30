@@ -8067,6 +8067,26 @@ fn main() (r: i64) { mut r = 0 }' "__syscall with a number" no
 compile_warns "needs_syscall_variable" 'fn f(nr: i64) (r: i64) { mut r = __syscall(nr) }
 fn main() (r: i64) { mut r = 0 }' "__syscall with a number" no
 
+# Every script of the repository is one that bash reads: run_all.sh, which
+# no step of CI runs, could not start for a day (an apostrophe in a line
+# of its list of suites).
+TOTAL=$((TOTAL + 1))
+SCRIPT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+bad_scripts=""
+while IFS= read -r script; do
+    case "$(head -1 "$script")" in
+        '#!/bin/sh'*) sh -n "$script" 2> /dev/null || bad_scripts="$bad_scripts ${script#"$SCRIPT_ROOT"/}" ;;
+        *) bash -n "$script" 2> /dev/null || bad_scripts="$bad_scripts ${script#"$SCRIPT_ROOT"/}" ;;
+    esac
+done < <(find "$SCRIPT_ROOT" -name '*.sh' -not -path '*/.git/*' -not -path '*/tmp/*' -not -path '*/node_modules/*' -not -path '*/.build/*' -not -path '*/.claude/*')
+if [ -z "$bad_scripts" ]; then
+    echo "PASS: scripts_parse"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: scripts_parse (bash -n refuses:$bad_scripts)"
+    FAIL=$((FAIL + 1))
+fi
+
 set -e
 
 echo ""
