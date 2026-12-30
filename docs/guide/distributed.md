@@ -187,6 +187,11 @@ another server) may happen twice. The hub and hosts outside groups are
 not protected by groups: when one is lost, the graph ends, unless it has a
 standby.
 
+A host of a group that cannot be reached at the start is lost from the
+beginning, and the graph starts with the others. Do not count on the order
+of its line `lost` and the line `started`: `lost` comes first when the
+machine refuses the connection at once, and later when it does not answer.
+
 ## Hosts that fit: Mac and Linux, MLX, FUSE
 
 The daemons of one graph may be different machines: a Mac with Apple
