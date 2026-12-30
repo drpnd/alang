@@ -1186,14 +1186,25 @@ fn graph_memo_run(m: *GraphMemo, p: *GraphPart, f: i64, a: i64) (d: i64) {
 
 // f.keep: what came for each value (done) is kept when a host did it, and
 // goes on to the edges of the node in the order of the values.  got has
-// room for 64 words.
+// room for 64 words.  The values are sent here, in the coroutine, which
+// waits while an edge is full: a send in a function never waits (it gives
+// 0), and a value that found its edge full would be lost.
 coro graph_memo_keeper(f: *GraphMemoFar, done: i64, out0: i64, out1: i64, got: i64) {
     while __chan_wait_recv(done) == 1 {
         let k: i64 = __chan_recv_n(done, got, 64)
         for j in 0..k {
             graph_memo_came(f, __mem_load(got + j * 8))
         }
-        graph_memo_on(f, out0, out1)
+        let more: bool = true
+        while more {
+            let (go, to, v) = graph_memo_on(f)
+            mut more = go
+            if to >= 0 {
+                let ch: i64 = out0
+                if to == 1 { mut ch = out1 }
+                if ch == 0 || __chan_send_b(ch, v) != 1 { graph_memo_gone(f, to, v) }
+            }
+        }
     }
 }
 
@@ -1215,48 +1226,56 @@ fn graph_memo_came(f: *GraphMemoFar, d: i64) {
     if bad { let s: i64 = graph_fail("memo on another host: what F gave came twice, or for no value") }
 }
 
-// f.keep: the values whose results have come, from the next one on in
-// their order, go on.
-fn graph_memo_on(f: *GraphMemoFar, out0: i64, out1: i64) {
-    let go: bool = true
-    while go {
-        let d: i64 = 0
-        let copy: i64 = 0
-        let len: i64 = 0
-        while __atomic_swap(&f.lock, 1) != 0 { }
-        let at: i64 = f.next - f.base
-        if at * 24 < buf_len(f.vals) {
-            let e: i64 = buf_ptr(f.vals) + at * 24
-            mut d = __mem_load(e + 16)
-            if d != 0 {
-                mut copy = __mem_load(e)
-                mut len = __mem_load(e + 8)
-                __mem_store(e, 0)
-                __mem_store(e + 8, 0)
-                mut f.next = f.next + 1
-                // the front of the table, once it is long, goes
-                if at >= 1023 {
-                    let left: i64 = buf_len(f.vals) - (at + 1) * 24
-                    if left > 0 { msg_move(buf_ptr(f.vals), e + 24, left) }
-                    buf_cut(f.vals, left)
-                    mut f.base = f.next
-                }
+// f.keep: the next value in the order of the values, when its result has
+// come (go: false when it has not yet).  It is kept when a host did it,
+// and v is what goes on to the edge number to that the node writes; to is
+// -1 when nothing goes on.
+fn graph_memo_on(f: *GraphMemoFar) (go: bool, to: i64, v: i64) {
+    let d: i64 = 0
+    let copy: i64 = 0
+    let len: i64 = 0
+    mut go = false
+    mut to = -1
+    mut v = 0
+    while __atomic_swap(&f.lock, 1) != 0 { }
+    let at: i64 = f.next - f.base
+    if at * 24 < buf_len(f.vals) {
+        let e: i64 = buf_ptr(f.vals) + at * 24
+        mut d = __mem_load(e + 16)
+        if d != 0 {
+            mut copy = __mem_load(e)
+            mut len = __mem_load(e + 8)
+            __mem_store(e, 0)
+            __mem_store(e + 8, 0)
+            mut f.next = f.next + 1
+            // the front of the table, once it is long, goes
+            if at >= 1023 {
+                let left: i64 = buf_len(f.vals) - (at + 1) * 24
+                if left > 0 { msg_move(buf_ptr(f.vals), e + 24, left) }
+                buf_cut(f.vals, left)
+                mut f.base = f.next
             }
         }
-        __atomic_store(&f.lock, 0)
-        if d == 0 {
-            mut go = false
-        } else {
-            graph_memo_out(f, d, copy, len, out0, out1)
-            __release(copy, len + 8)
-            msg_free(d)
-        }
+    }
+    __atomic_store(&f.lock, 0)
+    if d != 0 {
+        let (port, w) = graph_memo_out(f, d, copy, len)
+        mut go = true
+        mut to = port
+        mut v = w
+        __release(copy, len + 8)
+        msg_free(d)
     }
 }
 
 // What came in the message d of f.done for the value whose bytes are the
-// len at copy: kept when a host did it, and sent on.
-fn graph_memo_out(f: *GraphMemoFar, d: i64, copy: i64, len: i64, out0: i64, out1: i64) {
+// len at copy: kept when a host did it.  v is the value that goes on to
+// the edge number to that the node writes (0, or 1 for the Err of a
+// Result); to is -1 when nothing goes on (a filter that said no).
+// graph_memo_keeper sends it: it waits for room there.
+fn graph_memo_out(f: *GraphMemoFar, d: i64, copy: i64, len: i64) (to: i64, v: i64) {
+    mut to = -1
+    mut v = 0
     let m: *GraphMemo = f.m
     let n: *GraphNode = graph_n(f.node)
     let q: i64 = d + 16
@@ -1285,24 +1304,35 @@ fn graph_memo_out(f: *GraphMemoFar, d: i64, copy: i64, len: i64, out0: i64, out1
             str_free(by)
         }
     }
-    // the value goes on
+    // the value that goes on
     if f.kind == GRAPH_PART_FILTER {
         if k == 8 && __mem_load(at) != 0 {
-            let (v, ok) = graph_memo_word(&m.src, copy, len)
+            let (w, ok) = graph_memo_word(&m.src, copy, len)
             if ok {
-                if __chan_send_b(out0, v) != 1 { graph_memo_drop(&m.src, v) }
+                mut to = 0
+                mut v = w
             }
         }
     } else {
         let e: *GraphMemoEdge = &m.out0
-        let ch: i64 = out0
-        if port == 1 {
-            mut e = &m.out1
-            mut ch = out1
-        }
-        let (v, ok) = graph_memo_word(e, at, k)
+        if port == 1 { mut e = &m.out1 }
+        let (w, ok) = graph_memo_word(e, at, k)
         if !ok { let s: i64 = graph_fail(__str_cat(n.name, ": what a host sent does not fit its edge")) }
-        if ch == 0 || __chan_send_b(ch, v) != 1 { graph_memo_drop(e, v) }
+        mut to = port
+        mut v = w
+    }
+}
+
+// The value v, which was for the edge number to that the node writes, is
+// dropped: nobody reads that edge any more.
+fn graph_memo_gone(f: *GraphMemoFar, to: i64, v: i64) {
+    let m: *GraphMemo = f.m
+    if f.kind == GRAPH_PART_FILTER {
+        graph_memo_drop(&m.src, v)
+    } else if to == 1 {
+        graph_memo_drop(&m.out1, v)
+    } else {
+        graph_memo_drop(&m.out0, v)
     }
 }
 

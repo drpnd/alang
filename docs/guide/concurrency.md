@@ -127,6 +127,11 @@ wait.
 A **scheduler** runs coroutines. In a coroutine that it runs,
 `chan_send` and `chan_recv` wait: they yield while the channel is
 full or empty, and the scheduler runs another coroutine meanwhile.
+Only the coroutine itself waits. In a function, also one that a
+coroutine calls, the two are `chan_try_send` and `chan_try_recv`: a send
+gives 0 when the channel is full, and the value has not gone in. So send
+and receive in the body of the coroutine, and let its functions give it
+the values.
 `chan_close(c)` ends a channel: what is in it can still be taken, then
 the readers learn that nothing more comes.
 

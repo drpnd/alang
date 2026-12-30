@@ -17,6 +17,10 @@ graph is tests/memo.al.
 - A graph that fails after its sinks have all they get, one whose client
   goes away, one that is stopped and one that loses its hub change no
   name.
+- A node that reads slower than the results of a node with memo on
+  another host come gets every value: the node that keeps the results
+  waits while its edge is full.  So for a function, a filter and a
+  function that gives a Result.
 - A graph with a standby and such a sink is refused with a message.
 """
 import json, os, re, signal, struct, sys, time, traceback
@@ -75,6 +79,17 @@ def ran(g, word):
     return sorted(int(x) for x in re.findall(word + r' (\d+)', g.err))
 
 
+def nums(name):
+    """the whole numbers of the blob that the name holds in the store of the hub"""
+    got = blob_of(hub, name)
+    return list(struct.unpack('<%dq' % (len(got) // 8), got)) if len(got) % 8 == 0 else got
+
+
+def kinds(n):
+    """what the filter and the function with a Result leave of n rows: d/thirds, d/halves, d/odds"""
+    return [k for k in range(n) if k % 3 == 0], [k // 2 for k in range(n) if k % 2 == 0], [k for k in range(n) if k % 2 == 1]
+
+
 def sums(n):
     return [float(sum((r * 64 + i) * 0.5 for i in range(64)) + r) for r in range(n)]
 
@@ -104,11 +119,19 @@ try:
     check('first squares', list(struct.unpack('<8q', got)) == [k * k for k in range(8)], got)
     got = blob_of(hub, 'd/cubes')
     check('first cubes', sorted(struct.unpack('<8q', got)) == [k * k * k for k in range(8)], got)
-    check('first records', (records(a), records(hub), records(b)) == (0, 24, 0), (records(a), records(hub), records(b)))
+    check('first third and half', ran(g, 'third') == list(range(8)) and ran(g, 'half') == list(range(8)), g.err)
+    got = nums('d/thirds'), nums('d/halves'), nums('d/odds')
+    check('first thirds, halves, odds', got == kinds(8), got)
+    # render, square, cube and third for each row, half for the even ones
+    check('first records', (records(a), records(hub), records(b)) == (0, 36, 0), (records(a), records(hub), records(b)))
 
     g = run(8)
     check('second status', g.end.get('status') == 0, g.lines[-3:])
     check('second runs none', ran(g, 'render') == [] and ran(g, 'square') == [] and ran(g, 'cube') == [], g.err)
+    # an Err is not kept: half runs again for the odd rows
+    check('second third and half', ran(g, 'third') == [] and ran(g, 'half') == [1, 3, 5, 7], g.err)
+    got = nums('d/thirds'), nums('d/halves'), nums('d/odds')
+    check('second thirds, halves, odds', got == kinds(8), got)
     check('second names', state() == ([], [], [1, 2], [1, 2], [1, 2]), state())
     check('second sums', list(struct.unpack('<8d', blob_of(hub, 'd/sums'))) == sums(8))
 
@@ -170,6 +193,28 @@ try:
     check('again runs none', ran(g, 'render') == [] and ran(g, 'square') == [] and ran(g, 'cube') == [], g.err)
     check('again names', state() == ([], [], before[2] + [before[2][-1] + 1], before[3] + [before[3][-1] + 1], before[4] + [before[4][-1] + 1]), (state(), before))
     check('again sums', list(struct.unpack('<12d', blob_of(hub, 'd/sums'))) == sums(12))
+
+    # --- a node that reads slower than the results come: total on the host
+    # right and pace here wait at their first row, and the edges before
+    # them, which hold 8 values, fill.  First the rows 12 to 39 run on their
+    # hosts, then all 40 are in the table.
+    for what in ('slow', 'slow again'):
+        g = run(40, 0, 300)
+        check(what + ' status', g.end.get('status') == 0, g.lines[-3:])
+        new = list(range(12, 40)) if what == 'slow' else []
+        check(what + ' ran', ran(g, 'render') == new and ran(g, 'square') == new and ran(g, 'cube') == new, g.err)
+        got = blob_of(hub, 'd/sums')
+        check(what + ' sums', len(got) == 320 and list(struct.unpack('<40d', got)) == sums(40), (len(got), got))
+        got = blob_of(hub, 'd/squares')
+        check(what + ' squares', len(got) == 320 and list(struct.unpack('<40q', got)) == [k * k for k in range(40)], (len(got), got))
+        got = blob_of(hub, 'd/cubes')
+        check(what + ' cubes', len(got) == 320 and sorted(struct.unpack('<40q', got)) == [k * k * k for k in range(40)], (len(got), got))
+        new = list(range(12, 40)) if what == 'slow' else []
+        odd = [k for k in range(40) if k % 2 == 1 or k in new]
+        check(what + ' third and half', ran(g, 'third') == new and ran(g, 'half') == odd, g.err)
+        got = nums('d/thirds'), nums('d/halves'), nums('d/odds')
+        check(what + ' thirds, halves, odds', got == kinds(40), got)
+    check('slow quiet', quiet(), (parts(), hub.runs(), a.runs(), b.runs()))
 
     # --- a standby: the hub says that it cannot
     before = state()
