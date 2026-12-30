@@ -941,6 +941,15 @@ node prints the fingerprint of its key for the admin to compare. A join
 checks that the other side is the control plane of that root; its key
 never leaves the node (`DIR/net/node.key`).
 
+The control plane knows 4096 nodes at most, the removed ones and those
+that wait among them. Anyone who reaches its port can ask to join
+without an invite, so such a request never takes the place of another
+node: when the table is full it is refused in words, and so is an
+invite when nothing can go. What goes for a new node then is a node that
+was removed and whose certificate has ended, and for an invite also the
+node that asked last and still waits for its approval; the audit log
+names it.
+
 With `--net`, the daemon keeps a connection to the control plane: it gets
 the policy, the map and the deny list as they change, and a new
 certificate when a third of the life of its own is left; it says where it

@@ -273,6 +273,28 @@ try:
     except OSError:
         check('a handshake of another network', True)
     s.close()
+
+    # the table of the control plane is full (4096 nodes): who asks to
+    # join without an invite is told so (it used to be told to wait, and
+    # was in no list), and an invite takes the place of a node that waits
+    cp.kill()
+    cp.wait()
+    state = open(os.path.join(ctl, 'state')).read()
+    have = sum(1 for l in state.splitlines() if l.startswith('node '))
+    with open(os.path.join(ctl, 'state'), 'a') as f:
+        for i in range(4096 - have):
+            f.write('node fill%04d pending - - - - 0 0 0 - 0 ab -\n' % i)
+    cp = serve()
+    check('a full table: the control plane is back', wait_for(lambda: len(nodes()) == 4096, 30), len(nodes()))
+    full = [dfvmd, 'join', '--control', f'127.0.0.1:{cport}', '--root', root_id, '--network', 'lab', '--name', 'onemore',
+            '--dir', os.path.join(work, 'onemore')]
+    r = subprocess.run(full, capture_output=True, text=True, timeout=30)
+    check('a full table: a join without an invite', r.returncode == 1 and 'all the nodes that it can hold' in r.stderr, (r.returncode, r.stderr))
+    check('a full table: nothing went for it', len(nodes()) == 4096 and 'onemore' not in nodes(), len(nodes()))
+    st, err = join('invited', 'worker', 'gpu')
+    n = nodes()
+    check('a full table: an invite', st == 0 and 'joined the network lab as invited' in err and len(n) == 4096 and 'invited' in n
+          and all(x in n for x in ('laptop', 'gpu2', 'edge')), (st, err, len(n)))
 except Exception:
     traceback.print_exc()
     check('the checks ran to their end', False)
