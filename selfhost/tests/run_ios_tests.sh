@@ -13,7 +13,8 @@
 #      simulator and passes its checks, and has its texts in Japanese and
 #      in English (--strings).  The page of what a view says
 #      (lib/tests/ios_views.al) gets the size of the window and of the
-#      letters, and the event "size" when the letters grow.  With IOS_TEAM the examples are
+#      letters, and the event "size" when the letters grow.  Videos with
+#      sound are made anew whole and stopped (ALANG_TEST_VIDEO).  With IOS_TEAM the examples are
 #      also built for a device and signed by Xcode with that team.
 #   3. The life of an app (lib/tests/ios_wake.al): its keys of Info.plist
 #      and entitlements (ios/alang-xcode.py and ios/alang-app.sh), its
@@ -256,6 +257,19 @@ if [ -n "$DEVICE" ]; then
         else
             fail "a file of 100 MB in, in pieces"
             grep -v "^objc\[" "$TMPDIR/big.out" | tr -d '\r' | head -10
+        fi
+        # videos with sound made anew (3 and 30 seconds), with it and
+        # without, and stopped at 10, 50 and 90 of 100, in a start of its own
+        SIMCTL_CHILD_ALANG_TEST_VIDEO=1 SIMCTL_CHILD_ALANG_TEST_PICTURES="$ROOT/lib/tests/pictures" \
+            run_limited 120 "$TMPDIR/video.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
+        result="$(grep -E "checks passed" "$TMPDIR/video.out" | tr -d '\r')"
+        if [ -n "$result" ] && ! grep -q FAIL "$TMPDIR/video.out"; then
+            pass "videos with sound, whole and stopped: $result"
+        else
+            fail "videos with sound, whole and stopped"
+            grep -E "FAIL|got:|want:" "$TMPDIR/video.out" | tr -d '\r' | head -20
+            [ -z "$result" ] && echo "  (no answer within 120 seconds)"
         fi
         xcrun simctl location "$DEVICE" set 35.68123,139.76712 > /dev/null 2>&1
         xcrun simctl privacy "$DEVICE" grant location org.alang.test > /dev/null 2>&1

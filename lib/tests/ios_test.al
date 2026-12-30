@@ -1401,6 +1401,164 @@ fn test_video_from()
     })
 }
 
+// --- video with sound, and stopped (request 61) ---
+
+extern fn test_repeat_video(path: string, times: i64, out: string) (ok: bool)
+extern fn test_video_sound(path: string) (r: string)
+
+// One video made anew: from which file, the part, with its sound or not,
+// whether its frames go through the program, where it is stopped (in
+// thousandths, -1 not), and what it must be ("video_ms frames sound_ms
+// clicks first last" of test_video_sound; sound_ms -1: none).
+struct VideoRun {
+    file: string,
+    from: i64,
+    to: i64,
+    sound: bool,
+    paint: bool,
+    stop: i64,
+    want: string
+}
+
+let g_runs: [VideoRun]
+let g_run: i64 = 0
+let g_stopped: i64 = 0
+let g_sound_folder: string = ""
+
+// The k-th number of the words of s.
+fn word_number(s: string, k: i64) (r: i64)
+{
+    mut r = 0
+    let i = 0
+    let n = str_len(s)
+    let word = 0
+    while i < n && word < k {
+        if __byte_load(s, i) == ' ' { mut word = word + 1 }
+        mut i = i + 1
+    }
+    let minus = i < n && __byte_load(s, i) == '-'
+    if minus { mut i = i + 1 }
+    while i < n && __byte_load(s, i) >= '0' && __byte_load(s, i) <= '9' {
+        mut r = r * 10 + __byte_load(s, i) - '0'
+        mut i = i + 1
+    }
+    if minus { mut r = -r }
+}
+
+// Whether the numbers of got are those of want, the lengths and the
+// times of the clicks within a few milliseconds.
+fn sound_like(got: string, want: string) (ok: bool)
+{
+    let near: [i64] = [40, 0, 50, 0, 15, 15]
+    mut ok = true
+    for k in 0..6 {
+        let d = word_number(got, k) - word_number(want, k)
+        if d > near[k] || d < -near[k] { mut ok = false }
+    }
+    // a video that could not be read
+    if str_eq(got, "none") { mut ok = false }
+}
+
+fn video_run(r: VideoRun, k: i64)
+{
+    let p = format("{g_sound_folder}/{r.file}")
+    test_pick_video(p)
+    mut g_stopped = 0
+    __mem_store(g_frames, 0)
+    if r.paint { ios_video_frames(paint) } else { ios_video_frames(0) }
+    ios_on_progress(|at| {
+        if g_stopped == 0 && g_runs[g_run].stop >= 0 && at >= g_runs[g_run].stop {
+            mut g_stopped = at
+            ios_video_stop()
+        }
+    })
+    let out = format("{g_sound_folder}/made{k}.mp4")
+    ios_video_make(0, r.from, r.to, 0, r.sound, 0, out, |ok| {
+        let run = g_runs[g_run]
+        let made = format("{g_sound_folder}/made{g_run}.mp4")
+        let what = format("{run.file} from {run.from} to {run.to}, sound {run.sound}")
+        if run.stop >= 0 {
+            check(format("{what}, stopped at {run.stop} of 1000 (at {g_stopped}): f(0)"), ok == 0 && g_stopped > 0)
+            if run.paint {
+                let frames = __atomic_load(g_frames)
+                println(format("note: {what}: stopped at {g_stopped} of 1000, after {frames} frames"))
+                check(format("{what}: stopped before its end ({frames} frames)"), frames < 900)
+            }
+            let fd = os_open(made)
+            check(format("{what}, stopped: no file"), fd < 0)
+            if fd >= 0 { os_close(fd) }
+        } else {
+            check(format("{what}: made"), ok == 1)
+            let got = test_video_sound(made)
+            let like = sound_like(got, run.want)
+            println(format("note: {what}: {got}"))
+            check(format("{what}: whole"), like)
+            if !like {
+                println(format("  got:  {got}"))
+                println(format("  want: {run.want}"))
+            }
+            if run.paint {
+                let frames = __atomic_load(g_frames)
+                check(format("{what}: each frame through the program ({frames})"), frames == word_number(run.want, 1))
+                let info = test_video_info(made)
+                check(format("{what}: red in the middle ({info})"), str_ends(info, " red"))
+            }
+            let gone = os_remove(made)
+        }
+        mut g_run = g_run + 1
+        if g_run < g_runs.len {
+            video_run(g_runs[g_run], g_run)
+        } else {
+            ios_video_frames(0)
+            ios_on_progress(0)
+            done()
+        }
+    })
+}
+
+// In a start of its own: sound.mov of lib/tests/pictures (three seconds,
+// H.264 and AAC, a click at 1 and at 2 seconds) and a video of 30 seconds
+// of it ten times, made anew whole with their sound and without it, and
+// stopped at 10, 50 and 90 of 100: f(0) each time, and the next one made.
+fn test_video_sound_all()
+{
+    let folder = test_env("ALANG_TEST_PICTURES")
+    if str_len(folder) == 0 {
+        println("note: no ALANG_TEST_PICTURES, the videos with sound are left out")
+        return
+    }
+    mut g_sound_folder = ios_folder("tmp")
+    let short = format("{g_sound_folder}/sound.mov")
+    let e = os_write_file(short, os_read_file(format("{folder}/sound.mov")))
+    check("sound.mov", e > 0)
+    check("a video of 30 seconds with sound", test_repeat_video(short, 10, format("{g_sound_folder}/long.mov")))
+    same("what is in it", test_video_sound(format("{g_sound_folder}/long.mov")), "30000 900 30000 20 1000 29000")
+    mut g_frames = __malloc(8)
+    let both = "3000 90 3000 2 1000 2000"
+    let long = "30000 900 30000 20 1000 29000"
+    mut g_runs = [
+        VideoRun { file: "sound.mov", from: 0, to: 0, sound: true, paint: true, stop: -1, want: both },
+        VideoRun { file: "sound.mov", from: 0, to: 0, sound: false, paint: false, stop: -1, want: "3000 90 -1 0 -1 -1" },
+        VideoRun { file: "sound.mov", from: 500, to: 0, sound: true, paint: false, stop: -1,
+            want: "2500 75 2500 2 500 1500" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: true, paint: true, stop: -1, want: long },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: false, paint: false, stop: -1,
+            want: "30000 900 -1 0 -1 -1" },
+        VideoRun { file: "sound.mov", from: 0, to: 0, sound: true, paint: false, stop: 500, want: "" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: true, paint: true, stop: 100, want: "" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: true, paint: false, stop: 500, want: "" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: true, paint: false, stop: 900, want: "" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: false, paint: false, stop: 100, want: "" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: false, paint: true, stop: 500, want: "" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: false, paint: false, stop: 900, want: "" },
+        VideoRun { file: "long.mov", from: 0, to: 0, sound: true, paint: false, stop: -1, want: long },
+        VideoRun { file: "sound.mov", from: 0, to: 0, sound: true, paint: false, stop: -1, want: both }
+    ]
+    mut g_run = 0
+    mut g_waiting = g_waiting + 1
+    video_run(g_runs[0], 0)
+}
+
 // The second start of the app: the secret of the first one is there.
 fn again()
 {
@@ -1425,6 +1583,13 @@ fn main() (r: i64)
             test_files()
             done()
         })
+        mut g_waiting = g_waiting + 1
+        return
+    }
+    // the videos with sound, and stopped, in a start of its own
+    if str_eq(test_env("ALANG_TEST_VIDEO"), "1") {
+        test_video_sound_all()
+        ios_after(0, |t| done())
         mut g_waiting = g_waiting + 1
         return
     }

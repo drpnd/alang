@@ -675,7 +675,8 @@ extern fn ios_set_picture(v: i64, data: [u8])
 // path.  f(1) when it is written, f(0) when not (or ios_video_stop).
 extern fn ios_video_make(i: i64, from_ms: i64, to_ms: i64, lines: i64, sound: bool, most_bytes: i64, path: string, f: i64)
 
-// Stop the video that is made: its f gets 0.
+// Stop the video that is made: its f gets 0 (also when it was written just
+// before), and nothing is left at its path.
 extern fn ios_video_stop()
 
 // f(thousandths) on the main thread while a video is made (0 takes it
