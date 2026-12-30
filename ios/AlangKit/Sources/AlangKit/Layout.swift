@@ -93,10 +93,11 @@ struct AlangField: View {
                 .onKeyPress(.return, phases: .down, action: commandReturn)
         } else if let (low, high) = lines {
             // a field that grows between two numbers of lines, then
-            // scrolls; return is a new line, command-return sends
-            TextField(view.label, text: text, prompt: prompt, axis: .vertical)
-                .lineLimit(low...high)
-                .alangEdge(plain)
+            // scrolls; return is a new line, command-return sends.  It is an
+            // editor: a TextField with axis .vertical ends the input at the
+            // return of a keyboard with keys, and drops a word that is being
+            // composed with it
+            AlangGrowing(view: view, text: text, low: low, high: high, plain: plain)
                 .alangContent(view.styles["content"])
                 .onKeyPress(.return, phases: .down, action: commandReturn)
         } else {
@@ -112,6 +113,60 @@ struct AlangField: View {
         guard press.modifiers.contains(.command) else { return .ignored }
         AlangHost.fire(view, "submit")
         return .handled
+    }
+}
+
+/// A field that grows from low lines to high as the person writes, then
+/// scrolls: a TextEditor, as high as a hidden Text of the same words
+/// within those lines.  Return is a new line from any keyboard, and goes to
+/// the input method while a word is composed (it takes the word over);
+/// the grey text of an empty field is its hint, else its label.
+struct AlangGrowing: View {
+    @ObservedObject var view: AlangView
+    let text: Binding<String>
+    let low: Int
+    let high: Int
+    let plain: Bool
+
+    /// The room around the words in the editor: the inset of its text
+    /// container and the padding of a line in it.
+    static let across: CGFloat = 5
+    static let down: CGFloat = 8
+
+    var body: some View {
+        let words = text.wrappedValue
+        // a last line that is empty is a line too
+        let measure = words.isEmpty || words.hasSuffix("\n") ? words + " " : words
+        Text(measure)
+            .lineLimit(low...high)
+            .padding(.horizontal, Self.across)
+            .padding(.vertical, Self.down)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .overlay {
+                TextEditor(text: text)
+                    .scrollContentBackground(.hidden)
+            }
+            .overlay(alignment: .topLeading) {
+                if words.isEmpty {
+                    Text(view.hint.isEmpty ? view.label : view.hint)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .padding(.horizontal, Self.across)
+                        .padding(.vertical, Self.down)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .alangIf(!plain) {
+                $0.padding(.horizontal, 2)
+                    .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(uiColor: .systemGray4), lineWidth: 0.5))
+            }
+            // the label for VoiceOver, which a TextField has from its title
+            .alangIf(!view.label.isEmpty && view.hint.isEmpty) {
+                $0.accessibilityLabel(Text(view.label))
+            }
     }
 }
 

@@ -14,8 +14,12 @@
 #      in English (--strings).  The page of what a view says
 #      (lib/tests/ios_views.al) gets the size of the window and of the
 #      letters, and the event "size" when the letters grow.  Videos with
-#      sound are made anew whole and stopped (ALANG_TEST_VIDEO).  With IOS_TEAM the examples are
-#      also built for a device and signed by Xcode with that team.
+#      sound are made anew whole and stopped (ALANG_TEST_VIDEO).  The view
+#      of a conversation (lib/tests/ios_talk.al) keeps its end and its
+#      place, with ten thousand messages and with 1, 5, 11 and 200, also
+#      when the app comes back from behind Settings (ALANG_TEST_SHORT).
+#      With IOS_TEAM the examples are also built for a device and signed by
+#      Xcode with that team.
 #   3. The life of an app (lib/tests/ios_wake.al): its keys of Info.plist
 #      and entitlements (ios/alang-xcode.py and ios/alang-app.sh), its
 #      events in front and behind, a start in the background for a push
@@ -44,6 +48,9 @@
 #   IOS_TEAM                  a team of Xcode's accounts: build the examples
 #                             for a device too (this may register their
 #                             bundle IDs with the team)
+#   IOS_TALK_ROUNDS           how often a short talk is sent behind Settings
+#                             and back for each wait (0, 50, 200, 500 ms)
+#                             before a message comes; default 2
 #
 # Without a booted simulator (and without IOS_DEVICE) only the macOS half
 # of part 1 and part 2 run.  Boot one with "xcrun simctl boot 'iPhone 18 Pro'" or
@@ -117,6 +124,22 @@ run_limited() {
         n=$((n + 1))
     done
     wait $pid
+}
+
+# talk_away OUT ID PID: while the process PID runs, send the app ID behind
+# Settings and bring it back whenever its output OUT has a line "away K"
+# (K = 1, 2, ...).
+talk_away() {
+    local out="$1" id="$2" pid="$3" k=1
+    while kill -0 "$pid" 2> /dev/null; do
+        if tr -d '\r' < "$out" 2> /dev/null | grep -qx "away $k"; then
+            xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null 2>&1
+            sleep 1.5
+            xcrun simctl launch "$DEVICE" "$id" > /dev/null 2>&1
+            k=$((k + 1))
+        fi
+        sleep 0.1
+    done
 }
 
 echo "============================================"
@@ -428,7 +451,6 @@ if [ -n "$DEVICE" ]; then
         && xcrun simctl install "$DEVICE" "$TMPDIR/talk/TalkTest.app" >> "$TMPDIR/talk.log" 2>&1; then
         run_limited 90 "$TMPDIR/talk.out" \
             xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.talktest
-        xcrun simctl uninstall "$DEVICE" org.alang.talktest > /dev/null 2>&1
         result="$(grep -E "checks passed" "$TMPDIR/talk.out" | tr -d '\r')"
         if [ -n "$result" ] && [ "${result%% of *}" = "$(echo "$result" | sed 's/.* of \([0-9]*\) .*/\1/')" ] \
             && ! grep -q "^FAIL" "$TMPDIR/talk.out"; then
@@ -437,6 +459,28 @@ if [ -n "$DEVICE" ]; then
             fail "the view of a conversation in the simulator"
             grep -v "^objc\[" "$TMPDIR/talk.out" | tr -d '\r' | head -20
         fi
+        # a talk of 1, 5, 11 and 200 messages of one line: the end at the
+        # bar as it begins, when one comes, when one comes as the app
+        # comes back from behind Settings (IOS_TALK_ROUNDS times for each
+        # wait after "active"), after ios_scroll_to to the last one; 200
+        # scrolled to the middle keep their place (request 62)
+        for n in 1 5 11 200; do
+            SIMCTL_CHILD_ALANG_TEST_SHORT=$n SIMCTL_CHILD_ALANG_TEST_ROUNDS="${IOS_TALK_ROUNDS:-2}" \
+                run_limited 300 "$TMPDIR/short$n.out" \
+                xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.talktest &
+            talk_away "$TMPDIR/short$n.out" org.alang.talktest $!
+            wait
+            xcrun simctl terminate "$DEVICE" com.apple.Preferences > /dev/null 2>&1
+            result="$(grep -a -E "checks passed" "$TMPDIR/short$n.out" | tr -d '\r')"
+            if [ -n "$result" ] && [ "${result%% of *}" = "$(echo "$result" | sed 's/.* of \([0-9]*\) .*/\1/')" ] \
+                && ! grep -a -q "^FAIL" "$TMPDIR/short$n.out"; then
+                pass "a talk of $n one-line messages stays at its end, also when the app comes back: $result"
+            else
+                fail "a talk of $n one-line messages stays at its end, also when the app comes back"
+                grep -a -v -E "^objc\[|^away " "$TMPDIR/short$n.out" | tr -d '\r' | head -20
+            fi
+        done
+        xcrun simctl uninstall "$DEVICE" org.alang.talktest > /dev/null 2>&1
     else
         fail "lib/tests/ios_talk.al: the app does not build"
         cat "$TMPDIR/talk.log"

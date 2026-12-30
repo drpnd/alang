@@ -472,7 +472,9 @@ struct AlangCommon: ViewModifier {
 /// A conversation: a column in a scroll that begins at its end, draws
 /// only the children in view, keeps its place while children come before
 /// or after what is seen, follows the end while it is there, and says
-/// "top" and "end" when one comes near them.
+/// "top" and "end" when one comes near them.  Children that are fewer
+/// than the room stand at its lower end: SwiftUI puts the room above them
+/// into the top inset, and there is nothing to scroll then.
 struct AlangTalk: View {
     @ObservedObject var view: AlangView
     let spacing: CGFloat
@@ -481,6 +483,8 @@ struct AlangTalk: View {
     @State private var near = [false, true]
     @State private var nearEnd = true
     @State private var lastSeen = true
+    @State private var scroll = Scroll()
+    @Environment(\.scenePhase) private var scene
 
     /// Where the scroll is, as far as the talk cares: near its top, near
     /// its end, at its end, and the height of its room.
@@ -489,6 +493,54 @@ struct AlangTalk: View {
         var nearEnd = false
         var atEnd = true
         var height: CGFloat = 0
+    }
+
+    /// The last geometry of the scroll and whether it stands still, kept
+    /// without drawing the talk again.
+    final class Scroll {
+        var geometry: ScrollGeometry?
+        var still = true
+    }
+
+    /// The offsets there are, from the top to the end.  The insets have
+    /// the safe area and, while the children are fewer than the room
+    /// (containerSize, without the safe area), the room above them.
+    static func range(_ g: ScrollGeometry) -> ClosedRange<CGFloat> {
+        let low = -g.contentInsets.top
+        return low...(low + max(g.contentSize.height - g.containerSize.height, 0))
+    }
+
+    /// Whether all children have room, so that there is nothing to scroll.
+    static func fits(_ g: ScrollGeometry) -> Bool {
+        g.contentSize.height <= g.containerSize.height + 0.5
+    }
+
+    /// To the end: to the last child, or, where all children have room, to
+    /// the edge (a scroll to a child would ask for an offset below the
+    /// lowest, about as large as the room above them).
+    func toEnd() {
+        if let g = scroll.geometry, Self.fits(g) {
+            position.scrollTo(edge: .bottom)
+        } else if let last = view.children.last?.id {
+            position.scrollTo(id: last, anchor: .bottom)
+        }
+    }
+
+    /// An offset outside of those there are is put right, to the nearer
+    /// edge, while nobody scrolls and nothing moves it: SwiftUI leaves one
+    /// there as the talk is first drawn, after a scroll to a child near
+    /// the end, and when a child came as the app was coming to the front
+    /// again.
+    func putRight() {
+        DispatchQueue.main.async {
+            guard let g = scroll.geometry, scroll.still else { return }
+            let r = Self.range(g)
+            if g.contentOffset.y < r.lowerBound - 1 {
+                position.scrollTo(edge: Self.fits(g) ? .bottom : .top)
+            } else if g.contentOffset.y > r.upperBound + 1 {
+                position.scrollTo(edge: .bottom)
+            }
+        }
     }
 
     var body: some View {
@@ -504,18 +556,27 @@ struct AlangTalk: View {
         .scrollPosition($position)
         // dragging it puts the keyboard away
         .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, g in
+            scroll.geometry = g
+            if scroll.still { putRight() }
+        }
+        .onScrollPhaseChange { _, phase in
+            scroll.still = phase == .idle
+            if phase == .idle { putRight() }
+        }
+        .onChange(of: scene) { _, phase in
+            if phase == .active { putRight() }
+        }
         .onScrollGeometryChange(for: Place.self) { g in
             let top = g.contentOffset.y + g.contentInsets.top
-            let bottom = g.contentSize.height - (g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom)
+            let bottom = Self.range(g).upperBound - g.contentOffset.y
             return Place(nearTop: top < 600, nearEnd: bottom < 600, atEnd: bottom < 60, height: g.containerSize.height)
         } action: { old, new in
             // the room got smaller or larger (the keyboard came or went)
             // while the end was in sight: it stays in sight; a talk that was
             // scrolled up stays where it is
-            if new.height != old.height, old.height > 0, old.atEnd || lastSeen,
-                let last = view.children.last?.id
-            {
-                position.scrollTo(id: last, anchor: .bottom)
+            if new.height != old.height, old.height > 0, old.atEnd || lastSeen, !view.children.isEmpty {
+                toEnd()
                 return
             }
             nearEnd = new.atEnd
@@ -534,20 +595,22 @@ struct AlangTalk: View {
         .onChange(of: view.children.count) { _, _ in
             // children came, above or below, while the end was in view: it
             // stays in view
-            if view.atEnd, let last = view.children.last?.id {
-                position.scrollTo(id: last, anchor: .bottom)
-            }
+            if view.atEnd, !view.children.isEmpty { toEnd() }
         }
         .onChange(of: view.scrollTarget.1) { _, _ in
             let (id, count) = view.scrollTarget
-            if view.children.contains(where: { $0.id == id }) {
-                withAnimation {
-                    position.scrollTo(id: id, anchor: .center)
-                } completion: {
-                    // the way there was reckoned with the guessed heights of
-                    // what was not drawn: once more, now that they are known
-                    if view.scrollTarget.1 == count { position.scrollTo(id: id, anchor: .center) }
-                }
+            guard view.children.contains(where: { $0.id == id }) else { return }
+            // all children have room: they are all in view already
+            if let g = scroll.geometry, Self.fits(g) {
+                position.scrollTo(edge: .bottom)
+                return
+            }
+            withAnimation {
+                position.scrollTo(id: id, anchor: .center)
+            } completion: {
+                // the way there was reckoned with the guessed heights of
+                // what was not drawn: once more, now that they are known
+                if view.scrollTarget.1 == count { position.scrollTo(id: id, anchor: .center) }
             }
         }
     }

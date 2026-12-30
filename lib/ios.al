@@ -89,7 +89,10 @@ extern fn ios_root() (r: i64)
 //                     (one scrolled up stays where it is); the events "top"
 //                     and "end" come when the person scrolls near one of
 //                     them (load what is older at "top"); ios_scroll_to
-//                     shows one of them.  Dragging it puts the keyboard
+//                     shows one of them.  Views that are fewer than the
+//                     room stand at its lower end, also when one comes as
+//                     the app comes back to the front, and there is
+//                     nothing to scroll.  Dragging it puts the keyboard
 //                     away, as dragging a scroll or a list does
 //   "bar"             a row at the bottom of the screen that it is in (the
 //                     root, a screen of ios_push), which stays above the
@@ -128,7 +131,9 @@ extern fn ios_new(kind: string) (r: i64)
 extern fn ios_add(parent: i64, v: i64)
 extern fn ios_insert(parent: i64, v: i64, before: i64)
 
-// Scroll the talk v until its view child is in sight (in the middle).
+// Scroll the talk v until its view child is in sight (in the middle, or
+// as near to it as the talk can scroll; a talk whose views all have room
+// does not scroll).
 extern fn ios_scroll_to(v: i64, child: i64)
 
 // The acts of v, one a line ("Reply\nCopy\nDelete"): a long press on v
@@ -217,9 +222,11 @@ extern fn ios_set_hint(v: i64, text: string)
 //                           (a one-time code), "url", "phone"
 //   "lines"                 of a field: "1 6", a field that grows from one
 //                           line to six as the person writes, then
-//                           scrolls; return is a new line in it, and
-//                           return with the command key of a keyboard is
-//                           "submit", as in an editor.  Of a text or a
+//                           scrolls; return is a new line in it, from any
+//                           keyboard, and return with the command key of a
+//                           keyboard is "submit", as in an editor.  While
+//                           a word is composed (Japanese), return takes it
+//                           over and nothing else.  Of a text or a
 //                           title: "1 2", at most two lines, then it ends
 //                           with "…"
 //   "edge"                  of a field, a secure field or an editor: "0",

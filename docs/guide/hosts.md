@@ -1126,11 +1126,18 @@ fn main() (r: i64) {
   follows the end while the end is in sight, also when the keyboard
   comes and goes; one that was scrolled up stays where it is. `top` and `end` come when the
   person scrolls near one of them; `ios_scroll_to(talk, v)` shows `v`.
+  Views that are fewer than the room stand at its lower end, above the
+  `bar`, and stay there when one comes as the app comes back to the
+  front; there is nothing to scroll then, and `ios_scroll_to` leaves
+  them where they are.
 - `bar`: a row at the bottom of the screen it is in (the root, or a screen
   of `ios_push`), above the keyboard. A `field` with the style `lines` =
   `"1 6"` grows from one line to six as the person writes, then scrolls;
-  return is a new line in it, so a button sends (and command-return on a
-  keyboard, the event `submit`).
+  return is a new line in it, from the keyboard on the screen and from one
+  with keys alike, so a button sends (and command-return on a keyboard
+  with keys, the event `submit`). While a word is being composed (in
+  Japanese, say), return takes the word over and nothing else; in a field
+  of one line too, where the next return is `submit`.
 - `ios_acts(v, "Reply\nCopy")`: acts on any view, shown on a long press,
   on a swipe of a row of a list, and offered by VoiceOver; `act` comes
   with the number in `ios_value(v)`.

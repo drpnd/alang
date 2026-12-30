@@ -502,6 +502,28 @@ public func test_video_sound(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CCh
     return AlangHost.give(text)
 }
 
+/// Where the scroll of a talk is, in points of the window: "offset top
+/// bottom content room from to" (contentOffset.y, the insets, the height
+/// of the content and of the scroll view, and where the scroll view is),
+/// of the highest scroll view that is not a field; "none" when there is
+/// none.
+@_cdecl("test_talk_place")
+public func test_talk_place() -> UnsafePointer<CChar>? {
+    var found: [UIScrollView] = []
+    func walk(_ v: UIView) {
+        if let s = v as? UIScrollView, !(v is UITextView) { found.append(s) }
+        v.subviews.forEach(walk)
+    }
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+        scene.windows.forEach(walk)
+    }
+    guard let s = found.max(by: { $0.bounds.height < $1.bounds.height }) else { return AlangHost.give("none") }
+    let frame = s.convert(s.bounds, to: nil)
+    let i = s.adjustedContentInset
+    func n(_ x: CGFloat) -> String { String(format: "%.1f", Double(x)) }
+    return AlangHost.give("\(n(s.contentOffset.y)) \(n(i.top)) \(n(i.bottom)) \(n(s.contentSize.height)) \(n(s.bounds.height)) \(n(frame.minY)) \(n(frame.maxY))")
+}
+
 @_cdecl("test_env")
 public func test_env(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
     AlangHost.give(ProcessInfo.processInfo.environment[AlangHost.string(name)] ?? "")
