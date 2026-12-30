@@ -751,12 +751,38 @@ fn st_part_name(path: [u8]) (r: i64) {
     mut r = q - nd - 1
 }
 
-// Map one part and read its header into the table.
+// The program stops with msg about the tensor of this name: a text of the
+// file, with no zero behind it, of which the first 200 bytes are shown.
+fn st_fail_name(name: [u8], msg: string) (r: i64) {
+    let n: i64 = name.len
+    if n > 200 {
+        mut n = 200
+    }
+    let t: [u8] = make([u8], n + 1)
+    let e: i64 = mem_copy(t, name[0..n])
+    mut r = fail_about(t.ptr, msg)
+}
+
+// Map one part and read its header into the table.  The header says
+// where the bytes of each tensor are, and a file may say any numbers:
+// they are in the file, behind the header.
 fn st_add_file(path: i64) (r: i64) {
     let hlen: i64 = st_map(path, 0)
+    let first: i64 = g_ntab
+    let data: i64 = g_st_map + 8 + hlen
+    let room: i64 = g_st_size - 8 - hlen
     mut g_st_parts = g_st_parts + 1
     mut g_st_bytes = g_st_bytes + g_st_size
-    mut r = parse_header(view([u8], g_st_map + 8, hlen), g_st_map + 8 + hlen)
+    mut r = parse_header(view([u8], g_st_map + 8, hlen), data)
+    for row in first..g_ntab {
+        let k: i64 = row * ST_WORDS
+        let off: i64 = g_tab[k + 2] - data
+        let n: i64 = g_tab[k + 3]
+        if n < 0 || off < 0 || off > room - n {
+            mut r = st_fail_name(st_name(k), ": a tensor lies outside the safetensors file (its data_offsets)")
+        }
+    }
+    mut r = g_ntab
 }
 
 // The size of the header of the file path, 0 when it cannot be opened;

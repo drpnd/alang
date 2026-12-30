@@ -80,6 +80,10 @@ const GK_LEN = 4        // a text: its bytes; a list: its items
 const GK_ITEM = 5       // a list: the type of its items
 
 const GG_MAX_DIMS = 4
+// The most layers that a file may say it has (ARCH.block_count): far above
+// any model, and few enough that a wrong number does not fill the memory
+// with the settings of layers that are not there.
+const GG_MAX_LAYERS = 4096
 
 let g_gguf: i64 = 0         // 1 when the model is a GGUF file
 let g_gg_kv: [i64]
@@ -142,6 +146,11 @@ fn gg_skip(p: i64, t: i64) (r: i64) {
         let it: i64 = gg_u(p, 4)
         let n: i64 = gg_u(p + 4, 8)
         mut r = p + 12
+        // a count above 2^63 is a negative number here, which would take
+        // the place backward and out of the file
+        if n < 0 {
+            mut e = fail("the GGUF file ends inside its header")
+        }
         if it == GGV_STR {
             let i: i64 = 0
             while i < n {
@@ -191,6 +200,7 @@ fn gg_find_arch(key: string) (r: i64) {
     mut n[g_gg_arch.len] = '.'
     mut e = mem_copy(n[g_gg_arch.len + 1..], k)
     mut r = gg_find(n.ptr)
+    mut e = __release(n.ptr, n.len)
 }
 
 // The number of type t at p as an i64 (a float cut toward zero).
@@ -603,7 +613,7 @@ fn gguf_read(path: i64, tensors: i64) (r: i64) {
         let k: i64 = i * ST_WORDS
         mut g_tab[k + 2] = g_tab[k + 2] + data
         if g_tab[k + 2] < data || g_tab[k + 2] + g_tab[k + 3] > g_gg_end {
-            mut r = fail_about(st_name(k).ptr, ": a tensor lies outside the GGUF file")
+            mut r = st_fail_name(st_name(k), ": a tensor lies outside the GGUF file")
         }
         mut i = i + 1
     }
@@ -619,7 +629,7 @@ fn gg_add_tensor(infos: [i64], i: i64, off: i64) (r: i64) {
     let nd: i64 = infos[i * 8 + 2]
     let gt: i64 = infos[i * 8 + 7]
     if nd == GG_MAX_DIMS && infos[i * 8 + 6] != 1 {
-        mut r = fail_about(name.ptr, ": a tensor of four dimensions is not read")
+        mut r = st_fail_name(name, ": a tensor of four dimensions is not read")
     }
     mut r = gg_hf_name(name)
     let t: i64 = g_ntab * ST_WORDS
@@ -630,7 +640,7 @@ fn gg_add_tensor(infos: [i64], i: i64, off: i64) (r: i64) {
     while d < nd {
         let v: i64 = infos[i * 8 + 3 + d]
         if v < 1 || v > 4294967296 || n > 1099511627776 / v {
-            mut r = fail_about(name.ptr, ": a tensor of the GGUF file is too large")
+            mut r = st_fail_name(name, ": a tensor of the GGUF file is too large")
         }
         mut n = n * v
         mut d = d + 1
@@ -639,7 +649,7 @@ fn gg_add_tensor(infos: [i64], i: i64, off: i64) (r: i64) {
     if ty != 0 {
         mut bytes = st_span(ty, n)
         if bytes < 0 || n % st_block(ty) != 0 || infos[i * 8 + 3] % st_block(ty) != 0 {
-            mut r = fail_about(name.ptr, ": its rows are no whole blocks of its type")
+            mut r = st_fail_name(name, ": its rows are no whole blocks of its type")
         }
     }
     mut g_tab[t] = gg_keep_name()
@@ -754,6 +764,9 @@ fn gg_config_common(b: *Buf) (r: i64) {
     let nl: i64 = gg_int("block_count", 1, 0)
     if nl < 1 {
         mut r = fail("the GGUF file does not say its number of layers (ARCH.block_count)")
+    }
+    if nl > GG_MAX_LAYERS {
+        mut r = fail("the GGUF file says a number of layers that no model has (ARCH.block_count)")
     }
     mut r = gg_put_int(b, "num_hidden_layers", nl)
     mut r = gg_put_int(b, "hidden_size", gg_int("embedding_length", 1, 0))

@@ -65,6 +65,12 @@ row at a time as floats from the file, whatever their type.
 `dfvm/ASSEMBLY.md`, "Blocks of GGUF files", defines the blocks and the
 products to the bit; NEON, SSE2 and AVX2 give the same bits.
 
+A model file comes from somewhere else, so the reader believes none of
+its numbers: a count, a length or the place of a tensor that does not
+fit the file ends the program with a message that says what is wrong,
+for a GGUF file and for the `data_offsets` of a safetensors file alike
+(`lib/tests/run.sh gguf` gives it hundreds of damaged files).
+
 The tokenizer is the `tokenizer.json` beside the file, or `--tokenizer
 FILE`, or else the one in the file's settings (`tokenizer.ggml.*`): the
 library writes it as a `tokenizer.json` (`gguf_tokenizer`), byte-level
