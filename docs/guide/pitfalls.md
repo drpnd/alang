@@ -231,6 +231,20 @@ each is an error with its line:
   the call (`load (os_open in load_rows) stays on the machine that starts
   the graph`): read there, and send the other host the data, numbers or a
   message, not a `Ref<T>`.
+- A node that needs what this machine lacks (`needs("a100")`, `needs(mlx)`
+  on Linux) ends the graph at its start when the program runs by itself:
+  `graph main: infer needs a100, which this machine lacks (it has
+  macos,aarch64,fuse,here)`. Run it on a
+  daemon that has it (`dfvmd --has a100`), set `ALANG_HAS` to try it
+  here, or choose at run time with `if host_has("mlx") { ... }`, which
+  does not count ([hosts that fit](distributed.md#hosts-that-fit-mac-and-linux-mlx-fuse)).
+- A graph with checkpoints refuses at its start a coroutine that keeps
+  something of its own from one value to the next (a count in a
+  variable), `stdin`, sockets, and `window_ms`, `timeout` and `debounce`;
+  the message names the node. Give the coroutine `state`, or use `scan`.
+  After a crash `sink("stdout")` prints again what it printed after the
+  last checkpoint; a sink of a file does not
+  ([checkpoints](concurrency.md#checkpoints-a-long-graph-that-goes-on-after-a-crash)).
 - A loop of edges waits for ever from the start unless one of its edges
   starts with a value: `chan<i64>(1, first: [0])`, or `delay(0)` on the
   chain ([loops](concurrency.md#loops-edges-that-start-with-values)).
@@ -301,7 +315,10 @@ each is an error with its line:
 - The web has one thread, no sockets, no `__syscall`, no vector builtins
   or `kernel fn`, and files in memory ([hosts](hosts.md#the-web)).
 - `--libc` is macOS only; iOS always uses it. `__syscall` numbers belong to
-  one system: prefer the named builtins and `lib/`.
+  one system, and the compiler warns about a `__syscall` unless its
+  function says `needs(linux)` (or the system it is for) or the call is
+  in an `if` of `__target_os()`: prefer the named builtins
+  (`__os_kill`, `__os_fstat`, ...) and `lib/`.
 - x86-64 builds use AVX2 when the processor has it (`--simd=auto`); there
   is no AVX-512. macOS on x86-64 is not a target.
 

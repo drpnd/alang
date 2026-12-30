@@ -668,7 +668,11 @@ graphs, `spawn` for servers, a node that keeps a state for each key, and
 the coroutines, channels and threads underneath, which a program can use
 by itself: `select { v <- a => ..., w <- b => ..., after(100) => ... }`
 waits for the first of several channels, or for the time
-([select](concurrency.md#waiting-for-several-channels-select)).
+([select](concurrency.md#waiting-for-several-channels-select)). A graph
+that runs for hours keeps its state in a file with one line,
+`let k: i64 = graph_checkpoint("file:run.ck", 60)`, and its program goes
+on from there when it is started again after a crash
+([checkpoints](concurrency.md#checkpoints-a-long-graph-that-goes-on-after-a-crash)).
 
 ## 9. Other systems and the web
 
@@ -697,23 +701,39 @@ fn main() {
 }
 ```
 
-```bash
-mkdir -p site && parser button.al button.dfasm && dfvm-as button.dfasm site/app.wasm --exec --target=web
-cp "$ALANG_HOME"/web/alang.js "$ALANG_HOME"/web/page.js site/
+The page names its program and holds no script of its own:
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Button</title></head>
+<body>
+<script type="module" src="start.js" data-program="button.wasm"></script>
+</body>
+</html>
 ```
 
-[Web, iOS and C](hosts.md#a-page) has the `index.html` that starts
-`app.wasm` from `page.js`, iOS apps with Swift, and programs that call C
-or are called by it.
+`web/alang-web.sh` compiles the program, copies the scripts of `web/`
+that the page needs and the page itself, and lists every file with its
+hash in `files.json`; `web/serve.py` serves the folder:
+
+```bash
+"$ALANG_HOME"/web/alang-web.sh button.al site --page index.html
+python3 "$ALANG_HOME"/web/serve.py site 8000      # then open http://localhost:8000
+```
+
+[Web, iOS and C](hosts.md#a-page) has the rest of a page (workers, the
+service worker for a site without a network, the camera, files, video),
+iOS apps with Swift, and programs that call C or are called by it.
 
 ## 10. A language model on your Mac
 
 `lib/llm` runs a language model as Hugging Face publishes it, on every
 core of the CPU, or on the GPU of a Mac with Apple silicon through MLX:
-Gemma 4, Qwen 3.5, GLM, Llama and others. `examples/llm/llm.al`, the
-program for all of them, is three imports and a name. Build it and fetch
-a model; Gemma 4 E4B-it is 16 GB of files and takes 4.9 GiB of memory
-when it runs:
+Gemma 4, Qwen 3.5, GLM, Llama, Muse Glimmer and others.
+`examples/llm/llm.al`, the program for all of them, is three imports and
+a name. Build it and fetch a model; Gemma 4 E4B-it is 16 GB of files and
+takes 4.9 GiB of memory when it runs:
 
 ```bash
 bash "$ALANG_HOME/tools/mlx/install.sh"              # once, for the GPU: MLX into ~/.alang/mlx
@@ -755,7 +775,7 @@ A whole file goes into one message between `"""` marks, and
 > Run `bash docs/guide/install.sh` again.
 ```
 
-On an M5 Max the GPU reads the 11,800 tokens or so of that page in 9 s
+On an M5 Max the GPU reads the 11,400 tokens or so of that page in 9 s
 and then writes 40 tokens a second; a prompt of 131,000 tokens takes
 165 s.
 
@@ -786,7 +806,11 @@ bash "$ALANG_HOME/tools/cuda/build.sh"                 # once: ~/.alang/bin/alan
   files and `tokenizer.json`, or a name in the store of this machine,
   `store:models/gemma4-e4b-it`, which `dfvm-store put --link FOLDER
   --name models/gemma4-e4b-it` makes without a second copy
-  ([the store](libraries.md#the-store-objects-and-names)).
+  ([the store](libraries.md#the-store-objects-and-names)). It may also
+  be one GGUF file of llama.cpp, Gemma 4's or Muse Glimmer's, whose
+  blocks of 4 to 8 bits a weight are multiplied where they lie: Google's
+  `gemma-4-E4B_q4_0-it.gguf` is 5.2 GB and needs about as much memory
+  ([a model](../../examples/llm/README.md#a-model)).
 - A conversation has room for 4096 positions; `--max-pos 131072` gives
   Gemma 4 all of its context. The cache of keys and values is bf16 and
   E4B's takes 2 GiB at that length, beside the 4.9 GiB of its 8-bit
@@ -816,20 +840,22 @@ memory, the options and the tests; `examples/llm/gemma4/` has
 | find the library for a task | [the map of `lib/`](../../lib/README.md), [libraries](libraries.md) |
 | read a line on the terminal with the keys of a shell, for a chat or a prompt | [the terminal](libraries.md#the-terminal-a-line-with-keys) |
 | use coroutines, channels, threads and graphs | [concurrency](concurrency.md) |
-| wait for several channels; join, window and time the values of a graph; keep a graph going past a failure | [select](concurrency.md#waiting-for-several-channels-select), [joins, windows and time](concurrency.md#joins-windows-and-time), [when a node fails](concurrency.md#when-a-node-fails) |
+| wait for several channels; join, window and time the values of a graph; keep a graph going past a failure, or after a crash from its checkpoint | [select](concurrency.md#waiting-for-several-channels-select), [joins, windows and time](concurrency.md#joins-windows-and-time), [when a node fails](concurrency.md#when-a-node-fails), [checkpoints](concurrency.md#checkpoints-a-long-graph-that-goes-on-after-a-crash) |
 | read JSON, serve and fetch HTTP, TLS, hashes and passwords (Argon2id) | [libraries](libraries.md) |
 | sign people in with passkeys (WebAuthn) or one-time passwords (TOTP) | [passkeys](libraries.md#passkeys), [on a page and in an app](hosts.md#passkeys-on-a-page), [one-time passwords](libraries.md#one-time-passwords), [examples/passkey](../../examples/passkey/README.md) |
 | send mail, UDP and QUIC, a page or an app that talks to a server | [mail](libraries.md#mail), [networks](libraries.md#networks), [QUIC](libraries.md#quic), [pages and apps](libraries.md#pages-and-apps), [examples/net](../../examples/net/README.md) |
+| build an app for an iPhone or a browser: a conversation, the camera and pictures, files, the position, video, secrets in the Keychain, a site that works without a network | [iOS](hosts.md#ios), [a conversation](hosts.md#a-conversation), [the camera and pictures](hosts.md#the-camera-and-pictures), [secrets](hosts.md#secrets-the-person-and-files-out-of-backups), [a page without a script of its own](hosts.md#a-page-without-a-script-of-its-own), [the service worker](hosts.md#the-service-worker-no-network-releases-pushes), [a program in a worker](hosts.md#a-program-in-a-worker) |
 | put an iOS app on TestFlight and the App Store | [TestFlight and the App Store](hosts.md#testflight-and-the-app-store) |
 | read a mailbox (IMAP), take a mail apart (MIME), check its sender (SPF, DKIM, DMARC), sign the mail that goes out | [IMAP](libraries.md#reading-a-mailbox-imap), [MIME](libraries.md#a-mail-and-its-parts-mime), [the checks of a mail's sender](libraries.md#the-checks-of-a-mails-sender) |
 | run a mail server: SMTP and IMAP over Maildirs, the users in LDAP | [serving mailboxes](libraries.md#serving-mailboxes-imap), [mailboxes on the disk](libraries.md#mailboxes-on-the-disk-mbox-maildir-mh), [LDAP](libraries.md#directories-ldap), [examples/mail](../../examples/mail/README.md) |
 | ask a language model, give it tools, put it in front of people | [agents and bots](libraries.md#agents-and-bots), [examples/agent](../../examples/agent/README.md) |
 | let a model read a mailbox, summarize the mail and keep the list of what it asks | [an agent that reads mail](libraries.md#an-agent-that-reads-mail), [examples/mailagent](../../examples/mailagent/README.md) |
-| run a language model on the CPU or Apple's GPU (Gemma 4, GLM, DeepSeek, Llama, Qwen, Qwen 3.5), with Gemma 4's 128K positions of context | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
+| run a language model on the CPU, Apple's GPU or an NVIDIA GPU (Gemma 4, GLM, DeepSeek, Llama, Qwen, Qwen 3.5, Muse Glimmer), from its safetensors or a GGUF file, with Gemma 4's 128K positions of context | [language models](libraries.md#language-models), [examples/llm](../../examples/llm/README.md) |
 | compute with arrays on Apple's GPU, write kernels of Metal | [MLX and Metal](libraries.md#apples-gpu-mlx-and-metal), [examples/mlx](../../examples/mlx/README.md) |
+| use an NVIDIA GPU on Linux: its memory and kernels of PTX | [CUDA](libraries.md#nvidias-gpus-cuda), [examples/cuda](../../examples/cuda/README.md) |
 | answer for a tree of files that the kernel mounts | [file systems in user space](libraries.md#file-systems-in-user-space-fuse), [examples/fuse](../../examples/fuse/README.md) |
 | keep data as objects named by their hash, remember the calls of a graph (`memo`, also on other hosts, kept on the machine that starts the graph) | [the store](libraries.md#the-store-objects-and-names), [the store in a graph](libraries.md#the-store-in-a-graph-sources-sinks-and-memo), [examples/store](../../examples/store/README.md), [the store stays here](distributed.md#the-store-stays-here) |
-| run graphs over several machines with `dfvmd`, in a network of daemons with certificates and names of the store that all of them share | [install](install.md#dfvmd-first-start), [an overlay network](install.md#dfvmd-an-overlay-network-with-certificates), [distributed graphs](distributed.md) |
+| run graphs over several machines with `dfvmd`, each node on a host that has what it needs (a Mac for MLX, Linux, a label of your own), in a network of daemons with certificates | [install](install.md#dfvmd-first-start), [an overlay network](install.md#dfvmd-an-overlay-network-with-certificates), [distributed graphs](distributed.md), [hosts that fit](distributed.md#hosts-that-fit-mac-and-linux-mlx-fuse) |
 | find a crash, time a program, see where the time goes, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [where the time goes](debugging.md#where-the-time-goes), [testing](debugging.md#testing-a-program) |
 
 These pages are also built as HTML, with a menu and a search:
