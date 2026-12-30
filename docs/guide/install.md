@@ -199,11 +199,11 @@ the standby speak to each other in ways that only their own version
 knows, and a graph does not run with an older daemon among them. After an
 update that changes `dfvm/daemon`, run `install.sh` on every machine and
 start every `dfvmd` again, with `dfvm-control` and the relays of an
-overlay network. The update of 2026-12-28 (`6c843095`, step 4 of the
-object store) is one: who has an object and the copies of what a group
-makes are new messages between daemons, the state that a standby gets
-has version 2, and the daemons of an overlay network show their
-certificates on the connection for objects (`dfvm-o2`).
+overlay network. The updates of 2026-12-29 are such updates: a node
+says what its host must have (`needs`, checked by each daemon), the
+daemons of a graph take checkpoints together, and the store left the
+daemons (`c7fb48b5`): `dfvmd` serves no objects, names or records of the
+memo table any more, and the state that a standby gets has version 3.
 
 ## Checking an install
 

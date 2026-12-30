@@ -12,6 +12,7 @@ parser src/main.al build/app.dfasm      # alang -> DFVM assembly (run from the p
 dfvm-as build/app.dfasm build/app --exec                        # this machine
 dfvm-as build/app.dfasm build/app --exec --target=linux --x86-64   # Linux; also --aarch64, --target=freebsd
 dfvm-as build/app.dfasm app.wasm --exec --target=web            # WebAssembly
+$ALANG_HOME/web/alang-web.sh src/main.al site --page index.html  # a site: the program, the scripts of web/, files.json
 dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
 ```
 
@@ -195,7 +196,8 @@ one argument
 ## Libraries (`lib/`)
 
 `os`, `str`, `time` and `sys` (files, strings, clocks, random bytes: the
-names over the `__` builtins), `buf` (growing buffers), `lineedit` (a
+names over the `__` builtins; `time_zone_minutes(s)`, the time of the
+device's place), `buf` (growing buffers), `lineedit` (a
 line from the terminal with the keys of a shell: `ed.read("> ")`, texts
 of several lines, Ctrl-C that stops an answer; `term` below it), `vec`, `map`,
 `set` (lists, hash maps, sets, with methods), `json` (parse to a tape,
@@ -243,8 +245,12 @@ model on the CPU, on Apple's GPU with `--backend mlx`, or on an NVIDIA
 GPU with `--backend cuda`, from its safetensors or GGUF file; a cache of bf16, Gemma 4's 128K positions with
 `--max-pos 131072`), `mlx` (arrays and kernels of Metal on Apple's GPU, built
 by `tools/mlx/build.sh`), `cuda` (memory and kernels of PTX on an NVIDIA
-GPU, through the relay of `tools/cuda`), `kernels` (vector kernels); `web` (page),
-`ios` (screen).
+GPU, through the relay of `tools/cuda`), `kernels` (vector kernels); `web` (page:
+elements, events, requests, files, the camera, video, passkeys, the
+service worker), `web_worker` (a program in a worker of the page, which
+may wait), `ios` (screen: views, a conversation, the camera and
+pictures, files, video, the position, secrets of the Keychain,
+addresses that open the app; `ios_main(f)` from any thread).
 No fixed number of digits for floats: [libraries](libraries.md).
 `lib/README.md` is the map of every file of `lib/`.
 
@@ -266,6 +272,9 @@ No fixed number of digits for floats: [libraries](libraries.md).
 | patterns, `if let`, `let else`; methods; `format` | [patterns](language.md#patterns), [methods](language.md#methods), [formatting](language.md#formatting) |
 | lists, maps, sets | [libraries](libraries.md#lists-maps-and-sets) |
 | `select`; joins, windows, time, failures and state in graphs | [select](concurrency.md#waiting-for-several-channels-select), [graphs](concurrency.md#joins-windows-and-time) |
+| a long graph that goes on after a crash | [checkpoints](concurrency.md#checkpoints-a-long-graph-that-goes-on-after-a-crash), [over several daemons](distributed.md#checkpoints-a-graph-that-goes-on-after-a-crash) |
+| nodes on the hosts that have what they need (`needs`), Mac and Linux in one graph | [hosts that fit](distributed.md#hosts-that-fit-mac-and-linux-mlx-fuse) |
+| an app for a browser or an iPhone: a site without a network, a worker, a conversation, the camera, files, video, secrets | [a page](hosts.md#a-page), [the service worker](hosts.md#the-service-worker-no-network-releases-pushes), [a program in a worker](hosts.md#a-program-in-a-worker), [iOS](hosts.md#ios), [a conversation](hosts.md#a-conversation), [the camera and pictures](hosts.md#the-camera-and-pictures), [secrets](hosts.md#secrets-the-person-and-files-out-of-backups) |
 | mail: SMTP, IMAP, MIME, SPF, DKIM, DMARC | [mail](libraries.md#mail) |
 | errors, crashes, tests (`test fn`, `parser --test`), timing, `--graph-stats`, `--graph-record` | [debugging](debugging.md) |
 | servers and clients to start from | [network examples](../../examples/net/README.md) |

@@ -176,77 +176,118 @@ func alangMakeVideo(
         default: return .up
         }
     }()
+    /// The next picture of the reader, upright, sized and through the
+    /// program; nil at the end; false when no buffer was made.
+    func nextPicture() -> (ok: Bool, buffer: CVPixelBuffer?, time: CMTime) {
+        while let sample = videoOut.copyNextSampleBuffer() {
+            guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
+            let time = CMSampleBufferGetPresentationTimeStamp(sample)
+            var image = CIImage(cvPixelBuffer: pixels).oriented(orientation)
+            image = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / image.extent.width,
+                y: CGFloat(h) / image.extent.height))
+            var made: CVPixelBuffer?
+            guard let pool = adaptor.pixelBufferPool,
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made
+            else { return (false, nil, time) }
+            context.render(image, to: buffer)
+            if AlangHost.frameFn != 0 {
+                // the frame through the program, as RGBA
+                CVPixelBufferLockBaseAddress(buffer, [])
+                let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+                let row = CVPixelBufferGetBytesPerRow(buffer)
+                for y in 0..<h {
+                    let p = base + y * row, q = rgba + y * w * 4
+                    for x in 0..<w {
+                        q[4 * x] = p[4 * x + 2]
+                        q[4 * x + 1] = p[4 * x + 1]
+                        q[4 * x + 2] = p[4 * x]
+                        q[4 * x + 3] = 255
+                    }
+                }
+                AlangHost.frame = rgba
+                AlangHost.frameWidth = w
+                AlangHost.frameHeight = h
+                ios_call(AlangHost.frameFn, Int64((CMTimeGetSeconds(time) - start) * 1000))
+                AlangHost.frame = nil
+                for y in 0..<h {
+                    let p = base + y * row, q = rgba + y * w * 4
+                    for x in 0..<w {
+                        p[4 * x] = q[4 * x + 2]
+                        p[4 * x + 1] = q[4 * x + 1]
+                        p[4 * x + 2] = q[4 * x]
+                        p[4 * x + 3] = 255
+                    }
+                }
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+            }
+            return (true, buffer, time)
+        }
+        return (true, nil, .invalid)
+    }
+
+    // The pictures and the sound side by side: the writer keeps its two
+    // inputs close in time, and an input that is ahead is not ready until
+    // the other one has caught up.  So the next picture and the next sound
+    // wait here, and each goes to its input when that one is ready, the
+    // earlier one first.  Nothing is appended to an input that is not
+    // ready, and after each wait it is asked again whether the video was
+    // stopped and whether the writer still writes (on a phone it may fail
+    // when the app goes to the back).
+    var picture: CVPixelBuffer?
+    var pictureTime = CMTime.invalid
+    var picturesEnd = false
+    var sound: CMSampleBuffer?
+    var soundEnd = audioIn == nil
     var done = 0.0
     var ok = true
-    while ok, !maker.isStopped, let sample = videoOut.copyNextSampleBuffer() {
-        guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
-        let time = CMSampleBufferGetPresentationTimeStamp(sample)
-        var image = CIImage(cvPixelBuffer: pixels).oriented(orientation)
-        image = image.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / image.extent.width,
-            y: CGFloat(h) / image.extent.height))
-        while !videoIn.isReadyForMoreMediaData && !maker.isStopped { usleep(2000) }
-        guard let pool = adaptor.pixelBufferPool else {
+    while ok {
+        if maker.isStopped || writer.status != .writing {
             ok = false
             break
         }
-        var made: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-        guard let buffer = made else {
-            ok = false
-            break
-        }
-        context.render(image, to: buffer)
-        if AlangHost.frameFn != 0 {
-            // the frame through the program, as RGBA
-            CVPixelBufferLockBaseAddress(buffer, [])
-            let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-            let row = CVPixelBufferGetBytesPerRow(buffer)
-            for y in 0..<h {
-                let p = base + y * row, q = rgba + y * w * 4
-                for x in 0..<w {
-                    q[4 * x] = p[4 * x + 2]
-                    q[4 * x + 1] = p[4 * x + 1]
-                    q[4 * x + 2] = p[4 * x]
-                    q[4 * x + 3] = 255
-                }
+        if picture == nil && !picturesEnd {
+            let next = nextPicture()
+            ok = next.ok
+            picture = next.buffer
+            pictureTime = next.time
+            if ok && picture == nil {
+                picturesEnd = true
+                videoIn.markAsFinished()
             }
-            AlangHost.frame = rgba
-            AlangHost.frameWidth = w
-            AlangHost.frameHeight = h
-            ios_call(AlangHost.frameFn, Int64((CMTimeGetSeconds(time) - start) * 1000))
-            AlangHost.frame = nil
-            for y in 0..<h {
-                let p = base + y * row, q = rgba + y * w * 4
-                for x in 0..<w {
-                    p[4 * x] = q[4 * x + 2]
-                    p[4 * x + 1] = q[4 * x + 1]
-                    p[4 * x + 2] = q[4 * x]
-                    p[4 * x + 3] = 255
-                }
-            }
-            CVPixelBufferUnlockBaseAddress(buffer, [])
+            continue
         }
-        ok = adaptor.append(buffer, withPresentationTime: time)
-        let now = (CMTimeGetSeconds(time) - start) / seconds
-        if now - done >= 0.01 {
-            done = now
-            let f = AlangHost.progressFn
-            if f != 0 { DispatchQueue.main.async { ios_call(f, Int64(min(now, 1) * 1000)) } }
+        if sound == nil && !soundEnd, let audioOut, let audioIn {
+            sound = audioOut.copyNextSampleBuffer()
+            if sound == nil {
+                soundEnd = true
+                audioIn.markAsFinished()
+            }
+            continue
+        }
+        if picturesEnd && soundEnd { break }
+        let pictureReady = picture != nil && videoIn.isReadyForMoreMediaData
+        let soundReady = sound != nil && audioIn?.isReadyForMoreMediaData == true
+        if let buffer = picture, pictureReady,
+            !soundReady || CMTimeCompare(pictureTime, CMSampleBufferGetPresentationTimeStamp(sound!)) <= 0
+        {
+            ok = adaptor.append(buffer, withPresentationTime: pictureTime)
+            picture = nil
+            let now = (CMTimeGetSeconds(pictureTime) - start) / seconds
+            if now - done >= 0.01 {
+                done = now
+                let f = AlangHost.progressFn
+                if f != 0 { DispatchQueue.main.async { ios_call(f, Int64(min(now, 1) * 1000)) } }
+            }
+        } else if let sample = sound, soundReady, let audioIn {
+            ok = audioIn.append(sample)
+            sound = nil
+        } else {
+            usleep(2000)
         }
     }
-    videoIn.markAsFinished()
-    if ok, !maker.isStopped, let audioOut, let audioIn {
-        while let sample = audioOut.copyNextSampleBuffer(), !maker.isStopped {
-            while !audioIn.isReadyForMoreMediaData && !maker.isStopped { usleep(2000) }
-            if !audioIn.append(sample) { break }
-        }
-        audioIn.markAsFinished()
-    } else {
-        audioIn?.markAsFinished()
-    }
-    if maker.isStopped || !ok || reader.status == .failed {
+    if !ok || maker.isStopped || reader.status == .failed || writer.status != .writing {
         reader.cancelReading()
-        writer.cancelWriting()
+        if writer.status == .writing { writer.cancelWriting() }
         try? FileManager.default.removeItem(at: out)
         return false
     }
@@ -277,7 +318,11 @@ public func ios_video_make(
         done.wait()
         DispatchQueue.main.async {
             AlangHost.making = nil
-            ios_call(f, made ? 1 : 0)
+            // a stop that came before this answer (from the progress, say,
+            // which came before it on this thread): 0, and no file
+            let whole = made && !maker.isStopped
+            if made && !whole { try? FileManager.default.removeItem(at: out) }
+            ios_call(f, whole ? 1 : 0)
         }
     }
 }

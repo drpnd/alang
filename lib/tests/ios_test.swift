@@ -8,6 +8,8 @@
 //   test_color(text)   a color as AlangColor reads it
 //   test_font(text)    a font as AlangFont reads it
 //   test_env(name)     a variable of the environment, "" for none
+//   test_repeat_video(path, times, out), test_video_sound(path)   a long
+//                      video with sound, and what is in a video's sound
 //   test_passkey_options(kind, json)   the options as Passkey.swift reads
 //                      them, one line
 //   test_passkey_registration(...), test_passkey_assertion(...)   the JSON
@@ -407,6 +409,94 @@ public func test_video_info(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CCha
         }
         text = "\(Int(size.width)) \(Int(size.height)) \(Int((CMTimeGetSeconds(length) * 1000).rounded())) \(red)"
         done.signal()
+    }
+    done.wait()
+    return AlangHost.give(text)
+}
+
+/// The video at path times times in a row, as QuickTime at out (its samples
+/// as they are): a long video with sound from a short one.
+@_cdecl("test_repeat_video")
+public func test_repeat_video(_ path: UnsafePointer<CChar>?, _ times: Int64, _ out: UnsafePointer<CChar>?) -> Bool {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: AlangHost.string(path)))
+    let to = URL(fileURLWithPath: AlangHost.string(out))
+    try? FileManager.default.removeItem(at: to)
+    let done = DispatchSemaphore(value: 0)
+    var ok = false
+    Task.detached {
+        defer { done.signal() }
+        guard let length = try? await asset.load(.duration) else { return }
+        let all = AVMutableComposition()
+        for k in 0..<Int(times) {
+            let at = CMTimeMultiply(length, multiplier: Int32(k))
+            guard (try? await all.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: asset, at: at))
+                != nil
+            else { return }
+        }
+        guard let export = AVAssetExportSession(asset: all, presetName: AVAssetExportPresetPassthrough) else { return }
+        ok = (try? await export.export(to: to, as: .mov)) != nil
+    }
+    done.wait()
+    return ok
+}
+
+/// "video_ms frames sound_ms clicks first_ms last_ms" of the video at
+/// path: the length of its picture and how many there are, the length of
+/// its sound (-1: it has none), and the clicks in its sound (a start above
+/// 0.3 after 200 ms of quiet), how many and when the first and the last one
+/// began.
+@_cdecl("test_video_sound")
+public func test_video_sound(_ path: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: AlangHost.string(path)))
+    let done = DispatchSemaphore(value: 0)
+    var text = "none"
+    Task.detached {
+        defer { done.signal() }
+        guard let video = try? await asset.loadTracks(withMediaType: .video).first,
+            let range = try? await video.load(.timeRange), let reader = try? AVAssetReader(asset: asset)
+        else { return }
+        let ms = { (t: CMTime) in Int((CMTimeGetSeconds(t) * 1000).rounded()) }
+        let pictures = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        reader.add(pictures)
+        var sound: AVAssetReaderTrackOutput?
+        var soundMs = -1
+        if let audio = try? await asset.loadTracks(withMediaType: .audio).first,
+            let r = try? await audio.load(.timeRange)
+        {
+            soundMs = ms(r.duration)
+            let o = AVAssetReaderTrackOutput(track: audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+            ])
+            reader.add(o)
+            sound = o
+        }
+        guard reader.startReading() else { return }
+        var frames = 0
+        while let s = pictures.copyNextSampleBuffer() {
+            if CMSampleBufferGetNumSamples(s) > 0 { frames += 1 }
+        }
+        var clicks: [Int] = []
+        var loudAt = -1.0
+        while let sound, let s = sound.copyNextSampleBuffer() {
+            guard let format = CMSampleBufferGetFormatDescription(s),
+                let d = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+                let block = CMSampleBufferGetDataBuffer(s)
+            else { continue }
+            let channels = Int(d.mChannelsPerFrame)
+            let n = CMSampleBufferGetNumSamples(s)
+            var data = [Float](repeating: 0, count: n * channels)
+            guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: n * channels * 4, destination: &data)
+                == kCMBlockBufferNoErr
+            else { continue }
+            let t0 = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s))
+            for i in 0..<n where abs(data[i * channels]) > 0.3 {
+                let t = t0 + Double(i) / d.mSampleRate
+                if loudAt < 0 || t - loudAt > 0.2 { clicks.append(Int((t * 1000).rounded())) }
+                loudAt = t
+            }
+        }
+        text = "\(ms(range.duration)) \(frames) \(soundMs) \(clicks.count) \(clicks.first ?? -1) \(clicks.last ?? -1)"
     }
     done.wait()
     return AlangHost.give(text)
