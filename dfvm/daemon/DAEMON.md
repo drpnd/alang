@@ -462,6 +462,13 @@ lost host again after 1, 2, 4 and up to 30 seconds (a try that fails is
 another line `lost`), and a page may come back with its key. A host that is
 back gets work like any other.
 
+A host of a group that cannot be reached when the graph starts is a lost
+host from the beginning. The graph does not wait for the word of it: it
+starts when one host of the group is ready, so the line `lost` of such a
+host comes before `started` when its machine refuses the connection at
+once, and after it when the refusal is late or the machine does not answer
+at all (the hub gives a connection ten seconds).
+
 | | |
 |---|---|
 | Lost, and the graph goes on | the connection of a daemon or a page ends; 20 seconds without a sign of life (`--silence`); a daemon that cannot be reached; a process that is ended from outside, by `SIGKILL` (also when the system has no memory left), `SIGTERM`, `SIGINT` or `SIGHUP` |

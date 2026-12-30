@@ -181,9 +181,14 @@ try:
     quiet('no host of a group is left')
 
     # --- hosts that are not there at the start ---
+    # The graph starts when one host of each group is ready: it does not
+    # wait to hear that the other one cannot be reached.  The line that
+    # says so mostly comes first on one machine, where the connection is
+    # refused at once, but it may come after 'started' as well (a refusal
+    # that is late on a busy machine; a machine that does not answer).
     g = Moving([b.place, 'here'], args=(200, 2, 1, 20))
-    g.until(lambda l: l.get('started'))
-    check('a host that is not there at first', g.lost('workers[0]'), g.lines[1:])
+    l = g.until(lambda l: g.lost('workers[0]') and any(x.get('started') for x in g.lines))
+    check('a host that is not there at first', l, g.lines[1:])
     b.start()
     g.all()
     check('it is there later', g.out == right(200) and g.ready('workers[0]') == 1, g.lines[1:])
