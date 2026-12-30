@@ -89,6 +89,148 @@ fn ck_text(b: *Buf, p: i64, n: i64) (r: i64) {
     mut r = buf_bytes(b, p, n)
 }
 
+// Behind the text at at (4 bytes its length, and its bytes), or 0 when it
+// does not end before end.
+fn ck_past(at: i64, end: i64) (r: i64) {
+    mut r = 0
+    if end - at >= 4 {
+        if ck_get32(at) <= end - at - 4 {
+            mut r = at + 4 + ck_get32(at)
+        }
+    }
+}
+
+// 1 when the n bytes at p are values as the queue of an edge has them,
+// count of them: a word (with the length of a message in its lower half,
+// when msgs is 1) and the bytes, in whole words.
+fn ck_queue_whole(p: i64, n: i64, count: i64, msgs: i64) (r: i64) {
+    let at: i64 = 0
+    let k: i64 = 0
+    mut r = 1
+    while at < n && r == 1 {
+        let len: i64 = 8
+        if n - at < 8 {
+            mut r = 0
+        } else {
+            if msgs == 1 {
+                mut len = ((__mem_load(p + at) & 4294967295) + 7) / 8 * 8
+            }
+            if len > n - at - 8 {
+                mut r = 0
+            }
+        }
+        mut at = at + 8 + len
+        mut k = k + 1
+    }
+    if k != count {
+        mut r = 0
+    }
+}
+
+// 1 when what a part kept (the payload of its frame Y, n bytes at p) is
+// whole as far as the hub reads it: its entries end where it ends, and
+// the values of an entry 'R' or 'W' (what came over an edge between hosts,
+// and what was to go) lie in their entry, a word each on an edge of words.
+fn ck_kept_whole(g: *Graph, p: i64, n: i64) (r: i64) {
+    let end: i64 = p + n
+    let at: i64 = p + 8
+    let k: i64 = 0
+    mut r = 1
+    if n < 8 {
+        mut r = 0
+    }
+    while r == 1 && k < ck_get32(p + 4) {
+        if end - at < 16 {
+            mut r = 0
+        } else if ck_get32(at + 12) > end - at - 16 {
+            mut r = 0
+        } else {
+            let kind: i64 = __byte_load(at, 0)
+            let e: i64 = ck_get32(at + 4)
+            let last: i64 = at + 16 + ck_get32(at + 12)
+            if (kind == 'R' || kind == 'W') && e < g.nedges {
+                let v: i64 = at + 16
+                let j: i64 = 0
+                while r == 1 && j < ck_get32(at + 8) {
+                    let next: i64 = ck_past(v, last)
+                    if next == 0 {
+                        mut r = 0
+                    } else if edge_of(g, e).msgs != 1 && next - v != 12 {
+                        // (a word: its length, 8, and its 8 bytes)
+                        mut r = 0
+                    }
+                    mut v = next
+                    mut j = j + 1
+                }
+            }
+            mut at = last
+        }
+        mut k = k + 1
+    }
+}
+
+// 1 when the checkpoint of n bytes at p is whole: every length and every
+// count in it is one of this file, of the edges of the graph g and of
+// what their queues hold.  A file is the daemon's own, but what the parts
+// kept came from other daemons, and all of it is read with these lengths
+// when the graph goes on (hub_ck_queues, ck_into_queue, hub_pop).
+fn ck_whole(g: *Graph, p: i64, n: i64) (r: i64) {
+    let end: i64 = p + n
+    let at: i64 = ck_past(p + 16, end)
+    let i: i64 = 0
+    mut r = 1
+    if at != 0 {
+        mut at = ck_past(at, end)
+    }
+    // the edges: as many as the graph has, and their queues
+    if at == 0 || end - at < 4 {
+        mut r = 0
+    } else if ck_get32(at) != g.nedges {
+        mut r = 0
+    }
+    mut at = at + 4
+    while r == 1 && i < g.nedges {
+        if end - at < 16 {
+            mut r = 0
+        } else {
+            let bytes: i64 = __mem_load(at + 8)
+            if bytes < 0 || bytes > end - at - 16 {
+                mut r = 0
+            } else {
+                mut r = ck_queue_whole(at + 16, bytes, __mem_load(at), edge_of(g, i).msgs)
+                mut at = at + 16 + bytes
+            }
+        }
+        mut i = i + 1
+    }
+    // the parts: the name of each and what it kept
+    if r == 1 && end - at < 4 {
+        mut r = 0
+    }
+    if r == 1 {
+        let parts: i64 = ck_get32(at)
+        mut at = at + 4
+        mut i = 0
+        while r == 1 && i < parts {
+            let kept: i64 = ck_past(at, end)
+            if kept == 0 {
+                mut r = 0
+            } else {
+                mut at = ck_past(kept, end)
+                if at == 0 {
+                    mut r = 0
+                } else if at - kept > 4 {
+                    mut r = ck_kept_whole(g, kept + 4, at - kept - 4)
+                }
+            }
+            mut i = i + 1
+        }
+    }
+    if r == 1 && at != end {
+        mut r = 0
+    }
+}
+
 // The request asks for checkpoints: "checkpoint": NAME, "every": SECONDS.
 // 1 when that is right (and the checkpoint that is there, if any, is of
 // this graph and these arguments), else 0 with the answer sent.
@@ -174,11 +316,16 @@ fn hub_ck_read(g: *Graph, c: *Http) (r: i64) {
         if ok == 1 {
             // the description, then the arguments
             let at: i64 = p + 16
+            let args_at: i64 = ck_past(at, p + buf_len(b))
             let n: i64 = ck_get32(at)
-            if hub_same(view([u8], at + 4, n), buf_view(&g.desc)) == 0 {
+            if args_at == 0 {
+                mut ok = 0
+            } else if hub_same(view([u8], at + 4, n), buf_view(&g.desc)) == 0 {
                 mut ok = 2
+            } else if ck_past(args_at, p + buf_len(b)) == 0 {
+                mut ok = 0
             } else {
-                mut at = at + 4 + n
+                mut at = args_at
                 let a: *Buf = make(Buf)
                 mut e = buf_init(a, 256)
                 mut e = ck_args_text(a, g.args)
@@ -188,6 +335,10 @@ fn hub_ck_read(g: *Graph, c: *Http) (r: i64) {
                 mut e = buf_free(a)
                 free(a)
             }
+        }
+        // of this graph and these arguments: every length in it is right
+        if ok == 1 && ck_whole(g, p, buf_len(b)) == 0 {
+            mut ok = 4
         }
         if ok == 1 {
             mut g.ck_in = b
@@ -199,6 +350,8 @@ fn hub_ck_read(g: *Graph, c: *Http) (r: i64) {
                 mut e = hub_refuse(c, 409, "checkpoint: there is something at DIR/checkpoints that is no checkpoint of a graph: ", g.ck_path)
             } else if ok == 2 {
                 mut e = hub_refuse(c, 409, "checkpoint: the checkpoint is of another graph (remove it, or give another name): ", g.ck_path)
+            } else if ok == 4 {
+                mut e = hub_refuse(c, 409, "checkpoint: the checkpoint is damaged, a part of it is missing or not what it was (remove it, or give another name): ", g.ck_path)
             } else {
                 mut e = hub_refuse(c, 409, "checkpoint: the checkpoint is of a run with other arguments (remove it, or give another name): ", g.ck_path)
             }

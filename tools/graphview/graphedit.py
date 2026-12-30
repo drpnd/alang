@@ -395,6 +395,10 @@ def serve(prog, port, compiler, assembler, open_page, verify=False):
         fail('%s does not compile:\n%s' % (prog, P.error))
     token = secrets.token_urlsafe(18)
 
+    def key_is(given):
+        # compared in the same time wherever the first difference is
+        return secrets.compare_digest((given or '').encode(), token.encode())
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -420,11 +424,11 @@ def serve(prog, port, compiler, assembler, open_page, verify=False):
             if not self.allowed():
                 return self.send(403, {'error': 'not this host'})
             if u.path == '/':
-                if q.get('k', [''])[0] != token:
+                if not key_is(q.get('k', [''])[0]):
                     return self.send(403, b'the address needs its key: see the output of graphedit.py\n',
                                      'text/plain; charset=utf-8')
                 return self.send(200, page(token).encode(), 'text/html; charset=utf-8')
-            if self.headers.get('X-Graphview-Key') != token:
+            if not key_is(self.headers.get('X-Graphview-Key')):
                 return self.send(403, {'error': 'no key'})
             if u.path == '/live':
                 return self.send(200, run.state())
@@ -439,7 +443,7 @@ def serve(prog, port, compiler, assembler, open_page, verify=False):
 
         def do_POST(self):
             u = urllib.parse.urlparse(self.path)
-            if not self.allowed() or self.headers.get('X-Graphview-Key') != token:
+            if not self.allowed() or not key_is(self.headers.get('X-Graphview-Key')):
                 return self.send(403, {'error': 'no key'})
             try:
                 n = int(self.headers.get('Content-Length') or 0)

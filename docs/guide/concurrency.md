@@ -127,6 +127,11 @@ wait.
 A **scheduler** runs coroutines. In a coroutine that it runs,
 `chan_send` and `chan_recv` wait: they yield while the channel is
 full or empty, and the scheduler runs another coroutine meanwhile.
+Only the coroutine itself waits. In a function, also one that a
+coroutine calls, the two are `chan_try_send` and `chan_try_recv`: a send
+gives 0 when the channel is full, and the value has not gone in. So send
+and receive in the body of the coroutine, and let its functions give it
+the values.
 `chan_close(c)` ends a channel: what is in it can still be taken, then
 the readers learn that nothing more comes.
 
@@ -1743,6 +1748,13 @@ checkpoints takes:
 Anything else, such as a coroutine that counts in a variable of its own,
 stops the graph at its start with a message that names the node and says
 what to do (SYNTAX.md, "Checkpoints").
+
+A checkpoint of another graph or of other arguments is refused with a
+message, and so is one that is damaged (a part of it missing, a length
+that is not what it was): the program stops and changes nothing, and the
+person removes the file or names another place. Keep the file where only
+the program writes: it is the state of the graph, and the graph goes on
+with whatever values it holds.
 
 ### Calls that are remembered: memo
 

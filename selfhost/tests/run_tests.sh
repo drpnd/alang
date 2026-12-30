@@ -2389,6 +2389,77 @@ compile_and_run "slice_element_types" \
 8
 1036831949" exact
 
+# A value of a narrow type is cut where it is stored, whatever the last
+# operator of it is.  Only + - * / and << were taken for values that can
+# leave the range of their type: a | 298 left 510 in a u8, and (a + 1) | 1
+# left 257 (also as an argument, a result, a field and under u8(x)).
+compile_and_run "narrow_cut_after_bit_operators" \
+    'struct S { a: u8, b: i8 }
+fn low(v: u8) (u8) { (v + 1) | 1 }
+fn same(v: u8) (r: u8) { mut r = (v + 1) ^ 0 }
+fn wide(v: u8) (r: i64) { mut r = i64(v) }
+fn main() (r: i64) {
+    let a: u8 = 254
+    mut a |= 298
+    println(a)
+    let b: u8 = 254
+    mut b ^= 298
+    println(b)
+    let c: i8 = -2
+    mut c &= 1023
+    println(c)
+    let v: u8 = 255
+    let d: u8 = (v + 1) | 1
+    println(d)
+    let e: u8 = (v + 1) % 1000
+    println(e)
+    let f: u8 = (v + 1) >> 0
+    println(f)
+    let g: u8 = (v | 298) & 1023
+    println(g)
+    let h: u16 = v | 298
+    println(h)
+    println(low(v))
+    println(same(v))
+    println(wide(v | 298))
+    println(wide((v + 1) | 1))
+    println(i64(u8(v | 298)))
+    let s = S { a: v | 298, b: 100 }
+    mut s.a ^= 1298
+    mut s.b |= 128
+    println(s.a)
+    println(s.b)
+    // these stay in the range of the type, and are what they were
+    let i: u8 = (v + 1) & 255
+    println(i)
+    let j: i8 = (c * 100) & 127
+    println(j)
+    let k: u8 = v % 7
+    println(k)
+    let m: u8 = (v >> 1) | 128
+    println(m)
+    mut r = 0
+}' \
+    "254
+212
+-2
+1
+0
+0
+255
+511
+1
+0
+255
+1
+255
+237
+-28
+0
+56
+3
+255" exact
+
 # Parts share the memory of the slice; a slice variable set from another
 # one too.
 compile_and_run "slice_parts" \
@@ -7995,6 +8066,26 @@ compile_warns "needs_syscall_named_system" 'fn f() (r: i64) needs(linux) { mut r
 fn main() (r: i64) { mut r = 0 }' "__syscall with a number" no
 compile_warns "needs_syscall_variable" 'fn f(nr: i64) (r: i64) { mut r = __syscall(nr) }
 fn main() (r: i64) { mut r = 0 }' "__syscall with a number" no
+
+# Every script of the repository is one that bash reads: run_all.sh, which
+# no step of CI runs, could not start for a day (an apostrophe in a line
+# of its list of suites).
+TOTAL=$((TOTAL + 1))
+SCRIPT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+bad_scripts=""
+while IFS= read -r script; do
+    case "$(head -1 "$script")" in
+        '#!/bin/sh'*) sh -n "$script" 2> /dev/null || bad_scripts="$bad_scripts ${script#"$SCRIPT_ROOT"/}" ;;
+        *) bash -n "$script" 2> /dev/null || bad_scripts="$bad_scripts ${script#"$SCRIPT_ROOT"/}" ;;
+    esac
+done < <(find "$SCRIPT_ROOT" -name '*.sh' -not -path '*/.git/*' -not -path '*/tmp/*' -not -path '*/node_modules/*' -not -path '*/.build/*' -not -path '*/.claude/*')
+if [ -z "$bad_scripts" ]; then
+    echo "PASS: scripts_parse"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: scripts_parse (bash -n refuses:$bad_scripts)"
+    FAIL=$((FAIL + 1))
+fi
 
 set -e
 

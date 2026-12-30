@@ -1707,8 +1707,11 @@ kill or a reboot of the machine:
   copies and the sizes of their state, its edges with their types and
   sizes) and of the same arguments; a new build of the program, with a
   fix, is the same graph. Else the program stops with a message and
-  changes nothing. When the graph has ended well, the checkpoint is
-  removed.
+  changes nothing; so it does for a checkpoint that is damaged, a part of
+  it missing or a length in it not what it was ("the checkpoint file:PATH
+  is damaged"). The checkpoint is the state of the program: whoever can
+  write the file says what the graph goes on with. When the graph has
+  ended well, the checkpoint is removed.
 - What may be in such a graph: functions, the parts of the library but
   `window_ms`, `timeout` and `debounce` (a pause would change what they
   send), nodes with state, `spawn`, and coroutines that keep nothing from

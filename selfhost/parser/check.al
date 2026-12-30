@@ -373,8 +373,9 @@ fn ty_fits(f: i64, t: i64) (r: i64)
 }
 
 // 1 when the value of nd, of a narrow type, is computed in 64 bits and may
-// leave the range of its type: + - * / << of it, and its negative.  It is
-// cut when it is stored, so it wraps at the width of its type.
+// leave the range of its type: + - * / << of it, and its negative; and
+// & | ^ % >> of it when a side of it may (ck_side_out).  It is cut when it
+// is stored, so it wraps at the width of its type.
 fn ck_wraps(nd: i64) (r: i64)
 {
     let k: i64 = 0
@@ -383,8 +384,50 @@ fn ck_wraps(nd: i64) (r: i64)
     mut k = ast_kind(nd)
     mut v = ast_val(nd)
     if k == ND_BINOP && (v == '+' || v == '-' || v == '*' || v == '/' || v == OP_SHL) { mut r = 1 }
+    if k == ND_BINOP && (v == '&' || v == '|' || v == '^' || v == '%' || v == OP_SHR) { mut r = ck_side_out(nd) }
     if k == ND_UNOP && v == '-' { mut r = 1 }
     if k == ND_UNOP && v == '~' && ty_unsigned(ty_at(nd)) == 1 { mut r = 1 }
+}
+
+// 1 when the & | ^ % or >> nd, of a narrow type, may be no value of that
+// type, since a side of it is none: one that wraps ((a + 1) | 1), or a
+// number of the source out of the range of the type (a | 256 for a u8).
+// x % y and x >> y are values of the type when x is one, and x & y when
+// one side is one that is never negative: of a type with no sign, or a
+// number of the source.
+fn ck_side_out(nd: i64) (r: i64)
+{
+    let t: i64 = 0
+    let v: i64 = 0
+    let fa: i64 = 0
+    let fb: i64 = 0
+    mut r = 0
+    mut t = ty_at(nd)
+    mut v = ast_val(nd)
+    if ty_bits(t) < 64 && ty_is_int(t) == 1 && t != TY_INT {
+        mut fa = ck_fits(ast_a(nd), t)
+        if v == '%' || v == OP_SHR {
+            mut r = 1 - fa
+        } else {
+            mut fb = ck_fits(ast_b(nd), t)
+            if fa + fb < 2 { mut r = 1 }
+            if v == '&' {
+                if fa == 1 && ck_no_sign(ast_a(nd), t) == 1 { mut r = 0 }
+                if fb == 1 && ck_no_sign(ast_b(nd), t) == 1 { mut r = 0 }
+            }
+        }
+    }
+}
+
+// 1 when the value nd of the narrow type t is never negative.
+fn ck_no_sign(nd: i64, t: i64) (r: i64)
+{
+    mut r = ty_unsigned(t)
+    if r == 0 {
+        if ck_const(nd) == 1 {
+            if g_ck_cv >= 0 { mut r = 1 }
+        }
+    }
 }
 
 fn ck_change(e: i64, t: i64) (r: i64)

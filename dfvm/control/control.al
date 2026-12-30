@@ -350,6 +350,41 @@ fn node_find(name: [u8]) (r: *Node) {
     }
 }
 
+// A place in the table for a new node: true when there is one.  A full
+// table gives the place of a node that was removed and whose certificate
+// has ended (it is on no deny list any more, and no node knows it); and
+// for an invite, which an admin gives, that of the node that asked last
+// to join without one and still waits for its approval.  Whoever reaches
+// the control plane can ask to join, so such a request never takes the
+// place of another node; nodes that were invited or approved and nodes
+// of the network stay.  The memory of the node stays too: a connection
+// may still hold it.
+fn node_room(now: i64, invite: bool) (r: bool) {
+    let drop: i64 = -1
+    mut r = g_nnodes < MAX_NODES
+    if !r {
+        for i in 0..g_nnodes {
+            let n: *Node = node_at(i)
+            if n.state == NODE_REMOVED && n.not_after <= now && n.denied <= now { mut drop = i }
+        }
+        if drop < 0 && invite {
+            for i in 0..g_nnodes {
+                if node_at(i).state == NODE_PENDING { mut drop = i }
+            }
+        }
+        if drop >= 0 {
+            let e: i64 = drop_watches(node_at(drop))
+            mut e = audit("no room in the table: the node goes that was removed or waited: ", node_at(drop).name, "")
+            mut g_nnodes = g_nnodes - 1
+            mut g_nodes[drop] = g_nodes[g_nnodes]
+            mut g_map_dirty = true
+            mut r = true
+        }
+    }
+}
+
+// A new node of this name, in the table when it has room (node_room says
+// so before).
 fn node_new(name: [u8]) (r: *Node) {
     mut r = make(Node)
     mut r.name = own(name)
@@ -752,6 +787,8 @@ fn admin(m: [u8], who: [u8], b: *Buf) (r: i64) {
             mut r = answer_line(b, "error: no such node")
         } else if cert_is(cmd, "invite") && n != 0 && n.state != NODE_REMOVED && n.state != NODE_INVITED {
             mut r = answer_line(b, "error: a node of this name is there; remove it first")
+        } else if n == 0 && !node_room(now, true) {
+            mut r = answer_line(b, "error: the control plane has all the nodes that it can hold (4096)")
         } else {
             if n == 0 { mut n = node_new(w1) }
             mut n.roles = roles
@@ -974,6 +1011,10 @@ fn join(s: *Secure, m: [u8], out: *Buf) (r: i64) {
             }
             cert_buf_free(c)
         }
+    } else if n == 0 && !node_room(now, false) {
+        // (the node used to be told to wait, and was in no list)
+        mut r = text_msg(out, OM_ERROR, lit("the control plane has all the nodes that it can hold; an admin can still invite this one"))
+        mut r = audit("a join when the table of nodes is full: ", name, "")
     } else if n == 0 || n.state == NODE_REMOVED {
         if n == 0 { mut n = node_new(name) }
         mut n.state = NODE_PENDING

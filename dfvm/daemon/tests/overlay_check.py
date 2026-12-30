@@ -117,14 +117,33 @@ try:
     def right(n):
         return '%d\n%d\n0\n0\n' % (n, sum(v % 4 for v in range(n)))
 
+    def ready_of(wanted):
+        """The hosts of the group gpu that get ready for a graph, until all
+        of wanted are.  A graph starts when one host of a group is ready
+        (DAEMON.md, "Groups of hosts"), and a short one has ended before
+        another host has built the program, on a busy machine.  This one
+        cannot end, since a copy waits for ever at its last number: it is
+        stopped when the hosts have said that they are ready (or ends after
+        its 60 seconds)."""
+        g = Graph(a, moving, {'workers': 'net:group:gpu'}, ['300', '2', '2', '1', '0', '3', '299'], seconds=60)
+        hosts, l = set(), g.lines[-1] if g.lines else None
+        while l and not wanted <= hosts:
+            l = g.next()
+            if l and l.get('ready'):
+                hosts.add(l['host'])
+        if l:
+            a.ask('DELETE', '/v1/runs/%s' % g.lines[0]['run'])
+            g.all()
+        return wanted <= hosts and wait_for(lambda: not parts(), 10), g.lines[1:]
+
     # graphs between nodes of the network, without tokens
     g = Graph(a, sq, {'left': 'net:gpu1', 'far': 'net:gpu2'}, ['300']).all()
     check('a graph over two nodes', g.out == want(300) and g.end.get('status') == 0, g.lines[1:])
     g = Graph(a, sq, {'left': 'gpu1'}, ['200']).all()
     check('a name of the map without net:', g.out == want(200) and g.end.get('status') == 0, g.lines[1:])
     g = Graph(a, moving, {'workers': 'net:group:gpu'}, ['300', '2', '2', '1']).all()
-    check('a group of the network', g.out == right(300) and g.end.get('status') == 0
-          and {l['host'] for l in g.lines if l.get('ready')} >= {'workers[0]', 'workers[1]'}, g.lines[1:])
+    check('a group of the network', g.out == right(300) and g.end.get('status') == 0, g.lines[1:])
+    check('two hosts of the group are ready', *ready_of({'workers[0]', 'workers[1]'}))
     g = Graph(a, sq, {'left': b.place}, ['100']).all()
     check('a daemon with its token, as before', g.out == want(100) and g.end.get('status') == 0, g.lines[1:])
 
@@ -139,8 +158,8 @@ try:
     g = relayed(300)
     check('a graph through the relay', g.out == want(300) and g.end.get('status') == 0, g.lines[1:])
     g = Graph(a, moving, {'workers': 'net:group:gpu'}, ['300', '2', '2', '1']).all()
-    check('a group with a node behind the relay', g.out == right(300) and g.end.get('status') == 0
-          and {l['host'] for l in g.lines if l.get('ready')} >= {'workers[0]', 'workers[1]', 'workers[2]'}, g.lines[1:])
+    check('a group with a node behind the relay', g.out == right(300) and g.end.get('status') == 0, g.lines[1:])
+    check('the node behind the relay is ready with the others', *ready_of({'workers[0]', 'workers[1]', 'workers[2]'}))
     # how fast: 2000 messages of 8 KiB, directly and through the relay
     big = ['2000', '64', '2', '1', '0', '0', '1000']
     t0 = time.time()
@@ -259,7 +278,9 @@ try:
     r = subprocess.run(args[:5] + ['ffff' * 16] + args[6:], capture_output=True, text=True, timeout=30)
     check('a join with another root', r.returncode == 1 and 'not the control plane' in r.stderr, r.stderr)
     st, code = admin('invite', 'late', 'worker', 'gpu', '0')
-    r = subprocess.run([dfvmd, 'join', code.strip()[:-2] + '00', '--dir', os.path.join(work, 'late')], capture_output=True, text=True, timeout=30)
+    # the last byte of the secret, changed (it is 00 itself once in 256 codes)
+    other = code.strip()[:-2] + ('00' if code.strip()[-2:] != '00' else '01')
+    r = subprocess.run([dfvmd, 'join', other, '--dir', os.path.join(work, 'late')], capture_output=True, text=True, timeout=30)
     check('an invite with another secret', r.returncode == 1 and 'no such invite' in r.stderr, r.stderr)
 
     # what is no node of the network
@@ -273,6 +294,28 @@ try:
     except OSError:
         check('a handshake of another network', True)
     s.close()
+
+    # the table of the control plane is full (4096 nodes): who asks to
+    # join without an invite is told so (it used to be told to wait, and
+    # was in no list), and an invite takes the place of a node that waits
+    cp.kill()
+    cp.wait()
+    state = open(os.path.join(ctl, 'state')).read()
+    have = sum(1 for l in state.splitlines() if l.startswith('node '))
+    with open(os.path.join(ctl, 'state'), 'a') as f:
+        for i in range(4096 - have):
+            f.write('node fill%04d pending - - - - 0 0 0 - 0 ab -\n' % i)
+    cp = serve()
+    check('a full table: the control plane is back', wait_for(lambda: len(nodes()) == 4096, 30), len(nodes()))
+    full = [dfvmd, 'join', '--control', f'127.0.0.1:{cport}', '--root', root_id, '--network', 'lab', '--name', 'onemore',
+            '--dir', os.path.join(work, 'onemore')]
+    r = subprocess.run(full, capture_output=True, text=True, timeout=30)
+    check('a full table: a join without an invite', r.returncode == 1 and 'all the nodes that it can hold' in r.stderr, (r.returncode, r.stderr))
+    check('a full table: nothing went for it', len(nodes()) == 4096 and 'onemore' not in nodes(), len(nodes()))
+    st, err = join('invited', 'worker', 'gpu')
+    n = nodes()
+    check('a full table: an invite', st == 0 and 'joined the network lab as invited' in err and len(n) == 4096 and 'invited' in n
+          and all(x in n for x in ('laptop', 'gpu2', 'edge')), (st, err, len(n)))
 except Exception:
     traceback.print_exc()
     check('the checks ran to their end', False)

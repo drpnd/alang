@@ -110,6 +110,8 @@ fn host_env(name: string) (value: string) {
     let n = __str_len(name)
     let p = args.ptr + (args.len + 1) * 8
     mut value = 0
+    // a host that gives main no arguments gives no environment either
+    if args.ptr == 0 { return }
     while __mem_load(p) != 0 && value == 0 {
         let s: string = __mem_load(p)
         let same = true
@@ -142,31 +144,36 @@ fn host_is(w: [u8], s: string) (yes: bool) {
 // it): ALANG_FUSE_RELAY, else $ALANG_HOME/bin, ~/.alang/bin or
 // /usr/local/bin; 0 when there is none.
 fn host_fuse_relay() (path: string) {
+    mut path = host_relay("ALANG_FUSE_RELAY", "alang-fuse-relay")
+}
+
+// Where the relay name is: the file that the variable of the environment
+// names (and nowhere else, when it is set), else $ALANG_HOME/bin,
+// ~/.alang/bin or /usr/local/bin; 0 when there is none.
+fn host_relay(variable: string, name: string) (path: string) {
     mut path = 0
-    let named = host_env("ALANG_FUSE_RELAY")
+    let named = host_env(variable)
     if named != 0 {
         if host_file(named) { mut path = named }
         return
     }
     let home = host_env("ALANG_HOME")
-    if home != 0 {
-        let p = __str_cat(home, "/bin/alang-fuse-relay")
-        if host_file(p) {
-            mut path = p
-            return
-        }
-        __release(p, __str_len(p) + 1)
-    }
+    if home != 0 { mut path = host_relay_at(home, "/bin/", name) }
     let me = host_env("HOME")
-    if me != 0 {
-        let p = __str_cat(me, "/.alang/bin/alang-fuse-relay")
-        if host_file(p) {
-            mut path = p
-            return
-        }
-        __release(p, __str_len(p) + 1)
+    if path == 0 && me != 0 { mut path = host_relay_at(me, "/.alang/bin/", name) }
+    if path == 0 { mut path = host_relay_at("/usr/local", "/bin/", name) }
+}
+
+// The path dir + mid + name when there is a file that this program may
+// read, else 0.
+fn host_relay_at(dir: string, mid: string, name: string) (path: string) {
+    let d = __str_cat(dir, mid)
+    mut path = __str_cat(d, name)
+    __release(d, __str_len(d) + 1)
+    if !host_file(path) {
+        __release(path, __str_len(path) + 1)
+        mut path = 0
     }
-    if host_file("/usr/local/bin/alang-fuse-relay") { mut path = "/usr/local/bin/alang-fuse-relay" }
 }
 
 // true when there is a file at path that this program may read.
@@ -213,31 +220,7 @@ fn host_fuse() (yes: bool) {
 // ALANG_CUDA_RELAY, else $ALANG_HOME/bin, ~/.alang/bin or /usr/local/bin;
 // 0 when there is none.
 fn host_cuda_relay() (path: string) {
-    mut path = 0
-    let named = host_env("ALANG_CUDA_RELAY")
-    if named != 0 {
-        if host_file(named) { mut path = named }
-        return
-    }
-    let home = host_env("ALANG_HOME")
-    if home != 0 {
-        let p = __str_cat(home, "/bin/alang-cuda-relay")
-        if host_file(p) {
-            mut path = p
-            return
-        }
-        __release(p, __str_len(p) + 1)
-    }
-    let me = host_env("HOME")
-    if me != 0 {
-        let p = __str_cat(me, "/.alang/bin/alang-cuda-relay")
-        if host_file(p) {
-            mut path = p
-            return
-        }
-        __release(p, __str_len(p) + 1)
-    }
-    if host_file("/usr/local/bin/alang-cuda-relay") { mut path = "/usr/local/bin/alang-cuda-relay" }
+    mut path = host_relay("ALANG_CUDA_RELAY", "alang-cuda-relay")
 }
 
 // true when lib/cuda.al can use an NVIDIA GPU here: Linux, the device of

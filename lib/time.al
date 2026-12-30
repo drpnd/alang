@@ -92,18 +92,17 @@ fn time_weekday(days: i64) (w: i64)
     if w < 0 { mut w = w + 7 }
 }
 
-// The two digits of n (0 to 99) as a new string.
-fn tz_two(n: i64) (s: string)
+// The two digits of n (0 to 99) at p + i.
+fn tz_two(p: i64, i: i64, n: i64)
 {
-    let p = __malloc(3)
-    __byte_store(p, 0, '0' + (n / 10) % 10)
-    __byte_store(p, 1, '0' + n % 10)
-    __byte_store(p, 2, 0)
-    mut s = p
+    __byte_store(p, i, '0' + (n / 10) % 10)
+    __byte_store(p, i + 1, '0' + n % 10)
 }
 
 // "YYYY-MM-DD hh:mm:ss" of s seconds since 1970 (of UTC, or of a place
-// when s is s + 60 * time_zone_minutes(s)).
+// when s is s + 60 * time_zone_minutes(s)): a new string, one block of
+// 40 bytes (the pieces it was put together from used to stay behind, ten
+// of them for every call).
 fn time_text(s: i64) (text: string)
 {
     let days = s / 86400
@@ -113,10 +112,34 @@ fn time_text(s: i64) (text: string)
         mut rest = rest + 86400
     }
     let (y, m, d) = time_civil(days)
-    let ys = __str_fmt_int(y)
-    mut text = __str_cat(ys, __str_cat("-", __str_cat(tz_two(m), __str_cat("-", tz_two(d)))))
-    mut text = __str_cat(text, __str_cat(" ", __str_cat(tz_two(rest / 3600), __str_cat(":", tz_two((rest / 60) % 60)))))
-    mut text = __str_cat(text, __str_cat(":", tz_two(rest % 60)))
+    let p = __malloc(40)
+    let i = 0
+    // the year: its digits, as many as it has
+    let yy = y
+    if yy < 0 {
+        __byte_store(p, 0, '-')
+        mut i = 1
+        mut yy = -yy
+    }
+    let div = 1
+    while yy / div >= 10 { mut div = div * 10 }
+    while div > 0 {
+        __byte_store(p, i, '0' + (yy / div) % 10)
+        mut i = i + 1
+        mut div = div / 10
+    }
+    __byte_store(p, i, '-')
+    tz_two(p, i + 1, m)
+    __byte_store(p, i + 3, '-')
+    tz_two(p, i + 4, d)
+    __byte_store(p, i + 6, ' ')
+    tz_two(p, i + 7, rest / 3600)
+    __byte_store(p, i + 9, ':')
+    tz_two(p, i + 10, (rest / 60) % 60)
+    __byte_store(p, i + 12, ':')
+    tz_two(p, i + 13, rest % 60)
+    __byte_store(p, i + 15, 0)
+    mut text = p
 }
 
 // --- POSIX rules: "CET-1CEST,M3.5.0,M10.5.0/3" ---
@@ -337,9 +360,17 @@ fn tz_file(p: i64, n: i64, s: i64) (off: i64, ok: bool)
     let size = 4
     // version 2 and later: the second header, with times of 8 bytes
     if version >= '2' {
-        let h = p + 20
-        let skip = 44 + tz_be(h, 4) + tz_be(h + 4, 4) + tz_be(h + 8, 4) * 8 + tz_be(h + 12, 4) * 5
-            + tz_be(h + 16, 4) * 6 + tz_be(h + 20, 4)
+        // the counts of the first header say where it is: none of them is
+        // negative, which would put it in front of the file
+        let skip = 44
+        for k in 0..6 {
+            let c = tz_be(p + 20 + k * 4, 4)
+            if c < 0 || c > n { return }
+            if k == 2 { mut c = c * 8 }
+            if k == 3 { mut c = c * 5 }
+            if k == 4 { mut c = c * 6 }
+            mut skip = skip + c
+        }
         if skip + 44 > n { return }
         mut at = skip
         mut size = 8

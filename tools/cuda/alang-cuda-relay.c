@@ -161,6 +161,8 @@ static size_t g_incap;
 static int g_in_pinned;
 static unsigned char *g_data;
 static size_t g_datacap, g_datalen;
+// The most bytes of a batch, and of what one command reads from the GPU.
+#define MOST_BYTES ((uint64_t)1 << 40)
 static int g_data_pinned;
 static uint64_t *g_res;
 static size_t g_rescap, g_nres;
@@ -415,7 +417,9 @@ static CUresult module(const unsigned char *w, uint64_t words)
 	uint64_t n = get64(w);
 	CUmodule m;
 	CUresult e;
-	if (n + 7 > (words - 1) * 8 || n == 0 || w[8 + n - 1] != 0)
+	// the text and its zero lie in the words behind the count (the
+	// caller has seen that there are three words or more)
+	if (n == 0 || n > (words - 2) * 8 || w[8 + n - 1] != 0)
 		return ERR_SHORT;
 	log[0] = 0;
 	vals[0] = log;
@@ -445,10 +449,14 @@ static CUresult module(const unsigned char *w, uint64_t words)
 
 static CUresult func(const unsigned char *w, uint64_t words)
 {
-	uint64_t mi = get64(w), n = get64(w + 8);
+	uint64_t mi, n;
 	CUfunction f;
 	CUresult e;
-	if (words < 3 || n + 15 > (words - 1) * 8 || n == 0 || w[16 + n - 1] != 0)
+	if (words < 4)
+		return ERR_SHORT;
+	mi = get64(w);
+	n = get64(w + 8);
+	if (n == 0 || n > (words - 3) * 8 || w[16 + n - 1] != 0)
 		return ERR_SHORT;
 	if (mi < 1 || mi > (uint64_t)g_nmods) {
 		snprintf(g_why, sizeof g_why, "no module number %llu", (unsigned long long)mi);
@@ -557,6 +565,10 @@ static CUresult command(unsigned char *w, uint64_t words)
 		if (words != 3)
 			return ERR_SHORT;
 		n = get64(a + 8);
+		// (as much as a batch may be long: a count beyond it would
+		// wrap around where it is made whole words)
+		if (n > MOST_BYTES)
+			return ERR_MEMORY;
 		p = room_data((size_t)((n + 7) & ~(uint64_t)7));
 		if (p == NULL)
 			return ERR_MEMORY;
@@ -664,7 +676,7 @@ int main(void)
 		if (k <= 0)
 			break;
 		len = get64(h);
-		if (len % 8 != 0 || len > ((uint64_t)1 << 40) || room_in((size_t)len) < 0)
+		if (len % 8 != 0 || len > MOST_BYTES || room_in((size_t)len) < 0)
 			break;
 		if (read_all(g_in, (size_t)len) != 1)
 			break;
