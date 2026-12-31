@@ -2,12 +2,14 @@
 // ML-DSA-65 signature, the stack below the caller holds neither the
 // secret of the Ed25519 key, nor rho'' of ML-DSA (H(K || rnd || mu)), nor
 // the bytes of one of its masks y, nor the seed rho' of its secret
-// vectors.  Prints a line for each that is found and "N of N checks
+// vectors; after a key and a signature of P-384 (request 71), neither the
+// secret key, nor the nonce k, nor the last key of HMAC that made it.  Prints a line for each that is found and "N of N checks
 // passed".  lib/tests/run.sh wipe runs it.
 
 import "lib/ed25519.al"
 import "lib/mldsa.al"
 import "lib/sha3.al"
+import "lib/p384.al"
 
 let g_checks: i64 = 0
 let g_failed: i64 = 0
@@ -18,6 +20,22 @@ fn check(name: string, ok: bool)
     if !ok {
         mut g_failed = g_failed + 1
         println(__str_cat("FAIL: ", name))
+    }
+}
+
+// The bytes of the hex text s.
+fn unhex(s: string) (r: [u8])
+{
+    mut r = make([u8], str_len(s) / 2)
+    for i in 0..r.len {
+        let v = 0
+        for j in 0..2 {
+            let c = str_at(s, 2 * i + j)
+            let x = c - '0'
+            if c >= 'a' { mut x = c - 'a' + 10 }
+            mut v = v * 16 + x
+        }
+        mut r[i] = u8(v)
     }
 }
 
@@ -114,6 +132,25 @@ fn main() (r: i64)
     check("rho'' is not left on the stack", !below(here, public(rho2.ptr), 64))
     check("nor rho' (sign)", !below(here, public(rr.ptr + 32), 64))
     check("a signature of ML-DSA-65", e == 0 && mldsa_verify(mpk, msg, ctx, msig) == 1)
+
+    // P-384: the key, the nonce k and the last key K of HMAC of RFC 6979,
+    // A.2.6 (SHA-384, "sample")
+    let d = unhex("6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5")
+    let nonce = unhex("94ed910d1a099dad3254e9242ae85abde4ba15168eaf0ca87a555fd56d10fbca2907e3e83ba95368623b8c4686915cf9")
+    let hk = unhex("2a1724dbd9b6eea20714472f516b10116fb716833aae4f7a2d90d266a92e143a8eb2faaa2d661655b4cbdb763d94c429")
+    let h384: [u8] = make([u8], 48)
+    let sample: [u8] = make([u8], 6)
+    for i in 0..6 { mut sample[i] = u8(str_at("sample", i)) }
+    mut e = sha384(sample, h384)
+    let ppk: [u8] = make([u8], 97)
+    let psig: [u8] = make([u8], 96)
+    mut e = p384_public(ppk, d)
+    check("the secret of P-384 is not left on the stack (public)", !below(here, public(d.ptr), 48))
+    mut e = p384_sign(psig, d, h384)
+    check("a signature of P-384", e == 0 && p384_verify(ppk, h384, psig))
+    check("the secret of P-384 is not left on the stack", !below(here, public(d.ptr), 48))
+    check("the nonce of P-384 is not left on the stack", !below(here, public(nonce.ptr), 48))
+    check("the key of HMAC of the nonce is not left on the stack", !below(here, public(hk.ptr), 48))
     print(g_checks - g_failed)
     print(" of ")
     print(g_checks)

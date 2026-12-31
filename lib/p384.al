@@ -1,21 +1,51 @@
-// lib/p384.al: the check of ECDSA signatures on the curve P-384 (NIST
-// secp384r1, FIPS 186-5), for certificates and TLS (lib/x509.al,
-// lib/tls.al).
+// lib/p384.al: the curve P-384 (NIST secp384r1, FIPS 186-5) and ECDSA,
+// for certificates and TLS (lib/x509.al, lib/tls.al).
 //
+//   let pk: [u8] = make([u8], 97)
+//   let e: i64 = p384_public(pk, d)            // 04 || x || y of the key d
+//   let sig: [u8] = make([u8], 96)
+//   mut e = p384_sign(sig, d, digest)          // r || s, 48 bytes each
 //   let ok: bool = p384_verify(pk, digest, sig)
 //
-// pk is the public key (97 bytes: 04, x, y), digest the hash of the
-// message (its first 48 bytes count when it is longer), sig r || s (48
-// bytes each), all big-endian.  Only public numbers: the time depends on
-// them, as it may when a signature is checked.
+// d is a secret key of 48 bytes (1 to n - 1), digest the 48 bytes of
+// SHA-384 of the message (p384_verify takes other hashes too: of a longer
+// one the first 48 bytes count), sig r || s, all numbers big-endian as in
+// the standards.
 //
-// The numbers are those of lib/bigint.al, modulo p and n in the form of
-// Montgomery; points are Jacobian (X : Y : Z), Z = 0 the point at
-// infinity, and u1 G + u2 Q is one pass over the bits of both (Shamir).
+// The secret key: p384_public and p384_sign say secret d, as do
+// p384_public_at(pk, d) and p384_sign_at(sig, d, h), which take addresses
+// (d a *u8; 1, or 0 for a key that is not one), and they take the same
+// time for every key and digest.  The nonce of a signature comes
+// from the key and the digest (RFC 6979 with HMAC-SHA384), so no random
+// bytes are needed and none can leak the key, and the signatures are
+// those of RFC 6979.  A number modulo p or n is 15 digits of 26 bits, the
+// lowest first, in the form of Montgomery (times 2^390); the kernels below
+// multiply, add and subtract them in a time that does not depend on the
+// numbers.  Points are projective (X : Y : Z) and added with the complete
+// formulas of Renes, Costello and Batina (2016, algorithm 4 for a = -3),
+// which also double; a scalar multiplies by a ladder that swaps with
+// masks.  Each operation works in a workspace of p384_size() bytes on the
+// stack of its caller, which is wiped at the end, as are the nonce and
+// the states of HMAC.  The workspace at w, in slots of 128 bytes:
+//   0 p, 1 n, 2 2^780 mod p, 3 2^780 mod n, 4 b, 5 6 the x and y of the
+//   base point G, 7 1 (all mod p, in the form of Montgomery, but p and n),
+//   8 1 mod n, 9 the scratch of a product (16 words), 10 to 17 the
+//   temporaries of an addition, 18 to 32 five points of 3 slots, 33 to 35
+//   the x and y of p384_affine and 1 / Z, 36 to 39 helpers of p384_nonce,
+//   p384_inv and p384_out.
 //
-// Import it as import "lib/p384.al" (it imports lib/bigint.al).
+// The check of a signature: only public numbers, and its time depends on
+// them, as it may when a signature is checked.  It uses the numbers of
+// lib/bigint.al, modulo p and n in the form of Montgomery; points are
+// Jacobian (X : Y : Z), Z = 0 the point at infinity, and u1 G + u2 Q is
+// one pass over the bits of both (Shamir).
+//
+// Import it as import "lib/p384.al" (it imports lib/bigint.al,
+// lib/sha512.al and lib/buf.al).
 
 import "lib/bigint.al"
+import "lib/sha512.al"
+import "lib/buf.al"
 
 struct EcPt { x: [i64], y: [i64], z: [i64] }
 
@@ -334,4 +364,571 @@ fn p384_verify(pk: [u8], digest: [u8], sig: [u8]) (r: bool) {
     let c: *EcCurve = p384_curve()
     mut r = ec_verify(c, pk, digest, sig)
     ec_curve_free(c)
+}
+
+// --- keys and signatures in constant time: numbers modulo p and n ------
+
+fn p384_size() (r: i64) {
+    mut r = 5120
+}
+
+// The number of slot i of the workspace w.
+fn p384_el(w: i64, i: i64) (r: [i64]) {
+    mut r = view([i64], w + i * 128, 15)
+}
+
+// Digits j to j + 4 of slot i.
+fn p384_put(w: i64, i: i64, j: i64, a: i64, b: i64, c: i64, d: i64, e: i64) (r: i64) {
+    let p: i64 = w + i * 128 + j * 8
+    __mem_store(p, a)
+    __mem_store(p + 8, b)
+    __mem_store(p + 16, c)
+    __mem_store(p + 24, d)
+    __mem_store(p + 32, e)
+    mut r = 0
+}
+
+// The constants of the workspace.
+fn p384_setup(w: i64) (r: i64) {
+    mut r = p384_put(w, 0, 0, 67108863, 63, 0, 66846720, 50331647)
+    mut r = p384_put(w, 0, 5, 67108863, 67108863, 67108863, 67108863, 67108863)
+    mut r = p384_put(w, 0, 10, 67108863, 67108863, 67108863, 67108863, 1048575)
+    mut r = p384_put(w, 1, 0, 12921203, 50748083, 41397966, 46736066, 56105485)
+    mut r = p384_put(w, 1, 5, 17681271, 37017631, 67108637, 67108863, 67108863)
+    mut r = p384_put(w, 1, 10, 67108863, 67108863, 67108863, 67108863, 1048575)
+    mut r = p384_put(w, 2, 0, 4096, 66584576, 16777215, 0, 32)
+    mut r = p384_put(w, 2, 5, 0, 66977792, 4194303, 0, 8)
+    mut r = p384_put(w, 2, 10, 256, 0, 0, 0, 0)
+    mut r = p384_put(w, 3, 0, 43134504, 60394193, 61644819, 44269818, 50578346)
+    mut r = p384_put(w, 3, 5, 31337053, 49423435, 24100987, 11186636, 3482717)
+    mut r = p384_put(w, 3, 10, 40408532, 48138761, 34863877, 11331324, 323073)
+    mut r = p384_put(w, 4, 0, 4944691, 8850708, 61874246, 21384242, 13265782)
+    mut r = p384_put(w, 4, 5, 33563388, 8547428, 48396274, 61154530, 36926654)
+    mut r = p384_put(w, 4, 10, 557651, 52556831, 67005834, 11928827, 270405)
+    mut r = p384_put(w, 5, 0, 2968083, 55992284, 14743361, 49075918, 54058552)
+    mut r = p384_put(w, 5, 5, 28628710, 15462736, 50300828, 18245827, 38094952)
+    mut r = p384_put(w, 5, 10, 20674733, 66528097, 21291083, 2267617, 322231)
+    mut r = p384_put(w, 6, 0, 15286154, 64672304, 45124624, 61060265, 40888879)
+    mut r = p384_put(w, 6, 5, 3867916, 60643514, 64588717, 39468351, 7091489)
+    mut r = p384_put(w, 6, 10, 27697411, 140857, 24803168, 2466140, 909999)
+    mut r = p384_put(w, 7, 0, 64, 67104768, 67108863, 16777215, 0)
+    mut r = p384_put(w, 7, 5, 16, 0, 0, 0, 0)
+    mut r = p384_put(w, 7, 10, 0, 0, 0, 0, 0)
+    mut r = p384_put(w, 8, 0, 45458240, 40457011, 34884687, 28790616, 33127571)
+    mut r = p384_put(w, 8, 5, 9249290, 46790703, 14492, 0, 0)
+    mut r = p384_put(w, 8, 10, 0, 0, 0, 0, 0)
+}
+
+// h = f g / 2^390 modulo m (Montgomery), for f and g below m; minv is
+// -1 / m modulo 2^26, t has room for 16 digits.  h may be f or g.  A
+// digit of t takes at most 15 turns of two products below 2^52 each, so
+// it stays below 2^57.
+kernel fn p384_mont(h: [i64], f: [i64], g: [i64], m: [i64], t: [i64], minv: i64) (r: i64) {
+    let i: i64 = 0
+    while i < 16 {
+        mut t[i] = 0
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < 15 {
+        let a: i64 = f[i]
+        let j: i64 = 0
+        while j < 15 {
+            mut t[j] = t[j] + a * g[j]
+            mut j = j + 1
+        }
+        // a multiple of m that makes the lowest digit 0
+        let u: i64 = (t[0] * minv) & 67108863
+        mut j = 0
+        while j < 15 {
+            mut t[j] = t[j] + u * m[j]
+            mut j = j + 1
+        }
+        let c: i64 = t[0] >> 26
+        mut j = 0
+        while j < 15 {
+            mut t[j] = t[j + 1]
+            mut j = j + 1
+        }
+        mut t[15] = 0
+        mut t[0] = t[0] + c
+        mut i = i + 1
+    }
+    // the digits, below 2m
+    let c: i64 = 0
+    mut i = 0
+    while i < 15 {
+        let v: i64 = t[i] + c
+        mut t[i] = v & 67108863
+        mut c = v >> 26
+        mut i = i + 1
+    }
+    // minus m where that is not below 0, chosen with a mask
+    let b: i64 = 0
+    mut i = 0
+    while i < 15 {
+        let v: i64 = t[i] - m[i] - b
+        mut h[i] = v & 67108863
+        mut b = (v >> 26) & 1
+        mut i = i + 1
+    }
+    let keep: i64 = 0 - b
+    mut i = 0
+    while i < 15 {
+        mut h[i] = h[i] ^ ((h[i] ^ t[i]) & keep)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// h = f + g (k 1) or f - g (k -1) modulo m, f and g below m; t has room
+// for 15 digits.  h may be f or g.
+kernel fn p384_addk(h: [i64], f: [i64], g: [i64], m: [i64], t: [i64], k: i64) (r: i64) {
+    // f + g, or f - g + m: from 0 to 2m
+    let i: i64 = 0
+    let c: i64 = 0
+    let back: i64 = (1 - k) >> 1
+    while i < 15 {
+        let v: i64 = f[i] + k * g[i] + (m[i] & (0 - back)) + c
+        mut t[i] = v & 67108863
+        mut c = v >> 26
+        mut i = i + 1
+    }
+    let b: i64 = 0
+    mut i = 0
+    while i < 15 {
+        let v: i64 = t[i] - m[i] - b
+        mut h[i] = v & 67108863
+        mut b = (v >> 26) & 1
+        mut i = i + 1
+    }
+    let keep: i64 = 0 - b
+    mut i = 0
+    while i < 15 {
+        mut h[i] = h[i] ^ ((h[i] ^ t[i]) & keep)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Change the digits at f and g for each other when bit is 1.
+kernel fn p384_swap(f: [i64], g: [i64], bit: i64) (r: i64) {
+    let mask: i64 = 0 - bit
+    let i: i64 = 0
+    while i < f.len {
+        let x: i64 = (f[i] ^ g[i]) & mask
+        mut f[i] = f[i] ^ x
+        mut g[i] = g[i] ^ x
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Modulo p (q 0) or n (q 1): products, sums, differences.
+fn p384_mul(w: i64, q: i64, h: [i64], f: [i64], g: [i64]) (r: i64) {
+    if q == 0 {
+        mut r = p384_mont(h, f, g, p384_el(w, 0), view([i64], w + 9 * 128, 16), 1)
+    } else {
+        mut r = p384_mont(h, f, g, p384_el(w, 1), view([i64], w + 9 * 128, 16), 9428037)
+    }
+}
+
+fn p384_add(w: i64, q: i64, h: [i64], f: [i64], g: [i64]) (r: i64) {
+    mut r = p384_addk(h, f, g, p384_el(w, q), view([i64], w + 9 * 128, 16), 1)
+}
+
+fn p384_sub(w: i64, q: i64, h: [i64], f: [i64], g: [i64]) (r: i64) {
+    mut r = p384_addk(h, f, g, p384_el(w, q), view([i64], w + 9 * 128, 16), -1)
+}
+
+fn p384_copy(h: [i64], f: [i64]) (r: i64) {
+    for i in 0..15 {
+        mut h[i] = f[i]
+    }
+    mut r = 0
+}
+
+// The 48 bytes at s (big-endian) as digits, and back.  The number is
+// below 2^384 and is not reduced.
+fn p384_read(h: [i64], s: i64) (r: i64) {
+    for i in 0..15 {
+        mut h[i] = 0
+    }
+    for k in 0..384 {
+        let bit: i64 = (__byte_load(s, 47 - k / 8) >> (k % 8)) & 1
+        mut h[k / 26] = h[k / 26] | (bit << (k % 26))
+    }
+    mut r = 0
+}
+
+fn p384_write(out: i64, f: [i64]) (r: i64) {
+    for i in 0..48 {
+        __byte_store(out, i, 0)
+    }
+    for k in 0..384 {
+        let bit: i64 = (f[k / 26] >> (k % 26)) & 1
+        __byte_store(out, 47 - k / 8, __byte_load(out, 47 - k / 8) | (bit << (k % 8)))
+    }
+    mut r = 0
+}
+
+// Into the form of Montgomery and out of it.
+fn p384_in(w: i64, q: i64, h: [i64], f: [i64]) (r: i64) {
+    mut r = p384_mul(w, q, h, f, p384_el(w, 2 + q))
+}
+
+fn p384_out(w: i64, q: i64, h: [i64], f: [i64]) (r: i64) {
+    let one: [i64] = p384_el(w, 39)
+    for i in 0..15 {
+        mut one[i] = 0
+    }
+    mut one[0] = 1
+    mut r = p384_mul(w, q, h, f, one)
+}
+
+// h = f to the power m - 2, 1 / f (0 for 0), in a time that does not
+// depend on f; slots 37 and 38.
+fn p384_inv(w: i64, q: i64, h: [i64], f: [i64]) (r: i64) {
+    let acc: [i64] = p384_el(w, 37)
+    let base: [i64] = p384_el(w, 38)
+    let m: [i64] = p384_el(w, q)
+    mut r = p384_copy(base, f)
+    mut r = p384_copy(acc, p384_el(w, 7 + q))
+    let k: i64 = 383
+    while k >= 0 {
+        // the bits of m - 2: m minus 2 in its lowest digit (that of p and
+        // that of n are above 2); the modulus is no secret
+        let e: i64 = public(m[k / 26])
+        if k < 26 { mut e = e - 2 }
+        let bit: i64 = (e >> (k % 26)) & 1
+        mut r = p384_mul(w, q, acc, acc, acc)
+        if bit == 1 {
+            mut r = p384_mul(w, q, acc, acc, base)
+        }
+        mut k = k - 1
+    }
+    mut r = p384_copy(h, acc)
+}
+
+// 1 when the number f below 2^384 is below m (q 0 p, 1 n).
+fn p384_below(w: i64, q: i64, f: [i64]) (r: i64) {
+    let m: [i64] = p384_el(w, q)
+    let b: i64 = 0
+    for i in 0..15 {
+        let v: i64 = f[i] - m[i] - b
+        mut b = (v >> 26) & 1
+    }
+    mut r = b
+}
+
+// f minus n where that is not below 0, for f below 2n.
+fn p384_less_n(w: i64, f: [i64]) (r: i64) {
+    let sub: [i64] = p384_el(w, 39)
+    let n: [i64] = p384_el(w, 1)
+    let b: i64 = 0
+    for i in 0..15 {
+        let x: i64 = f[i] - n[i] - b
+        mut sub[i] = x & 67108863
+        mut b = (x >> 26) & 1
+    }
+    let keep: i64 = 0 - b
+    for i in 0..15 {
+        mut f[i] = sub[i] ^ ((f[i] ^ sub[i]) & keep)
+    }
+    mut r = 0
+}
+
+// 1 when f is 0.
+fn p384_zero(f: [i64]) (r: i64) {
+    let d: i64 = 0
+    for i in 0..15 {
+        mut d = d | f[i]
+    }
+    mut r = 1 & ((d - 1) >> 32)
+}
+
+// --- points -------------------------------------------------------------
+
+fn p384_pt(w: i64, i: i64) (r: i64) {
+    mut r = w + (18 + 3 * i) * 128
+}
+
+// The coordinate c (0 X, 1 Y, 2 Z) of the point at p.
+fn p384_co(p: i64, c: i64) (r: [i64]) {
+    mut r = view([i64], p + c * 128, 15)
+}
+
+// The point at infinity (0 : 1 : 0).
+fn p384_infinity(w: i64, p: i64) (r: i64) {
+    let x: [i64] = p384_co(p, 0)
+    let z: [i64] = p384_co(p, 2)
+    for i in 0..15 {
+        mut x[i] = 0
+        mut z[i] = 0
+    }
+    mut r = p384_copy(p384_co(p, 1), p384_el(w, 7))
+}
+
+fn p384_copy_pt(q: i64, p: i64) (r: i64) {
+    for c in 0..3 {
+        mut r = p384_copy(p384_co(q, c), p384_co(p, c))
+    }
+}
+
+// rp = p + q for any points, also p + p (Renes, Costello and Batina,
+// algorithm 4); slots 10 to 17.  rp may be p or q.
+fn p384_padd(w: i64, rp: i64, p: i64, q: i64) (r: i64) {
+    let t0: [i64] = p384_el(w, 10)
+    let t1: [i64] = p384_el(w, 11)
+    let t2: [i64] = p384_el(w, 12)
+    let t3: [i64] = p384_el(w, 13)
+    let t4: [i64] = p384_el(w, 14)
+    let x3: [i64] = p384_el(w, 15)
+    let y3: [i64] = p384_el(w, 16)
+    let z3: [i64] = p384_el(w, 17)
+    let x1: [i64] = p384_co(p, 0)
+    let y1: [i64] = p384_co(p, 1)
+    let z1: [i64] = p384_co(p, 2)
+    let x2: [i64] = p384_co(q, 0)
+    let y2: [i64] = p384_co(q, 1)
+    let z2: [i64] = p384_co(q, 2)
+    let b: [i64] = p384_el(w, 4)
+    mut r = p384_mul(w, 0, t0, x1, x2)
+    mut r = p384_mul(w, 0, t1, y1, y2)
+    mut r = p384_mul(w, 0, t2, z1, z2)
+    mut r = p384_add(w, 0, t3, x1, y1)
+    mut r = p384_add(w, 0, t4, x2, y2)
+    mut r = p384_mul(w, 0, t3, t3, t4)
+    mut r = p384_add(w, 0, t4, t0, t1)
+    mut r = p384_sub(w, 0, t3, t3, t4)
+    mut r = p384_add(w, 0, t4, y1, z1)
+    mut r = p384_add(w, 0, x3, y2, z2)
+    mut r = p384_mul(w, 0, t4, t4, x3)
+    mut r = p384_add(w, 0, x3, t1, t2)
+    mut r = p384_sub(w, 0, t4, t4, x3)
+    mut r = p384_add(w, 0, x3, x1, z1)
+    mut r = p384_add(w, 0, y3, x2, z2)
+    mut r = p384_mul(w, 0, x3, x3, y3)
+    mut r = p384_add(w, 0, y3, t0, t2)
+    mut r = p384_sub(w, 0, y3, x3, y3)
+    mut r = p384_mul(w, 0, z3, b, t2)
+    mut r = p384_sub(w, 0, x3, y3, z3)
+    mut r = p384_add(w, 0, z3, x3, x3)
+    mut r = p384_add(w, 0, x3, x3, z3)
+    mut r = p384_sub(w, 0, z3, t1, x3)
+    mut r = p384_add(w, 0, x3, t1, x3)
+    mut r = p384_mul(w, 0, y3, b, y3)
+    mut r = p384_add(w, 0, t1, t2, t2)
+    mut r = p384_add(w, 0, t2, t1, t2)
+    mut r = p384_sub(w, 0, y3, y3, t2)
+    mut r = p384_sub(w, 0, y3, y3, t0)
+    mut r = p384_add(w, 0, t1, y3, y3)
+    mut r = p384_add(w, 0, y3, t1, y3)
+    mut r = p384_add(w, 0, t1, t0, t0)
+    mut r = p384_add(w, 0, t0, t1, t0)
+    mut r = p384_sub(w, 0, t0, t0, t2)
+    mut r = p384_mul(w, 0, t1, t4, y3)
+    mut r = p384_mul(w, 0, t2, t0, y3)
+    mut r = p384_mul(w, 0, y3, x3, z3)
+    mut r = p384_add(w, 0, y3, y3, t2)
+    mut r = p384_mul(w, 0, x3, t3, x3)
+    mut r = p384_sub(w, 0, x3, x3, t1)
+    mut r = p384_mul(w, 0, z3, t4, z3)
+    mut r = p384_mul(w, 0, t1, t3, t0)
+    mut r = p384_add(w, 0, z3, z3, t1)
+    mut r = p384_copy(p384_co(rp, 0), x3)
+    mut r = p384_copy(p384_co(rp, 1), y3)
+    mut r = p384_copy(p384_co(rp, 2), z3)
+}
+
+// rp = [s] p for the 48 bytes of s (big-endian, all 384 bits), in a time
+// that does not depend on s; points 0 and 1 of the workspace.
+fn p384_smul(w: i64, rp: i64, s: i64, p: i64) (r: i64) {
+    let r0: i64 = p384_pt(w, 0)
+    let r1: i64 = p384_pt(w, 1)
+    mut r = p384_infinity(w, r0)
+    mut r = p384_copy_pt(r1, p)
+    let k: i64 = 383
+    while k >= 0 {
+        let bit: i64 = (__byte_load(s, 47 - k / 8) >> (k % 8)) & 1
+        mut r = p384_swap(view([i64], r0, 48), view([i64], r1, 48), bit)
+        mut r = p384_padd(w, r1, r0, r1)
+        mut r = p384_padd(w, r0, r0, r0)
+        mut r = p384_swap(view([i64], r0, 48), view([i64], r1, 48), bit)
+        mut k = k - 1
+    }
+    mut r = p384_copy_pt(rp, r0)
+}
+
+// The base point G as point i.
+fn p384_base(w: i64, i: i64) (r: i64) {
+    let g: i64 = p384_pt(w, i)
+    mut r = p384_copy(p384_co(g, 0), p384_el(w, 5))
+    mut r = p384_copy(p384_co(g, 1), p384_el(w, 6))
+    mut r = p384_copy(p384_co(g, 2), p384_el(w, 7))
+    mut r = g
+}
+
+// x and y (not in the form of Montgomery) of the point p into slots 33
+// and 34; 1, or 0 for the point at infinity.
+fn p384_affine(w: i64, p: i64) (r: i64) {
+    let zi: [i64] = p384_el(w, 35)
+    let x: [i64] = p384_el(w, 33)
+    let y: [i64] = p384_el(w, 34)
+    mut r = p384_inv(w, 0, zi, p384_co(p, 2))
+    mut r = p384_mul(w, 0, x, p384_co(p, 0), zi)
+    mut r = p384_mul(w, 0, y, p384_co(p, 1), zi)
+    mut r = p384_out(w, 0, x, x)
+    mut r = p384_out(w, 0, y, y)
+    mut r = 1 - p384_zero(p384_co(p, 2))
+}
+
+// --- keys and signatures in constant time ---------------------------------
+
+// 1 when the 48 bytes at d are a secret key, from 1 to n - 1; slot 36.
+// Whether a key is one may be known.
+fn p384_key_ok(w: i64, d: i64) (r: i64) {
+    let f: [i64] = p384_el(w, 36)
+    mut r = p384_read(f, d)
+    mut r = public((p384_zero(f) == 0) & (p384_below(w, 1, f) == 1))
+}
+
+// The public key of the secret d (48 bytes) at pk: 97 bytes, 04, x and y.
+// 1, or 0 when d is not from 1 to n - 1 (pk is not written then).
+fn p384_public_at(pk: i64, d: *u8) (r: i64) secret d {
+    let w: i64 = __alloca(5120)
+    let dk: i64 = i64(d)
+    mut r = p384_setup(w)
+    mut r = p384_key_ok(w, dk)
+    if r == 1 {
+        let q: i64 = p384_pt(w, 3)
+        let e: i64 = p384_smul(w, q, dk, p384_base(w, 2))
+        mut e = p384_affine(w, q)
+        // the public key is public
+        __byte_store(public(pk), 0, 4)
+        mut e = p384_write(public(pk + 1), p384_el(w, 33))
+        mut e = p384_write(public(pk + 49), p384_el(w, 34))
+    }
+    let e: i64 = sha512_zero(w, 5120)
+}
+
+// The nonce k of RFC 6979 (HMAC-SHA384) for the key d and the digest h,
+// all 48 bytes; slot 36 helps.
+fn p384_nonce(w: i64, k: i64, d: i64, h: i64) (r: i64) {
+    let v: i64 = __alloca(48)
+    let key: i64 = __alloca(48)
+    let m: i64 = __alloca(145)
+    let hn: i64 = __alloca(48)
+    let st: i64 = __alloca(2976)
+    let f: [i64] = p384_el(w, 36)
+    // bits2octets(h): h modulo n (h is below 2^384 < 2n)
+    mut r = p384_read(f, h)
+    mut r = p384_less_n(w, f)
+    mut r = p384_write(hn, f)
+    for i in 0..48 {
+        __byte_store(v, i, 1)
+        __byte_store(key, i, 0)
+    }
+    for round in 0..2 {
+        // K = HMAC_K(V || round || d || h mod n); V = HMAC_K(V)
+        mut r = buf_copy(m, v, 48)
+        __byte_store(m, 48, round)
+        mut r = buf_copy(m + 49, d, 48)
+        mut r = buf_copy(m + 97, hn, 48)
+        mut r = hmac_sha384_init(st, key, 48)
+        mut r = hmac_sha384_add(st, m, 145)
+        mut r = hmac_sha384_end(st, key)
+        mut r = hmac_sha384_init(st, key, 48)
+        mut r = hmac_sha384_add(st, v, 48)
+        mut r = hmac_sha384_end(st, v)
+    }
+    let found: i64 = 0
+    while found == 0 {
+        mut r = hmac_sha384_init(st, key, 48)
+        mut r = hmac_sha384_add(st, v, 48)
+        mut r = hmac_sha384_end(st, v)
+        mut r = p384_read(f, v)
+        // whether a candidate is passed over (0, or not below n: about one
+        // in 2^190) may be known; the nonce that is taken is not
+        if public((p384_zero(f) == 0) & (p384_below(w, 1, f) == 1)) {
+            mut found = 1
+        } else {
+            mut r = buf_copy(m, v, 48)
+            __byte_store(m, 48, 0)
+            mut r = hmac_sha384_init(st, key, 48)
+            mut r = hmac_sha384_add(st, m, 49)
+            mut r = hmac_sha384_end(st, key)
+            mut r = hmac_sha384_init(st, key, 48)
+            mut r = hmac_sha384_add(st, v, 48)
+            mut r = hmac_sha384_end(st, v)
+        }
+    }
+    mut r = buf_copy(k, v, 48)
+    mut r = sha512_zero(v, 48)
+    mut r = sha512_zero(key, 48)
+    mut r = sha512_zero(m, 145)
+    mut r = sha512_zero(hn, 48)
+}
+
+// The signature (r || s, 96 bytes at sig) of the digest h (48 bytes) with
+// the key d (48 bytes): 1, or 0 when d is not from 1 to n - 1 (sig is
+// not written then).
+fn p384_sign_at(sig: i64, d: *u8, h: i64) (r: i64) secret d {
+    let w: i64 = __alloca(5120)
+    let k: i64 = __alloca(48)
+    let dk: i64 = i64(d)
+    mut r = p384_setup(w)
+    mut r = p384_key_ok(w, dk)
+    if r == 1 {
+        let e: i64 = p384_nonce(w, k, dk, h)
+        // R = [k] G; r = its x modulo n (x is below p < 2n)
+        let q: i64 = p384_pt(w, 3)
+        mut e = p384_smul(w, q, k, p384_base(w, 2))
+        mut e = p384_affine(w, q)
+        let rr: [i64] = p384_el(w, 33)
+        mut e = p384_less_n(w, rr)
+        // the signature is public
+        mut e = p384_write(public(sig), rr)
+        // s = (h + r d) / k modulo n, in the form of Montgomery
+        let hm: [i64] = p384_el(w, 34)
+        let dm: [i64] = p384_el(w, 35)
+        let km: [i64] = p384_el(w, 36)
+        mut e = p384_in(w, 1, rr, rr)
+        mut e = p384_read(dm, dk)
+        mut e = p384_in(w, 1, dm, dm)
+        mut e = p384_read(hm, h)
+        mut e = p384_less_n(w, hm)
+        mut e = p384_in(w, 1, hm, hm)
+        mut e = p384_read(km, k)
+        mut e = p384_in(w, 1, km, km)
+        mut e = p384_inv(w, 1, km, km)
+        mut e = p384_mul(w, 1, dm, dm, rr)
+        mut e = p384_add(w, 1, hm, hm, dm)
+        mut e = p384_mul(w, 1, hm, hm, km)
+        mut e = p384_out(w, 1, hm, hm)
+        mut e = p384_write(public(sig + 48), hm)
+    }
+    let e: i64 = sha512_zero(w, 5120)
+    mut e = sha512_zero(k, 48)
+}
+
+// --- with slices ---
+
+// The public key (97 bytes: 04, x, y) of the secret d (48 bytes): 0, or
+// -1 when a slice is too short or d is not from 1 to n - 1.
+fn p384_public(pk: [u8], d: [u8]) (r: i64) secret d {
+    mut r = -1
+    if pk.len >= 97 && d.len == 48 {
+        if p384_public_at(pk.ptr, d.ptr) == 1 { mut r = 0 }
+    }
+}
+
+// The signature r || s (96 bytes) of the digest (48 bytes, SHA-384 of
+// the message) with the key d (48 bytes): 0, or -1 when a slice is too
+// short or d is not from 1 to n - 1.
+fn p384_sign(sig: [u8], d: [u8], digest: [u8]) (r: i64) secret d {
+    mut r = -1
+    if sig.len >= 96 && d.len == 48 && digest.len == 48 {
+        if p384_sign_at(sig.ptr, d.ptr, digest.ptr) == 1 { mut r = 0 }
+    }
 }

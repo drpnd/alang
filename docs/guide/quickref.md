@@ -231,8 +231,10 @@ every processor, and proofs of ranges);
 `totp` (one-time passwords: `Otp::parse(uri)`, `o.text(time_now_s())`,
 `o.verify(code, t, 1)`; HOTP, otpauth:// URIs), `base32`, `aes` (AES-GCM), `mlkem`, `secure`
 (encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`
-(checks, and signatures in constant time), `p384`, `x509` (Web PKI),
-`tls` (TLS 1.3 server and client, post-quantum), `cert` and `overlay`
+(checks, and signatures in constant time), `p384` (signatures in
+constant time, and checks), `x509` (Web PKI),
+`tls` (TLS 1.3 server and client, post-quantum; certificates of P-256,
+P-384 and ML-DSA-65), `cert` and `overlay`
 (the certificates and the nodes of an overlay network of daemons),
 `bls12381` (pairings),
 `bbs` (BBS signatures and their proofs), `ristretto255`, `zkp`

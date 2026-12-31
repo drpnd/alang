@@ -6,6 +6,10 @@ and WebSocket), each where it is there.  Also what a server must refuse,
 and records that are not right, after which it still serves.  Then a
 server with a certificate of ML-DSA-65 as well (mldsa65 for a client that
 offers it, ECDSA for the others), and keys of ML-DSA-65 in each form.
+Then a server with a certificate of P-384 (ecdsa_secp384r1_sha384, its key
+in each form; a client without that scheme gets handshake_failure), and
+keys that are not those of the first certificate, which the server
+refuses.
 
     tls_check.py PROGRAM PORT"""
 import os, random, shutil, socket, ssl, struct, subprocess, sys, time
@@ -15,6 +19,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 certs = os.path.join(here, 'tls')
 ca = os.path.join(certs, 'ec-ca.pem')
 ml_ca = os.path.join(certs, 'mldsa-ca.pem')
+p384_ca = os.path.join(certs, 'p384-ca.pem')
 fails = count = 0
 
 
@@ -152,13 +157,13 @@ def openssl_groups():
         check(f'KeyUpdate with {suite}', 'KEYUPDATE' in out and 'hello over TLS' in out, out[-200:])
 
 
-def deno_client():
+def deno_client(cafile=ca, sig='0403'):
     tool = shutil.which('deno')
     if not tool:
         print('tls: no deno, its checks left out')
         return
     script = f'''
-const ca = await Deno.readTextFile({ca!r});
+const ca = await Deno.readTextFile({cafile!r});
 const client = Deno.createHttpClient({{ caCerts: [ca] }});
 const r = await fetch("https://localhost:{port}/info", {{ client }});
 console.log("fetch", r.status, (await r.text()).trim());
@@ -178,11 +183,11 @@ await new Promise((done) => {{
 }});
 console.log("ws", got.join(","));
 '''
-    p = subprocess.run([tool, 'run', '-A', '--cert', ca, '-'], input=script, capture_output=True, text=True, timeout=60)
+    p = subprocess.run([tool, 'run', '-A', '--cert', cafile, '-'], input=script, capture_output=True, text=True, timeout=60)
     out = p.stdout
-    check('deno fetch (rustls)', 'fetch 200 group 11ec sig 0403 alpn 1' in out, out + p.stderr[-300:])
-    check('deno POST of 300000 bytes', 'echo true' in out, out)
-    check('deno WebSocket over TLS', 'ws 0,5,70000,text' in out, out + p.stderr[-300:])
+    check(f'deno fetch (rustls), sig {sig}', f'fetch 200 group 11ec sig {sig} alpn 1' in out, out + p.stderr[-300:])
+    check(f'deno POST of 300000 bytes, sig {sig}', 'echo true' in out, out)
+    check(f'deno WebSocket over TLS, sig {sig}', 'ws 0,5,70000,text' in out, out + p.stderr[-300:])
 
 
 def broken_input():
@@ -350,6 +355,60 @@ else:
             check(f'a client without mldsa65 is refused ({key})', 'alert handshake failure' in err, err[-200:])
         finally:
             quit_server(p, ml_ca)
+
+# ECDSA with P-384 (request 71), the key of SEC 1 and of PKCS #8
+for key in ('p384-sec1.key', 'p384.key'):
+    p = start(os.path.join(certs, 'p384-chain.pem'), os.path.join(certs, key))
+    try:
+        with connect(context_of(p384_ca)) as t:
+            info = request(t, 'GET', '/info')
+            check(f'ECDSA with P-384, Python ssl ({key})', info is not None and b' sig 0503 ' in info[1], str(info))
+            body = bytes(range(256)) * 300
+            check(f'POST /echo with P-384 ({key})', request(t, 'POST', '/echo', body) == ('200', body))
+        if tool:
+            for suite, want in (('TLS_CHACHA20_POLY1305_SHA256', '1303'), ('TLS_AES_128_GCM_SHA256', '1301'),
+                                ('TLS_AES_256_GCM_SHA384', '1302')):
+                out, err = openssl_info(tool, p384_ca, '-ciphersuites', suite)
+                check(f'P-384 with {suite}, verified by openssl ({key})', 'sig 0503' in out and f'suite {want}' in out,
+                      out[-80:] + err[-200:])
+            out, err = openssl_info(tool, p384_ca, '-groups', 'secp256r1', '-sigalgs', 'ecdsa_secp384r1_sha384')
+            check(f'P-384 with secp256r1 and ecdsa_secp384r1_sha384 alone ({key})', 'group 0017 sig 0503' in out,
+                  out[-80:] + err[-200:])
+            out, err = openssl_info(tool, p384_ca, '-sigalgs', 'ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256')
+            check(f'a client without ecdsa_secp384r1_sha384 gets handshake_failure ({key})',
+                  'group' not in out and 'alert handshake failure' in err, out[-80:] + err[-200:])
+        if key == 'p384.key':
+            deno_client(p384_ca, '0503')
+    finally:
+        quit_server(p, p384_ca)
+
+# P-384 and ML-DSA-65 at once
+if tool and 'mldsa65' in subprocess.run([tool, 'list', '-signature-algorithms'], capture_output=True, text=True).stdout.lower():
+    p = start(os.path.join(certs, 'p384-chain.pem'), os.path.join(certs, 'p384.key'),
+              os.path.join(certs, 'mldsa-chain.pem'), os.path.join(certs, 'mldsa.key'))
+    try:
+        out, err = openssl_info(tool, ml_ca, '-sigalgs', 'mldsa65:ecdsa_secp384r1_sha384')
+        check('mldsa65 beside P-384', 'sig 0905' in out, out[-80:] + err[-200:])
+        out, err = openssl_info(tool, p384_ca, '-sigalgs', 'ecdsa_secp384r1_sha384:ecdsa_secp256r1_sha256')
+        check('P-384 beside ML-DSA-65 for a client without mldsa65', 'sig 0503' in out, out[-80:] + err[-200:])
+    finally:
+        # (Python's ssl of OpenSSL 3.5 and later offers mldsa65)
+        quit_server(p, ml_ca)
+
+# a key that is not that of the first certificate of the chain is refused
+# (before, only the client found out)
+for chain, key in (('ec-chain.pem', 'p384.key'), ('p384-chain.pem', 'ec.key'), ('p384-chain.pem', 'ec-sec1.key'),
+                   ('ec-chain.pem', 'mldsa.key'), ('mldsa-chain.pem', 'p384-sec1.key'), ('ec-ca.pem', 'ec.key'),
+                   ('p384-ca.pem', 'p384.key'), ('mldsa-ca.pem', 'mldsa-seed.key')):
+    r = subprocess.run([prog, str(port), os.path.join(certs, chain), os.path.join(certs, key)],
+                       capture_output=True, text=True, timeout=30)
+    check(f'the key {key} with the chain {chain} is refused', r.returncode == 2
+          and 'the key is not that of the first certificate of the chain' in r.stdout, r.stdout[-200:])
+# and the words for a file that has no key that the server signs with
+r = subprocess.run([prog, str(port), os.path.join(certs, 'p384-chain.pem'), os.path.join(certs, 'p384.pem')],
+                   capture_output=True, text=True, timeout=30)
+check('a file without a key is refused with the kinds of keys', r.returncode == 2
+      and 'no key of ECDSA with P-256 or P-384, or of ML-DSA-65, in the key' in r.stdout, r.stdout[-200:])
 
 if fails:
     print(f'{fails} of {count} checks of lib/tls.al failed')

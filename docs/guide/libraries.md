@@ -50,9 +50,10 @@ that before you use one.
 | `lib/mldsa.al` | ML-DSA-65 signatures (post-quantum) | sha3 |
 | `lib/cert.al` | the certificates of an overlay network (a root, an issuer, nodes with roles and groups), signed with Ed25519 and ML-DSA-65 both; documents that a key signs; the deny list | sha256, ed25519, mldsa |
 | `lib/overlay.al` | a node of an overlay network: the hellos that show who each side of a connection is, the policy, the map, invites and the messages of the control plane | cert, secure |
-| `lib/bigint.al`, `lib/rsa.al`, `lib/p384.al` | numbers of any size; the checks of RSA signatures (PKCS #1 v1.5, PSS) and of ECDSA on P-384; RSA signatures (PKCS #1 v1.5) made with a private key of PKCS #8 or PKCS #1 in a time that does not depend on it | sha256, sha512 |
+| `lib/bigint.al`, `lib/rsa.al` | numbers of any size; the checks of RSA signatures (PKCS #1 v1.5, PSS); RSA signatures (PKCS #1 v1.5) made with a private key of PKCS #8 or PKCS #1 in a time that does not depend on it | sha256, sha512 |
+| `lib/p384.al` | the curve P-384: ECDSA with SHA-384, keys and signatures in a time that does not depend on the key, and checks | bigint, sha512, buf |
 | `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
-| `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
+| `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, p384, mldsa, aes, sha512, x509 |
 | `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
 | `lib/imap.al` | a client of IMAP: log in (password or OAuth), search, fetch whole messages in pieces, flags, move, IDLE; TLS, STARTTLS or plain | tls, dns, base64 |
 | `lib/mime.al` | a mail read and written with MIME: the tree of its parts, their texts in UTF-8, encoded words, the parameters of RFC 2231; a message from its fields and parts | mail, charset, base64 |
@@ -2836,6 +2837,7 @@ machine and [distributed](distributed.md) over several.
 | `x25519(out, k, u)` | X25519 (RFC 7748) |
 | `ed25519_public(pk, secret)`, `ed25519_sign(sig, secret, m)`, `ed25519_verify(pk, m, sig)`; `ed25519_sign2`, `ed25519_verify2` with a label in front of `m`; `ed25519_sign_pk(sig, pk, secret, m)` and `ed25519_sign2_pk`, the signature and the public key at once (one multiplication less; the key is never taken from the caller, since a wrong one would give the secret away) | Ed25519 (RFC 8032): a key of 32 random bytes, signatures of 64 bytes; the time does not depend on the secret, and the compiler checks that for a key your program marks `secret` ([language](language.md)); nothing of the secret is left on the stack after a signature (`sha512` and `sha384` wipe their state, `lib/tests/wipe_test.al`) |
 | `p256_public(pk, d)`, `p256_sign(sig, d, digest)`, `p256_verify(pk, digest, sig)`; `p256_keys_at`, `p256_ecdh_at` | ECDSA with P-256 and SHA-256 (the nonce of RFC 6979), ECDH; keys of 65 bytes (04, x, y), signatures r \|\| s of 64 |
+| `p384_public(pk, d)`, `p384_sign(sig, d, digest)`, `p384_verify(pk, digest, sig)` | ECDSA with P-384 and SHA-384: a secret key of 48 bytes (1 to n - 1; -1 for another one), public keys of 97 bytes (04, x, y), signatures r \|\| s of 96 of the 48 bytes of SHA-384 (`p384_verify` takes a longer digest too, and is `true` or `false`). The nonce is that of RFC 6979, so the signatures are those of its tests (A.2.6). The key is marked `secret`, and nothing of it or of the nonce is left on the stack (`lib/tests/wipe_test.al`); a signature takes about 4 ms on an M-series Mac |
 | `mldsa_keys(seed, pk, sk)`, `mldsa_sign(sig, sk, msg, ctx, rnd)`, `mldsa_verify(pk, msg, ctx, sig)` | ML-DSA-65 (FIPS 204): keys of 1952 and 4032 bytes from a seed of 32 random bytes, signatures of 3309; `rnd` 32 random bytes, or zeros for the deterministic variant. The seed, `sk` and `rnd` are marked `secret`: a program passes its own secrets without `public(...)`, and gets the public key and the signature as public bytes. Nothing of `rho''`, the masks `y` or the seed of the secret vectors is left on the stack (`lib/tests/wipe_test.al`) |
 | `secure_new(connects, secret)`, `secure_recv`, `secure_send`, ... | an encrypted connection (a `*Secure`) over a socket for two sides that share a secret of 32 random bytes |
 
@@ -3065,7 +3067,7 @@ secp256r1 for older clients (`tls_classical(cfg, 0)` refuses those). A
 client that can do a post-quantum group but sent no key for it is asked
 for one (HelloRetryRequest). Records are encrypted with ChaCha20-Poly1305
 when the client has it, else with AES-128-GCM, which every client of TLS
-1.3 has, else AES-256-GCM with SHA-384 (`lib/aes.al`). The certificate is one of ECDSA with P-256 (a PEM chain and its key,
+1.3 has, else AES-256-GCM with SHA-384 (`lib/aes.al`). The certificate is one of ECDSA with P-256 or P-384 (a PEM chain and its key,
 PKCS #8 or SEC 1), which every browser takes, or of ML-DSA-65 (`mldsa65`
 of draft-ietf-tls-mldsa; the key in PKCS #8 as OpenSSL 3.5 and later
 writes it: the seed, the expanded key or both), whose signatures a
@@ -3073,6 +3075,29 @@ quantum computer does not break either. Call `tls_config_add` (or
 `tls_config_files`) once for each: a client that offers `mldsa65` gets the
 certificate of ML-DSA-65, the others the one of ECDSA. KeyUpdate and ALPN
 (`http/1.1`) work; resumption, 0-RTT and client certificates do not.
+
+A key of ECDSA signs with the scheme of its curve:
+`ecdsa_secp256r1_sha256` (0x0403) for P-256, `ecdsa_secp384r1_sha384`
+(0x0503) for P-384, and a client that does not offer it gets the alert
+handshake_failure (every browser offers both). NIST deprecated P-256 at
+the end of 2026 and disallows new signatures with it after 2027, while
+P-384 stays longer, and certbot makes keys of P-384 by itself since its
+version 5.11.0 (December 2026), at renewals too: such a key works as it
+is (the library of 2026 refused it). A server has one key of ECDSA and one of ML-DSA-65; a
+second key of a kind takes the place of the first. `tls_config_add`
+refuses a key that is not that of the first certificate of its chain
+("the key is not that of the first certificate of the chain"), which
+before only the browser found out, and a file with no key that it signs
+with gets the kinds it takes in `g_tls_err`; `tls_key_kinds()` names
+them for a program to tell its operator ("ECDSA with P-256 (secp256r1)
+or P-384 (secp384r1), ML-DSA-65"). For a new key of P-384:
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+    -keyout key.pem -out chain.pem -days 90 -subj /CN=localhost \
+    -addext subjectAltName=DNS:localhost
+certbot certonly --key-type ecdsa --elliptic-curve secp384r1 ...
+```
 
 With `lib/http.al`, `tls_http(c, tls_new(cfg))` after `http_open`, and the
 rest of the server stays as it is (also `lib/ws.al`):
@@ -3131,11 +3156,14 @@ Without `lib/http.al`, `tls_recv(t, fd, b)`, `tls_send(t, fd, p, n)`,
 `tls_push(t, fd)` and `tls_close(t, fd)` work on a socket of `lib/net.al`
 as the functions of `lib/secure.al` do. `tls_group(t)` is the group that
 was agreed (`0x11ec` for X25519MLKEM768), `tls_sig(t)` the signature
-(`0x0905` ML-DSA-65, `0x0403` ECDSA), `tls_suite(t)` the cipher suite
-(`0x1303`, `0x1301`, `0x1302`). `lib/tests/tls_check.py` checks it with
-the clients of OpenSSL 3.6, Python and deno (rustls), every group, every
-cipher suite, both kinds of certificates, KeyUpdate and input that is not
-right.
+(`0x0905` ML-DSA-65, `0x0403` ECDSA with P-256, `0x0503` ECDSA with
+P-384), `tls_suite(t)` the cipher suite (`0x1303`, `0x1301`, `0x1302`).
+`lib/tests/tls_check.py` checks it with the clients of OpenSSL 3.6,
+Python and deno (rustls), every group, every cipher suite, the three
+kinds of certificates with their keys in each form, keys that are not
+those of the certificate, KeyUpdate and input that is not right. A
+server of P-384 was also tried with Chrome 159, Firefox 162 and the TLS
+of Safari (URLSession of macOS 27).
 
 ### The client side
 

@@ -14,10 +14,15 @@
 // fastest here), else TLS_AES_128_GCM_SHA256, which every client has, else
 // TLS_AES_256_GCM_SHA384 (lib/aes.al, in constant time without the
 // instructions of AES; SHA-384 of lib/sha512.al).  Certificates: ECDSA with
-// P-256 and SHA-256 (ecdsa_secp256r1_sha256), which every client takes,
-// and ML-DSA-65 (mldsa65, draft-ietf-tls-mldsa; lib/mldsa.al), which a
-// quantum computer does not break either.  A server may have one of each:
-// a client that offers mldsa65 gets that one, the others ECDSA.
+// P-256 and SHA-256 (ecdsa_secp256r1_sha256) or with P-384 and SHA-384
+// (ecdsa_secp384r1_sha384; lib/p384.al), which every client takes, and
+// ML-DSA-65 (mldsa65, draft-ietf-tls-mldsa; lib/mldsa.al), which a quantum
+// computer does not break either (tls_key_kinds() names them for an
+// operator).  A server may have a key of ECDSA and one of ML-DSA-65: a
+// client that offers mldsa65 gets that one, the others ECDSA; a client
+// that offers neither the scheme of the server's ECDSA key nor mldsa65
+// gets the alert handshake_failure.  The key must be that of the first
+// certificate of its chain, or tls_config_add says no.
 //
 //   let cfg: *TlsConfig = tls_config()
 //   let ok: i64 = tls_config_add(cfg, chain_pem, key_pem)    // PEM files,
@@ -65,8 +70,8 @@
 // Not here: resumption, 0-RTT data, certificates of a client, TLS 1.2.
 //
 // Import it as import "lib/tls.al" (it imports lib/http.al, lib/secure.al,
-// lib/p256.al, lib/mldsa.al, lib/aes.al, lib/sha512.al, lib/x509.al and the
-// libraries they import).
+// lib/p256.al, lib/p384.al, lib/mldsa.al, lib/aes.al, lib/sha512.al,
+// lib/x509.al and the libraries they import).
 
 import "lib/buf.al"
 import "lib/net.al"
@@ -76,6 +81,7 @@ import "lib/sha512.al"
 import "lib/secure.al"
 import "lib/mlkem.al"
 import "lib/p256.al"
+import "lib/p384.al"
 import "lib/mldsa.al"
 import "lib/aes.al"
 import "lib/x509.al"
@@ -86,7 +92,11 @@ struct TlsConfig {
     ec_chain: Buf,      // the certificates of the ECDSA key, as entries of
                         // the message Certificate (a length of 3 bytes, the
                         // DER, 2 bytes of no extensions)
-    ec_key: i64,        // its secret key, 32 bytes, or 0
+    ec_key: i64,        // its secret key, 32 bytes (P-256) or 48 (P-384),
+                        // or 0
+    ec_scheme: i64,     // the scheme of its signatures: 0x0403
+                        // ecdsa_secp256r1_sha256, 0x0503
+                        // ecdsa_secp384r1_sha384
     ml_chain: Buf,      // the same for a key of ML-DSA-65
     ml_key: i64,        // its secret key, 4032 bytes, or 0
     classical: i64,     // 1: x25519 and secp256r1 for clients without a
@@ -251,11 +261,18 @@ fn tls_der(d: *TlsRd) (r: i64) {
 }
 
 // The secret key in key (the DER of a PKCS #8 "PRIVATE KEY" or a SEC 1
-// "EC PRIVATE KEY"): 1 for ECDSA with P-256 (its 32 bytes to out), 2 for
-// ML-DSA-65 (the 4032 bytes of its expanded form to ml), or 0.
+// "EC PRIVATE KEY"): 1 for ECDSA with P-256 (its 32 bytes to out), 3 for
+// ECDSA with P-384 (its 48 bytes to out), 2 for ML-DSA-65 (the 4032 bytes
+// of its expanded form to ml), or 0.
 fn tls_key(key: [u8], out: i64, ml: i64) (r: i64) {
-    mut r = tls_ec_key(key, out)
+    mut r = tls_ecdsa_key(key, out, 48)
     if r == 0 && tls_ml_key(key, ml) == 1 { mut r = 2 }
+}
+
+// The kinds of keys that the server signs with, for a program to tell its
+// operator.
+fn tls_key_kinds() (r: string) {
+    mut r = "ECDSA with P-256 (secp256r1) or P-384 (secp384r1), ML-DSA-65"
 }
 
 // The key of ML-DSA-65 in a PKCS #8 "PRIVATE KEY" (the seed [0], the
@@ -311,8 +328,31 @@ fn tls_ml_key(key: [u8], ml: i64) (r: i64) {
 }
 
 // The 32-byte secret of the ECDSA key of P-256 in key (the DER of a
-// PKCS #8 "PRIVATE KEY" or a SEC 1 "EC PRIVATE KEY") to out: 1, or 0.
+// PKCS #8 "PRIVATE KEY" or a SEC 1 "EC PRIVATE KEY") to out: 1, or 0 (also
+// for a key of P-384).
 fn tls_ec_key(key: [u8], out: i64) (r: i64) {
+    mut r = tls_ecdsa_key(key, out, 32)
+}
+
+// The secret of an ECDSA key in key (the DER of a PKCS #8 "PRIVATE KEY" or
+// a SEC 1 "EC PRIVATE KEY") to out: 1 for P-256 (32 bytes), 3 for P-384
+// (48 bytes), or 0; nothing is written when the secret is longer than
+// room.
+fn tls_ecdsa_key(key: [u8], out: i64, room: i64) (r: i64) {
+    mut r = tls_ecdsa_der(key, out, room, 0)
+}
+
+// The curve of the OID of n bytes at p: 1 P-256, 3 P-384, 0 another.
+fn tls_curve(p: i64, n: i64) (r: i64) {
+    mut r = 0
+    if n == 8 && tls_is(view([u8], p, 8), 0, "\x2a\x86\x48\xce\x3d\x03\x01\x07") == 1 { mut r = 1 }
+    // 1.3.132.0.34, which has a zero byte
+    if n == 5 && tls_is(view([u8], p, 3), 0, "\x2b\x81\x04") == 1 && __byte_load(p, 3) == 0 && __byte_load(p, 4) == 0x22 { mut r = 3 }
+}
+
+// tls_ecdsa_key, where curve is the curve that the PKCS #8 around a key of
+// SEC 1 named (1 or 3), or 0 at the top.
+fn tls_ecdsa_der(key: [u8], out: i64, room: i64, curve: i64) (r: i64) {
     let d: *TlsRd = __alloca(32)
     let e: i64 = tls_rd(d, key.ptr, key.len)
     mut r = 0
@@ -321,58 +361,119 @@ fn tls_ec_key(key: [u8], out: i64) (r: i64) {
     let inner: *TlsRd = __alloca(32)
     mut e = tls_rd(inner, body, g_tls_len)
     let v: i64 = tls_der(inner)
-    if v < 0 || g_tls_tag != 2 { return }
+    if v < 0 || g_tls_tag != 2 || g_tls_len != 1 { return }
     let version: i64 = __byte_load(v, 0)
     let at: i64 = tls_der(inner)
     if at < 0 { return }
-    if g_tls_tag == 0x30 && version == 0 {
-        // PKCS #8: the algorithm, then the key of SEC 1 in an octet string
+    if g_tls_tag == 0x30 && version <= 1 && curve == 0 {
+        // PKCS #8 (version 0, or 1 with the public key after it): the
+        // algorithm (id-ecPublicKey and the curve), then the key of SEC 1
+        // in an octet string
         let alg: *TlsRd = __alloca(32)
         mut e = tls_rd(alg, at, g_tls_len)
         let oid: i64 = tls_der(alg)
         let ok: i64 = 0
-        if g_tls_len == 7 && tls_is(view([u8], oid, 7), 0, "\x2a\x86\x48\xce\x3d\x02\x01") == 1 { mut ok = 1 }
-        let curve: i64 = tls_der(alg)
-        if g_tls_len != 8 || tls_is(view([u8], curve, 8), 0, "\x2a\x86\x48\xce\x3d\x03\x01\x07") == 0 { mut ok = 0 }
+        if oid > 0 && g_tls_len == 7 && tls_is(view([u8], oid, 7), 0, "\x2a\x86\x48\xce\x3d\x02\x01") == 1 { mut ok = 1 }
+        let cv: i64 = tls_der(alg)
+        let c: i64 = 0
+        if cv > 0 && g_tls_tag == 6 { mut c = tls_curve(cv, g_tls_len) }
         let k: i64 = tls_der(inner)
-        if ok == 1 && k > 0 && g_tls_tag == 4 {
-            mut r = tls_ec_key(view([u8], k, g_tls_len), out)
+        if ok == 1 && c != 0 && k > 0 && g_tls_tag == 4 {
+            mut r = tls_ecdsa_der(view([u8], k, g_tls_len), out, room, c)
         }
-    } else {
-        // SEC 1: version 1, then the secret
-        if version == 1 && g_tls_tag == 4 && g_tls_len == 32 {
-            mut e = buf_copy(out, at, 32)
-            mut r = 1
+    } else if version == 1 && g_tls_tag == 4 && (g_tls_len == 32 || g_tls_len == 48) {
+        // SEC 1: version 1, the secret (32 bytes for P-256, 48 for P-384),
+        // then the curve [0] where it is there
+        let n: i64 = g_tls_len
+        let kind: i64 = 1
+        if n == 48 { mut kind = 3 }
+        let pa: i64 = tls_der(inner)
+        if pa > 0 && g_tls_tag == 0xa0 {
+            let ps: *TlsRd = __alloca(32)
+            mut e = tls_rd(ps, pa, g_tls_len)
+            let cv: i64 = tls_der(ps)
+            if cv < 0 || g_tls_tag != 6 || tls_curve(cv, g_tls_len) != kind { mut kind = 0 }
+        }
+        if curve != 0 && curve != kind { mut kind = 0 }
+        if kind != 0 && n <= room {
+            mut e = buf_copy(out, at, n)
+            mut r = kind
         }
     }
 }
 
+// 1 when the secret key at k (of the kind of tls_key) is that of the
+// certificate der: its public key is the certificate's.  Whether it is
+// may be known.
+fn tls_key_of(der: [u8], kind: i64, k: i64) (r: i64) {
+    mut r = 0
+    let mine: i64 = __alloca(97)
+    let tr: i64 = __alloca(64)
+    let c = make(X509)
+    if x509_parse(der, c) {
+        let pk: [u8] = c.key
+        let d: i64 = 1
+        if kind == 1 && c.key_kind == x509_ec256() {
+            // the public key is public
+            let e: i64 = p256_public(public(view([u8], mine, 65)), view([u8], k, 32))
+            mut d = 0
+            for i in 0..65 {
+                mut d = d | (__byte_load(mine, i) ^ pk[i])
+            }
+        }
+        if kind == 3 && c.key_kind == x509_ec384() {
+            if p384_public(view([u8], mine, 97), view([u8], k, 48)) == 0 {
+                mut d = 0
+                for i in 0..97 {
+                    mut d = d | (__byte_load(mine, i) ^ pk[i])
+                }
+            }
+        }
+        if kind == 2 && c.key_kind == x509_mldsa65() {
+            // the expanded secret key starts with rho of the public key,
+            // and has its hash tr (64 bytes) from byte 64 on
+            let e: i64 = shake256(pk, view([u8], tr, 64))
+            mut d = 0
+            for i in 0..32 {
+                mut d = d | (__byte_load(k, i) ^ pk[i])
+            }
+            for i in 0..64 {
+                mut d = d | (__byte_load(k, 64 + i) ^ __byte_load(tr, i))
+            }
+        }
+        if public(d) == 0 { mut r = 1 }
+    }
+    free(c)
+}
+
 // Take the certificate chain (PEM blocks CERTIFICATE, the server's first)
-// and its key (PEM): ECDSA with P-256 or ML-DSA-65; a server may have one
-// of each.  1, or 0 and g_tls_err.
+// and its key (PEM): ECDSA with P-256 or P-384, or ML-DSA-65
+// (tls_key_kinds); the key must be that of the first certificate.  A
+// server has one key of ECDSA and one of ML-DSA-65: another key of a kind
+// takes the place of the one before.  1, or 0 and g_tls_err (and nothing
+// changes).
 fn tls_config_add(c: *TlsConfig, chain: [u8], key: [u8]) (r: i64) {
     mut r = 0
     let b: *Buf = __alloca(64)
     // room for the key at once, so that no copy of it is left behind
     let e: i64 = buf_init(b, 16384)
+    let list: *Buf = __alloca(64)
+    mut e = buf_init(list, 4096)
     let at: i64 = tls_pem(key, 0, b)
     let k: i64 = __malloc(4032)
     let kind: i64 = 0
     if at >= 0 { mut kind = tls_key(buf_view(b), k, k) }
     if kind == 0 {
-        mut g_tls_err = "no key of ECDSA with P-256 or of ML-DSA-65 in the key"
-        mut e = sha256_wipe(k, 4032)
-        mut e = __release(k, 4032)
+        mut g_tls_err = "no key of ECDSA with P-256 or P-384, or of ML-DSA-65, in the key"
     } else {
-        let list: *Buf = &c.ec_chain
-        if kind == 2 { mut list = &c.ml_chain }
-        mut e = buf_clear(list)
         mut at = 0
         let n: i64 = 0
+        let first: i64 = 0
         while at >= 0 {
             mut at = tls_pem(chain, at, b)
             if at >= 0 && tls_is(chain, g_tls_label, "CERTIFICATE-") == 1 {
                 let len: i64 = buf_len(b)
+                if n == 0 { mut first = len }
                 mut e = buf_byte(list, len >> 16)
                 mut e = buf_byte(list, (len >> 8) & 255)
                 mut e = buf_byte(list, len & 255)
@@ -384,21 +485,38 @@ fn tls_config_add(c: *TlsConfig, chain: [u8], key: [u8]) (r: i64) {
         }
         if n == 0 {
             mut g_tls_err = "no certificate in the chain"
-            mut e = sha256_wipe(k, 4032)
-            mut e = __release(k, 4032)
+        } else if tls_key_of(view([u8], buf_ptr(list) + 3, first), kind, k) == 0 {
+            mut g_tls_err = "the key is not that of the first certificate of the chain"
         } else {
-            if kind == 1 {
-                if c.ec_key != 0 { mut e = __release(c.ec_key, 4032) }
-                mut c.ec_key = k
-            } else {
-                if c.ml_key != 0 { mut e = __release(c.ml_key, 4032) }
+            let to: *Buf = &c.ec_chain
+            if kind == 2 { mut to = &c.ml_chain }
+            mut e = buf_clear(to)
+            mut e = buf_bytes(to, buf_ptr(list), buf_len(list))
+            if kind == 2 {
+                if c.ml_key != 0 {
+                    mut e = sha256_wipe(c.ml_key, 4032)
+                    mut e = __release(c.ml_key, 4032)
+                }
                 mut c.ml_key = k
+            } else {
+                if c.ec_key != 0 {
+                    mut e = sha256_wipe(c.ec_key, 4032)
+                    mut e = __release(c.ec_key, 4032)
+                }
+                mut c.ec_key = k
+                mut c.ec_scheme = 0x0403
+                if kind == 3 { mut c.ec_scheme = 0x0503 }
             }
             mut r = 1
         }
     }
+    if r == 0 {
+        mut e = sha256_wipe(k, 4032)
+        mut e = __release(k, 4032)
+    }
     mut e = sha256_wipe(buf_ptr(b), b.cap)
     buf_free(b)
+    buf_free(list)
 }
 
 // The same with the paths of two files.
@@ -565,7 +683,8 @@ fn tls_group(t: *Tls) (r: i64) {
 }
 
 // The signature scheme of the server's CertificateVerify (0x0905 mldsa65,
-// 0x0403 ecdsa_secp256r1_sha256), 0 before it.
+// 0x0403 ecdsa_secp256r1_sha256, 0x0503 ecdsa_secp384r1_sha384), 0 before
+// it.
 fn tls_sig(t: *Tls) (r: i64) {
     mut r = t.sig
 }
@@ -887,6 +1006,7 @@ struct TlsHello {
     shares: i64,        // where its key shares are, how many bytes
     shares_len: i64,
     ecdsa: i64,         // 1 when signature_algorithms has ecdsa_secp256r1_sha256
+    ecdsa384: i64,      // 1 when it has ecdsa_secp384r1_sha384
     mldsa: i64,         // 1 when it has mldsa65
     sigs: i64,          // 1 when it has signature_algorithms
     alpn: i64,          // 1 when ALPN offers http/1.1
@@ -1000,6 +1120,7 @@ fn tls_hello(h: *TlsHello, p: i64, n: i64) (r: i64) {
                 mut i = 0
                 while i + 1 < m && x.bad == 0 {
                     if __byte_load(at, i) == 4 && __byte_load(at, i + 1) == 3 { mut h.ecdsa = 1 }
+                    if __byte_load(at, i) == 5 && __byte_load(at, i + 1) == 3 { mut h.ecdsa384 = 1 }
                     if __byte_load(at, i) == 9 && __byte_load(at, i + 1) == 5 { mut h.mldsa = 1 }
                     mut i = i + 2
                 }
@@ -1221,24 +1342,25 @@ fn tls_exchange(t: *Tls, cs: i64, ks: i64, ss: i64) (r: i64) {
     mut e = sha256_wipe(ps, 32)
 }
 
-// The DER of an ECDSA signature r || s (64 bytes at sig) into b.
-fn tls_der_sig(b: *Buf, sig: i64) (r: i64) {
+// The DER of an ECDSA signature r || s (2 k bytes at sig, k 32 or 48)
+// into b: at most 104 bytes, so its length is one byte.
+fn tls_der_sig(b: *Buf, sig: i64, k: i64) (r: i64) {
     let at: i64 = 0
     mut r = tls_w8(b, 0x30)
     mut r = tls_w8(b, 0)
     let start: i64 = buf_len(b)
     for half in 0..2 {
-        let p: i64 = sig + 32 * half
+        let p: i64 = sig + k * half
         let i: i64 = 0
-        while i < 31 && __byte_load(p, i) == 0 {
+        while i < k - 1 && __byte_load(p, i) == 0 {
             mut i = i + 1
         }
         let pad: i64 = 0
         if __byte_load(p, i) >= 128 { mut pad = 1 }
         mut r = tls_w8(b, 2)
-        mut r = tls_w8(b, 32 - i + pad)
+        mut r = tls_w8(b, k - i + pad)
         if pad == 1 { mut r = tls_w8(b, 0) }
-        mut r = buf_bytes(b, p + i, 32 - i)
+        mut r = buf_bytes(b, p + i, k - i)
     }
     __byte_store(buf_ptr(b), start - 1, buf_len(b) - start)
     mut r = 0
@@ -1255,8 +1377,12 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
     let cfg = t.cfg
     mut r = 40
     // the certificate: ML-DSA-65 for a client that takes it, else ECDSA
+    // for a client that takes the scheme of its curve
     let ml: i64 = 0
     if h.mldsa == 1 && cfg.ml_key != 0 { mut ml = 1 }
+    let ec: i64 = 0
+    if cfg.ec_key != 0 && cfg.ec_scheme == 0x0403 && h.ecdsa == 1 { mut ec = 1 }
+    if cfg.ec_key != 0 && cfg.ec_scheme == 0x0503 && h.ecdsa384 == 1 { mut ec = 1 }
     // the cipher suite: ChaCha20-Poly1305, the fastest here, else
     // AES-128-GCM, which every client of TLS 1.3 has, else AES-256-GCM
     // with SHA-384; the same after a HelloRetryRequest
@@ -1304,7 +1430,7 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
     if t.suite != 0 && t.suite != suite { return }
     mut t.suite = suite
     if suite == 0x1302 { mut t.hl = 48 }
-    if ml == 0 && (h.ecdsa == 0 || cfg.ec_key == 0) { return }
+    if ml == 0 && ec == 0 { return }
     let g: i64 = tls_choose(t, h)
     if g == 0 { return }
     let b: *Buf = __alloca(64)
@@ -1438,8 +1564,9 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
     mut e = tls_fill(b, at, 3)
     mut e = tls_msg(t, buf_ptr(b), buf_len(b))
     mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
-    // CertificateVerify: ECDSA of SHA-256 of 64 spaces, the context, 0 and
-    // the hash of the transcript (98 + hl bytes), or ML-DSA-65 of them
+    // CertificateVerify: ECDSA of SHA-256 (P-256) or SHA-384 (P-384) of 64
+    // spaces, the context, 0 and the hash of the transcript (98 + hl
+    // bytes), or ML-DSA-65 of them
     let content: i64 = __alloca(152)
     let cn: i64 = 98 + hl
     for i in 0..64 {
@@ -1464,6 +1591,18 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
         mut e = tls_w16(b, 3309)
         mut e = buf_bytes(b, msig, 3309)
         mut e = __release(msig, 3309)
+    } else if cfg.ec_scheme == 0x0503 {
+        let digest384: i64 = __alloca(48)
+        let sig384: i64 = __alloca(96)
+        mut e = sha384(view([u8], content, cn), view([u8], digest384, 48))
+        // the key is secret (p384_sign_at says so), the signature public
+        mut e = p384_sign_at(sig384, cfg.ec_key, digest384)
+        mut e = tls_w16(b, 0x0503)
+        mut t.sig = 0x0503
+        mut e = tls_w16(b, 0)
+        let sat384: i64 = buf_len(b)
+        mut e = tls_der_sig(b, sig384, 48)
+        mut e = tls_fill(b, sat384, 2)
     } else {
         let digest: i64 = __alloca(32)
         let sig: i64 = __alloca(64)
@@ -1474,7 +1613,7 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
         mut t.sig = 0x0403
         mut e = tls_w16(b, 0)
         let sat: i64 = buf_len(b)
-        mut e = tls_der_sig(b, sig)
+        mut e = tls_der_sig(b, sig, 32)
         mut e = tls_fill(b, sat, 2)
     }
     mut e = tls_fill(b, at, 3)

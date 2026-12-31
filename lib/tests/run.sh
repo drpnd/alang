@@ -11,8 +11,11 @@
 # and hmac (sha256_check.py), lib/sha512.al and lib/ed25519.al against
 # hashlib, hmac, RFC 8032 and a second implementation (ed25519_check.py),
 # lib/p256.al against RFC 6979 and a second implementation (p256_check.py),
+# the keys and signatures of lib/p384.al against RFC 6979 and a second
+# implementation (p384_check.py),
 # lib/mldsa.al against the ML-DSA of OpenSSL (mldsa_check.py), what an
-# Ed25519 and an ML-DSA-65 signature leave on the stack (wipe_test.al),
+# Ed25519, an ML-DSA-65 and a P-384 signature leave on the stack
+# (wipe_test.al),
 # lib/cert.al
 # (the certificates of an overlay network) with a second reader, the
 # Ed25519 of ed25519_ref.py, OpenSSL and changed bytes (cert_check.py),
@@ -146,7 +149,7 @@ esac
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-TESTS="collections buf json net time gguf sha256 ed25519 p256 mldsa wipe cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_order graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
+TESTS="collections buf json net time gguf sha256 ed25519 p256 p384 mldsa wipe cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_order graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
 WEB_TESTS="web_ws web_request"
 if [ $# -gt 0 ]; then
     for t in "$@"; do
@@ -264,7 +267,7 @@ for t in $TESTS; do
                 fails=$((fails + 1))
             fi
             if wasm "$t"; then check_web "$t"; fi ;;
-        time|sha256|ed25519|p256|mldsa|cert|aes|pubkey|hpack|blake2b|blake3|argon2|totp|bls12381|bbs|ristretto255|zkp|cbor)
+        time|sha256|ed25519|p256|p384|mldsa|cert|aes|pubkey|hpack|blake2b|blake3|argon2|totp|bls12381|bbs|ristretto255|zkp|cbor)
             check "$t" "$WORK/${t}_test"
             # and as WebAssembly
             if wasm "$t"; then check_web "$t"; fi ;;

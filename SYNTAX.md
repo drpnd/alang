@@ -3983,7 +3983,10 @@ time and without a solver:
 The libraries say what is secret and where the protocols make a value
 public: `lib/secure.al` (X25519, ChaCha20-Poly1305, the keys of a
 connection), `lib/mlkem.al`, `lib/aes.al`, `lib/tls.al` with
-`lib/p256.al` and `lib/mldsa.al` (the seed of a key, its secret key and
+`lib/p256.al`, `lib/p384.al` (its secret key, `secret d` of
+`p384_sign` and `p384_public`; the candidates of a nonce that are passed
+over and whether a key is one are public) and `lib/mldsa.al` (the seed
+of a key, its secret key and
 `rnd` of a signature; public are `rho`, the tests that pass over a number
 of the hash that is too large, the challenge, the hints, which are made
 only in a try that passed the other checks as FIPS 204 does, and the

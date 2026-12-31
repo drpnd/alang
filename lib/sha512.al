@@ -245,13 +245,16 @@ fn sha384_init(st: i64) (r: i64) {
     __mem_store(st + 56, 0x47B5481DBEFA4FA4)
 }
 
-// The 48 bytes of SHA-384 at out.  The state is used up.
+// The 48 bytes of SHA-384 at out.  The state is used up.  The digest may
+// be a secret (a key of HMAC, the nonce of a signature of P-384): nothing
+// of it stays on the stack.
 fn sha384_end(st: i64, out: i64) (r: i64) {
     let d: i64 = __alloca(64)
     mut r = sha512_end(st, d)
     for i in 0..48 {
         __byte_store(out, i, __byte_load(d, i))
     }
+    mut r = sha512_zero(d, 64)
 }
 
 // The digest of SHA-384 of s into the 48 bytes of out.
