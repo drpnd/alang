@@ -50,7 +50,11 @@
 // other in one charset before they are decoded (a character may be split
 // between them), leaves out the white space between such words, leaves a
 // word of a charset that is not known as it is, and checks the rest as
-// UTF-8 (RFC 6532).  mime_names(b, value) gives the display names of
+// UTF-8 (RFC 6532).  In ISO-2022-JP, where every word goes back to ASCII
+// at its end (ESC ( B) and the next one leaves it again (ESC $ B), that
+// step back is left out where two words meet, for two steps in a row are
+// an error to the decoder; the same holds for the pieces of a parameter
+// of RFC 2231.  mime_names(b, value) gives the display names of
 // addresses decoded (mail_addrs of lib/mail.al keeps them encoded).
 //
 // Writing: fields in the order they were set, Date (now, in UTC),
@@ -265,6 +269,7 @@ fn mime_words(b: *Buf, v: [u8]) (r: i64) {
     let first: i64 = -1       // where the run starts in v (-1: no run)
     let last: i64 = 0            // where its last word ends
     let cs: [u8] = v[0..0]       // its charset
+    let jis: bool = false        // it is ISO-2022-JP
     let i: i64 = 0
     while i < v.len {
         let k: i64 = -1
@@ -297,9 +302,11 @@ fn mime_words(b: *Buf, v: [u8]) (r: i64) {
                 mut e = buf_clear(raw)
                 mut first = i
                 mut cs = wcs
+                mut jis = charset_find(cs) == CS_ISO2022JP
             }
             let before: i64 = raw.len
             if mime_word_bytes(raw, v[ts..te], q) {
+                if joins && jis { mime_jis_join(raw, before) }
                 mut last = k
             } else {
                 // a word that is not right: the run before it, then it as it is
@@ -330,6 +337,21 @@ fn mime_words(b: *Buf, v: [u8]) (r: i64) {
     mut r = r + mime_plain(b, v[plain..v.len])
     mut e = buf_free(raw)
     free(raw)
+}
+
+// Two pieces of ISO-2022-JP in raw, the second from at on, put together:
+// a piece that is whole in itself goes back to ASCII at its end (ESC ( B)
+// and the next one leaves ASCII at its start (ESC $ B), and two such
+// steps in a row are an error to the decoder (a U+FFFD).  So a step at
+// the end of the first is left out when the second starts with one; a
+// piece that stops in the middle, as a sender that cuts one text in
+// pieces writes them, goes on as it is.
+fn mime_jis_join(raw: *Buf, at: i64) {
+    let p: [u8] = buf_view(raw)
+    if at >= 3 && at < p.len && p[at] == 0x1b && p[at - 3] == 0x1b && (p[at - 2] == '(' || p[at - 2] == '$') {
+        buf_copy(raw.ptr + at - 3, raw.ptr + at, raw.len - at)
+        mut raw.len = raw.len - 3
+    }
 }
 
 // The bytes of a run of words in the charset cs at the end of b: 0, or 1
@@ -468,6 +490,7 @@ fn mime_param(v: [u8], name: string, b: *Buf) (r: i64) {
         // the pieces 0, 1, ... as long as they follow each other
         let raw = make(Buf)
         let cs: [u8] = v[0..0]
+        let jis: bool = false
         let e: i64 = 0
         let k: i64 = 0
         while k < max && ps[k] >= 0 {
@@ -486,8 +509,10 @@ fn mime_param(v: [u8], name: string, b: *Buf) (r: i64) {
                 if a2 < piece.len {
                     mut cs = piece[0..a1]
                     mut j = a2 + 1
+                    mut jis = charset_find(cs) == CS_ISO2022JP
                 }
             }
+            let before: i64 = raw.len
             while j < piece.len {
                 if pstar[k] && piece[j] == '%' && j + 2 < piece.len + 0 && mime_hexv(piece[j + 1]) >= 0 && mime_hexv(piece[j + 2]) >= 0 {
                     mut e = buf_byte(raw, mime_hexv(piece[j + 1]) * 16 + mime_hexv(piece[j + 2]))
@@ -498,6 +523,8 @@ fn mime_param(v: [u8], name: string, b: *Buf) (r: i64) {
                     mut j = j + 1
                 }
             }
+            // pieces of ISO-2022-JP each whole in itself
+            if k > 0 && jis { mime_jis_join(raw, before) }
             mut k = k + 1
         }
         let csk: i64 = CS_UTF8

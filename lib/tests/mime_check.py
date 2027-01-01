@@ -6,7 +6,9 @@ padding and without their end, lines in LF alone) and of random messages
 that Python writes; the bodies without base64 and quoted-printable; the
 texts in their charsets; the names of files in the parameters of RFC 2231
 and in encoded words; header fields with the encoded words of RFC 2047
-(the examples of its section 8); messages written by lib/mime.al, read
+(the examples of its section 8, and ISO-2022-JP in words that are each
+whole or in pieces of one text, in fields, names of files and the
+pieces of RFC 2231); messages written by lib/mime.al, read
 back by Python; the bounds of parts and depth; and messages damaged at
 random, which must give a tree and no crash.
 
@@ -317,6 +319,61 @@ p_fn = write("fn", b"Subject: x\r\n\r\n")
 p_wt = write("wt", b"Subject: =?utf-8?Q?=E2=82=AC?=100\r\n\r\n")
 ask(f'field {p_wt} subject', 'field: a word with text right after it', lambda l: (l[0] == '1 ' + h('€100'), l[0]))
 ask(f'field {p_fn} from', 'field: none', lambda l: (l[0] == '0 -', l[0]))
+# ISO-2022-JP in more than one word: each word whole in itself, going back
+# to ASCII at its end (the subject of request 69), or one text cut in pieces
+
+
+def jis(s):
+    return s.encode('iso-2022-jp')
+
+
+def b_word(raw, cs='ISO-2022-JP'):
+    return b'=?' + cs.encode() + b'?B?' + base64.b64encode(raw) + b'?='
+
+
+def words_is(value, want, name, python=True):
+    p = write('j' + str(len(asks)), b'Subject: ' + value + b'\r\n\r\n')
+    ask(f'field {p} subject', 'field: ' + name, lambda l, want=want: (l[0] == '1 ' + h(want), unh(l[0].split(' ')[1]).decode('utf-8', 'replace')))
+    if python:
+        field_test(value, name + ' (as Python reads it)')
+
+
+REQ69 = b'=?ISO-2022-JP?B?GyRCREJCXzdATHMkTjdvGyhC?=\r\n =?ISO-2022-JP?B?GyRCIUo/XkxMJEskRCQkJEYhSxsoQg==?='
+words_is(REQ69, '賃貸契約の件（図面について）', 'ISO-2022-JP in two words that are whole')
+words_is(b' '.join(b_word(jis(s)) for s in ['賃貸契約の件', '（図面について）', 'と別紙の件']), '賃貸契約の件（図面について）と別紙の件', 'ISO-2022-JP in three words')
+words_is(b_word(jis('Re: ')) + b' ' + b_word(jis('賃貸契約の件')) + b'\r\n\t' + b_word(jis('（図面）')), 'Re: 賃貸契約の件（図面）', 'ISO-2022-JP: a word of ASCII alone before them')
+whole = jis('日本語の件名です')
+words_is(b_word(whole[:7]) + b' ' + b_word(whole[7:14]) + b' ' + b_word(whole[14:]), '日本語の件名です', 'ISO-2022-JP cut in the middle of characters')
+words_is(b_word(jis('件名')[:-3]) + b' ' + b_word(jis('の続き')), '件名の続き', 'ISO-2022-JP: a word that does not go back to ASCII')
+words_is(b_word(jis('件名')) + b' ' + b_word(jis('abc')) + b' ' + b_word(jis('続き')), '件名abc続き', 'ISO-2022-JP: a word of ASCII between them')
+words_is(b_word(jis('件名')) + b' plain ' + b_word(jis('続き')), '件名 plain 続き', 'ISO-2022-JP: text between two words')
+words_is(b_word(jis('件名')) + b' ' + b_word(jis('続き'), 'iso-2022-jp') + b' ' + b_word('の件'.encode(), 'UTF-8'), '件名続きの件', 'ISO-2022-JP, in another case, then UTF-8')
+# a step back to ASCII inside one word followed by another step is still an
+# error, as the Encoding Standard says (Python lets it pass)
+words_is(b_word(b'\x1b$B7oL>\x1b(B\x1b$B\x21\x21\x1b(B'), '件名\ufffd\u3000', 'ISO-2022-JP: two steps in a row inside one word', python=False)
+# the name of a file in such words, in a parameter and in a part
+fname = b'"' + b_word(jis('賃貸契約書')) + b'\r\n ' + b_word(jis('（図面）.pdf')) + b'"'
+ask(f'param {h(b"attachment; filename=" + fname)} filename', 'param: a name in two words of ISO-2022-JP',
+    lambda l: (l[0] == '1 ' + h('賃貸契約書（図面）.pdf'), l[0]))
+pct = lambda raw: ''.join(f'%{c:02X}' for c in raw).encode()
+rfc2231 = b"attachment; filename*0*=iso-2022-jp''" + pct(jis('賃貸契約書')) + b'; filename*1*=' + pct(jis('（図面）')) + b'; filename*2=.pdf'
+ask(f'param {h(rfc2231)} filename', 'param: pieces of RFC 2231 in ISO-2022-JP, each whole',
+    lambda l: (l[0] == '1 ' + h('賃貸契約書（図面）.pdf'), l[0]))
+JISFILE = (b'From: a@example.jp\r\nSubject: ' + REQ69 + b'\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n'
+           b'--b\r\nContent-Type: text/plain; charset=iso-2022-jp\r\n\r\n' + jis('図面を送ります。') + b'\r\n'
+           b'--b\r\nContent-Type: application/pdf; name=' + fname + b'\r\nContent-Disposition: attachment; filename=' + fname +
+           b'\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERg==\r\n--b--\r\n')
+
+
+def jis_tree(lines):
+    parts = [l.split(' ') for l in lines[1:-1]]
+    ok = len(parts) == 3 and unh(parts[2][6]).decode() == '賃貸契約書（図面）.pdf' and unh(parts[1][-1]) == '図面を送ります。'.encode()
+    return ok, [unh(p[6]).decode('utf-8', 'replace') for p in parts]
+
+
+ask(f'parse {write("jt", JISFILE)}', 'tree: the name of a file in two words of ISO-2022-JP', jis_tree, 'tree')
+ask(f'field {write("jf", JISFILE)} subject', 'field: the subject of that mail', lambda l: (l[0] == '1 ' + h('賃貸契約の件（図面について）'), l[0]))
+
 names_v = h(b'=?UTF-8?B?5bGx55Sw?= <y@example.jp>, "Lee, Ann" <a@x.example>, b@y.example')
 names_w = '3 ' + h('山田\nLee, Ann\n\n')
 ask(f'names {names_v}', 'display names decoded', lambda l: (l[0] == names_w, l[0]))

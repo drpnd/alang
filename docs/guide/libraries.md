@@ -1167,7 +1167,11 @@ part `i` without base64 or quoted-printable into a buffer, and
 right, and `mime_text` gives -1 (and nothing) for a charset it does not
 know: it never guesses. `mime_field(h, "subject", b)` is a field unfolded
 with its encoded words of RFC 2047 decoded (words of one charset next to
-each other joined first, as a character may be split between them);
+each other joined first, as a character may be split between them; in
+ISO-2022-JP, where each word goes back to ASCII at its end and the next
+one leaves ASCII again, that step back is left out where two words meet,
+as two such steps in a row would read as an error, and so it is for the
+pieces of a parameter of RFC 2231);
 `mime_words(b, text)` does that for any text, `mime_names(b, value)` for
 the display names of an address list. What a message can make it do is
 bounded: `mime_parse_with(msg, parts, depth)` (1000 parts and 20 deep for
