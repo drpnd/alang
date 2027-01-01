@@ -371,7 +371,8 @@ for key in ('p384-sec1.key', 'p384.key'):
                 out, err = openssl_info(tool, p384_ca, '-ciphersuites', suite)
                 check(f'P-384 with {suite}, verified by openssl ({key})', 'sig 0503' in out and f'suite {want}' in out,
                       out[-80:] + err[-200:])
-            out, err = openssl_info(tool, p384_ca, '-groups', 'secp256r1', '-sigalgs', 'ecdsa_secp384r1_sha384')
+            # (P-256: an openssl before 3.5 does not know the name secp256r1)
+            out, err = openssl_info(tool, p384_ca, '-groups', 'P-256', '-sigalgs', 'ecdsa_secp384r1_sha384')
             check(f'P-384 with secp256r1 and ecdsa_secp384r1_sha384 alone ({key})', 'group 0017 sig 0503' in out,
                   out[-80:] + err[-200:])
             out, err = openssl_info(tool, p384_ca, '-sigalgs', 'ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256')
