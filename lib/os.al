@@ -32,7 +32,8 @@
 //
 // os_create_new(path) makes a file only when there is none (the way to a
 // name that is one's own, or a lock), os_lock(fd, OS_LOCK_ALONE) waits
-// for the lock of a whole file (flock).
+// for the lock of a whole file (flock), os_mode(path) and os_fmode(fd)
+// give the nine bits of its permissions (384 for 0600).
 
 // The standard input, output and error.
 import "lib/target.al"
@@ -167,6 +168,53 @@ fn os_create_new(path: string) (fd: i64) { mut fd = __os_create_new(path, 420) }
 
 // As os_create_new, with the permissions mode.
 fn os_create_new_mode(path: string, mode: i64) (fd: i64) { mut fd = __os_create_new(path, mode) }
+
+// The permissions of the file or directory at path, its nine bits (0600,
+// that only its owner may read and write, is 384), or a negative error
+// number (-2: there is none).  A link is followed.  The way to see that
+// nobody widened those of a file with a key or a password.
+fn os_mode(path: string) (r: i64) {
+    let st: i64 = __alloca(256)
+    mut r = -38
+    if __target_os() == TARGET_MACOS {
+        // stat64
+        mut r = __syscall(338, path, st)
+    } else if __target_os() == TARGET_LINUX {
+        // newfstatat(AT_FDCWD, path, st, 0)
+        if __target_cpu() == TARGET_X86_64 {
+            mut r = __syscall(262, -100, path, st, 0)
+        } else {
+            mut r = __syscall(79, -100, path, st, 0)
+        }
+    } else if __target_os() == TARGET_FREEBSD {
+        // fstatat(AT_FDCWD, path, st, 0)
+        mut r = __syscall(552, -100, path, st, 0)
+    }
+    if r >= 0 { mut r = os_stat_mode(st) }
+}
+
+// The same for the open file fd.
+fn os_fmode(fd: i64) (r: i64) {
+    let st: i64 = __alloca(256)
+    mut r = -38
+    if __target_os() != TARGET_WEB { mut r = __os_fstat(fd, st) }
+    if r >= 0 { mut r = os_stat_mode(st) }
+}
+
+// The nine bits of st_mode in the struct stat of the system at st: at +4
+// on macOS (stat64), +24 on Linux x86-64 and FreeBSD, +16 on Linux
+// aarch64.
+fn os_stat_mode(st: i64) (r: i64) {
+    let off: i64 = 4
+    if __target_os() == TARGET_FREEBSD {
+        mut off = 24
+    } else if __target_os() == TARGET_LINUX {
+        mut off = 16
+        if __target_cpu() == TARGET_X86_64 { mut off = 24 }
+    }
+    mut r = __byte_load(st, off) | (__byte_load(st, off + 1) << 8)
+    mut r = r & 511
+}
 
 // The file or directory at from is at to now, in one step (on the same
 // disk): a file at to is replaced, as is an empty directory when from is

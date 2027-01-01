@@ -283,6 +283,31 @@ fn net_wait(fd: i64, events: i64, ms: i64) (r: bool) {
     mut r = __poll(p, 1, ms) > 0
 }
 
+// Wait up to ms milliseconds (poll) until one of the sockets fds can be
+// read (events 1) or written (4, or 5 for either): the place in fds of
+// the first of them that can, or -1 when the time ran out.  A socket that
+// has ended or failed counts as one that can (reading it says so), and a
+// place of -1 in fds is passed over, as poll does.  The first that can
+// wins, so a socket that always can keeps those behind it waiting until
+// it is served.  This holds the thread, as net_wait does.
+fn net_wait_any(fds: [i64], events: i64, ms: i64) (r: i64) {
+    mut r = -1
+    let n: i64 = fds.len
+    let p: i64 = __malloc(n * 8 + 8)
+    for i in 0..n {
+        __mem_store(p + i * 8, (fds[i] & 4294967295) | (events << 32))
+    }
+    if __poll(p, n, ms) > 0 {
+        let i: i64 = 0
+        while r < 0 && i < n {
+            // revents: the two bytes at +6 of the pollfd
+            if (__mem_load(p + i * 8) >> 48) & 65535 != 0 { mut r = i }
+            mut i = i + 1
+        }
+    }
+    __release(p, n * 8 + 8)
+}
+
 // The time of day: whole seconds since 1970-01-01 UTC.
 fn net_time() (r: i64) {
     mut r = __time_ns() / 1000000000

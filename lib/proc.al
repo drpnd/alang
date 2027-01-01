@@ -20,6 +20,24 @@
 //        program; nothing when proc_stop was faster
 //   proc_end(pid)                             // always, at the end
 //
+// A program takes the signals that stop it in the same way:
+//
+//   let (sig, sig_its) = proc_sockets()
+//   proc_signals(sig_its)                     // first thing in main
+//   ...  net_recv(sig, ...) gives 8 bytes, the number of the signal:
+//        SIGTERM 15, SIGINT 2 or SIGHUP 1, which end nothing any more
+//
+// What runs a service (systemd, launchd, rc.d) stops it with SIGTERM and
+// kills it a few seconds later; so a program that waits for sockets
+// (net_wait_any) sees the signal among them, says goodbye and ends.  On
+// Linux the signals are blocked and read from a signalfd, on macOS and
+// FreeBSD ignored and read from a kqueue (EVFILT_SIGNAL); a thread of the
+// library writes each into the socket.  On Linux a thread that runs
+// before proc_signals is called keeps the old mask and would take a
+// signal in the old way, so it is called before the program starts
+// threads.  A program started by proc_start gets the signals as they
+// were before.
+//
 // Import it as import "lib/proc.al".
 
 import "lib/target.al"
@@ -44,6 +62,189 @@ fn proc_nr(mac: i64, x64: i64, a64: i64, bsd: i64) (r: i64) {
 
 fn proc_self() (r: i64) {
     mut r = __os_getpid()
+}
+
+// === Signals as bytes on a socket ===
+
+const PROC_SIGHUP = 1
+const PROC_SIGINT = 2
+const PROC_SIGTERM = 15
+// The three as a set of signals: the bit of signal n is 1 << (n - 1).
+const PROC_SIG_SET = 16387
+const PROC_SIG_IGN = 1          // the handler that ignores a signal
+const PROC_EVFILT_SIGNAL = 65530   // -6 as the 16 bits of kevent's filter
+const PROC_EV_ADD = 1
+
+let g_proc_sig_on: bool = false     // proc_signals was called
+
+// From now on SIGTERM, SIGINT and SIGHUP end nothing: each that comes is
+// written as 8 bytes, its number, into the socket fd (the second of
+// proc_sockets), by a thread of its own.  0, or a negative error number
+// (-16 when it was called before).  Call it before the program starts
+// threads.
+fn proc_signals(fd: i64) (r: i64) {
+    mut r = -16
+    if g_proc_sig_on { return }
+    mut r = -38
+    let src: i64 = -1
+    let set: i64 = __alloca(16)
+    __mem_store(set, PROC_SIG_SET)
+    __mem_store(set + 8, 0)
+    if __target_os() == TARGET_LINUX {
+        // blocked in this thread (and the threads it starts), then read:
+        // rt_sigprocmask(SIG_BLOCK), signalfd4(-1, set, 8, SFD_CLOEXEC)
+        mut r = __os_sigmask(0, set, 0)
+        if r >= 0 { mut src = __syscall(proc_nr(0, 289, 74, 0), -1, set, 8, 524288) }
+    } else if __target_os() == TARGET_MACOS || __target_os() == TARGET_FREEBSD {
+        // ignored by the process, seen by a kqueue: kqueue() is 362 on both
+        mut r = proc_sig_action(PROC_SIG_IGN)
+        if r >= 0 { mut src = __syscall(362) }
+        if src >= 0 {
+            // the three filters: struct kevent, of 32 bytes on macOS and
+            // 64 on FreeBSD, the same in its first 32
+            let size: i64 = 32
+            if __target_os() == TARGET_FREEBSD { mut size = 64 }
+            let ch: i64 = __alloca(192)
+            let sigs: i64 = __alloca(32)
+            __mem_store(sigs, PROC_SIGHUP)
+            __mem_store(sigs + 8, PROC_SIGINT)
+            __mem_store(sigs + 16, PROC_SIGTERM)
+            for i in 0..3 {
+                let k: i64 = ch + i * size
+                for w in 0..size / 8 {
+                    __mem_store(k + w * 8, 0)
+                }
+                __mem_store(k, __mem_load(sigs + i * 8))
+                __mem_store(k + 8, PROC_EVFILT_SIGNAL | (PROC_EV_ADD << 16))
+            }
+            mut r = proc_kevent(src, ch, 3, 0, 0)
+            if r < 0 {
+                let e: i64 = __os_close(src)
+                mut src = r
+            }
+        }
+    }
+    if src < 0 {
+        if r >= 0 { mut r = src }
+        return
+    }
+    if __target_os() == TARGET_MACOS {
+        // SO_NOSIGPIPE: a program that closed its end gives an error
+        let e: i64 = net_opt(fd, 65535, 4130, 1)
+    }
+    mut g_proc_sig_on = true
+    mut r = 0
+    if __thread_spawn(proc_sig_relay, (src << 32) | (fd & 4294967295)) != 1 { mut r = -11 }
+}
+
+// The handler of the three signals for this process (sigaction): 1
+// ignores them, 0 is what the system does.  Not on Linux.
+fn proc_sig_action(handler: i64) (r: i64) {
+    let act: i64 = __alloca(32)
+    __mem_store(act, handler)
+    __mem_store(act + 8, 0)
+    __mem_store(act + 16, 0)
+    __mem_store(act + 24, 0)
+    let sigs: i64 = __alloca(32)
+    __mem_store(sigs, PROC_SIGHUP)
+    __mem_store(sigs + 8, PROC_SIGINT)
+    __mem_store(sigs + 16, PROC_SIGTERM)
+    mut r = 0
+    for i in 0..3 {
+        let e: i64 = 0
+        if __target_os() == TARGET_MACOS {
+            // struct __sigaction: the handler, sa_tramp, sa_mask, sa_flags
+            mut e = __syscall(46, __mem_load(sigs + i * 8), act, 0)
+        } else if __target_os() == TARGET_FREEBSD {
+            // struct sigaction: the handler, sa_flags, sa_mask
+            mut e = __syscall(416, __mem_load(sigs + i * 8), act, 0)
+        }
+        if e < 0 { mut r = e }
+    }
+}
+
+// kevent(kq, changes, n, events, m, no time out) of macOS (363) and
+// FreeBSD (560).
+fn proc_kevent(kq: i64, changes: i64, n: i64, events: i64, m: i64) (r: i64) {
+    mut r = -38
+    if __target_os() == TARGET_MACOS {
+        mut r = __syscall(363, kq, changes, n, events, m, 0)
+    } else if __target_os() == TARGET_FREEBSD {
+        mut r = __syscall(560, kq, changes, n, events, m, 0)
+    }
+}
+
+// The thread of proc_signals: the signals from the signalfd or the
+// kqueue in the high half of a, into the socket in its low half, until
+// that socket fails.
+fn proc_sig_relay(a: i64) (r: i64) {
+    let src: i64 = a >> 32
+    let fd: i64 = a & 4294967295
+    let buf: i64 = __alloca(256)
+    let out: i64 = __alloca(16)
+    let go: bool = true
+    mut r = 0
+    if __target_os() == TARGET_LINUX {
+        // this thread may be one that was made before: block them here too
+        __mem_store(out, PROC_SIG_SET)
+        __mem_store(out + 8, 0)
+        mut r = __os_sigmask(0, out, 0)
+    }
+    while go {
+        if __target_os() == TARGET_LINUX {
+            // struct signalfd_siginfo, 128 bytes: the number first
+            let n: i64 = __os_read(src, buf, 128)
+            if n == 128 {
+                mut go = proc_sig_send(fd, out, __mem_load(buf) & 4294967295)
+            } else if n != -4 {
+                mut go = false
+            }
+        } else {
+            // at most 4 events of 32 or 64 bytes: the signal at +0, how
+            // often it came at +16
+            let size: i64 = 32
+            if __target_os() == TARGET_FREEBSD { mut size = 64 }
+            let n: i64 = proc_kevent(src, 0, 0, buf, 4)
+            if n > 0 {
+                for i in 0..n {
+                    let times: i64 = __mem_load(buf + i * size + 16)
+                    if times < 1 { mut times = 1 }
+                    if times > 8 { mut times = 8 }
+                    for t in 0..times {
+                        if go { mut go = proc_sig_send(fd, out, __mem_load(buf + i * size)) }
+                    }
+                }
+            } else if n != -4 {
+                mut go = false
+            }
+        }
+    }
+}
+
+// The signal sig as 8 bytes into the socket fd (buf: room for them):
+// false when the socket failed.
+fn proc_sig_send(fd: i64, buf: i64, sig: i64) (r: bool) {
+    __mem_store(buf, sig)
+    let k: i64 = net_send(fd, buf, 8)
+    while k == -4 {
+        mut k = net_send(fd, buf, 8)
+    }
+    mut r = k == 8
+}
+
+// In a process that fork made: the signals of proc_signals as the system
+// has them (a program that it starts should stop on SIGTERM).
+fn proc_signals_reset() {
+    if !g_proc_sig_on { return }
+    if __target_os() == TARGET_LINUX {
+        let set: i64 = __alloca(16)
+        __mem_store(set, PROC_SIG_SET)
+        __mem_store(set + 8, 0)
+        // SIG_UNBLOCK is 1 on Linux
+        let e: i64 = __os_sigmask(1, set, 0)
+    } else {
+        let e: i64 = proc_sig_action(0)
+    }
 }
 
 // Make the descriptor to a copy of fd.
@@ -236,6 +437,7 @@ fn proc_start_env(path: string, argv: i64, envp: i64, dir: string, fds: i64, sec
     // macOS says which of the two processes this is in a second register,
     // so ask for the number
     if r >= 0 && proc_self() != me {
+        proc_signals_reset()
         mut e = __os_setsid()
         mut e = proc_follow()
         // out of the way first: fcntl(F_DUPFD) from 4 on
@@ -341,6 +543,7 @@ fn proc_clock(ms: i64, fd: i64, n: i64) (r: i64) {
     let a: i64 = __alloca(16)
     mut r = proc_fork()
     if r >= 0 && proc_self() != me {
+        proc_signals_reset()
         mut e = __os_setsid()
         mut e = proc_follow()
         mut e = proc_close_from(0, fd)

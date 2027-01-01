@@ -72,6 +72,9 @@
 # Python's email package (mime_check.py), both also as WebAssembly,
 # lib/mailtext.al (the dates, fields and texts of mails against Python's
 # email package, pages of HTML, what a mail quotes; mailtext_check.py),
+# what a service needs of its system: proc_signals of lib/proc.al with
+# signals that Python sends, net_wait_any of lib/net.al, os_mode of
+# lib/os.al against os.stat (service_check.py),
 # lib/udp.al
 # with Python's sockets (udp_check.py), lib/quic.al with itself over a
 # line that loses datagrams, with the QUIC of deno both ways and with the
@@ -149,7 +152,7 @@ esac
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-TESTS="collections buf json net time gguf sha256 ed25519 p256 p384 mldsa wipe cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_order graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
+TESTS="collections buf json net time gguf sha256 ed25519 p256 p384 mldsa wipe cert aes pubkey bls12381 bbs ristretto255 zkp blake2b blake3 store argon2 totp hpack x509 cbor passkey dns secure overlay tls tls_client httpc smtp mailauth imap mailbox imapd ldap charset mime mailtext service udp quic sse lineedit llmc agent bot mailagent ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn graph_order graph_joins graph_fail graph_state graph_checkpoint graph_record graph_store group http"
 WEB_TESTS="web_ws web_request"
 if [ $# -gt 0 ]; then
     for t in "$@"; do
@@ -283,7 +286,7 @@ for t in $TESTS; do
         store)
             # with the tool dfvm-store (dfvm/store/store.al)
             if build_store; then check "$t" "$WORK/store_test" "$WORK/dfvm-store"; fi ;;
-        x509|passkey|mailbox|mailtext|sse|group)
+        x509|passkey|mailbox|mailtext|service|sse|group)
             check "$t" "$WORK/${t}_test" ;;
         dns)
             check "$t" "$WORK/dns_test" "$((PORT + 14))" ;;
