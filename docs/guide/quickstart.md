@@ -26,8 +26,7 @@ Contents: [1. Install the tools](#1-install-the-tools) ·
 You need a Mac with Apple silicon and the Xcode Command Line Tools
 (`xcode-select --install`), or Linux (x86-64) or FreeBSD with `curl`.
 The first compiler is built from C on a Mac, once; Linux and FreeBSD
-download the one that a Mac builds, once, and check it against the
-hashes in the repository
+download it, once, and check it against the hashes in the repository
 ([install](install.md#install-on-linux-or-freebsd)).
 
 ```bash

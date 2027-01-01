@@ -128,10 +128,12 @@ seed.sh: downloading the seed seed-const for Linux-x86_64 from https://github.co
 seed.sh: the seed is in /home/you/.cache/alang/seed/seed-const/Linux-x86_64
 ```
 
-Those hashes are what the seed of a Mac, built from C, writes for that
-system; CI checks them on macOS with every push
-(`selfhost/seed.sh --check`), so the seed of every system is the same
-program. `ALANG_SEED_URL` names another place to download from (a
+Two seeds of one tag differ in a few bytes, the path of the folder they
+were built in, but they are the same compiler: with every push, CI's
+Linux job checks the fixed point once from the tools that the Mac's seed,
+built from C, wrote and once from the downloaded seed, and both write the
+same compiler and assembler, byte for byte. `ALANG_SEED_URL` names
+another place to download from (a
 mirror: `ALANG_SEED_URL/TAG/alang-seed-SYSTEM.tar.gz`), and an empty
 `ALANG_SEED_URL=` downloads nothing.
 

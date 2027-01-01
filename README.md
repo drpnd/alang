@@ -73,9 +73,10 @@ the compiler and the assembler of the commit at the tag that
 - **Linux and FreeBSD**: the C bootstrap writes programs for macOS only,
   so the seed is downloaded once from the
   [release of that tag](https://github.com/drpnd/alang/releases) (with
-  `curl`, `wget` or `fetch`). Each of its files is checked against
-  `selfhost/SEED.sha256`, the hashes of what a Mac builds from C for that
-  system, which CI checks on every push.
+  `curl`, `wget` or `fetch`), and each of its files is checked against
+  the hashes in `selfhost/SEED.sha256`. CI checks on every push that this
+  seed builds the same compiler and assembler, byte for byte, as the seed
+  that a Mac builds from C.
 
 Later builds take the seed from `~/.cache/alang/seed`. Without a network,
 copy a seed there that a Mac wrote (`selfhost/seed.sh --target=linux
@@ -532,16 +533,18 @@ only). `selfhost/seed.sh` does this once and keeps the seed in
 `~/.cache/alang/seed`. On Linux and FreeBSD, where the C bootstrap cannot
 run, it downloads the seed for the machine from the release of the tag
 instead and keeps it only when every file has the hash that
-`selfhost/SEED.sha256` names. Those hashes are what the seed of a Mac,
-built from C, writes for each system (`selfhost/seed.sh --check`, a step
-of CI on macOS), so every system starts from the same bytes.
+`selfhost/SEED.sha256` names. Two seeds of one tag differ in a few bytes,
+the path of the folder they were built in, but they are the same
+compiler: CI's Linux job checks the fixed point once from the tools that
+the Mac's seed built and once from the downloaded seed, and both write
+the same compiler and assembler, byte for byte.
 
 So the compiler may use what the seed's compiler knows, not only what the
 C bootstrap knew; to use something newer in the compiler itself, tag a
-commit whose compiler knows it, name that tag in `selfhost/SEED`, write
-`selfhost/SEED.sha256` on a Mac with `selfhost/seed.sh --hashes`, and make
-a release of the tag with the files that `selfhost/seed.sh --pack DIR`
-writes (`gh release create TAG DIR/*`).
+commit whose compiler knows it, name that tag in `selfhost/SEED`, and,
+from one seed of the tag, write `selfhost/SEED.sha256` with
+`selfhost/seed.sh --hashes` and make a release of the tag with the files
+that `selfhost/seed.sh --pack DIR` writes (`gh release create TAG DIR/*`).
 
 After the first step the two programs depend on nothing but each other. The assembler emits machine code, the executable file format
 (Mach-O or ELF) and, on macOS, the ad-hoc code signature that the system

@@ -17,14 +17,12 @@
 #   selfhost/seed.sh --target=linux --x86-64
 #                                        the seed for another system,
 #                                        written by this machine's seed
-#   selfhost/seed.sh --hashes            the lines of selfhost/SEED.sha256
-#                                        for the tag in selfhost/SEED
-#   selfhost/seed.sh --check             checks selfhost/SEED.sha256
-#                                        against the seed of this machine
-#                                        and those it writes for the others
+#   selfhost/seed.sh --hashes            the lines of selfhost/SEED.sha256:
+#                                        the seed for Linux and FreeBSD that
+#                                        this machine's seed writes
 #   selfhost/seed.sh --pack DIR          the files of the release of the
-#                                        tag: DIR/alang-seed-SYSTEM.tar.gz
-#                                        for Linux and FreeBSD
+#                                        tag, the same seed:
+#                                        DIR/alang-seed-SYSTEM.tar.gz
 #
 # Prints the directory that holds the seed: parser and dfvm-as, and their
 # DFVM assembly parser.dfasm and dfvm_as.dfasm.  The seed is kept in
@@ -35,21 +33,25 @@
 # Elsewhere it cannot be built (the C bootstrap at the tag c-bootstrap
 # writes programs for macOS only), so it is downloaded once from the
 # release of the repository named after the tag, the file
-# alang-seed-SYSTEM.tar.gz, and each of its four files is checked against
-# selfhost/SEED.sha256 before it is kept.  Those hashes are what the seed
-# of a Mac writes for that system (seed.sh --check, which CI runs on
-# macOS), so a downloaded seed is byte for byte the one that a Mac builds
-# from C.  A seed that a Mac wrote with seed.sh --target=... may also be
-# copied to the same place by hand:
+# alang-seed-SYSTEM.tar.gz, and each of its four files is kept only when
+# it has the hash that selfhost/SEED.sha256 names.  Two seeds of one tag
+# are not byte for byte the same (the compiler writes the path of the
+# source it compiled into the program, and a seed is built in a new
+# directory), but they are the same compiler: CI's Linux job builds the
+# fixed point once with the tools that the Mac's seed built and once with
+# the downloaded seed, and checks that both write the same programs.  A
+# seed that a Mac wrote with seed.sh --target=... may also be copied to
+# the same place by hand:
 #   TAG/Linux-x86_64     --target=linux --x86-64
 #   TAG/Linux-aarch64    --target=linux --aarch64
 #   TAG/FreeBSD-amd64    --target=freebsd --x86-64
 #   TAG/FreeBSD-arm64    --target=freebsd --aarch64
 #
 # A new seed: tag a commit whose fixed point passes, name the tag in
-# selfhost/SEED, write selfhost/SEED.sha256 on a Mac with seed.sh --hashes,
-# and make a release of the tag with the files of seed.sh --pack DIR
-# (gh release create TAG DIR/*).
+# selfhost/SEED, and on a machine that has the seed write
+# selfhost/SEED.sha256 with seed.sh --hashes and make a release of the
+# tag with the files of seed.sh --pack DIR (gh release create TAG DIR/*),
+# both from the same seed.
 #
 # Environment:
 #   ALANG_SEED_DIR   where seeds are kept
@@ -67,8 +69,7 @@ GIT_DIR_OF_TAGS="${ALANG_SEED_GIT:-$ROOT}"
 SEED_URL="${ALANG_SEED_URL-https://github.com/drpnd/alang/releases/download}"
 HASHES="$ROOT/selfhost/SEED.sha256"
 FILES="parser dfvm-as parser.dfasm dfvm_as.dfasm"
-# The systems of a seed, and those of a release (a Mac builds its own).
-SYSTEMS="Darwin-arm64 Linux-x86_64 Linux-aarch64 FreeBSD-amd64 FreeBSD-arm64"
+# The systems of a release (a Mac builds its own seed).
 RELEASED="Linux-x86_64 Linux-aarch64 FreeBSD-amd64 FreeBSD-arm64"
 
 fail() {
@@ -261,10 +262,11 @@ write_seed() {
 }
 
 # hashes WORK
-# The lines of selfhost/SEED.sha256 for every system; WORK is scratch.
+# The lines of selfhost/SEED.sha256 for the systems of a release; WORK is
+# scratch.
 hashes() {
     local name f
-    for name in $SYSTEMS; do
+    for name in $RELEASED; do
         write_seed "$name" "$1/$name" || fail "the seed's assembler could not write the seed for $name"
         for f in $FILES; do
             echo "$(sha_of "$1/$name/$f")  $REF/$name/$f"
@@ -275,24 +277,12 @@ hashes() {
 case "${1:-}" in
     --hashes)
         WORK="$(mktemp -d "${TMPDIR:-/tmp}/alang-seed.XXXXXX")" || fail "no scratch directory"
-        echo "# The seed of selfhost/SEED for each system, file by file (sha256)."
-        echo "# seed.sh checks a seed that it downloads against these lines;"
-        echo "# seed.sh --hashes writes them, and seed.sh --check checks them."
+        echo "# The seed of selfhost/SEED that Linux and FreeBSD download from the"
+        echo "# release of the tag, file by file (sha256): seed.sh keeps a download"
+        echo "# only when its files have these hashes.  seed.sh --hashes writes"
+        echo "# them, and seed.sh --pack the files of the release, from one seed."
         hashes "$WORK"
         rm -rf "$WORK"
-        exit 0
-        ;;
-    --check)
-        WORK="$(mktemp -d "${TMPDIR:-/tmp}/alang-seed.XXXXXX")" || fail "no scratch directory"
-        hashes "$WORK" > "$WORK/now"
-        grep -v '^#' "$HASHES" 2> /dev/null | grep -F " $REF/" > "$WORK/pinned"
-        if ! diff "$WORK/pinned" "$WORK/now" > "$WORK/diff"; then
-            cat "$WORK/diff" >&2
-            rm -rf "$WORK"
-            fail "selfhost/SEED.sha256 is not the seed $REF of this machine ($HOST_DIR): write it with selfhost/seed.sh --hashes"
-        fi
-        rm -rf "$WORK"
-        echo "seed.sh: selfhost/SEED.sha256 is the seed $REF of this machine and what it writes for $SYSTEMS"
         exit 0
         ;;
     --pack)
