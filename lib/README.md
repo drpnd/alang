@@ -76,7 +76,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 
 | File | |
 |---|---|
-| `smtp.al` | SMTP, client and server |
+| `smtp.al` | SMTP, client (a password or a token of OAuth 2.0) and server |
 | `imap.al`, `imapd.al` | IMAP, the client and the server side |
 | `mailbox.al` | mail in files: mbox, Maildir, MH |
 | `mail.al`, `mime.al`, `mailtext.al` | the header of a mail; MIME read and written; a mail as a person reads it |

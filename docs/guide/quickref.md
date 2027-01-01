@@ -208,7 +208,7 @@ server), `httpc` (HTTP/2 and HTTP/1.1 client, with `hpack`), `quic`
 programs), `fuse` (file systems in user space: a tree of files that the
 program answers for, mounted on Linux, FreeBSD and macOS), `spawn`
 (coroutines that free their memory), `msg` and `graph` (graphs), `perf`
-(what a stretch of code costs: time, instructions, cycles); mail: `smtp` (client and server), `imap` (client), `imapd`
+(what a stretch of code costs: time, instructions, cycles); mail: `smtp` (client, with a password or a token of OAuth 2.0, and server), `imap` (client), `imapd`
 (server, over Maildir), `mailbox` (mbox, Maildir, MH), `ldap` (client,
 server, filters, LDIF, a directory in memory), `mail`
 (header fields, addresses), `mime` (the parts of a mail), `mailtext` (a
