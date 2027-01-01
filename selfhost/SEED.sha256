@@ -1,0 +1,23 @@
+# The seed of selfhost/SEED for each system, file by file (sha256).
+# seed.sh checks a seed that it downloads against these lines;
+# seed.sh --hashes writes them, and seed.sh --check checks them.
+6339195fddd63c9c2db67ab58f13d9e2e08ca24ce60c0b92e6d96a93e210ef1d  seed-const/Darwin-arm64/parser
+a69b07421cff6635b74cab8e93282003012268173548d64cbcacb8831e3badd0  seed-const/Darwin-arm64/dfvm-as
+b10a27e7d739d4e38fffca2ce6e5fe9e4a3a1bf8090492e72cc43af712838fd7  seed-const/Darwin-arm64/parser.dfasm
+8b616c3b91bc8f3dce9ee8ecb20158147d9e330e558f0541162bd433b66a6d20  seed-const/Darwin-arm64/dfvm_as.dfasm
+47d13c3462c29ed01fdb4f31b7f1ff32180419a63a018ed5ee6ace06a581b4d3  seed-const/Linux-x86_64/parser
+e5e24448580e921d0a18eced6da1712888ad4615b94a15f1b78ca0fbc05b7c9c  seed-const/Linux-x86_64/dfvm-as
+b10a27e7d739d4e38fffca2ce6e5fe9e4a3a1bf8090492e72cc43af712838fd7  seed-const/Linux-x86_64/parser.dfasm
+8b616c3b91bc8f3dce9ee8ecb20158147d9e330e558f0541162bd433b66a6d20  seed-const/Linux-x86_64/dfvm_as.dfasm
+6c88abaf57c5ec7a4eef0a0decc44ffb5a99f4df2e42eabe011d65c39008c447  seed-const/Linux-aarch64/parser
+19e44e2b47e0981323e5c18f6010e6be551392175c1f4694bd179fe51f8b3c9f  seed-const/Linux-aarch64/dfvm-as
+b10a27e7d739d4e38fffca2ce6e5fe9e4a3a1bf8090492e72cc43af712838fd7  seed-const/Linux-aarch64/parser.dfasm
+8b616c3b91bc8f3dce9ee8ecb20158147d9e330e558f0541162bd433b66a6d20  seed-const/Linux-aarch64/dfvm_as.dfasm
+54e421d51a5aeffc707e86f2d34102456d61b1762166a6118dce76cf0d550204  seed-const/FreeBSD-amd64/parser
+dea01be686cf0308c8854c1add20147df287feb546d72b3e275474a8519ef0c2  seed-const/FreeBSD-amd64/dfvm-as
+b10a27e7d739d4e38fffca2ce6e5fe9e4a3a1bf8090492e72cc43af712838fd7  seed-const/FreeBSD-amd64/parser.dfasm
+8b616c3b91bc8f3dce9ee8ecb20158147d9e330e558f0541162bd433b66a6d20  seed-const/FreeBSD-amd64/dfvm_as.dfasm
+c5ed51ba58be007721e2c9971c2fdbb0918b21e9b737cdd8191222eb5e862d72  seed-const/FreeBSD-arm64/parser
+dbe5d9c6ae0514666d75c957a9b29fbf5cc37162ac2fabe84c078de990dc8e3c  seed-const/FreeBSD-arm64/dfvm-as
+b10a27e7d739d4e38fffca2ce6e5fe9e4a3a1bf8090492e72cc43af712838fd7  seed-const/FreeBSD-arm64/parser.dfasm
+8b616c3b91bc8f3dce9ee8ecb20158147d9e330e558f0541162bd433b66a6d20  seed-const/FreeBSD-arm64/dfvm_as.dfasm

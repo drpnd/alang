@@ -59,7 +59,7 @@ a map of their source: what is in which file, and how to add a word, a
 kind of node, a builtin or an error message.
 
 ```bash
-cd ~/projects/alang
+cd ~/src/alang
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp
 ```
 

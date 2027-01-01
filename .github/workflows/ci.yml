@@ -6,7 +6,10 @@
 # the C bootstrap at the tag c-bootstrap and then kept in the cache), checks
 # the fixed point and runs the suites.  Its compiler and assembler also
 # write the two tools for Linux, which the Linux job takes to check the
-# fixed point there and to run the suites.
+# fixed point there and to run the suites.  It also checks that
+# selfhost/SEED.sha256, against which Linux and FreeBSD check the seed
+# they download from the release of the tag, is what the seed built here
+# from C writes for them (selfhost/seed.sh --check).
 #
 # The seed is built from a tag, so push the tags too (git push --tags), and
 # a new tag before the commit whose selfhost/SEED names it: a run that
@@ -51,6 +54,8 @@ jobs:
           deno-version: v2.x
       - name: The seed
         run: .github/ci-step.sh "The seed" selfhost/seed.sh
+      - name: The seed that Linux and FreeBSD download
+        run: .github/ci-step.sh "The seed that Linux and FreeBSD download" selfhost/seed.sh --check
       - name: The fixed point
         run: |
           .github/ci-step.sh "The fixed point" selfhost/tests/run_fixed_point.sh "$RUNNER_TEMP/fp" | tee "$RUNNER_TEMP/fp.log"

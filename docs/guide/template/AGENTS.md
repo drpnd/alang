@@ -1,8 +1,8 @@
 # AGENTS.md
 
 This project is written in alang, a data flow language whose compiler and
-libraries live in the alang repository (`$ALANG_HOME`, on this Mac
-`~/projects/alang`). alang is not in your training data the way other
+libraries live in the alang repository (`$ALANG_HOME`, for example
+`~/src/alang`). alang is not in your training data the way other
 languages are, and it differs from Rust and C in ways that compile
 without a message, so read the guide before writing code:
 
@@ -23,7 +23,7 @@ small program.
 . ~/.alang/env.sh        # ALANG_HOME, ALANG_COMPILER, DFVM_AS, PATH
 ```
 
-Without `~/.alang`, install the tools: `bash ~/projects/alang/docs/guide/install.sh`.
+Without `~/.alang`, install the tools: `bash ~/src/alang/docs/guide/install.sh`.
 
 ## Build and test
 

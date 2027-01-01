@@ -55,22 +55,33 @@ fn main() (r: i32) {
 ### Build the Compiler and the Assembler
 
 ```bash
-git clone https://github.com/yourname/alang.git
-cd alang
+git clone https://github.com/drpnd/alang.git ~/src/alang
+cd ~/src/alang
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp
 export PATH="/tmp/alang-fp/g1:$PATH"     # parser and dfvm-as
 ```
 
-The first time on a Mac this builds the seed (`selfhost/seed.sh`): the
-compiler and the assembler of the commit at the tag that
-`selfhost/SEED` names, which build those of this checkout. The chain
-starts at the tag `c-bootstrap`, the last commit with the C bootstrap,
-so the first build needs the Xcode Command Line Tools (`cc`, `yacc`,
-`flex`, `ld`) and the tags of the repository; later builds take the seed
-from `~/.cache/alang/seed`. On Linux and FreeBSD copy a seed there that a
-Mac wrote (`selfhost/seed.sh --target=linux --x86-64`), or give the
-tools in `ALANG_COMPILER` and `DFVM_AS` (see [Self-Hosting](#self-hosting)
-and [docs/guide/install.md](docs/guide/install.md)).
+The same steps work on macOS (arm64), Linux (x86-64) and FreeBSD (amd64,
+arm64). The first time, the script gets the seed (`selfhost/seed.sh`):
+the compiler and the assembler of the commit at the tag that
+`selfhost/SEED` names, which build those of this checkout.
+
+- **macOS**: the seed is built from source. The chain starts at the tag
+  `c-bootstrap`, the last commit with the C bootstrap, so the first build
+  needs the Xcode Command Line Tools (`cc`, `yacc`, `flex`, `ld`) and the
+  tags of the repository.
+- **Linux and FreeBSD**: the C bootstrap writes programs for macOS only,
+  so the seed is downloaded once from the
+  [release of that tag](https://github.com/drpnd/alang/releases) (with
+  `curl`, `wget` or `fetch`). Each of its files is checked against
+  `selfhost/SEED.sha256`, the hashes of what a Mac builds from C for that
+  system, which CI checks on every push.
+
+Later builds take the seed from `~/.cache/alang/seed`. Without a network,
+copy a seed there that a Mac wrote (`selfhost/seed.sh --target=linux
+--x86-64`), or give the tools in `ALANG_COMPILER` and `DFVM_AS` (see
+[Self-Hosting](#self-hosting) and
+[docs/guide/install.md](docs/guide/install.md)).
 
 ### Compile with the Self-Hosting Compiler
 
@@ -448,6 +459,7 @@ alang/
 │   ├── dfvm_as/        #   and its files (aarch64, x86-64, WebAssembly, file formats, ...)
 │   ├── dfvm_rt.al      # Builtins of DFVM machine code that are written in alang
 │   ├── seed.sh, SEED   # The seed: the compiler and assembler that build these
+│   ├── SEED.sha256     #   and the hashes of the seed that Linux and FreeBSD download
 │   └── tests/          # Self-hosting tests (run_all.sh runs all suites)
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
@@ -517,10 +529,19 @@ own seed, back to the tag `c-bootstrap`: the last commit with the C
 bootstrap (`bootstrap/`, a compiler in C with flex and yacc), where a C
 compiler and the system linker build the first L1 and A1 (macOS on arm64
 only). `selfhost/seed.sh` does this once and keeps the seed in
-`~/.cache/alang/seed`. So the compiler may use what the seed's compiler
-knows, not only what the C bootstrap knew; to use something newer in the
-compiler itself, tag a commit whose compiler knows it and name that tag
-in `selfhost/SEED`.
+`~/.cache/alang/seed`. On Linux and FreeBSD, where the C bootstrap cannot
+run, it downloads the seed for the machine from the release of the tag
+instead and keeps it only when every file has the hash that
+`selfhost/SEED.sha256` names. Those hashes are what the seed of a Mac,
+built from C, writes for each system (`selfhost/seed.sh --check`, a step
+of CI on macOS), so every system starts from the same bytes.
+
+So the compiler may use what the seed's compiler knows, not only what the
+C bootstrap knew; to use something newer in the compiler itself, tag a
+commit whose compiler knows it, name that tag in `selfhost/SEED`, write
+`selfhost/SEED.sha256` on a Mac with `selfhost/seed.sh --hashes`, and make
+a release of the tag with the files that `selfhost/seed.sh --pack DIR`
+writes (`gh release create TAG DIR/*`).
 
 After the first step the two programs depend on nothing but each other. The assembler emits machine code, the executable file format
 (Mach-O or ELF) and, on macOS, the ad-hoc code signature that the system

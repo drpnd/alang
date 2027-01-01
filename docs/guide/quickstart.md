@@ -24,13 +24,15 @@ Contents: [1. Install the tools](#1-install-the-tools) ·
 ## 1. Install the tools
 
 You need a Mac with Apple silicon and the Xcode Command Line Tools
-(`xcode-select --install`). The first compiler is built from C there, once;
-on Linux and FreeBSD you bring tools that a Mac wrote
+(`xcode-select --install`), or Linux (x86-64) or FreeBSD with `curl`.
+The first compiler is built from C on a Mac, once; Linux and FreeBSD
+download the one that a Mac builds, once, and check it against the
+hashes in the repository
 ([install](install.md#install-on-linux-or-freebsd)).
 
 ```bash
-git clone https://github.com/drpnd/alang.git ~/projects/alang
-cd ~/projects/alang
+git clone https://github.com/drpnd/alang.git ~/src/alang
+cd ~/src/alang
 bash docs/guide/install.sh       # builds the tools into ~/.alang
 . ~/.alang/env.sh                # put this line into ~/.zshrc as well
 ```
@@ -41,10 +43,11 @@ graphs over several machines), `dfvm-control` (the control plane of a
 network of daemons), `dfvm-store` (the store of objects named by their
 hash) and `alang-verify` (the prover of contracts, step 6); with macFUSE
 or FUSE-T also `alang-fuse-relay`, by which file systems of
-`lib/fuse.al` mount. The first time it also
+`lib/fuse.al` mount. The first time on a Mac it also
 builds the seed, the compiler that builds the compiler, from the tag
 `c-bootstrap`: a clone without its tags needs `git fetch --tags` first.
-That takes a minute or two; later installs take seconds. It also writes
+That takes a minute or two; later installs take seconds. On Linux and
+FreeBSD it downloads the seed instead (about 1 MB). It also writes
 this guide as HTML pages, `~/.alang/doc/index.html`.
 
 ```bash
@@ -512,8 +515,8 @@ compiler checks that the time a function takes does not tell its key.
 JSON, with a build script and tests. Copy it out of the repository:
 
 ```bash
-cp -R ~/projects/alang/docs/guide/template ~/projects/myapp
-cd ~/projects/myapp && git init
+cp -R ~/src/alang/docs/guide/template ~/src/myapp
+cd ~/src/myapp && git init
 bash build.sh                        # writes build/wc
 printf 'hello world\n' | build/wc    # {"lines":1,"words":2,"bytes":12}
 bash tests/run.sh                    # 2 passed, 0 failed

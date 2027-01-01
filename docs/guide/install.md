@@ -37,7 +37,7 @@ Contents: [Requirements](#requirements) ·
 
 | | macOS (arm64) | Linux, FreeBSD (aarch64, x86-64) |
 |---|---|---|
-| build the first tools | Xcode Command Line Tools (`cc`, `yacc`, `flex`, `ld`), once, for the seed; a clone with its tags | not possible: the seed is built from C on macOS only; bring a seed or tools that a Mac wrote |
+| build the first tools | Xcode Command Line Tools (`cc`, `yacc`, `flex`, `ld`), once, for the seed; a clone with its tags | the network and `curl` (or `wget`, `fetch`), once: the seed is downloaded from the release of its tag and checked against `selfhost/SEED.sha256`; without a network, a seed or tools that a Mac wrote |
 | build with existing tools | nothing else | nothing else |
 | tests of the repository | `python3`; `deno` for the web tests | `python3` |
 | web programs | `deno` (command line) or a browser | the same |
@@ -62,7 +62,7 @@ install bash`.
 From a clone of the repository:
 
 ```bash
-cd ~/projects/alang
+cd ~/src/alang
 bash docs/guide/install.sh            # into ~/.alang; about a minute
 . ~/.alang/env.sh
 ```
@@ -96,7 +96,7 @@ tags: `git fetch --tags` in a clone that lacks them), and kept in
 
 | Variable | Value | Used by |
 |---|---|---|
-| `ALANG_HOME` | the repository (`~/projects/alang`) | projects: `lib/` is `$ALANG_HOME/lib` |
+| `ALANG_HOME` | the repository (`~/src/alang`) | projects: `lib/` is `$ALANG_HOME/lib` |
 | `ALANG_COMPILER` | `~/.alang/bin/parser` | the test scripts of the repository, `check_samples.py`, project build scripts |
 | `DFVM_AS` | `~/.alang/bin/dfvm-as` | the same |
 | `PATH` | `~/.alang/bin` in front | the shell |
@@ -107,8 +107,35 @@ them in every shell. Another folder works as well:
 
 ## Install on Linux or FreeBSD
 
-The seed is built from C on macOS only, so the first tools for another
-system come from a Mac. On the Mac:
+The same steps as on a Mac:
+
+```bash
+git clone https://github.com/drpnd/alang.git ~/src/alang
+cd ~/src/alang
+bash docs/guide/install.sh            # into ~/.alang
+. ~/.alang/env.sh
+```
+
+The seed is built from C on macOS only (the C bootstrap writes programs
+for macOS), so on Linux and FreeBSD `selfhost/seed.sh` downloads it the
+first time from the [release](https://github.com/drpnd/alang/releases)
+of the tag that `selfhost/SEED` names, `alang-seed-Linux-x86_64.tar.gz`
+and the like, and keeps it in `~/.cache/alang/seed` only when each of
+its four files has the SHA-256 that `selfhost/SEED.sha256` names:
+
+```
+seed.sh: downloading the seed seed-const for Linux-x86_64 from https://github.com/drpnd/alang/releases/download/seed-const/alang-seed-Linux-x86_64.tar.gz
+seed.sh: the seed is in /home/you/.cache/alang/seed/seed-const/Linux-x86_64
+```
+
+Those hashes are what the seed of a Mac, built from C, writes for that
+system; CI checks them on macOS with every push
+(`selfhost/seed.sh --check`), so the seed of every system is the same
+program. `ALANG_SEED_URL` names another place to download from (a
+mirror: `ALANG_SEED_URL/TAG/alang-seed-SYSTEM.tar.gz`), and an empty
+`ALANG_SEED_URL=` downloads nothing.
+
+Without a network, the first tools come from a Mac. On the Mac:
 
 ```bash
 bash docs/guide/install.sh ~/alang-linux --target=linux --x86-64
@@ -139,15 +166,16 @@ repository, which build their tools from the seed when `ALANG_COMPILER`
 and `DFVM_AS` are not set. On the Mac, `selfhost/seed.sh --target=linux
 --x86-64` writes it and prints its folder
 (`~/.cache/alang/seed/TAG/Linux-x86_64`, where TAG is the tag that
-`selfhost/SEED` names, such as `seed-os-proc`); copy that folder to the
-same place on the other machine.
+`selfhost/SEED` names, such as `seed-const`); copy that folder to the
+same place on the other machine, and `selfhost/seed.sh` takes it as it
+is, with no download.
 
 ## What the script does
 
-The same by hand, on macOS:
+The same by hand:
 
 ```bash
-selfhost/seed.sh                                    # the seed: built once, then kept
+selfhost/seed.sh                                    # the seed: built (macOS) or downloaded once, then kept
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # tools of generation 1, 2, 3
 F=/tmp/alang-fp/g1
 $F/parser selfhost/parser.al parser.dfasm     && $F/dfvm-as parser.dfasm parser --exec
@@ -225,7 +253,7 @@ For more, the test scripts of the repository take the installed tools from
 `ALANG_COMPILER` and `DFVM_AS`:
 
 ```bash
-cd ~/projects/alang
+cd ~/src/alang
 bash selfhost/tests/run_tests.sh          # the language, a few minutes
 bash lib/tests/run.sh                     # the libraries; run.sh json tls: those named
 bash dfvm/daemon/tests/run.sh             # dfvmd, about 20 s

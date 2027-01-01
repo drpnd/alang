@@ -36,10 +36,12 @@
 #
 # On macOS (arm64) the seed is built when it is missing (from the C
 # bootstrap at the tag c-bootstrap, once).  On Linux x86-64 and on FreeBSD
-# (x86-64 and aarch64) copy a seed there that selfhost/seed.sh --target=...
-# wrote on a Mac, or set ALANG_COMPILER and DFVM_AS to programs that run
-# there, such as a compiler and an assembler that dfvm-as wrote on another
-# machine with --target.
+# (x86-64 and aarch64) it is downloaded once from the release of the tag
+# and checked against selfhost/SEED.sha256 (selfhost/seed.sh); a seed that
+# selfhost/seed.sh --target=... wrote on a Mac may be copied there instead,
+# or ALANG_COMPILER and DFVM_AS set to programs that run there, such as a
+# compiler and an assembler that dfvm-as wrote on another machine with
+# --target.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/selfhost/tests/common.sh"
@@ -71,7 +73,9 @@ fail() {
 if [ -n "${ALANG_COMPILER:-}" ] && [ -n "${DFVM_AS:-}" ]; then
     C1="$ALANG_COMPILER"
     A1="$DFVM_AS"
-elif [ "$HOST" = "Darwin/arm64" ] || bash "$ROOT/selfhost/seed.sh" > /dev/null 2>&1; then
+elif [ "$HOST" = "Darwin/arm64" ] || bash "$ROOT/selfhost/seed.sh" > /dev/null 2> "$WORK/seed.log"; then
+    # what seed.sh did, such as a download
+    [ -s "$WORK/seed.log" ] && cat "$WORK/seed.log"
     rm -f "$WORK/L1" "$WORK/A1"
     ensure_l1 "$WORK/L1" || fail "could not build L1 with the seed" "$WORK/L1.log"
     ensure_a1 "$WORK/A1" || fail "could not build A1 with the seed" "$WORK/A1.log"
@@ -79,7 +83,8 @@ elif [ "$HOST" = "Darwin/arm64" ] || bash "$ROOT/selfhost/seed.sh" > /dev/null 2
     C1="$WORK/L1"
     A1="$WORK/A1"
 else
-    echo "SKIP: no seed for this machine (selfhost/seed.sh); copy one here or set ALANG_COMPILER and DFVM_AS to a compiler and an assembler that run on this machine"
+    cat "$WORK/seed.log"
+    echo "SKIP: no seed for this machine (selfhost/seed.sh, above); copy one here or set ALANG_COMPILER and DFVM_AS to a compiler and an assembler that run on this machine"
     exit 0
 fi
 
