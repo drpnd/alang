@@ -3,6 +3,7 @@
 Python's imaplib and with a client of raw lines written here, against what
 Python's email and mailbox packages make of the same messages: the login
 (LOGIN, AUTHENTICATE PLAIN with and without SASL-IR, wrong passwords,
+AUTHENTICATE OAUTHBEARER and XOAUTH2 with tokens right and wrong,
 LOGINDISABLED and STARTTLS, TLS from the first byte), literals of both
 kinds and one too large, SELECT and EXAMINE, APPEND with flags and dates,
 FETCH of every item (ENVELOPE and BODYSTRUCTURE of messages with parts,
@@ -375,6 +376,55 @@ check('AUTHENTICATE cancelled', b' BAD ' in t, t)
 lines, t = r.cmd('AUTHENTICATE PLAIN ' + base64.b64encode(b'\0ann\0nope').decode())
 check('AUTHENTICATE with a wrong password', b'NO [AUTHENTICATIONFAILED]' in t, t)
 r.close()
+# AUTHENTICATE OAUTHBEARER and XOAUTH2 (lib/sasl.al)
+b64 = lambda b: base64.b64encode(b).decode()
+bearer = lambda user, token: b'n,a=' + user.replace(b'=', b'=3D').replace(b',', b'=2C') + b',\x01host=localhost\x01port=143\x01auth=Bearer ' + token + b'\x01\x01'
+xoauth2 = lambda user, token: b'user=' + user + b'\x01auth=Bearer ' + token + b'\x01\x01'
+check('AUTH=OAUTHBEARER and AUTH=XOAUTH2 offered', b'AUTH=OAUTHBEARER AUTH=XOAUTH2' in r.greeting, r.greeting)
+r = Raw(port)
+lines, t = r.cmd('AUTHENTICATE OAUTHBEARER ' + b64(bearer(b'ann', b'ann-token')))
+check('AUTHENTICATE OAUTHBEARER with SASL-IR', ok(t), t)
+lines, t = r.cmd('SELECT INBOX')
+check('a login by a token opens the mailboxes', ok(t), t)
+r.close()
+r = Raw(port)
+r.send(b'A1 AUTHENTICATE XOAUTH2\r\n')
+cont = r.line()
+r.send(b64(xoauth2(b'bob', b'bob-token')).encode() + b'\r\n')
+lines, t = r.until('A1')
+check('AUTHENTICATE XOAUTH2 after "+"', cont.startswith(b'+') and ok(t), (cont, t))
+r.close()
+r = Raw(port)
+r.send(b'A1 AUTHENTICATE OAUTHBEARER ' + b64(bearer(b'ann', b'old-token')).encode() + b'\r\n')
+cont = r.line()
+why = base64.b64decode(cont[2:].strip()) if cont.startswith(b'+ ') else b''
+check('a token refused: the JSON of RFC 7628', b'"status":"invalid_token"' in why, cont)
+r.send(b'AQ==\r\n')
+lines, t = r.until('A1')
+check('... then NO after the client\'s end', b'NO [AUTHENTICATIONFAILED]' in t, t)
+r.send(b'A2 AUTHENTICATE XOAUTH2 ' + b64(xoauth2(b'ann', b'bob-token')).encode() + b'\r\n')
+cont = r.line()
+why = base64.b64decode(cont[2:].strip()) if cont.startswith(b'+ ') else b''
+check('XOAUTH2: a token refused, the JSON with 401', b'"status":"401"' in why, cont)
+r.send(b'\r\n')
+lines, t = r.until('A2')
+check('... then NO after an empty line', b'NO [AUTHENTICATIONFAILED]' in t, t)
+for name, resp in [('no token', b'n,a=ann,\x01auth=Bearer \x01\x01'), ('no end', b'n,a=ann,\x01auth=Bearer ann-token\x01'),
+                   ('channel binding', b'p=tls-unique,a=ann,\x01auth=Bearer ann-token\x01\x01'), ('another scheme', b'n,a=ann,\x01auth=Basic ann-token\x01\x01'),
+                   ('a bad escape in the name', b'n,a=a=41nn,\x01auth=Bearer ann-token\x01\x01')]:
+    lines, t = r.cmd('AUTHENTICATE OAUTHBEARER ' + b64(resp))
+    check(f'OAUTHBEARER: {name} is BAD', b' BAD ' in t, t)
+lines, t = r.cmd('AUTHENTICATE XOAUTH2 ' + b64(b'auth=Bearer ann-token\x01\x01'))
+check('XOAUTH2 without user= is BAD', b' BAD ' in t, t)
+lines, t = r.cmd('AUTHENTICATE XOAUTH2 not-base64!')
+check('a token not in base64 is BAD', b' BAD ' in t, t)
+lines, t = r.cmd('SELECT INBOX')
+check('no login after them', b' BAD ' in t, t)
+r.close()
+m = imaplib.IMAP4('127.0.0.1', port)
+typ, data = m.authenticate('XOAUTH2', lambda _: xoauth2(b'ann', b'ann-token'))
+check('imaplib: AUTHENTICATE XOAUTH2', typ == 'OK', (typ, data))
+m.logout()
 
 # --- APPEND and SELECT ---
 
@@ -826,6 +876,14 @@ check('lib/imap.al: flags and search', w[4][0] == '1' and w[5][:-1] == ['1', '1'
 check('lib/imap.al: move', w[6][0] == '1' and w[7][:-1] == ['1', '1', '2'], out[6:8])
 check('lib/imap.al: list', w[8][:2] == ['1', '2'], out[8:9])
 check('lib/imap.al: logout', out[-2] == 'closed 1', out[-3:])
+# imap_oauth: a token right and wrong
+steps = '\n'.join(['oauth ' + h('ann') + ' ' + h('ann-token'), 'select ' + h('INBOX'), 'logout']) + '\n'
+out = subprocess.run([client, '127.0.0.1', str(port), 'plain', '-'], input=steps.encode(), capture_output=True, timeout=60).stdout.decode().split('\n')
+w = [l.split(' ') for l in out]
+check('lib/imap.al: imap_oauth', w[0][0] == '1' and w[1][:2] == ['1', '2'], out[:2])
+steps = '\n'.join(['oauth ' + h('ann') + ' ' + h('old-token'), 'logout']) + '\n'
+out = subprocess.run([client, '127.0.0.1', str(port), 'plain', '-'], input=steps.encode(), capture_output=True, timeout=60).stdout.decode().split('\n')
+check('lib/imap.al: imap_oauth with a token refused', out[0].startswith('2 ') and b'AUTHENTICATIONFAILED' in bytes.fromhex(out[0].split(' ')[1]), out[:2])
 srv.terminate()
 srv.wait()
 

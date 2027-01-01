@@ -20,6 +20,7 @@
 //       let e: i64 = smtp_step(c)
 //   }
 //   smtp_ok(m), smtp_code(m), smtp_text(m)            // 250, "2.0.0 OK ..."
+//   smtp_last(c), smtp_last_text(c), smtp_size(c)     // the last answer; SIZE of EHLO
 //   smtp_free(c)
 //
 // text is the whole message: its header lines (From, To, Subject, Date,
@@ -45,7 +46,15 @@
 // JSON: the caller gets a new token (a refresh token gives one), gives it
 // by smtp_oauth and sends the messages again.  Any other refusal (454 for
 // now, 534, 538) is SMTP_E_LOGIN with the server's answer.  Getting the
-// token is not here.
+// token is not here.  The responses are those of lib/sasl.al.
+//
+// smtp_last(c) is the number of the last answer that the client read on
+// its connection, whatever it answered, and smtp_last_text(c) its words:
+// a connection that ended before 354 sent nothing of the message's text
+// (it may be handed over again), one that ended after it may have, and
+// 421 says that the server ended it.  smtp_size(c) is the most bytes of a
+// message that the server names in its answer to EHLO (SIZE, RFC 1870),
+// 0 where it names none; both are of the connection (0 before it).
 //
 // With a TlsConfig the server's certificate is checked against its roots
 // and the name host (lib/x509.al).  A password or a token goes out only
@@ -68,7 +77,10 @@
 // smtpd_on_rcpt(s, f) asks f(address: string) for every recipient (1 takes
 // it, 0 refuses with 550); smtpd_on_auth(s, f, true) offers AUTH PLAIN and
 // LOGIN once the connection has TLS, asks f(user: string, password:
-// string) (1 lets in) and takes mail only after a login.  A message
+// string) (1 lets in) and takes mail only after a login;
+// smtpd_on_token(s, f, true) offers AUTH OAUTHBEARER and XOAUTH2 and asks
+// f(user: string, token: string), and a token that it refuses gets the
+// JSON of a refusal, then 535 (lib/sasl.al).  A message
 // larger than the limit is refused with 552.  The text of a message
 // comes with its lines ending in CR LF and without the dots that the
 // client doubled.
@@ -86,14 +98,15 @@
 // client goes to the server it is given; dns_mx of lib/dns.al gives them),
 // queues and retries, CHUNKING.
 //
-// Import it as import "lib/smtp.al" (it imports lib/tls.al, lib/dns.al and
-// the libraries they import).
+// Import it as import "lib/smtp.al" (it imports lib/tls.al, lib/dns.al,
+// lib/sasl.al and the libraries they import).
 
 import "lib/buf.al"
 import "lib/net.al"
 import "lib/dns.al"
 import "lib/tls.al"
 import "lib/str.al"
+import "lib/sasl.al"
 
 // How the client's connection is protected.
 const SMTP_PLAIN = 0        // not at all
@@ -227,7 +240,7 @@ fn smtp_has(p: [u8], at: i64, w: string) (r: bool) {
 fn smtp_word(p: [u8], at: i64, end: i64, w: string) (r: bool) {
     let n: i64 = __str_len(w)
     mut r = at + n <= end && smtp_has(p, at, w)
-    if r && at > 0 && p[at - 1] != ' ' && p[at - 1] != '=' { mut r = false }
+    if r && at > 0 && p[at - 1] != ' ' && p[at - 1] != '=' && p[at - 1] != '\n' { mut r = false }
     if r && at + n < end && p[at + n] != ' ' && p[at + n] != '\r' { mut r = false }
 }
 
@@ -378,10 +391,6 @@ const SMTP_CAN_UTF8 = 8         // SMTPUTF8 (RFC 6531)
 const SMTP_CAN_OAUTHBEARER = 16 // AUTH OAUTHBEARER (RFC 7628)
 const SMTP_CAN_XOAUTH2 = 32     // AUTH XOAUTH2 (Google's and Microsoft's)
 
-// How a token goes to the server.
-const SMTP_MECH_OAUTHBEARER = 1
-const SMTP_MECH_XOAUTH2 = 2
-
 // The longest command line of RFC 5321: a token whose AUTH line would be
 // longer goes after the server's 334 (RFC 4954, section 4).
 const SMTP_LINE_MAX = 512
@@ -409,12 +418,13 @@ struct Smtp {
     user: string,       // 0: no login
     pass: string,       // the password, or the token when token is true
     token: bool,        // the login is by a bearer token of OAuth 2.0
-    mech: i64,          // SMTP_MECH_... of the token
+    mech: i64,          // SASL_OAUTHBEARER or SASL_XOAUTH2: how the token goes
     chal: Buf,          // why the server refused the token (its JSON)
     io: SmtpIo,
     at: i64,            // SMTP_AT_...
     secure: i64,        // 1 once the connection has TLS
     can: i64,           // SMTP_CAN_...
+    size: i64,          // the most bytes of a message that the server names (SIZE), 0: none
     authed: i64,
     first: *SmtpMsg,    // the messages, in the order they were given
     last: *SmtpMsg,
@@ -592,6 +602,28 @@ fn smtp_taken(m: *SmtpMsg) (r: i64) {
     mut r = m.taken
 }
 
+// The number of the last answer that the client read on its connection,
+// whatever it answered (0 before the first of a connection): a client
+// whose connection ended tells by it whether the server had said 354 to
+// DATA (the text of the message went, or some of it) or not yet (nothing
+// of it went: the message may be handed over again), and 421 when the
+// server ended it.
+fn smtp_last(c: *Smtp) (r: i64) {
+    mut r = c.code
+}
+
+// The words of that answer, its lines joined by LF.
+fn smtp_last_text(c: *Smtp) (r: [u8]) {
+    mut r = buf_view(&c.reply)
+}
+
+// The most bytes of a message that the server takes, as its answer to
+// EHLO names them (SIZE, RFC 1870): 0 when it names none, or before the
+// answer to EHLO of a connection.
+fn smtp_size(c: *Smtp) (r: i64) {
+    mut r = c.size
+}
+
 // QUIT once no message waits; the connection ends then (smtp_closed).
 fn smtp_quit(c: *Smtp) {
     mut c.quit = 1
@@ -732,41 +764,9 @@ fn smtp_rcpt_next(c: *Smtp, m: *SmtpMsg) (r: i64) {
 }
 
 // The response of SASL that carries the token, at the end of b, in the
-// way of c.mech.
+// way of c.mech (lib/sasl.al).
 fn smtp_token_response(c: *Smtp, b: *Buf) (r: i64) {
-    let user: [u8] = str_bytes(c.user)
-    mut r = 0
-    if c.mech == SMTP_MECH_OAUTHBEARER {
-        // RFC 7628: n,a=USER,^Ahost=HOST^Aport=PORT^Aauth=Bearer TOKEN^A^A
-        mut r = buf_str(b, "n,a=")
-        for ch in user {
-            // , and = in the name as =2C and =3D
-            if ch == ',' {
-                mut r = buf_str(b, "=2C")
-            } else if ch == '=' {
-                mut r = buf_str(b, "=3D")
-            } else {
-                mut r = buf_byte(b, ch)
-            }
-        }
-        mut r = buf_byte(b, ',')
-        mut r = buf_byte(b, 1)
-        mut r = buf_str(b, "host=")
-        mut r = buf_str(b, c.host)
-        mut r = buf_byte(b, 1)
-        mut r = buf_str(b, "port=")
-        mut r = buf_num(b, c.port)
-        mut r = buf_byte(b, 1)
-    } else {
-        // XOAUTH2: user=USER^Aauth=Bearer TOKEN^A^A
-        mut r = buf_str(b, "user=")
-        mut r = buf_add(b, user)
-        mut r = buf_byte(b, 1)
-    }
-    mut r = buf_str(b, "auth=Bearer ")
-    mut r = buf_str(b, c.pass)
-    mut r = buf_byte(b, 1)
-    mut r = buf_byte(b, 1)
+    mut r = sasl_bearer_put(b, c.mech, str_bytes(c.user), str_bytes(c.host), c.port, str_bytes(c.pass))
 }
 
 // The token in base64 at the end of the line that goes out (and no copy
@@ -790,10 +790,10 @@ fn smtp_token(c: *Smtp) (r: i64) {
     mut r = 0
     let name: string = "XOAUTH2"
     if c.can & SMTP_CAN_OAUTHBEARER != 0 {
-        mut c.mech = SMTP_MECH_OAUTHBEARER
+        mut c.mech = SASL_OAUTHBEARER
         mut name = "OAUTHBEARER"
     } else if c.can & SMTP_CAN_XOAUTH2 != 0 {
-        mut c.mech = SMTP_MECH_XOAUTH2
+        mut c.mech = SASL_XOAUTH2
     } else {
         mut r = smtp_fail(c, SMTP_E_LOGIN, "the server has no login by a token (AUTH OAUTHBEARER or XOAUTH2)")
         return
@@ -885,8 +885,23 @@ fn smtp_ehlo_lines(c: *Smtp) (r: i64) {
     let p: [u8] = buf_view(&c.reply)
     let a: i64 = 0
     mut c.can = 0
+    mut c.size = 0
     for i in 0..p.len + 1 {
         if i == p.len || p[i] == '\n' {
+            if smtp_has(p, a, "size") && (a + 4 == i || p[a + 4] == ' ') {
+                // SIZE and the most bytes of a message (RFC 1870), at
+                // most 18 digits
+                let k: i64 = a + 4
+                while k < i && p[k] == ' ' { mut k = k + 1 }
+                let n: i64 = 0
+                let digits: i64 = 0
+                while k < i && p[k] >= '0' && p[k] <= '9' && digits < 18 {
+                    mut n = n * 10 + p[k] - '0'
+                    mut k = k + 1
+                    mut digits = digits + 1
+                }
+                mut c.size = n
+            }
             if smtp_has(p, a, "starttls") { mut c.can = c.can | SMTP_CAN_STARTTLS }
             if smtp_has(p, a, "smtputf8") { mut c.can = c.can | SMTP_CAN_UTF8 }
             if smtp_has(p, a, "auth") {
@@ -996,7 +1011,7 @@ fn smtp_answer(c: *Smtp) (r: i64) {
             if p.len > 4096 { mut p = p[0..4096] }
             if smtp_unb64(&c.chal, p) < 0 { mut r = buf_clear(&c.chal) }
             if c.chal.len == 0 { mut r = buf_str(&c.chal, "(no reason)") }
-            if c.mech == SMTP_MECH_OAUTHBEARER {
+            if c.mech == SASL_OAUTHBEARER {
                 mut r = buf_str(&c.io.out, "AQ==\r\n")
             } else {
                 mut r = buf_str(&c.io.out, "\r\n")
@@ -1139,6 +1154,10 @@ fn smtp_step(c: *Smtp) (r: i64) {
             mut c.secure = 0
             mut c.authed = 0
             mut c.seen = 0
+            // what smtp_last says is of this connection
+            mut c.code = 0
+            mut c.size = 0
+            mut e = buf_clear(&c.reply)
             mut e = buf_clear(&c.io.inb)
             mut e = buf_clear(&c.io.out)
             mut c.at = SMTP_AT_GREETING
@@ -1214,6 +1233,11 @@ const SMTPD_AT_LOGIN_USER = 5   // AUTH LOGIN: the name is next
 const SMTPD_AT_LOGIN_PASS = 6   // ... the password
 const SMTPD_AT_BYE = 7          // sends its last line, then closes
 const SMTPD_AT_CLOSED = 8
+const SMTPD_AT_TOKEN = 9        // AUTH OAUTHBEARER or XOAUTH2: the token is next
+const SMTPD_AT_TOKEN_END = 10   // the token was refused: the client's end is next
+
+const SMTPD_LINE_MAX = 4096         // the longest command line taken
+const SMTPD_AUTH_LINE_MAX = 12288   // ... of AUTH and its answers (RFC 4954)
 
 struct Smtpd {
     io: SmtpIo,
@@ -1234,6 +1258,8 @@ struct Smtpd {
     too_big: i64,       // 1 when the text went over max: the rest is dropped
     on_rcpt: i64,       // f(address: string) (i64), or 0: every one is taken
     on_auth: i64,       // f(user: string, password: string) (i64), or 0
+    on_token: i64,      // f(user: string, token: string) (i64), or 0
+    mech: i64,          // SASL_... of the token that is next
     need_auth: i64,     // 1: MAIL only after a login
     authed: i64,
     user: Buf,          // AUTH LOGIN: the name, until the password comes
@@ -1281,6 +1307,15 @@ fn smtpd_on_rcpt(s: *Smtpd, f: i64) {
 fn smtpd_on_auth(s: *Smtpd, f: i64, required: bool) {
     mut s.on_auth = f
     mut s.need_auth = 0
+    if required { mut s.need_auth = 1 }
+}
+
+// f(user: string, token: string) (i64) decides about a login by a bearer
+// token of OAuth 2.0 (AUTH OAUTHBEARER and XOAUTH2, lib/sasl.al): 1 lets
+// in.  A token that it refuses gets the JSON of RFC 7628 or of XOAUTH2,
+// then 535.  With required, mail is taken only after a login.
+fn smtpd_on_token(s: *Smtpd, f: i64, required: bool) {
+    mut s.on_token = f
     if required { mut s.need_auth = 1 }
 }
 
@@ -1491,7 +1526,12 @@ fn smtpd_ehlo(s: *Smtpd) (r: i64) {
     mut r = buf_num(o, s.max)
     mut r = buf_str(o, "\r\n250-8BITMIME\r\n250-PIPELINING\r\n250-SMTPUTF8\r\n250-ENHANCEDSTATUSCODES\r\n")
     if s.cfg != 0 && s.secure == 0 { mut r = buf_str(o, "250-STARTTLS\r\n") }
-    if s.on_auth != 0 && s.secure == 1 { mut r = buf_str(o, "250-AUTH PLAIN LOGIN\r\n") }
+    if (s.on_auth != 0 || s.on_token != 0) && s.secure == 1 {
+        mut r = buf_str(o, "250-AUTH")
+        if s.on_auth != 0 { mut r = buf_str(o, " PLAIN LOGIN") }
+        if s.on_token != 0 { mut r = buf_str(o, " OAUTHBEARER XOAUTH2") }
+        mut r = buf_str(o, "\r\n")
+    }
     mut r = buf_str(o, "250 HELP\r\n")
 }
 
@@ -1505,6 +1545,51 @@ fn smtpd_login(s: *Smtpd, u: i64, p: i64) (r: i64) {
         mut r = smtpd_say(s, 535, "5.7.8 the name or the password is wrong")
         mut s.bad = s.bad + 5
     }
+}
+
+// The token of AUTH OAUTHBEARER or XOAUTH2 (s.mech) in the base64 text b:
+// the program's function decides; a token that it refuses gets the JSON
+// of a refusal, and 535 after the client's end.
+fn smtpd_token(s: *Smtpd, b: [u8]) (r: i64) {
+    let d = make(Buf)
+    let user = make(Buf)
+    let token = make(Buf)
+    mut r = buf_init(d, b.len + 16)
+    mut r = buf_init(user, 64)
+    mut r = buf_init(token, 256)
+    if smtp_unb64(d, b) < 0 {
+        mut r = smtpd_say(s, 501, "5.5.2 this is not base64")
+        mut s.bad = s.bad + 1
+    } else if !sasl_bearer_read(buf_view(d), s.mech, user, token) {
+        mut r = smtpd_say(s, 501, "5.5.2 this is no login by a token")
+        mut s.bad = s.bad + 1
+    } else {
+        mut r = buf_byte(user, 0)
+        mut r = buf_byte(token, 0)
+        if __call_fn(s.on_token, buf_ptr(user), buf_ptr(token)) == 1 {
+            mut s.authed = 1
+            mut r = smtpd_say(s, 235, "2.7.0 logged in")
+        } else {
+            let j = make(Buf)
+            mut r = buf_init(j, 64)
+            mut r = sasl_bearer_error(j, s.mech)
+            mut r = buf_str(&s.io.out, "334 ")
+            mut r = smtp_b64(&s.io.out, buf_view(j))
+            mut r = buf_str(&s.io.out, "\r\n")
+            buf_free(j)
+            free(j)
+            mut s.at = SMTPD_AT_TOKEN_END
+            mut s.bad = s.bad + 5
+        }
+    }
+    sasl_wipe(d, 0)
+    sasl_wipe(token, 0)
+    buf_free(d)
+    free(d)
+    buf_free(user)
+    free(user)
+    buf_free(token)
+    free(token)
 }
 
 // AUTH PLAIN with the base64 text b: a zero byte, the name, a zero byte,
@@ -1526,6 +1611,13 @@ fn smtpd_auth_plain(s: *Smtpd, b: [u8]) (r: i64) {
     }
     buf_free(d)
     free(d)
+}
+
+// The longest line that may come now: a line of AUTH, or an answer in
+// its exchange, may be as long as RFC 4954 says, as a token is long.
+fn smtpd_line_max(s: *Smtpd) (r: i64) {
+    mut r = SMTPD_LINE_MAX
+    if s.at != SMTPD_AT_COMMAND || smtp_has(buf_view(&s.io.inb), 0, "auth ") { mut r = SMTPD_AUTH_LINE_MAX }
 }
 
 // One command line (without its CR LF).
@@ -1550,19 +1642,38 @@ fn smtpd_command(s: *Smtpd, p: [u8]) (r: i64) {
             mut s.at = SMTPD_AT_TLS
         }
     } else if smtp_has(p, 0, "auth") {
-        if s.on_auth == 0 || s.secure == 0 {
+        // the mechanism, and what follows it (a response in base64)
+        let ma: i64 = 4
+        while ma < p.len && p[ma] == ' ' { mut ma = ma + 1 }
+        let mz: i64 = ma
+        while mz < p.len && p[mz] != ' ' { mut mz = mz + 1 }
+        let mech: i64 = sasl_mech(p[ma..mz])
+        let ir: i64 = mz
+        while ir < p.len && p[ir] == ' ' { mut ir = ir + 1 }
+        if (s.on_auth == 0 && s.on_token == 0) || s.secure == 0 {
             mut r = smtpd_say(s, 502, "5.5.1 no login here (it needs TLS)")
             mut ok = false
         } else if s.authed == 1 {
             mut r = smtpd_say(s, 503, "5.5.1 logged in already")
-        } else if smtp_has(p, 4, " plain ") {
+        } else if s.on_auth != 0 && smtp_has(p, 4, " plain ") {
             mut r = smtpd_auth_plain(s, p[11..p.len])
-        } else if smtp_has(p, 4, " login") {
+        } else if s.on_auth != 0 && smtp_has(p, 4, " login") {
             // "Username:" in base64
             mut r = smtpd_say(s, 334, "VXNlcm5hbWU6")
             mut s.at = SMTPD_AT_LOGIN_USER
-        } else {
+        } else if s.on_token != 0 && mech != 0 {
+            mut s.mech = mech
+            if ir < p.len {
+                mut r = smtpd_token(s, p[ir..p.len])
+            } else {
+                mut r = smtpd_say(s, 334, "")
+                mut s.at = SMTPD_AT_TOKEN
+            }
+        } else if s.on_auth != 0 {
             mut r = smtpd_say(s, 504, "5.5.4 AUTH PLAIN and AUTH LOGIN are the logins here")
+            mut ok = false
+        } else {
+            mut r = smtpd_say(s, 504, "5.5.4 AUTH OAUTHBEARER and XOAUTH2 are the logins here")
             mut ok = false
         }
     } else if smtp_has(p, 0, "mail from:") {
@@ -1769,7 +1880,7 @@ fn smtpd_step(s: *Smtpd) (r: i64) {
                         mut r = SMTPD_MESSAGE
                     }
                 }
-            } else if s.at == SMTPD_AT_COMMAND || s.at == SMTPD_AT_LOGIN_USER || s.at == SMTPD_AT_LOGIN_PASS {
+            } else if s.at == SMTPD_AT_COMMAND || s.at == SMTPD_AT_LOGIN_USER || s.at == SMTPD_AT_LOGIN_PASS || s.at == SMTPD_AT_TOKEN || s.at == SMTPD_AT_TOKEN_END {
                 let nl: i64 = smtp_line_end(&s.io, 0)
                 if nl >= 0 {
                     let p: [u8] = buf_view(&s.io.inb)
@@ -1777,6 +1888,17 @@ fn smtpd_step(s: *Smtpd) (r: i64) {
                     if hi > 0 && p[hi - 1] == '\r' { mut hi = hi - 1 }
                     if s.at == SMTPD_AT_COMMAND {
                         mut e = smtpd_command(s, p[0..hi])
+                    } else if s.at == SMTPD_AT_TOKEN {
+                        mut s.at = SMTPD_AT_COMMAND
+                        if hi == 1 && p[0] == '*' {
+                            mut e = smtpd_say(s, 501, "5.0.0 AUTH cancelled")
+                        } else {
+                            mut e = smtpd_token(s, p[0..hi])
+                        }
+                    } else if s.at == SMTPD_AT_TOKEN_END {
+                        // ^A or an empty line: the end of the exchange
+                        mut s.at = SMTPD_AT_COMMAND
+                        mut e = smtpd_say(s, 535, "5.7.8 the token is not taken")
                     } else if s.at == SMTPD_AT_LOGIN_USER {
                         mut e = buf_clear(&s.user)
                         if smtp_unb64(&s.user, p[0..hi]) < 0 {
@@ -1802,7 +1924,7 @@ fn smtpd_step(s: *Smtpd) (r: i64) {
                     mut e = buf_drop(&s.io.inb, nl + 1)
                     // after STARTTLS nothing more is read in plain text
                     if s.at != SMTPD_AT_TLS { mut go = true }
-                } else if buf_len(&s.io.inb) > 4096 {
+                } else if buf_len(&s.io.inb) > smtpd_line_max(s) {
                     mut e = smtpd_say(s, 500, "5.5.2 the line is too long")
                     mut s.at = SMTPD_AT_BYE
                 }

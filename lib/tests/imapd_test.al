@@ -7,7 +7,8 @@
 // byte).  It serves many connections at once, a coroutine for each, on
 // 127.0.0.1, until it is stopped; it prints "listening" when it is ready.
 // The users: ann with the password "secret" and bob with "pass word", whose
-// Maildirs are ROOT/ann and ROOT/bob.
+// Maildirs are ROOT/ann and ROOT/bob; logins by a token are taken too
+// (imapd_tokens), the tokens "ann-token" and "bob-token".
 
 import "lib/imapd.al"
 import "lib/spawn.al"
@@ -23,21 +24,23 @@ fn same(a: [u8], b: string) (r: bool) {
     }
 }
 
-// The Maildir of a user whose password is right, or 0.
-fn user_root(user: [u8], pass: [u8]) (r: string) {
+// The Maildir of a user whose password (or token) is right, or 0.
+fn user_root(user: [u8], pass: [u8], token: bool) (r: string) {
     mut r = 0
     let ok = (same(user, "ann") && same(pass, "secret")) || (same(user, "bob") && same(pass, "pass word"))
+    if token { mut ok = (same(user, "ann") && same(pass, "ann-token")) || (same(user, "bob") && same(pass, "bob-token")) }
     if ok { mut r = mb_join(g_root, user) }
 }
 
 coro conn(fd: i64) {
     let s = imapd_open(fd, g_cfg, "localhost")
     if g_tls { imapd_tls_now(s) }
+    imapd_tokens(s, true)
     let go = true
     while go {
         let k = imapd_step(s)
         if k == IMAPD_LOGIN {
-            let root = user_root(imapd_user(s), imapd_password(s))
+            let root = user_root(imapd_user(s), imapd_password(s), imapd_by_token(s))
             if root == 0 {
                 imapd_deny(s)
             } else {

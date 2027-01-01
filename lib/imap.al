@@ -74,7 +74,7 @@
 // The server side of IMAP is lib/imapd.al.
 //
 // Import it as import "lib/imap.al" (it imports lib/tls.al, lib/dns.al,
-// lib/base64.al and the libraries they import).
+// lib/base64.al, lib/sasl.al and the libraries they import).
 
 import "lib/buf.al"
 import "lib/net.al"
@@ -82,6 +82,7 @@ import "lib/dns.al"
 import "lib/tls.al"
 import "lib/str.al"
 import "lib/base64.al"
+import "lib/sasl.al"
 
 // How the connection is protected.
 const IMAP_PLAIN = 0        // not at all
@@ -958,40 +959,12 @@ fn imap_compose(c: *Imap, m: *ImapCmd) (r: bool) {
             mut e = buf_byte(&m.text, ' ')
             mut e = imap_put_string(c, m, secret)
         } else if m.mech == IMAP_AUTH_TOKEN && imap_can(c, "AUTH=OAUTHBEARER") {
-            // RFC 7628: n,a=USER,^Ahost=HOST^Aport=PORT^Aauth=Bearer TOKEN^A^A
-            mut e = buf_str(b, "n,a=")
-            for i in 0..user.len {
-                // , and = in the name as =2C and =3D
-                if user[i] == ',' {
-                    mut e = buf_str(b, "=2C")
-                } else if user[i] == '=' {
-                    mut e = buf_str(b, "=3D")
-                } else {
-                    mut e = buf_byte(b, user[i])
-                }
-            }
-            mut e = buf_byte(b, ',')
-            mut e = buf_byte(b, 1)
-            mut e = buf_str(b, "host=")
-            mut e = buf_str(b, c.host)
-            mut e = buf_byte(b, 1)
-            mut e = buf_str(b, "port=")
-            mut e = buf_num(b, c.port)
-            mut e = buf_byte(b, 1)
-            mut e = buf_str(b, "auth=Bearer ")
-            mut e = buf_add(b, secret)
-            mut e = buf_byte(b, 1)
-            mut e = buf_byte(b, 1)
+            // RFC 7628 (lib/sasl.al)
+            mut e = sasl_bearer_put(b, SASL_OAUTHBEARER, user, str_bytes(c.host), c.port, secret)
             mut m.mech = 2
             mut e = imap_auth(c, m, "OAUTHBEARER", buf_view(b))
         } else if m.mech == IMAP_AUTH_TOKEN && imap_can(c, "AUTH=XOAUTH2") {
-            mut e = buf_str(b, "user=")
-            mut e = buf_add(b, user)
-            mut e = buf_byte(b, 1)
-            mut e = buf_str(b, "auth=Bearer ")
-            mut e = buf_add(b, secret)
-            mut e = buf_byte(b, 1)
-            mut e = buf_byte(b, 1)
+            mut e = sasl_bearer_put(b, SASL_XOAUTH2, user, str_bytes(c.host), c.port, secret)
             mut m.mech = 3
             mut e = imap_auth(c, m, "XOAUTH2", buf_view(b))
         } else {

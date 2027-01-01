@@ -17,7 +17,11 @@
 // cfg is a TlsConfig with a certificate (tls_config_add) for STARTTLS, or
 // 0 for none; imapd_tls_now(s) starts TLS before the greeting (993).  With
 // a certificate a password is taken only over TLS (LOGINDISABLED before
-// it), unless imapd_need_tls(s, false) says otherwise.
+// it), unless imapd_need_tls(s, false) says otherwise.  imapd_tokens(s,
+// true) takes logins by a bearer token of OAuth 2.0 too (AUTHENTICATE
+// OAUTHBEARER and XOAUTH2, lib/sasl.al): they come as IMAPD_LOGIN with
+// imapd_by_token(s) true and the token in imapd_password(s), and
+// imapd_deny sends the JSON of a refusal before its NO.
 //
 // The mailboxes of a user are a Maildir with the folders of Maildir++
 // (lib/mailbox.al): INBOX is the Maildir itself, the folder "Sent" its
@@ -34,9 +38,10 @@
 // the flags) and while a client waits in IDLE (every two seconds).
 //
 // The commands: CAPABILITY, NOOP, LOGOUT, ID, ENABLE, STARTTLS, LOGIN,
-// AUTHENTICATE PLAIN (with SASL-IR), SELECT, EXAMINE, CREATE, DELETE,
-// RENAME, SUBSCRIBE, UNSUBSCRIBE, LIST (with \HasChildren and the special
-// uses of RFC 6154 for Sent, Drafts, Trash, Junk and Archive), LSUB,
+// AUTHENTICATE PLAIN, OAUTHBEARER and XOAUTH2 (with SASL-IR), SELECT,
+// EXAMINE, CREATE, DELETE, RENAME, SUBSCRIBE, UNSUBSCRIBE, LIST (with
+// \HasChildren and the special uses of RFC 6154 for Sent, Drafts, Trash,
+// Junk and Archive), LSUB,
 // NAMESPACE, STATUS, APPEND, IDLE, CHECK, CLOSE, UNSELECT, EXPUNGE,
 // SEARCH, FETCH, STORE, COPY, MOVE and their UID forms, UID EXPUNGE;
 // literals of both kinds (LITERAL+).  FETCH has every item of RFC 3501:
@@ -71,11 +76,12 @@ const IMAPD_AT_GREETING = 0
 const IMAPD_AT_COMMAND = 1
 const IMAPD_AT_TLS = 2
 const IMAPD_AT_LOGIN = 3    // the program decides about a login
-const IMAPD_AT_AUTH = 4     // AUTHENTICATE PLAIN: the client's answer is next
+const IMAPD_AT_AUTH = 4     // AUTHENTICATE: the client's answer is next
 const IMAPD_AT_IDLE = 5
 const IMAPD_AT_FETCH = 6    // a FETCH goes out in pieces
 const IMAPD_AT_BYE = 7      // sends what is left, then closes
 const IMAPD_AT_CLOSED = 8
+const IMAPD_AT_TOKEN_END = 9    // a token was refused: the client's end is next
 
 // The items of FETCH.
 const FK_UID = 1
@@ -164,6 +170,8 @@ struct Imapd {
     secure: bool,
     implicit: bool,     // TLS before the greeting
     need_tls: bool,     // a password only over TLS
+    tokens: bool,       // logins by a token are taken (imapd_tokens)
+    mech: i64,          // the login by a token: SASL_OAUTHBEARER, SASL_XOAUTH2; 0: a password
     authed: bool,
     user: Buf,
     pass: Buf,
@@ -277,9 +285,23 @@ fn imapd_due(s: *Imapd) (r: i64) {
     if r < 0 { mut r = 0 }
 }
 
-// The name and the password of the login that waits (IMAPD_LOGIN).
+// The name and the password of the login that waits (IMAPD_LOGIN), or
+// the token when imapd_by_token says so.
 fn imapd_user(s: *Imapd) (r: [u8]) {
     mut r = buf_view(&s.user)
+}
+
+// Take logins by a bearer token of OAuth 2.0 too: AUTHENTICATE
+// OAUTHBEARER and XOAUTH2 (lib/sasl.al).  A login by a token comes as
+// IMAPD_LOGIN with imapd_by_token true and the token in imapd_password;
+// imapd_deny sends the client the JSON of a refusal first.
+fn imapd_tokens(s: *Imapd, yes: bool) {
+    mut s.tokens = yes
+}
+
+// true when the login that waits is by a token.
+fn imapd_by_token(s: *Imapd) (r: bool) {
+    mut r = s.mech != 0
 }
 
 fn imapd_password(s: *Imapd) (r: [u8]) {
@@ -307,15 +329,28 @@ fn imapd_allow(s: *Imapd, root: string) {
         mut s.authed = true
         imapd_tagged(s, "OK [CAPABILITY IMAP4rev1 LITERAL+ SASL-IR IDLE NAMESPACE UNSELECT UIDPLUS MOVE ID ENABLE CHILDREN SPECIAL-USE] logged in")
     }
-    buf_clear(&s.pass)
+    sasl_wipe(&s.pass, 0)
 }
 
-// The login is wrong.
+// The login is wrong.  A token is refused as RFC 7628 says: the JSON of
+// the refusal, and NO after the client's end.
 fn imapd_deny(s: *Imapd) {
     if s.at != IMAPD_AT_LOGIN { return }
     mut s.at = IMAPD_AT_COMMAND
-    imapd_tagged(s, "NO [AUTHENTICATIONFAILED] the name or the password is wrong")
-    buf_clear(&s.pass)
+    if s.mech != 0 {
+        let j = make(Buf)
+        buf_init(j, 64)
+        sasl_bearer_error(j, s.mech)
+        o_str(s, "+ ")
+        b64_put(&s.io.out, buf_view(j))
+        o_str(s, "\r\n")
+        buf_free(j)
+        free(j)
+        mut s.at = IMAPD_AT_TOKEN_END
+    } else {
+        imapd_tagged(s, "NO [AUTHENTICATIONFAILED] the name or the password is wrong")
+    }
+    sasl_wipe(&s.pass, 0)
     mut s.bad = s.bad + 5
 }
 
@@ -2888,6 +2923,7 @@ fn o_caps(s: *Imapd) {
             o_str(s, " LOGINDISABLED")
         } else {
             o_str(s, " AUTH=PLAIN")
+            if s.tokens { o_str(s, " AUTH=OAUTHBEARER AUTH=XOAUTH2") }
         }
     }
 }
@@ -2902,6 +2938,27 @@ fn imapd_login(s: *Imapd) {
 let g_imapd_event: i64 = 0
 
 // AUTHENTICATE PLAIN with the base64 text b.
+// The answer of AUTHENTICATE OAUTHBEARER or XOAUTH2 (s.mech), base64:
+// the name and the token for the program (IMAPD_LOGIN).
+fn imapd_auth_token(s: *Imapd, b: [u8]) {
+    let d = make(Buf)
+    buf_init(d, b.len + 16)
+    let n = b64_get(d, b)
+    buf_clear(&s.user)
+    sasl_wipe(&s.pass, 0)
+    if n < 0 || !sasl_bearer_read(buf_view(d), s.mech, &s.user, &s.pass) {
+        imapd_tagged(s, "BAD this is no login by a token")
+        mut s.bad = s.bad + 1
+        mut s.mech = 0
+        sasl_wipe(&s.pass, 0)
+    } else {
+        imapd_login(s)
+    }
+    sasl_wipe(d, 0)
+    buf_free(d)
+    free(d)
+}
+
 fn imapd_auth_plain(s: *Imapd, b: [u8]) {
     let d = make(Buf)
     buf_init(d, 256)
@@ -2996,6 +3053,7 @@ fn imapd_command(s: *Imapd) {
             imapd_tagged(s, "NO [PRIVACYREQUIRED] a password only over TLS")
         } else if imapd_is(w, "LOGIN") {
             ia_sp(c)
+            mut s.mech = 0
             buf_clear(&s.user)
             buf_clear(&s.pass)
             ia_astring(c, &s.user)
@@ -3009,13 +3067,19 @@ fn imapd_command(s: *Imapd) {
         } else {
             ia_sp(c)
             let mech = ia_atom(c)
-            if !imapd_is(mech, "PLAIN") {
-                imapd_tagged(s, "NO [CANNOT] AUTHENTICATE PLAIN is the one here")
+            mut s.mech = 0
+            if s.tokens { mut s.mech = sasl_mech(mech) }
+            if !imapd_is(mech, "PLAIN") && s.mech == 0 {
+                if s.tokens {
+                    imapd_tagged(s, "NO [CANNOT] AUTHENTICATE PLAIN, OAUTHBEARER and XOAUTH2 are the ones here")
+                } else {
+                    imapd_tagged(s, "NO [CANNOT] AUTHENTICATE PLAIN is the one here")
+                }
             } else if ia_peek(c) == ' ' {
                 mut c.at = c.at + 1
                 let ir = c.p[c.at..c.p.len]
                 if ir.len == 1 && ir[0] == '=' { mut ir = ir[0..0] }
-                imapd_auth_plain(s, ir)
+                if s.mech != 0 { imapd_auth_token(s, ir) } else { imapd_auth_plain(s, ir) }
             } else {
                 o_str(s, "+ \r\n")
                 mut s.at = IMAPD_AT_AUTH
@@ -3162,7 +3226,7 @@ fn imapd_step(s: *Imapd) (r: i64) {
                 o_str(s, "* BYE the command is too long\r\n")
                 mut s.at = IMAPD_AT_BYE
             }
-        } else if s.at == IMAPD_AT_AUTH || s.at == IMAPD_AT_IDLE {
+        } else if s.at == IMAPD_AT_AUTH || s.at == IMAPD_AT_IDLE || s.at == IMAPD_AT_TOKEN_END {
             let p = buf_view(&s.io.inb)
             let nl = mb_line_end(p, 0)
             if nl < p.len {
@@ -3173,10 +3237,18 @@ fn imapd_step(s: *Imapd) (r: i64) {
                     mut s.at = IMAPD_AT_COMMAND
                     if line.len == 1 && line[0] == '*' {
                         imapd_bad(s, "AUTHENTICATE cancelled")
+                    } else if s.mech != 0 {
+                        imapd_auth_token(s, line)
+                        if g_imapd_event == IMAPD_LOGIN { mut r = IMAPD_LOGIN }
                     } else {
                         imapd_auth_plain(s, line)
                         if g_imapd_event == IMAPD_LOGIN { mut r = IMAPD_LOGIN }
                     }
+                } else if s.at == IMAPD_AT_TOKEN_END {
+                    // ^A, an empty line, or *: the end of the exchange
+                    mut s.at = IMAPD_AT_COMMAND
+                    mut s.mech = 0
+                    imapd_tagged(s, "NO [AUTHENTICATIONFAILED] the token is not taken")
                 } else {
                     mut s.at = IMAPD_AT_COMMAND
                     if imapd_is(line, "DONE") {

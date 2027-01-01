@@ -7,12 +7,17 @@
 //       login (- for none), PASS token:TOKEN one by a token (smtp_oauth).
 //       One line for each message:
 //       "ok CODE TAKEN TEXT" or "failed CODE TEXT", and at the end
-//       "error WHY" when the connection failed.
+//       "error WHY" when the connection failed.  On the standard error
+//       "last CODE TEXT" (smtp_last, smtp_last_text) and "size N"
+//       (smtp_size).
 //   smtp_test serve PORT COUNT CHAIN KEY [auth] [tls]
 //       The server on 127.0.0.1: COUNT connections, one after the other.
 //       CHAIN and KEY are the PEM files of its certificate (- for none);
 //       auth: mail only after a login (user "user", password "secret");
-//       tls: TLS from the first byte.  A recipient that starts with "no"
+//       tls: TLS from the first byte; token: logins by a token
+//       (smtpd_on_token), user "user" with the token "tok-en.1" or one of
+//       2000 bytes or more that starts with "ya29.", and mail only after
+//       one.  A recipient that starts with "no"
 //       is refused; a message whose text has "REFUSE" gets 550, one with
 //       "LATER" 451.  For each message it prints
 //       "message FROM RCPT,RCPT BYTES" and the text, then "end", then
@@ -116,6 +121,20 @@ fn send(args: [string]) (r: i64) {
         put("error the client did not finish\n")
         mut r = 2
     }
+    let e: i64 = os_write_str(2, "last ")
+    let b = make(Buf)
+    mut e = buf_init(b, 64)
+    mut e = buf_num(b, smtp_last(c))
+    mut e = buf_byte(b, ' ')
+    for ch in smtp_last_text(c) {
+        if ch == '\n' { mut e = buf_str(b, " | ") } else { mut e = buf_byte(b, ch) }
+    }
+    mut e = buf_str(b, "\nsize ")
+    mut e = buf_num(b, smtp_size(c))
+    mut e = buf_byte(b, '\n')
+    mut e = os_write_all(2, buf_view(b))
+    buf_free(b)
+    free(b)
     smtp_free(c)
 }
 
@@ -127,6 +146,11 @@ fn rcpt_ok(a: string) (r: i64) {
 fn login_ok(user: string, pass: string) (r: i64) {
     mut r = 0
     if str_eq(user, "user") && str_eq(pass, "secret") { mut r = 1 }
+}
+
+fn token_ok(user: string, token: string) (r: i64) {
+    mut r = 0
+    if str_eq(user, "user") && (str_eq(token, "tok-en.1") || (str_starts(token, "ya29.") && str_len(token) >= 2000)) { mut r = 1 }
 }
 
 fn has(text: [u8], w: string) (r: bool) {
@@ -157,9 +181,11 @@ fn serve(args: [string]) (r: i64) {
     }
     let auth: bool = false
     let tls_first: bool = false
+    let tokens: bool = false
     for i in 6..args.len {
         if str_eq(args[i], "auth") { mut auth = true }
         if str_eq(args[i], "tls") { mut tls_first = true }
+        if str_eq(args[i], "token") { mut tokens = true }
     }
     let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), port, 16)
     if sfd < 0 {
@@ -175,7 +201,13 @@ fn serve(args: [string]) (r: i64) {
         if fd >= 0 {
             let s: *Smtpd = smtpd_open(fd, cfg, "server.test", 20000)
             smtpd_on_rcpt(s, rcpt_ok)
-            if auth { smtpd_on_auth(s, login_ok, true) } else { smtpd_on_auth(s, login_ok, false) }
+            if tokens {
+                smtpd_on_token(s, token_ok, true)
+            } else if auth {
+                smtpd_on_auth(s, login_ok, true)
+            } else {
+                smtpd_on_auth(s, login_ok, false)
+            }
             if tls_first { let e: i64 = smtpd_tls_now(s) }
             let go: bool = true
             let idle: i64 = 0

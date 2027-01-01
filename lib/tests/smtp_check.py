@@ -7,7 +7,9 @@ server written here (the three modes, AUTH PLAIN and LOGIN, answers of
 several lines, recipients and messages that the server refuses, a server
 that hangs up, a certificate of another name, logins by a token with
 OAUTHBEARER and XOAUTH2, on the line of AUTH and after it, and tokens
-that the server refuses, told apart from other refusals).
+that the server refuses, told apart from other refusals; the last answer
+of a connection and the size that the server names), and logins by a
+token at its server, with the client of the library and by hand.
 
     smtp_check.py SMTP_TEST PORT        (PORT and the two above it)
 """
@@ -252,7 +254,7 @@ class Handler(socketserver.StreamRequestHandler):
             up = cmd.upper()
             if up.startswith('EHLO'):
                 o.ehlos.append(cmd[5:])
-                caps = ['python.test', 'SIZE 1000000', '8BITMIME'] + (['SMTPUTF8'] if o.utf8 else [])
+                caps = ['python.test'] + ([o.size] if o.size else []) + ['8BITMIME'] + (['SMTPUTF8'] if o.utf8 else [])
                 if o.starttls and not secure:
                     caps.append('STARTTLS')
                 if o.auth and (secure or o.auth_plain_text):
@@ -304,6 +306,9 @@ class Handler(socketserver.StreamRequestHandler):
                     self.say('535 5.7.3 Authentication unsuccessful')
             elif up.startswith('MAIL FROM:'):
                 frm, rcpts = cmd[10:], []
+                if o.bye_at_mail:
+                    self.say('421-4.3.2 this server goes down\r\n421 4.3.2 come back later')
+                    return
                 self.say('550 not you' if 'badsender' in cmd else '250 ok')
             elif up.startswith('RCPT TO:'):
                 if 'refused' in cmd:
@@ -315,6 +320,9 @@ class Handler(socketserver.StreamRequestHandler):
                 if o.hang_up_at_data:
                     return
                 self.say('354 go')
+                if o.hang_up_in_text:
+                    self.rfile.readline()
+                    return
                 data = b''
                 while not data.endswith(b'\r\n.\r\n') and data != b'.\r\n':
                     more = self.rfile.readline()
@@ -344,6 +352,8 @@ class PyServer(socketserver.TCPServer):
 
     def __init__(self, port, **kw):
         self.starttls = self.tls_first = self.hang_up_at_data = self.auth_plain_text = self.utf8 = False
+        self.hang_up_in_text = self.bye_at_mail = False
+        self.size = 'SIZE 1000000'
         self.auth = ''
         self.token, self.token_answer, self.challenge = 'tok-en.1', None, True
         self.chain = chain
@@ -367,11 +377,18 @@ def message(name, text):
     return p
 
 
+last = {}     # what the client said on its standard error: last, size
+
+
 def send(port, mode, *msgs, roots='-', user='-', pw='-', host='localhost'):
     args = [prog, 'send', host, str(port), mode, roots, user, pw]
     for m in msgs:
         args += list(m)
     p = subprocess.run(args, capture_output=True, timeout=60)
+    last.clear()
+    for l in p.stderr.decode('latin-1').splitlines():
+        k, _, v = l.partition(' ')
+        last[k] = v
     return p.returncode, p.stdout.decode('latin-1').splitlines()
 
 
@@ -398,7 +415,24 @@ check('what the server got', [m[:2] for m in py.messages] ==
       [m[:2] for m in py.messages])
 check('the text on the wire', py.messages and py.messages[0][2] == m1_wire, py.messages[:1])
 check('EHLO with its name, QUIT at the end', py.ehlos == ['client.test'] and py.lines[-1].strip() == b'QUIT', py.lines[-3:])
+check('smtp_last: the answer to QUIT', last.get('last') == '221 bye', last)
+check('smtp_size: SIZE of EHLO', last.get('size') == '1000000', last)
 py.stop()
+# smtp_last tells where a connection ended; smtp_size without SIZE
+for kw, want, name in [(dict(hang_up_at_data=True), '250 ok', 'before 354: the answer to RCPT'),
+                       (dict(hang_up_in_text=True), '354 go', 'after 354: the text went, or some of it'),
+                       (dict(bye_at_mail=True), '421 4.3.2 this server goes down | 4.3.2 come back later', '421 and its words')]:
+    py = PyServer(p2, **kw)
+    rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test', m2))
+    check(f'smtp_last: {name}', rc == 1 and last.get('last') == want, (out, last))
+    py.stop()
+for size, want in [(None, '0'), ('SIZE', '0'), ('SIZE 35882577', '35882577'), ('size  52428800', '52428800'), ('SIZE 123456789012345678901', '123456789012345678')]:
+    py = PyServer(p2, size=size)
+    rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test', m2))
+    check(f'smtp_size: {size}', rc == 0 and last.get('size') == want, (out, last))
+    py.stop()
+rc, out = send(port + 2, 'plain', ('a@x.test', 'b@y.test', m2))
+check('smtp_last and smtp_size without a connection', last == {'last': '0 ', 'size': '0'}, last)
 
 # STARTTLS, with AUTH PLAIN
 py = PyServer(p2, starttls=True, auth='LOGIN PLAIN')
@@ -508,6 +542,59 @@ py = PyServer(p2)
 rc, out = send(p2, 'plain', ('ännä@x.test', 'b@y.test', m2), ('a@x.test', 'c@y.test', m2))
 check('no SMTPUTF8 at the server: that message fails, the next goes', rc == 1 and out[0].startswith('failed -2') and out[1].startswith('ok 250') and len(py.messages) == 1, out)
 py.stop()
+
+# the server: logins by a token (smtpd_on_token), with the client of the
+# library and by hand
+srv = Server(port, 5, 'token')
+rc, out = send(port, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='user', pw='token:tok-en.1')
+check('smtpd_on_token: smtp_oauth with OAUTHBEARER', rc == 0 and out == ['ok 250 1 2.0.0 OK'], out)
+long = 'ya29.' + 'Q' * 3000
+rc, out = send(port, 'starttls', ('a@x.test', 'c@y.test', m2), roots=ca, user='user', pw='token:' + long)
+check('smtpd_on_token: a long token after the 334', rc == 0 and out == ['ok 250 1 2.0.0 OK'], out)
+rc, out = send(port, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='user', pw='token:old')
+check('smtpd_on_token: a token refused, SMTP_E_TOKEN and the JSON', rc == 1 and out == ['failed -5 the server refused the token: 535 5.7.8 the token is not taken | {"status":"invalid_token","schemes":"bearer"}'], out)
+b64 = lambda b: base64.b64encode(b).decode()
+c = smtplib.SMTP('localhost', port, timeout=10)
+c.ehlo()
+code, msg = c.docmd('AUTH XOAUTH2 ' + b64(b'user=user\x01auth=Bearer tok-en.1\x01\x01'))
+check('no token before TLS', code == 502, (code, msg))
+c.starttls(context=trusted())
+code, hello = c.ehlo()
+check('EHLO: AUTH OAUTHBEARER XOAUTH2', b'AUTH OAUTHBEARER XOAUTH2' in hello and b'PLAIN' not in hello, hello)
+try:
+    c.sendmail('a@x.test', ['b@y.test'], TEXT)
+    check('no mail without a login', False)
+except smtplib.SMTPSenderRefused as e:
+    check('no mail without a login', e.smtp_code == 530, e)
+code, msg = c.docmd('AUTH PLAIN ' + b64(b'\0user\0secret'))
+check('AUTH PLAIN where only tokens are taken', code == 504, (code, msg))
+code, msg = c.docmd('AUTH XOAUTH2 ' + b64(b'user=user\x01auth=Bearer wrong\x01\x01'))
+why = base64.b64decode(msg) if code == 334 else b''
+check('XOAUTH2: a token refused, the JSON with 401', why == b'{"status":"401","schemes":"bearer"}', (code, msg))
+code, msg = c.docmd('')
+check('... and 535 after the empty line', code == 535, (code, msg))
+code, msg = c.docmd('AUTH OAUTHBEARER')
+check('OAUTHBEARER without a response: 334', code == 334, (code, msg))
+code, msg = c.docmd('*')
+check('... cancelled', code == 501, (code, msg))
+for name, resp in [('no token', b'n,a=user,\x01auth=Bearer \x01\x01'), ('channel binding', b'p=tls-unique,a=user,\x01auth=Bearer tok-en.1\x01\x01'),
+                   ('no end', b'n,a=user,\x01auth=Bearer tok-en.1\x01')]:
+    code, msg = c.docmd('AUTH OAUTHBEARER ' + b64(resp))
+    check(f'OAUTHBEARER: {name} is 501', code == 501, (code, msg))
+code, msg = c.docmd('AUTH OAUTHBEARER ' + b64(b'n,a=user,\x01host=localhost\x01port=1\x01auth=Bearer tok-en.1\x01\x01'))
+check('OAUTHBEARER with its response on the line: 235', code == 235, (code, msg))
+check('mail after a login by a token', c.sendmail('a@x.test', ['d@y.test'], TEXT) == {})
+c.quit()
+c = smtplib.SMTP('localhost', port, timeout=10)
+c.ehlo()
+c.starttls(context=trusted())
+c.ehlo()
+code, msg = c.docmd('AUTH XOAUTH2 ' + b64(b'user=user\x01auth=Bearer ' + b'x' * 9000 + b'\x01\x01'))
+check('a line of AUTH of 12 KB is taken (RFC 4954)', code == 334, (code, len(msg)))
+c.docmd('')
+c.quit()
+msgs, out = srv.messages()
+check('the messages after logins by a token', [m[1] for m in msgs] == [['b@y.test'], ['c@y.test'], ['d@y.test']], out[-300:])
 
 # the server: SMTPUTF8, the codes of RFC 3463, and the trace fields
 srv = Server(port, 1, cert=False)
