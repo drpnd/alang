@@ -75,10 +75,10 @@ with `--source-url https://github.com/OWNER/alang/blob/master/`.
 ## Starting a new project
 
 ```bash
-bash ~/projects/alang/docs/guide/install.sh        # once, and after each pull
-. ~/.alang/env.sh                                  # add to ~/.zshrc
-cp -R ~/projects/alang/docs/guide/template ~/projects/myapp
-cd ~/projects/myapp && bash build.sh && bash tests/run.sh
+bash ~/src/alang/docs/guide/install.sh        # once, and after each pull
+. ~/.alang/env.sh                             # add to ~/.zshrc
+cp -R ~/src/alang/docs/guide/template ~/src/myapp
+cd ~/src/myapp && bash build.sh && bash tests/run.sh
 ```
 
 [`template/`](template/README.md) is a small program with a build script,

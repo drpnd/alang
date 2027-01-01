@@ -21,8 +21,10 @@
 # and selfhost/tests/run_fixed_point.sh checks the fixed point on the way.
 # On macOS (arm64) the seed is built the first time from the C bootstrap at
 # the tag c-bootstrap (it needs cc, yacc, flex and the system linker: the
-# Command Line Tools).  Elsewhere copy a seed there that a Mac wrote, or
-# give the script a compiler and an assembler that run here, in
+# Command Line Tools).  On Linux and FreeBSD it is downloaded the first
+# time from the release of the tag and checked against
+# selfhost/SEED.sha256.  Without a network, copy a seed there that a Mac
+# wrote, or give the script a compiler and an assembler that run here, in
 # ALANG_COMPILER and DFVM_AS, for example ones that a Mac wrote with
 #
 #   bash docs/guide/install.sh OUT --target=linux --x86-64
@@ -86,8 +88,11 @@ build_with() {
 fixed_point() {
     ./selfhost/tests/run_fixed_point.sh "$BUILD/fp" > "$BUILD/fp.log" 2>&1 \
         || fail "the fixed point failed (see $BUILD/fp.log)"
-    grep -q '^PASS: fixed point' "$BUILD/fp.log" \
-        || fail "no seed for this machine: copy one here (selfhost/seed.sh) or set ALANG_COMPILER and DFVM_AS"
+    if ! grep -q '^PASS: fixed point' "$BUILD/fp.log"; then
+        # seed.sh's lines say why there is no seed (run_fixed_point.sh)
+        grep '^seed.sh:' "$BUILD/fp.log" >&2
+        fail "no seed for this machine (selfhost/seed.sh): copy one here or set ALANG_COMPILER and DFVM_AS"
+    fi
 }
 
 if [ ${#TARGET[@]} -gt 0 ]; then

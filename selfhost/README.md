@@ -160,7 +160,12 @@ A new message gets a test in `selfhost/tests/run_tests.sh`
 compiles these files first, so they may use only what the compiler of the
 tag in `selfhost/SEED` knows. Commit the feature, tag that commit
 (`seed-NAME`), name the tag in `SEED`, and use the feature from the next
-commit on. Push the tag before the commit that names it.
+commit on. From one seed of the tag, write `SEED.sha256` for it
+(`selfhost/seed.sh --hashes > selfhost/SEED.sha256`) and the files of its
+release (`selfhost/seed.sh --pack DIR`): Linux and FreeBSD download their
+seed from the release of the tag (`gh release create seed-NAME DIR/*`)
+and check it against `SEED.sha256`. Push the tag and make the release
+before the commit that names it.
 
 ## Conventions
 

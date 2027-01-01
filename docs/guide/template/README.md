@@ -22,11 +22,11 @@ bash tests/run.sh
 To start a project from it:
 
 ```bash
-cp -R ~/projects/alang/docs/guide/template ~/projects/myapp
-cd ~/projects/myapp && git init
+cp -R ~/src/alang/docs/guide/template ~/src/myapp
+cd ~/src/myapp && git init
 ```
 
 Then rename `wc`, replace `src/` and `tests/`, and keep `AGENTS.md` (add
 what is particular to your project). The guide is
-`~/projects/alang/docs/guide/README.md`, and as HTML pages
+`~/src/alang/docs/guide/README.md`, and as HTML pages
 `~/.alang/doc/index.html`.
