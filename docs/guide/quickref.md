@@ -201,15 +201,15 @@ device's place), `buf` (growing buffers), `lineedit` (a
 line from the terminal with the keys of a shell: `ed.read("> ")`, texts
 of several lines, Ctrl-C that stops an answer; `term` below it), `vec`, `map`,
 `set` (lists, hash maps, sets, with methods), `json` (parse to a tape,
-write), `net` (TCP for coroutines, IPv6, access lists), `udp`, `dns`
+write), `net` (TCP for coroutines, a wait for several sockets, IPv6, access lists), `udp`, `dns`
 (addresses, TXT, MX and PTR records), `http` (server), `ws` (WebSocket
 server), `httpc` (HTTP/2 and HTTP/1.1 client, with `hpack`), `quic`
 (QUIC, client and server), `sse` (server-sent events), `proc` (start
-programs), `fuse` (file systems in user space: a tree of files that the
+programs; SIGTERM and its like as bytes on a socket), `fuse` (file systems in user space: a tree of files that the
 program answers for, mounted on Linux, FreeBSD and macOS), `spawn`
 (coroutines that free their memory), `msg` and `graph` (graphs), `perf`
-(what a stretch of code costs: time, instructions, cycles); mail: `smtp` (client, with a password or a token of OAuth 2.0, and server), `imap` (client), `imapd`
-(server, over Maildir), `mailbox` (mbox, Maildir, MH), `ldap` (client,
+(what a stretch of code costs: time, instructions, cycles); mail: `smtp` (client and server, with a password or a token of OAuth 2.0), `imap` (client), `imapd`
+(server, over Maildir), `sasl` (the responses with a token of OAuth 2.0), `mailbox` (mbox, Maildir, MH), `ldap` (client,
 server, filters, LDIF, a directory in memory), `mail`
 (header fields, addresses), `mime` (the parts of a mail), `mailtext` (a
 mail as a person reads it: its text without tags and quotes, its date),

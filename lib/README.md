@@ -18,7 +18,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 
 | File | |
 |---|---|
-| `os.al` | files, directories, the standard streams, the environment, the end of the program |
+| `os.al` | files, directories and the permissions of files, the standard streams, the environment, the end of the program |
 | `str.al` | strings: compare, parts, find, to and from bytes |
 | `buf.al` | `Buf`, a byte buffer that grows; numbers and text written into it |
 | `vec.al`, `map.al`, `set.al` | `Vec<T>`, `Map<K, V>`, `Set<T>` |
@@ -26,7 +26,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 | `sys.al` | the system and the processor the program runs on, random bytes |
 | `target.al` | the numbers of the systems and processors by name (`TARGET_LINUX`), for libraries that differ between them |
 | `host.al` | what this machine is and has, in the words of `needs(...)`: `host_has("mlx")`, `host_has("cuda")`, `host_words`, and whether needs hold (`host_lacks`); `lib/graph.al` and `dfvmd` check the needs of nodes with it |
-| `proc.al` | start programs, wait for them, stop them |
+| `proc.al` | start programs, wait for them, stop them; the signals that stop this program as bytes on a socket |
 | `spawn.al` | coroutines whose memory goes back at their end |
 | `msg.al` | messages, blocks of bytes that coroutines hand to each other |
 | `perf.al` | what a stretch of a program costs: time, instructions, cycles |
@@ -63,7 +63,7 @@ the script. `lib/llm/` is a library of many files with a map of its own
 
 | File | |
 |---|---|
-| `net.al`, `udp.al` | TCP and UDP sockets for coroutines, addresses, access lists |
+| `net.al`, `udp.al` | TCP and UDP sockets for coroutines, a wait for several, addresses, access lists |
 | `dns.al` | names to addresses, TXT, MX and PTR records |
 | `tls.al`, `x509.al` | TLS 1.3, server and client; certificates checked against the roots of the Web PKI |
 | `secure.al` | an encrypted connection between two programs that share a secret (Noise) |
@@ -76,8 +76,9 @@ the script. `lib/llm/` is a library of many files with a map of its own
 
 | File | |
 |---|---|
-| `smtp.al` | SMTP, client (a password or a token of OAuth 2.0) and server |
-| `imap.al`, `imapd.al` | IMAP, the client and the server side |
+| `smtp.al` | SMTP, client and server, with a password or a token of OAuth 2.0 |
+| `imap.al`, `imapd.al` | IMAP, the client and the server side, with a password or a token |
+| `sasl.al` | the responses of SASL with a token of OAuth 2.0 (OAUTHBEARER, XOAUTH2) |
 | `mailbox.al` | mail in files: mbox, Maildir, MH |
 | `mail.al`, `mime.al`, `mailtext.al` | the header of a mail; MIME read and written; a mail as a person reads it |
 | `spf.al`, `dkim.al`, `dmarc.al`, `mailauth.al` | the checks of a mail's sender, one by one and at once |

@@ -54,8 +54,9 @@ that before you use one.
 | `lib/p384.al` | the curve P-384: ECDSA with SHA-384, keys and signatures in a time that does not depend on the key, and checks | bigint, sha512, buf |
 | `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, p384, mldsa, aes, sha512, x509 |
-| `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
-| `lib/imap.al` | a client of IMAP: log in (password or OAuth), search, fetch whole messages in pieces, flags, move, IDLE; TLS, STARTTLS or plain | tls, dns, base64 |
+| `lib/smtp.al` | mail over SMTP: a client that hands messages to a server (a password or a token of OAuth 2.0), and the server side; plain, STARTTLS or TLS | tls, dns, sasl |
+| `lib/imap.al` | a client of IMAP: log in (password or OAuth), search, fetch whole messages in pieces, flags, move, IDLE; TLS, STARTTLS or plain | tls, dns, base64, sasl |
+| `lib/sasl.al` | the responses of SASL with a bearer token of OAuth 2.0 (OAUTHBEARER, XOAUTH2), written by a client and read by a server, and the JSON of a refusal | buf |
 | `lib/mime.al` | a mail read and written with MIME: the tree of its parts, their texts in UTF-8, encoded words, the parameters of RFC 2231; a message from its fields and parts | mail, charset, base64 |
 | `lib/charset.al` | text in the character sets of mail and the web to UTF-8, as the Encoding Standard of WHATWG decodes it (ISO-2022-JP, Shift_JIS, EUC-JP, GB18030, Big5, EUC-KR, KOI8, ISO-8859, windows-125x, UTF-16) | buf |
 | `lib/base64.al` | base64, written and read (with the folds of MIME), and base64url | buf |
@@ -143,6 +144,7 @@ whether a result is no error.
 | `os_close(fd)`, `os_sync(fd)`, `os_truncate(fd, n)`, `os_remove(path)` | |
 | `os_create_new(path)`, `os_create_new_mode(path, mode)` | a new file to write only when there is none (-17 when there is) |
 | `os_rename(from, to)`, `os_lock(fd, how)` | a new name in one step; a lock on the whole file (`OS_LOCK_SHARED`, `OS_LOCK_ALONE`, `OS_LOCK_NOWAIT`, `OS_UNLOCK`) |
+| `os_mode(path)`, `os_fmode(fd)` | the nine bits of the permissions of a file (384 for 0600; a link is followed), or -2 when there is none: whether somebody widened those of a key or a password |
 | `os_mkdir(path)`, `os_mkdir_mode(path, mode)`, `os_mkdirs(path)`, `os_rmdir(path)` | a directory (0755), one and every one on the way to it; an empty one taken away |
 | `os_dir_open(path)`, `os_dir_next(d)`, `os_dir_close(d)` | the entries of a directory: `d.name` (a `[u8]`) and `d.kind` (`OS_KIND_DIR`, `OS_KIND_FILE`, `OS_KIND_LINK`, `OS_KIND_UNKNOWN`) after each `true`; `d.err` at the end |
 | `os_stdin()`, `os_stdout()`, `os_stderr()`, `os_eprintln(s)`, `os_exit(status)` | the standard streams; a line on the standard error; the end |
@@ -566,6 +568,7 @@ tries again.
 | `net_recv(fd, p, n)`, `net_send(fd, p, n)` | bytes; 0 from `net_recv` at the end |
 | `net_close(fd)`, `net_gone(fd)` | close; whether the other end has gone |
 | `net_wait(fd, events, ms)` | without coroutines: wait (poll, which holds the thread) up to `ms` until `fd` can be read (1) or written (4) |
+| `net_wait_any(fds, events, ms)` | the same for the sockets of a `[i64]`: the place of the first that can, or -1 when the time ran out; one that ended counts, a -1 in `fds` is passed over |
 | `net_peer(fd, a)`, `net_ip_text(a, out)` | the address of the other end; as text |
 | `net_acl_new()`, `net_acl_add(acl, allow, "10.0.0.0/8,fd00::/8")`, `net_acl_allows(acl, a)` | access lists (`*NetAcl`) |
 
@@ -819,6 +822,15 @@ the login was refused, `SMTP_E_TOKEN` (-5) the server refused the token),
 and `g_smtp_err` why a failure happened. `smtp_free(c)` gives the client
 and its messages back.
 
+`smtp_last(c)` is the number of the last answer that the client read on
+its connection, whatever it answered, and `smtp_last_text(c)` its words:
+a connection that ended before the server said 354 to DATA sent nothing
+of the message's text, and the message may be handed over again; one
+that ended after it may have delivered it; 421 says that the server
+ended the connection. `smtp_size(c)` is the most bytes of a message that
+the server names in its answer to EHLO (SIZE), 0 where it names none.
+Both are of the connection, 0 before it.
+
 A token is refused when the server answers it with the JSON of RFC 7628
 or of XOAUTH2 (which the client answers as the mechanism wants, and puts
 in the text) or with 535: then the token has expired or was taken back,
@@ -840,7 +852,11 @@ in: `smtpd_from(s)`, `smtpd_rcpt_count(s)`, `smtpd_rcpt(s, i)`,
 `smtpd_on_rcpt(s, f)` asks `f(address: string)` for every recipient (1
 takes it, 0 refuses with 550); `smtpd_on_auth(s, f, required)` offers
 AUTH once the connection has TLS and asks `f(user: string, password:
-string)`; `smtpd_tls_now(s)` starts TLS before the greeting (port 465).
+string)`; `smtpd_on_token(s, f, required)` offers AUTH OAUTHBEARER and
+XOAUTH2 and asks `f(user: string, token: string)`, and a token that it
+refuses gets the JSON of a refusal and then 535, as Gmail answers (a
+server for the tests of a program that signs in by a token);
+`smtpd_tls_now(s)` starts TLS before the greeting (port 465).
 
 A server and a client in one program, over the loopback:
 
@@ -997,7 +1013,11 @@ greeting (993). `imapd_step(s)` goes on as far as it can and says
 `IMAPD_LOGIN`: a client gave a name and a password (`imapd_user(s)`,
 `imapd_password(s)`), and the program checks them, with a file, a
 directory of LDAP or anything else, and answers `imapd_allow(s, root)`
-with the Maildir of the user, or `imapd_deny(s)`.
+with the Maildir of the user, or `imapd_deny(s)`. With
+`imapd_tokens(s, true)` a client may log in by a bearer token of OAuth
+2.0 too (AUTHENTICATE OAUTHBEARER and XOAUTH2): the login comes the same
+way, `imapd_by_token(s)` says so and `imapd_password(s)` is the token, and
+`imapd_deny` sends the JSON of a refusal before its NO.
 
 A user's mailboxes are that Maildir (INBOX) and its folders of Maildir++
 ("Sent" is the directory `.Sent`, "Lists.alang" `.Lists.alang`; the
@@ -2392,6 +2412,56 @@ in a coroutine only the coroutine waits. Also in `lib/proc.al`:
 `proc_mkdir`, `proc_rename`, `proc_cwd`, `proc_sleep(ms)`,
 `proc_timer(ms, fd)` and `proc_ticker(ms, fd)` (a socket that gets 8
 bytes after each period, for coroutines that wait for time).
+
+A program takes the signals that stop it the same way:
+`proc_signals(fd)`, with `fd` the second socket of `proc_sockets()`, makes
+SIGTERM, SIGINT and SIGHUP end nothing any more; each that comes is 8
+bytes in that socket, its number (15, 2 or 1). What runs a service
+(systemd, launchd, rc.d) stops it with SIGTERM and kills it some seconds
+later, so a program that waits for its sockets (`net_wait_any`, or a
+coroutine on each) sees the signal among them, finishes what it does and
+ends. On Linux the signals are blocked and read from a signalfd, so
+`proc_signals` is called first in `main`, before the program starts
+threads (a thread from before would still end the program); on macOS and
+FreeBSD they are ignored and seen by a kqueue. A program that
+`proc_run` starts gets them as they were.
+
+<!-- check: run -->
+```alang
+import "lib/proc.al"
+
+fn main() (r: i64) {
+    let (sig, sig_its) = proc_sockets()
+    proc_signals(sig_its)
+    // what systemd does to stop a service: SIGTERM
+    let (st, st_its) = proc_sockets()
+    let pid = proc_run("/bin/kill", ["kill", "-TERM", str_of_int(proc_self())], "/", [0, 1, 2, st_its], 10)
+    let fds = make([i64], 2)
+    mut fds[0] = sig
+    mut fds[1] = st
+    let buf = make([u8], 8)
+    let go = true
+    while go {
+        let i = net_wait_any(fds, 1, 10000)
+        if i == 0 && net_recv(sig, buf.ptr, 8) == 8 {
+            println(format("signal {}: goodbye", buf[0]))
+            mut go = false
+        } else if i == 1 {
+            // how kill ended; the work of the service would be here
+            net_recv(st, buf.ptr, 8)
+            mut fds[1] = -1
+        } else {
+            mut go = false
+        }
+    }
+    proc_end(pid)
+    mut r = 0
+}
+```
+
+```output
+signal 15: goodbye
+```
 
 ## File systems in user space (FUSE)
 
