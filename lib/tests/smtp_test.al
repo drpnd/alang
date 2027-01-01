@@ -4,7 +4,8 @@
 //       The client: every FILE as a message from FROM to TO (addresses
 //       with commas), then QUIT.  MODE is plain, starttls or tls; ROOTS a
 //       PEM file of the roots it trusts (- for none); USER and PASS a
-//       login (- for none).  One line for each message:
+//       login (- for none), PASS token:TOKEN one by a token (smtp_oauth).
+//       One line for each message:
 //       "ok CODE TAKEN TEXT" or "failed CODE TEXT", and at the end
 //       "error WHY" when the connection failed.
 //   smtp_test serve PORT COUNT CHAIN KEY [auth] [tls]
@@ -72,7 +73,12 @@ fn send(args: [string]) (r: i64) {
     }
     let c: *Smtp = smtp_new(cfg, args[2], number(args[3]), mode)
     smtp_hello(c, "client.test")
-    if !str_eq(args[6], "-") { smtp_auth(c, args[6], args[7]) }
+    if str_starts(args[7], "token:") {
+        let t: [u8] = str_bytes(args[7])
+        smtp_oauth(c, args[6], str_from(t[6..t.len]))
+    } else if !str_eq(args[6], "-") {
+        smtp_auth(c, args[6], args[7])
+    }
     let msgs: [i64] = make([i64], 16)
     let count: i64 = 0
     let k: i64 = 8

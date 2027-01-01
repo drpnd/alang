@@ -9,6 +9,7 @@
 //   let n: i64 = tls_config_system_roots(cfg)
 //   let c: *Smtp = smtp_new(cfg, "smtp.example.com", 587, SMTP_STARTTLS)
 //   smtp_auth(c, "me@example.com", "password")        // AUTH PLAIN or LOGIN
+//   ... or smtp_oauth(c, "me@example.com", token)     // OAUTHBEARER or XOAUTH2
 //   let m: *SmtpMsg = smtp_mail(c, "me@example.com", "you@example.org,he@example.net", text)
 //   smtp_quit(c)                                      // QUIT after the last one
 //   ... without coroutines:
@@ -27,13 +28,29 @@
 // envelope are those given to it, not those of the header lines.  A
 // message is refused (smtp_ok false) when the server refuses its sender,
 // all of its recipients or its text; smtp_code is the server's last
-// number then, or -1 when the connection ended, -2 for an address that
-// cannot be one, -3 when the server cannot be reached, -4 when it has no
-// STARTTLS or no login this client can do, and g_smtp_err says why.
+// number then, or SMTP_E_ENDED (-1) when the connection ended,
+// SMTP_E_ADDRESS (-2) for an address that cannot be one, SMTP_E_REACH
+// (-3) when the server cannot be reached, SMTP_E_LOGIN (-4) when it has
+// no STARTTLS or no login this client can do or refused the login,
+// SMTP_E_TOKEN (-5) when it refused the token of smtp_oauth, and
+// g_smtp_err says why.
+//
+// smtp_oauth logs in with a bearer token of OAuth 2.0, as Google's and
+// Microsoft's servers want it: AUTH OAUTHBEARER (RFC 7628) where the
+// server offers it, else AUTH XOAUTH2.  The token goes on the line of
+// AUTH when that line stays within the 512 bytes of RFC 5321, else after
+// the server's 334 (RFC 4954).  A token that the server refuses (it
+// answers with the JSON of RFC 7628 or of XOAUTH2, or with 535) fails the
+// messages with SMTP_E_TOKEN, their text the server's answer and that
+// JSON: the caller gets a new token (a refresh token gives one), gives it
+// by smtp_oauth and sends the messages again.  Any other refusal (454 for
+// now, 534, 538) is SMTP_E_LOGIN with the server's answer.  Getting the
+// token is not here.
 //
 // With a TlsConfig the server's certificate is checked against its roots
-// and the name host (lib/x509.al).  A password goes out only when the
-// connection has TLS, unless the mode is SMTP_PLAIN.
+// and the name host (lib/x509.al).  A password or a token goes out only
+// when the connection has TLS, unless the mode is SMTP_PLAIN; its bytes
+// are cleared when the client is given back or gets another.
 //
 // The server side takes one connection (a socket of lib/net.al):
 //
@@ -82,6 +99,14 @@ import "lib/str.al"
 const SMTP_PLAIN = 0        // not at all
 const SMTP_STARTTLS = 1     // STARTTLS after the first EHLO (port 587, 25)
 const SMTP_TLS = 2          // TLS from the first byte (port 465)
+
+// What smtp_code says of a message that did not go, where the server
+// gave no number for it (its numbers are 200 and above).
+const SMTP_E_ENDED = -1     // the connection ended
+const SMTP_E_ADDRESS = -2   // an address of the envelope cannot be one
+const SMTP_E_REACH = -3     // the server cannot be reached
+const SMTP_E_LOGIN = -4     // no STARTTLS, no login this client can do, or the login was refused
+const SMTP_E_TOKEN = -5     // the server refused the token of smtp_oauth: a new one may do
 
 // What smtpd_step says.
 const SMTPD_MORE = 0        // nothing to do: wait for the socket
@@ -195,6 +220,15 @@ fn smtp_has(p: [u8], at: i64, w: string) (r: bool) {
         if smtp_lower(p[at + i]) != smtp_lower(__byte_load(w, i)) { mut r = false }
         mut i = i + 1
     }
+}
+
+// true when the bytes of p from at on, up to end, are the word w in any
+// case, with a blank or the end before and behind it.
+fn smtp_word(p: [u8], at: i64, end: i64, w: string) (r: bool) {
+    let n: i64 = __str_len(w)
+    mut r = at + n <= end && smtp_has(p, at, w)
+    if r && at > 0 && p[at - 1] != ' ' && p[at - 1] != '=' { mut r = false }
+    if r && at + n < end && p[at + n] != ' ' && p[at + n] != '\r' { mut r = false }
 }
 
 // true when the bytes s can be an address of an envelope: no blank, no
@@ -324,20 +358,33 @@ const SMTP_AT_STARTTLS = 5      // ... to STARTTLS
 const SMTP_AT_AUTH = 6          // ... to AUTH PLAIN or the password
 const SMTP_AT_AUTH_USER = 7     // ... to AUTH LOGIN: the name is next
 const SMTP_AT_AUTH_PASS = 8     // ... the password is next
-const SMTP_AT_READY = 9         // between two messages
-const SMTP_AT_MAIL = 10         // waits for the answer to MAIL FROM
-const SMTP_AT_RCPT = 11         // ... to a RCPT TO
-const SMTP_AT_DATA = 12         // ... to DATA
-const SMTP_AT_TEXT = 13         // ... to the text of the message
-const SMTP_AT_RSET = 14         // ... to RSET after a message that failed
-const SMTP_AT_QUIT = 15         // ... to QUIT
-const SMTP_AT_CLOSED = 16       // the connection has ended for good
+const SMTP_AT_TOKEN_GO = 9      // ... to AUTH with a token: it asks for the token
+const SMTP_AT_TOKEN = 10        // ... to the token
+const SMTP_AT_TOKEN_END = 11    // ... to the end of an exchange whose token it refused
+const SMTP_AT_READY = 12        // between two messages
+const SMTP_AT_MAIL = 13         // waits for the answer to MAIL FROM
+const SMTP_AT_RCPT = 14         // ... to a RCPT TO
+const SMTP_AT_DATA = 15         // ... to DATA
+const SMTP_AT_TEXT = 16         // ... to the text of the message
+const SMTP_AT_RSET = 17         // ... to RSET after a message that failed
+const SMTP_AT_QUIT = 18         // ... to QUIT
+const SMTP_AT_CLOSED = 19       // the connection has ended for good
 
 // What a server says it can do (the lines of its answer to EHLO).
 const SMTP_CAN_STARTTLS = 1
 const SMTP_CAN_PLAIN = 2
 const SMTP_CAN_LOGIN = 4
 const SMTP_CAN_UTF8 = 8         // SMTPUTF8 (RFC 6531)
+const SMTP_CAN_OAUTHBEARER = 16 // AUTH OAUTHBEARER (RFC 7628)
+const SMTP_CAN_XOAUTH2 = 32     // AUTH XOAUTH2 (Google's and Microsoft's)
+
+// How a token goes to the server.
+const SMTP_MECH_OAUTHBEARER = 1
+const SMTP_MECH_XOAUTH2 = 2
+
+// The longest command line of RFC 5321: a token whose AUTH line would be
+// longer goes after the server's 334 (RFC 4954, section 4).
+const SMTP_LINE_MAX = 512
 
 struct SmtpMsg {
     from: Buf,          // the sender of the envelope
@@ -360,7 +407,10 @@ struct Smtp {
     mode: i64,          // SMTP_PLAIN, SMTP_STARTTLS or SMTP_TLS
     name: string,       // what it calls itself in EHLO
     user: string,       // 0: no login
-    pass: string,
+    pass: string,       // the password, or the token when token is true
+    token: bool,        // the login is by a bearer token of OAuth 2.0
+    mech: i64,          // SMTP_MECH_... of the token
+    chal: Buf,          // why the server refused the token (its JSON)
     io: SmtpIo,
     at: i64,            // SMTP_AT_...
     secure: i64,        // 1 once the connection has TLS
@@ -395,6 +445,7 @@ fn smtp_new(cfg: *TlsConfig, host: string, port: i64, mode: i64) (r: *Smtp) {
     mut c.io.fd = -1
     let e: i64 = smtp_io_init(&c.io, -1)
     mut e = buf_init(&c.reply, 512)
+    mut e = buf_init(&c.chal, 64)
     mut r = c
 }
 
@@ -407,8 +458,36 @@ fn smtp_hello(c: *Smtp, name: string) {
 
 // Log in with this name and password before the first message.
 fn smtp_auth(c: *Smtp, user: string, pass: string) {
+    smtp_forget(c)
     mut c.user = smtp_copy(user)
     mut c.pass = smtp_copy(pass)
+    mut c.token = false
+}
+
+// Log in with this name and a bearer token of OAuth 2.0 before the first
+// message: AUTH OAUTHBEARER (RFC 7628) where the server offers it, else
+// AUTH XOAUTH2.  A message fails with SMTP_E_TOKEN when the server
+// refuses the token; a new one goes in by smtp_oauth again.
+fn smtp_oauth(c: *Smtp, user: string, token: string) {
+    smtp_forget(c)
+    mut c.user = smtp_copy(user)
+    mut c.pass = smtp_copy(token)
+    mut c.token = true
+}
+
+// The name and the secret of the login given back; the secret's bytes
+// are cleared first.
+fn smtp_forget(c: *Smtp) {
+    if c.user != 0 { __release(c.user, __str_len(c.user) + 1) }
+    if c.pass != 0 {
+        let n: i64 = __str_len(c.pass)
+        for i in 0..n {
+            __byte_store(c.pass, i, 0)
+        }
+        __release(c.pass, n + 1)
+    }
+    mut c.user = 0
+    mut c.pass = 0
 }
 
 fn smtp_fd(c: *Smtp) (r: i64) {
@@ -477,7 +556,7 @@ fn smtp_mail(c: *Smtp, from: string, to: string, text: [u8]) (r: *SmtpMsg) {
     }
     if !ok || m.count == 0 {
         mut m.done = 2
-        mut m.code = -2
+        mut m.code = SMTP_E_ADDRESS
         mut g_smtp_err = "an address of the envelope cannot be one"
     } else {
         mut e = smtp_wire(&m.data, text)
@@ -533,10 +612,10 @@ fn smtp_free(c: *Smtp) {
     if c.io.fd >= 0 { let e: i64 = net_close(c.io.fd) }
     smtp_io_free(&c.io)
     buf_free(&c.reply)
+    buf_free(&c.chal)
     __release(c.host, __str_len(c.host) + 1)
     __release(c.name, __str_len(c.name) + 1)
-    if c.user != 0 { __release(c.user, __str_len(c.user) + 1) }
-    if c.pass != 0 { __release(c.pass, __str_len(c.pass) + 1) }
+    smtp_forget(c)
     free(c)
 }
 
@@ -553,6 +632,12 @@ fn smtp_msg_end(c: *Smtp, m: *SmtpMsg, done: i64) (r: i64) {
 // The connection has ended: every message that is not done fails with the
 // code, and the client stops.
 fn smtp_fail(c: *Smtp, code: i64, why: string) (r: i64) {
+    mut r = smtp_fail_with(c, code, why, view([u8], "", 0))
+}
+
+// The same, with more (the server's words) behind why in the text of
+// each message: "why: more".
+fn smtp_fail_with(c: *Smtp, code: i64, why: string, more: [u8]) (r: i64) {
     mut g_smtp_err = why
     let m: *SmtpMsg = c.first
     while m != 0 {
@@ -561,6 +646,10 @@ fn smtp_fail(c: *Smtp, code: i64, why: string) (r: i64) {
             mut m.code = code
             mut r = buf_clear(&m.text)
             mut r = buf_str(&m.text, why)
+            if more.len > 0 {
+                mut r = buf_str(&m.text, ": ")
+                mut r = buf_add(&m.text, more)
+            }
         }
         mut m = m.next
     }
@@ -600,7 +689,7 @@ fn smtp_next(c: *Smtp) (r: i64) {
         // an address of UTF-8 to a server without SMTPUTF8: this message
         // cannot go
         mut m.done = 2
-        mut m.code = -2
+        mut m.code = SMTP_E_ADDRESS
         mut r = buf_clear(&m.text)
         mut r = buf_str(&m.text, "the server has no SMTPUTF8 for an address of UTF-8")
         mut g_smtp_err = "the server has no SMTPUTF8 for an address of UTF-8"
@@ -642,12 +731,130 @@ fn smtp_rcpt_next(c: *Smtp, m: *SmtpMsg) (r: i64) {
     }
 }
 
+// The response of SASL that carries the token, at the end of b, in the
+// way of c.mech.
+fn smtp_token_response(c: *Smtp, b: *Buf) (r: i64) {
+    let user: [u8] = str_bytes(c.user)
+    mut r = 0
+    if c.mech == SMTP_MECH_OAUTHBEARER {
+        // RFC 7628: n,a=USER,^Ahost=HOST^Aport=PORT^Aauth=Bearer TOKEN^A^A
+        mut r = buf_str(b, "n,a=")
+        for ch in user {
+            // , and = in the name as =2C and =3D
+            if ch == ',' {
+                mut r = buf_str(b, "=2C")
+            } else if ch == '=' {
+                mut r = buf_str(b, "=3D")
+            } else {
+                mut r = buf_byte(b, ch)
+            }
+        }
+        mut r = buf_byte(b, ',')
+        mut r = buf_byte(b, 1)
+        mut r = buf_str(b, "host=")
+        mut r = buf_str(b, c.host)
+        mut r = buf_byte(b, 1)
+        mut r = buf_str(b, "port=")
+        mut r = buf_num(b, c.port)
+        mut r = buf_byte(b, 1)
+    } else {
+        // XOAUTH2: user=USER^Aauth=Bearer TOKEN^A^A
+        mut r = buf_str(b, "user=")
+        mut r = buf_add(b, user)
+        mut r = buf_byte(b, 1)
+    }
+    mut r = buf_str(b, "auth=Bearer ")
+    mut r = buf_str(b, c.pass)
+    mut r = buf_byte(b, 1)
+    mut r = buf_byte(b, 1)
+}
+
+// The token in base64 at the end of the line that goes out (and no copy
+// of it left in the buffer it was made in).
+fn smtp_put_token(c: *Smtp) (r: i64) {
+    let b = make(Buf)
+    mut r = buf_init(b, __str_len(c.pass) + __str_len(c.user) * 3 + __str_len(c.host) + 64)
+    mut r = smtp_token_response(c, b)
+    mut r = smtp_b64(&c.io.out, buf_view(b))
+    for i in 0..b.len {
+        __byte_store(b.ptr, i, 0)
+    }
+    buf_free(b)
+    free(b)
+}
+
+// AUTH with the token: OAUTHBEARER where the server offers it, else
+// XOAUTH2.  The token goes on the line of AUTH when that line stays
+// within SMTP_LINE_MAX, else after the server asks for it (334).
+fn smtp_token(c: *Smtp) (r: i64) {
+    mut r = 0
+    let name: string = "XOAUTH2"
+    if c.can & SMTP_CAN_OAUTHBEARER != 0 {
+        mut c.mech = SMTP_MECH_OAUTHBEARER
+        mut name = "OAUTHBEARER"
+    } else if c.can & SMTP_CAN_XOAUTH2 != 0 {
+        mut c.mech = SMTP_MECH_XOAUTH2
+    } else {
+        mut r = smtp_fail(c, SMTP_E_LOGIN, "the server has no login by a token (AUTH OAUTHBEARER or XOAUTH2)")
+        return
+    }
+    mut r = buf_clear(&c.chal)
+    // the most bytes the response can have, and its line in base64
+    let n: i64 = __str_len(c.user) * 3 + __str_len(c.host) + __str_len(c.pass) + 48
+    let line: i64 = 5 + __str_len(name) + 1 + (n + 2) / 3 * 4 + 2
+    mut r = buf_str(&c.io.out, "AUTH ")
+    mut r = buf_str(&c.io.out, name)
+    if line <= SMTP_LINE_MAX {
+        mut r = buf_byte(&c.io.out, ' ')
+        mut r = smtp_put_token(c)
+        mut c.at = SMTP_AT_TOKEN
+    } else {
+        mut c.at = SMTP_AT_TOKEN_GO
+    }
+    mut r = buf_str(&c.io.out, "\r\n")
+}
+
+// The server did not take the token.  When it said that the token is
+// what is wrong (the JSON of RFC 7628 or of XOAUTH2 came, or 535: the
+// credentials are not right, RFC 4954) the messages fail with
+// SMTP_E_TOKEN, else (454 for now, 534, 538 and the like) with
+// SMTP_E_LOGIN; their text is the server's answer, and the JSON.
+fn smtp_token_failed(c: *Smtp) (r: i64) {
+    let t = make(Buf)
+    mut r = buf_init(t, c.reply.len + c.chal.len + 16)
+    mut r = buf_num(t, c.code)
+    if c.reply.len > 0 {
+        mut r = buf_byte(t, ' ')
+        mut r = buf_add(t, buf_view(&c.reply))
+    }
+    if c.chal.len > 0 {
+        mut r = buf_byte(t, '\n')
+        for ch in buf_view(&c.chal) {
+            // what is no text of the JSON is not shown
+            if ch >= ' ' && ch < 127 { mut r = buf_byte(t, ch) }
+        }
+    }
+    if c.chal.len > 0 || c.code == 535 {
+        mut r = smtp_fail_with(c, SMTP_E_TOKEN, "the server refused the token", buf_view(t))
+    } else {
+        mut r = smtp_fail_with(c, SMTP_E_LOGIN, "the server refused the login", buf_view(t))
+    }
+    buf_free(t)
+    free(t)
+}
+
 // After EHLO: the login, or the first message.
 fn smtp_after_ehlo(c: *Smtp) (r: i64) {
     mut r = 0
     if c.user != 0 && c.authed == 0 {
         if c.secure == 0 && c.mode != SMTP_PLAIN {
-            mut r = smtp_fail(c, -4, "no TLS: the password is not sent")
+            if c.token {
+                mut r = smtp_fail(c, SMTP_E_LOGIN, "no TLS: the token is not sent")
+            } else {
+                mut r = smtp_fail(c, SMTP_E_LOGIN, "no TLS: the password is not sent")
+            }
+        } else if c.token {
+            mut r = smtp_token(c)
         } else if c.can & SMTP_CAN_PLAIN != 0 {
             // AUTH PLAIN: a zero byte, the name, a zero byte, the password
             let b = make(Buf)
@@ -666,7 +873,7 @@ fn smtp_after_ehlo(c: *Smtp) (r: i64) {
             mut r = buf_str(&c.io.out, "AUTH LOGIN\r\n")
             mut c.at = SMTP_AT_AUTH_USER
         } else {
-            mut r = smtp_fail(c, -4, "the server has no login that this client can do (AUTH PLAIN or LOGIN)")
+            mut r = smtp_fail(c, SMTP_E_LOGIN, "the server has no login that this client can do (AUTH PLAIN or LOGIN)")
         }
     } else {
         mut r = smtp_next(c)
@@ -687,6 +894,8 @@ fn smtp_ehlo_lines(c: *Smtp) (r: i64) {
                 while k < i {
                     if smtp_has(p, k, "plain") { mut c.can = c.can | SMTP_CAN_PLAIN }
                     if smtp_has(p, k, "login") { mut c.can = c.can | SMTP_CAN_LOGIN }
+                    if smtp_word(p, k, i, "oauthbearer") { mut c.can = c.can | SMTP_CAN_OAUTHBEARER }
+                    if smtp_word(p, k, i, "xoauth2") { mut c.can = c.can | SMTP_CAN_XOAUTH2 }
                     mut k = k + 1
                 }
             }
@@ -703,17 +912,17 @@ fn smtp_answer(c: *Smtp) (r: i64) {
     mut r = 0
     if code == 421 {
         // the server ends the connection
-        mut r = smtp_fail(c, -1, "the server ended the connection (421)")
+        mut r = smtp_fail(c, SMTP_E_ENDED, "the server ended the connection (421)")
     } else if c.at == SMTP_AT_GREETING {
         if code == 220 {
             mut r = smtp_cmd(c, "EHLO ", str_bytes(c.name), "")
             mut c.at = SMTP_AT_EHLO
         } else {
-            mut r = smtp_fail(c, -3, "the server does not take mail now")
+            mut r = smtp_fail(c, SMTP_E_REACH, "the server does not take mail now")
         }
     } else if c.at == SMTP_AT_EHLO {
         if code != 250 {
-            mut r = smtp_fail(c, -3, "the server refused EHLO")
+            mut r = smtp_fail(c, SMTP_E_REACH, "the server refused EHLO")
         } else {
             mut r = smtp_ehlo_lines(c)
             if c.mode == SMTP_STARTTLS && c.secure == 0 {
@@ -721,7 +930,7 @@ fn smtp_answer(c: *Smtp) (r: i64) {
                     mut r = buf_str(&c.io.out, "STARTTLS\r\n")
                     mut c.at = SMTP_AT_STARTTLS
                 } else {
-                    mut r = smtp_fail(c, -4, "the server has no STARTTLS")
+                    mut r = smtp_fail(c, SMTP_E_LOGIN, "the server has no STARTTLS")
                 }
             } else {
                 mut r = smtp_after_ehlo(c)
@@ -734,14 +943,14 @@ fn smtp_answer(c: *Smtp) (r: i64) {
             mut c.seen = 0
             mut c.io.t = tls_client(c.cfg, c.host)
             if c.io.t == 0 {
-                mut r = smtp_fail(c, -3, g_tls_err)
+                mut r = smtp_fail(c, SMTP_E_REACH, g_tls_err)
             } else {
                 mut r = tls_push(c.io.t, c.io.fd)
                 mut c.at = SMTP_AT_TLS
                 mut r = 0
             }
         } else {
-            mut r = smtp_fail(c, -4, "the server refused STARTTLS")
+            mut r = smtp_fail(c, SMTP_E_LOGIN, "the server refused STARTTLS")
         }
     } else if c.at == SMTP_AT_AUTH_USER {
         if code == 334 {
@@ -749,7 +958,7 @@ fn smtp_answer(c: *Smtp) (r: i64) {
             mut r = buf_str(&c.io.out, "\r\n")
             mut c.at = SMTP_AT_AUTH_PASS
         } else {
-            mut r = smtp_fail(c, -4, "the server refused the login")
+            mut r = smtp_fail(c, SMTP_E_LOGIN, "the server refused the login")
         }
     } else if c.at == SMTP_AT_AUTH_PASS {
         if code == 334 {
@@ -757,15 +966,47 @@ fn smtp_answer(c: *Smtp) (r: i64) {
             mut r = buf_str(&c.io.out, "\r\n")
             mut c.at = SMTP_AT_AUTH
         } else {
-            mut r = smtp_fail(c, -4, "the server refused the login")
+            mut r = smtp_fail(c, SMTP_E_LOGIN, "the server refused the login")
         }
     } else if c.at == SMTP_AT_AUTH {
         if code == 235 {
             mut c.authed = 1
             mut r = smtp_next(c)
         } else {
-            mut r = smtp_fail(c, -4, "the server refused the login")
+            mut r = smtp_fail(c, SMTP_E_LOGIN, "the server refused the login")
         }
+    } else if c.at == SMTP_AT_TOKEN_GO {
+        if code == 334 {
+            mut r = smtp_put_token(c)
+            mut r = buf_str(&c.io.out, "\r\n")
+            mut c.at = SMTP_AT_TOKEN
+        } else {
+            mut r = smtp_token_failed(c)
+        }
+    } else if c.at == SMTP_AT_TOKEN {
+        if code == 235 {
+            mut c.authed = 1
+            mut r = smtp_next(c)
+        } else if code == 334 {
+            // the server refused the token and says why in JSON, in
+            // base64; the client ends the exchange: a byte 1 for
+            // OAUTHBEARER (RFC 7628), an empty line for XOAUTH2
+            mut r = buf_clear(&c.chal)
+            let p: [u8] = buf_view(&c.reply)
+            if p.len > 4096 { mut p = p[0..4096] }
+            if smtp_unb64(&c.chal, p) < 0 { mut r = buf_clear(&c.chal) }
+            if c.chal.len == 0 { mut r = buf_str(&c.chal, "(no reason)") }
+            if c.mech == SMTP_MECH_OAUTHBEARER {
+                mut r = buf_str(&c.io.out, "AQ==\r\n")
+            } else {
+                mut r = buf_str(&c.io.out, "\r\n")
+            }
+            mut c.at = SMTP_AT_TOKEN_END
+        } else {
+            mut r = smtp_token_failed(c)
+        }
+    } else if c.at == SMTP_AT_TOKEN_END {
+        mut r = smtp_token_failed(c)
     } else if c.at == SMTP_AT_MAIL {
         if code == 250 {
             mut r = smtp_rcpt_next(c, m)
@@ -810,7 +1051,7 @@ fn smtp_answers(c: *Smtp) (r: i64) {
         let e: i64 = smtp_line_end(&c.io, c.seen)
         if e < 0 {
             mut go = false
-            if buf_len(&c.io.inb) > 65536 { mut r = smtp_fail(c, -1, "the server's answer is too long") }
+            if buf_len(&c.io.inb) > 65536 { mut r = smtp_fail(c, SMTP_E_ENDED, "the server's answer is too long") }
         } else {
             let p: [u8] = buf_view(&c.io.inb)
             let a: i64 = c.seen
@@ -827,7 +1068,7 @@ fn smtp_answers(c: *Smtp) (r: i64) {
             }
             if !ok {
                 mut go = false
-                mut r = smtp_fail(c, -1, "the server does not speak SMTP")
+                mut r = smtp_fail(c, SMTP_E_ENDED, "the server does not speak SMTP")
             } else {
                 if c.seen == 0 { let x: i64 = buf_clear(&c.reply) }
                 if buf_len(&c.reply) > 0 { let x: i64 = buf_byte(&c.reply, '\n') }
@@ -885,14 +1126,14 @@ fn smtp_step(c: *Smtp) (r: i64) {
             return
         }
         if smtp_connect(c) < 0 {
-            mut r = smtp_fail(c, -3, g_smtp_err)
+            mut r = smtp_fail(c, SMTP_E_REACH, g_smtp_err)
             return
         }
     }
     if c.at == SMTP_AT_CONNECT {
         if net_wait(c.io.fd, 4, 0) {
             if net_connected(c.io.fd) != 0 {
-                mut r = smtp_fail(c, -3, "no connection")
+                mut r = smtp_fail(c, SMTP_E_REACH, "no connection")
                 return
             }
             mut c.secure = 0
@@ -905,7 +1146,7 @@ fn smtp_step(c: *Smtp) (r: i64) {
                 mut c.io.t = 0
                 if c.cfg != 0 { mut c.io.t = tls_client(c.cfg, c.host) }
                 if c.io.t == 0 {
-                    mut r = smtp_fail(c, -3, "SMTP_TLS needs a TlsConfig")
+                    mut r = smtp_fail(c, SMTP_E_REACH, "SMTP_TLS needs a TlsConfig")
                     return
                 }
                 mut e = tls_push(c.io.t, c.io.fd)
@@ -925,7 +1166,7 @@ fn smtp_step(c: *Smtp) (r: i64) {
                 mut c.at = SMTP_AT_EHLO
             }
         } else if k == 0 || k == -2 {
-            mut r = smtp_fail(c, -3, g_tls_err)
+            mut r = smtp_fail(c, SMTP_E_REACH, g_tls_err)
             return
         }
     }
@@ -941,7 +1182,7 @@ fn smtp_step(c: *Smtp) (r: i64) {
                     mut c.io.fd = -1
                     mut c.at = SMTP_AT_CLOSED
                 } else {
-                    mut e = smtp_fail(c, -1, "the connection ended")
+                    mut e = smtp_fail(c, SMTP_E_ENDED, "the connection ended")
                 }
             }
         }

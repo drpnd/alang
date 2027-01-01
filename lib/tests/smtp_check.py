@@ -5,11 +5,13 @@ TLS from the first byte, logins, recipients and texts that are refused,
 dots, the size limit, commands that are wrong), and its client with a
 server written here (the three modes, AUTH PLAIN and LOGIN, answers of
 several lines, recipients and messages that the server refuses, a server
-that hangs up, a certificate of another name).
+that hangs up, a certificate of another name, logins by a token with
+OAUTHBEARER and XOAUTH2, on the line of AUTH and after it, and tokens
+that the server refuses, told apart from other refusals).
 
     smtp_check.py SMTP_TEST PORT        (PORT and the two above it)
 """
-import base64, os, smtplib, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time
+import base64, json, os, smtplib, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time
 import atexit, shutil
 
 prog, port = sys.argv[1], int(sys.argv[2])
@@ -271,6 +273,35 @@ class Handler(socketserver.StreamRequestHandler):
                 pw = base64.b64decode(self.rfile.readline())
                 o.logins.append((user.decode(), pw.decode(), secure))
                 self.say('235 ok' if (user, pw) == (b'me', b'pw') else '535 no')
+            elif up.startswith('AUTH OAUTHBEARER') or up.startswith('AUTH XOAUTH2'):
+                words = cmd.split(' ')
+                mech, initial = words[1].upper(), len(words) > 2
+                if initial:
+                    arg = words[2]
+                else:
+                    self.say('334 ')
+                    arg = self.rfile.readline().strip().decode()
+                resp = base64.b64decode(arg)
+                if mech == 'OAUTHBEARER':
+                    head, _, rest = resp.partition(b'\x01')
+                    kv = dict(f.split(b'=', 1) for f in rest.split(b'\x01') if f)
+                    user = head[len(b'n,a='):-1].replace(b'=2C', b',').replace(b'=3D', b'=')
+                else:
+                    kv = dict(f.split(b'=', 1) for f in resp.split(b'\x01') if f)
+                    user = kv.get(b'user', b'')
+                token = kv.get(b'auth', b'')[len(b'Bearer '):]
+                o.tokens.append((mech, resp, secure, initial, len(line)))
+                if token == o.token.encode():
+                    self.say('235 2.7.0 accepted')
+                elif o.token_answer:
+                    self.say(o.token_answer)
+                elif o.challenge:
+                    why = {'status': 'invalid_token', 'scope': 'mail'} if mech == 'OAUTHBEARER' else {'status': '400', 'schemes': 'Bearer', 'scope': 'https://mail.google.com/'}
+                    self.say('334 ' + base64.b64encode(json.dumps(why).encode()).decode())
+                    o.ends.append(self.rfile.readline())
+                    self.say('535-5.7.8 Username and Password not accepted.\r\n535 5.7.8 https://support.example/BadCredentials')
+                else:
+                    self.say('535 5.7.3 Authentication unsuccessful')
             elif up.startswith('MAIL FROM:'):
                 frm, rcpts = cmd[10:], []
                 self.say('550 not you' if 'badsender' in cmd else '250 ok')
@@ -314,9 +345,10 @@ class PyServer(socketserver.TCPServer):
     def __init__(self, port, **kw):
         self.starttls = self.tls_first = self.hang_up_at_data = self.auth_plain_text = self.utf8 = False
         self.auth = ''
+        self.token, self.token_answer, self.challenge = 'tok-en.1', None, True
         self.chain = chain
         self.__dict__.update(kw)
-        self.lines, self.ehlos, self.logins, self.messages = [], [], [], []
+        self.lines, self.ehlos, self.logins, self.messages, self.tokens, self.ends = [], [], [], [], [], []
         super().__init__(('127.0.0.1', port), Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -413,6 +445,55 @@ py = PyServer(p2)
 rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test>\r\nRCPT TO:<evil@y.test', m2), ('a b@x.test', 'b@y.test', m2), ('a@x.test', 'ok@y.test', m2))
 check('addresses that would add commands', rc == 1 and len(out) == 3 and out[0].startswith('failed -2') and out[1].startswith('failed -2') and out[2].startswith('ok 250'), out)
 check('only the good one went out', [m[1] for m in py.messages] == [['<ok@y.test>']], py.messages)
+py.stop()
+
+# logins by a token of OAuth 2.0 (smtp_oauth): OAUTHBEARER where the server
+# offers it, else XOAUTH2; on the line of AUTH when it is short enough
+py = PyServer(p2, starttls=True, auth='LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH')
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:tok-en.1')
+check('OAUTHBEARER', rc == 0 and out == ['ok 250 1 2.0.0 queued as 42'] and len(py.messages) == 1 and py.logins == [], (out, py.logins))
+want = f'n,a=me@x.test,\x01host=localhost\x01port={p2}\x01auth=Bearer tok-en.1\x01\x01'.encode()
+check('OAUTHBEARER: its response, under TLS, on the line of AUTH', py.tokens == [('OAUTHBEARER', want, True, True, py.tokens[0][4] if py.tokens else 0)], py.tokens)
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='a,b=c@x.test', pw='token:tok-en.1')
+check('OAUTHBEARER: , and = in the name', rc == 0 and py.tokens[-1][1].startswith(b'n,a=a=2Cb=3Dc@x.test,\x01'), py.tokens[-1:])
+long = 'ya29.' + 'A' * 1500
+py.token = long
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:' + long)
+check('a long token goes after the 334', rc == 0 and py.tokens[-1][3] is False and py.tokens[-1][1].endswith(('auth=Bearer ' + long + '\x01\x01').encode()), (out, py.tokens[-1][3:]))
+check('no line of AUTH longer than 512 bytes', max(t[4] for t in py.tokens) <= 512, [t[4] for t in py.tokens])
+py.token = 'tok-en.1'
+# a token that the server refuses, with its JSON: SMTP_E_TOKEN
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), ('a@x.test', 'c@y.test', m2), roots=ca, user='me@x.test', pw='token:old')
+why = 'the server refused the token: 535 5.7.8 Username and Password not accepted. | 5.7.8 https://support.example/BadCredentials | {"status": "invalid_token", "scope": "mail"}'
+check('a token refused: -5, the answer and the JSON', rc == 1 and out == ['failed -5 ' + why] * 2, out)
+check('OAUTHBEARER: the client ends the exchange with a byte 1', py.ends == [b'AQ==\r\n'], py.ends)
+py.stop()
+py = PyServer(p2, starttls=True, auth='LOGIN XOAUTH2')
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:tok-en.1')
+check('XOAUTH2 when that is all the server has', rc == 0 and py.tokens == [('XOAUTH2', b'user=me@x.test\x01auth=Bearer tok-en.1\x01\x01', True, True, py.tokens[0][4])], (out, py.tokens))
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:old')
+check('XOAUTH2: a token refused', rc == 1 and len(out) == 1 and out[0].startswith('failed -5 the server refused the token: 535 ') and '"status": "400"' in out[0], out)
+check('XOAUTH2: the client ends the exchange with an empty line', py.ends == [b'\r\n'], py.ends)
+py.challenge = False
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:old')
+check('535 without JSON is a token refused too', rc == 1 and out == ['failed -5 the server refused the token: 535 5.7.3 Authentication unsuccessful'], out)
+py.token_answer = '454 4.7.0 Temporary authentication failure'
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:old')
+check('454 is no token refused', rc == 1 and out == ['failed -4 the server refused the login: 454 4.7.0 Temporary authentication failure'], out)
+py.token_answer = '534 5.7.9 Please log in with your web browser'
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:old')
+check('534 is no token refused', rc == 1 and out == ['failed -4 the server refused the login: 534 5.7.9 Please log in with your web browser'], out)
+check('no message went after a failed login', len(py.messages) == 1, py.messages)
+py.stop()
+py = PyServer(p2, starttls=True, auth='LOGIN PLAIN XOAUTH')
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:tok-en.1')
+check('a server without OAUTHBEARER and XOAUTH2', rc == 1 and out == ['failed -4 the server has no login by a token (AUTH OAUTHBEARER or XOAUTH2)'] and py.tokens == [] and py.logins == [], (out, py.tokens, py.logins))
+py.stop()
+py = PyServer(p2, auth='XOAUTH2 OAUTHBEARER', auth_plain_text=True)
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me@x.test', pw='token:tok-en.1')
+check('no token without STARTTLS', rc == 1 and out == ['failed -4 the server has no STARTTLS'] and py.tokens == [], (out, py.tokens))
+rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test', m2), user='me@x.test', pw='token:tok-en.1')
+check('a token in plain text when asked', rc == 0 and [t[:3] for t in py.tokens] == [('OAUTHBEARER', f'n,a=me@x.test,\x01host=localhost\x01port={p2}\x01auth=Bearer tok-en.1\x01\x01'.encode(), False)], (out, py.tokens))
 py.stop()
 
 # addresses of UTF-8: SMTPUTF8 when the server has it, else no message

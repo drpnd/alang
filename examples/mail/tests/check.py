@@ -81,6 +81,11 @@ rc, out, err = run('smtp_client', '127.0.0.1', smtp_p, 'plain', 'bob@example.org
 check('smtp_client: no such user', rc == 1 and out.startswith('not sent: 550'), (rc, out))
 rc, out, err = run('smtp_client', '127.0.0.1', smtps_p, 'starttls', 'bob@example.org', 'ann@example.org', 'over TLS', '--roots', ca, stdin=b'secret\n')
 check('smtp_client: STARTTLS', rc == 0, (rc, out, err))
+token_file = os.path.join(work, 'token')
+with open(token_file, 'w') as f:
+    f.write('ya29.a-token\n')
+rc, out, err = run('smtp_client', '127.0.0.1', smtp_p, 'plain', 'bob@example.org', 'ann@example.org', 'x', '--token', 'bob@example.org', token_file, stdin=b'hi\n')
+check('smtp_client --token: a server without a login by a token', rc == 1 and out == 'not sent: the server has no login by a token (AUTH OAUTHBEARER or XOAUTH2)\n', (rc, out, err))
 s = smtplib.SMTP('127.0.0.1', smtp_p)
 s.sendmail('cy@elsewhere.example', ['postmaster@example.org', 'bob@example.org'], b'Subject: to two\r\n\r\nfor ann and bob\r\n')
 try:

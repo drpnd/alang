@@ -791,8 +791,13 @@ A client (`smtp_new(cfg, host, port, mode)`, a `*Smtp`; mode
 `SMTP_PLAIN`, `SMTP_STARTTLS` or `SMTP_TLS`) is one connection to one
 server. `cfg` is a `*TlsConfig` whose roots the server's certificate is
 checked against, with the name `host`. `smtp_auth(c, user, password)`
-logs in (AUTH PLAIN or LOGIN; the password goes out only when the
-connection has TLS, unless the mode is `SMTP_PLAIN`), `smtp_hello(c,
+logs in (AUTH PLAIN or LOGIN), `smtp_oauth(c, user, token)` logs in
+with a bearer token of OAuth 2.0, as Gmail and Microsoft 365 want it
+(AUTH OAUTHBEARER of RFC 7628 where the server offers it, else XOAUTH2;
+the token on the line of AUTH when that stays within the 512 bytes of
+RFC 5321, else after the server's 334). A password or a token goes out
+only when the connection has TLS, unless the mode is `SMTP_PLAIN`, and
+its bytes are cleared when the client is given back. `smtp_hello(c,
 name)` sets the name the client gives itself, and `smtp_mail(c, from, to,
 text)` queues a message (a `*SmtpMsg`): `to` names the recipients with
 commas between them, and `text` is the whole message, its header lines,
@@ -805,12 +810,24 @@ coroutine waits for `smtp_fd(c)` as `smtp_events(c)` says (4 to write,
 else to read) and calls `smtp_step(c)`.
 
 Afterwards `smtp_ok(m)` says whether the server took the message,
-`smtp_code(m)` is its last number (250, or 550 and the like; -1 the
-connection ended, -2 an address that cannot be one, -3 the server cannot
-be reached, -4 no STARTTLS or no login this client can do), `smtp_text(m)`
-its words, `smtp_taken(m)` how many recipients it took, and `g_smtp_err`
-why a failure happened. `smtp_free(c)` gives the client and its messages
-back.
+`smtp_code(m)` is its last number (250, or 550 and the like;
+`SMTP_E_ENDED` (-1) the connection ended, `SMTP_E_ADDRESS` (-2) an
+address that cannot be one, `SMTP_E_REACH` (-3) the server cannot be
+reached, `SMTP_E_LOGIN` (-4) no STARTTLS, no login this client can do, or
+the login was refused, `SMTP_E_TOKEN` (-5) the server refused the token),
+`smtp_text(m)` its words, `smtp_taken(m)` how many recipients it took,
+and `g_smtp_err` why a failure happened. `smtp_free(c)` gives the client
+and its messages back.
+
+A token is refused when the server answers it with the JSON of RFC 7628
+or of XOAUTH2 (which the client answers as the mechanism wants, and puts
+in the text) or with 535: then the token has expired or was taken back,
+and a new one may do. The program gets one (from its refresh token),
+makes a new client with `smtp_oauth` and sends the messages again; a
+second refusal is not the token's fault. Any other refusal (454 for now,
+534 when the account wants a login in a browser) is `SMTP_E_LOGIN`, with
+the server's answer in `smtp_text(m)`. Getting the token is the
+program's: the steps of OAuth 2.0 are not in the library.
 
 The server side takes one connection, a socket of `lib/net.al`:
 `smtpd_open(fd, cfg, name, max)` (a `*Smtpd`; `cfg` a `*TlsConfig` with a

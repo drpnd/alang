@@ -11,7 +11,7 @@ their calls): `lib/smtp.al`, `lib/imap.al` and `lib/imapd.al`,
 | Program | What it shows |
 |---|---|
 | `smtp_server.al` | takes mail for the addresses of the users (and relays nothing), with STARTTLS; delivers it with its trace fields into the Maildir of each recipient, or into mbox files (`--mbox`) |
-| `smtp_client.al` | writes a mail with MIME (a subject in UTF-8, a Date and a Message-ID, attachments in base64) and hands it to a server: plain, STARTTLS or TLS, with a login |
+| `smtp_client.al` | writes a mail with MIME (a subject in UTF-8, a Date and a Message-ID, attachments in base64) and hands it to a server: plain, STARTTLS or TLS, with a login by a password or by a token of OAuth 2.0 (`--token`) |
 | `imap_server.al` | serves the Maildirs over IMAP, plain, with STARTTLS or TLS; a login is a bind to the LDAP server (`--ldap`, with StartTLS) or a check of the password of the LDIF file |
 | `imap_client.al` | lists mailboxes and messages, shows a message decoded, sets flags, moves, deletes, makes mailboxes, and waits for news with IDLE |
 | `ldap_server.al` | the directory of the LDIF file over LDAP: binds, searches, compares, "Who am I?", StartTLS or ldaps, changes by an administrator written back to the file |
