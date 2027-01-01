@@ -14,20 +14,29 @@
 //   // m.text          what the sender wrote, without the mails quoted
 //   //                 under it and without the signature
 //   // m.quote         the quoted text that was left out
-//   // m.files         the attachments, a line for each: "name (type)"
+//   // m.files         the attachments, a line for each: "name (type)"; a
+//   //                 mail on the mail by its subject: "Invoice (message/rfc822)"
 //   mailtext_free(m)
 //
-// The text is that of the first part of text/plain that is no
-// attachment; a mail that has none, or an empty one, gives the text of
-// its first part of text/html (m.kind says which: MAILTEXT_PLAIN,
-// MAILTEXT_HTML, or MAILTEXT_NONE for a mail without text).  It is UTF-8
-// from the charset of the part (lib/charset.al); a part that names none,
-// or one that is not known, is taken as UTF-8 when it is that, else as
-// windows-1252.  Lines end with LF, white space at the ends of lines and
-// more than one empty line between two are left out, and so are
-// characters that cannot be seen or that steer a terminal: control
-// characters, the marks that turn the direction of text, spaces without
-// width.  The same holds for the fields: a field is one line.
+// The text is made part by part, as a mail program shows a mail: the
+// parts of a multipart one after the other, an empty line between two
+// (text, a picture, more text: both texts); of a multipart/alternative
+// one part, the first that is plain text and says something, else the
+// last that says something (a page); of a multipart/related its root
+// (the part that its start names, else the first).  A part of text/html
+// is read with mailtext_html.  Attachments are no text, and neither is a
+// mail that hangs on the mail (message/rfc822 or message/global): it is a
+// file, named by its subject, and what is in it is not listed.  m.kind
+// is MAILTEXT_PLAIN when all of the text is plain text, MAILTEXT_HTML
+// when some of it was a page, MAILTEXT_NONE for a mail without text.
+// Each text is UTF-8 from the charset of its part (lib/charset.al); a
+// part that names none, or one that is not known, is taken as UTF-8 when
+// it is that, else as windows-1252.  Lines end with LF, white space at
+// the ends of lines and more than one empty line between two are left
+// out, and so are characters that cannot be seen or that steer a
+// terminal: control characters, the marks that turn the direction of
+// text, spaces without width.  The same holds for the fields: a field is
+// one line.
 //
 // mailtext_html(b, html) is the text of a page of HTML: its tags taken
 // away, the ends of its blocks as ends of lines, its character
@@ -66,8 +75,10 @@ import "lib/str.al"
 
 // Where the text of a mail is from.
 const MAILTEXT_NONE = 0     // the mail has no part of text
-const MAILTEXT_PLAIN = 1    // a part of text/plain
-const MAILTEXT_HTML = 2     // a part of text/html, its tags taken away
+const MAILTEXT_PLAIN = 1    // parts of text/plain
+const MAILTEXT_HTML = 2     // a part of text/html, its tags taken away, among them
+
+const MAILTEXT_DEPTH = 32           // parts deeper than this are not read (mime_parse keeps to 20)
 
 const MAILTEXT_LINK_MAX = 120       // a link's address of more bytes is not shown
 
@@ -1304,6 +1315,133 @@ fn mailtext_is_file(p: *MimePart) (r: bool) {
     if p.children > 0 || mailtext_begins(p.type, "multipart/") { mut r = false }
 }
 
+// true when the part p is a mail that hangs on the mail (message/rfc822,
+// message/global: the mail is its child), which is a file to the one
+// who reads it.
+fn mailtext_is_mail(p: *MimePart) (r: bool) {
+    mut r = p.children > 0 && mailtext_begins(p.type, "message/")
+}
+
+// true when the part i of t is in a mail that hangs on the mail.
+fn mailtext_in_mail(t: *MimeTree, i: i64) (r: bool) {
+    mut r = false
+    let a: i64 = t.parts[i].parent
+    let steps: i64 = 0
+    while a >= 0 && !r && steps <= MAILTEXT_DEPTH {
+        if mailtext_is_mail(&t.parts[a]) { mut r = true }
+        mut a = t.parts[a].parent
+        mut steps = steps + 1
+    }
+}
+
+// The text v at the end of b, after an empty line when b has text
+// already; nothing when v is empty.
+fn mailtext_put_piece(b: *Buf, v: [u8]) {
+    if v.len > 0 {
+        if b.len > 0 { buf_str(b, "\n\n") }
+        buf_add(b, v)
+    }
+}
+
+// The child of the multipart i of t that is its root (multipart/related,
+// RFC 2387): the one whose Content-ID its parameter start names, else
+// the first; -1 when it has none.
+fn mailtext_root(t: *MimeTree, i: i64) (r: i64) {
+    mut r = -1
+    let p: *MimePart = &t.parts[i]
+    let start = make(Buf)
+    let ct: i64 = mail_find(p.head, "content-type", 0)
+    if ct >= 0 { mime_param(p.head.fields[ct].value, "start", start) }
+    let id: [u8] = mailtext_trim(buf_view(start))
+    if id.len >= 2 && id[0] == '<' && id[id.len - 1] == '>' { mut id = id[1..id.len - 1] }
+    let j: i64 = i + 1
+    while j < t.count && t.parts[j].depth > p.depth {
+        if t.parts[j].parent == i {
+            if r < 0 { mut r = j }
+            if id.len > 0 && mail_same(t.parts[j].id, id) { mut r = j }
+        }
+        mut j = j + 1
+    }
+    buf_free(start)
+    free(start)
+}
+
+// The text of the part i of t as a mail program shows it, tidied, at the
+// end of b (after an empty line when b has text already): which kinds of
+// text were in it, MAILTEXT_PLAIN and MAILTEXT_HTML as bits, 0 for none.
+// Its depth in the tree bounds how deep it calls itself.
+fn mailtext_walk(t: *MimeTree, i: i64, b: *Buf, depth: i64) (r: i64) {
+    mut r = 0
+    let p: *MimePart = &t.parts[i]
+    if depth > MAILTEXT_DEPTH || mailtext_is_file(p) || mailtext_is_mail(p) { return }
+    if p.children > 0 || mailtext_begins(p.type, "multipart/") {
+        if mail_is(p.type, "multipart/alternative") {
+            // one of them: the first of plain text that says something,
+            // else the last that says something
+            let one = make(Buf)
+            let rich = make(Buf)
+            let rich_kind: i64 = 0
+            let plain: bool = false
+            let j: i64 = i + 1
+            while j < t.count && t.parts[j].depth > p.depth && !plain {
+                if t.parts[j].parent == i {
+                    buf_clear(one)
+                    let k: i64 = mailtext_walk(t, j, one, depth + 1)
+                    if k == MAILTEXT_PLAIN && one.len > 0 {
+                        mut plain = true
+                        mailtext_put_piece(b, buf_view(one))
+                        mut r = k
+                    } else if one.len > 0 {
+                        buf_clear(rich)
+                        buf_add(rich, buf_view(one))
+                        mut rich_kind = k
+                    }
+                }
+                mut j = j + 1
+            }
+            if !plain && rich.len > 0 {
+                mailtext_put_piece(b, buf_view(rich))
+                mut r = rich_kind
+            }
+            buf_free(one)
+            free(one)
+            buf_free(rich)
+            free(rich)
+        } else if mail_is(p.type, "multipart/related") {
+            // the root; the other parts are what it shows (pictures)
+            let root: i64 = mailtext_root(t, i)
+            if root >= 0 { mut r = mailtext_walk(t, root, b, depth + 1) }
+        } else {
+            // mixed and every other: one after the other
+            let j: i64 = i + 1
+            while j < t.count && t.parts[j].depth > p.depth {
+                if t.parts[j].parent == i { mut r = r | mailtext_walk(t, j, b, depth + 1) }
+                mut j = j + 1
+            }
+        }
+    } else if mail_is(p.type, "text/plain") || mail_is(p.type, "text/html") {
+        let raw = make(Buf)
+        let piece = make(Buf)
+        mailtext_part(t, i, raw)
+        if mail_is(p.type, "text/html") {
+            let page = make(Buf)
+            mailtext_html(page, buf_view(raw))
+            mailtext_tidy(piece, buf_view(page))
+            buf_free(page)
+            free(page)
+            if piece.len > 0 { mut r = MAILTEXT_HTML }
+        } else {
+            mailtext_tidy(piece, buf_view(raw))
+            if piece.len > 0 { mut r = MAILTEXT_PLAIN }
+        }
+        mailtext_put_piece(b, buf_view(piece))
+        buf_free(raw)
+        free(raw)
+        buf_free(piece)
+        free(piece)
+    }
+}
+
 // The mail msg (all of it, or its start) read: its fields, and at most
 // max bytes of its text and as many of what it quotes.  A new MailText
 // that mailtext_free gives back.
@@ -1370,15 +1508,20 @@ fn mailtext_read(msg: [u8], max: i64) (r: *MailText) {
     if mail_find(h, "list-id", 0) >= 0 || mail_find(h, "list-unsubscribe", 0) >= 0 { mut m.automatic = true }
     buf_clear(b)
     mut m.forward = mailtext_subject_key(b, view([u8], m.subject, str_len(m.subject)))
-    // the text: the first plain part that is no file, else the first of HTML
-    let plain: i64 = -1
-    let page: i64 = -1
+    // the files: attachments, and mails that hang on the mail (what is in
+    // those is theirs)
     let files = make(Buf)
     for i in 0..t.count {
         let p: *MimePart = &t.parts[i]
-        if mailtext_is_file(p) {
+        let mail: bool = mailtext_is_mail(p)
+        if (mailtext_is_file(p) || mail) && !mailtext_in_mail(t, i) {
             buf_clear(line)
             mailtext_line(line, p.filename)
+            if line.len == 0 && mail && i + 1 < t.count {
+                // a mail by its subject
+                buf_clear(b)
+                if mime_field(t.parts[i + 1].head, "subject", b) == 1 { mailtext_line(line, buf_view(b)) }
+            }
             if line.len == 0 { buf_str(line, "(no name)") }
             buf_add(files, buf_view(line))
             buf_str(files, " (")
@@ -1387,30 +1530,21 @@ fn mailtext_read(msg: [u8], max: i64) (r: *MailText) {
             buf_add(files, buf_view(line))
             buf_str(files, ")\n")
             mut m.nfiles = m.nfiles + 1
-        } else if p.children == 0 && mail_is(p.type, "text/plain") && plain < 0 {
-            mut plain = i
-        } else if p.children == 0 && mail_is(p.type, "text/html") && page < 0 {
-            mut page = i
         }
     }
     mut m.files = mailtext_string(buf_view(files))
     buf_free(files)
     free(files)
+    // the text: the parts as a mail program shows them
     let raw = make(Buf)
     let whole = make(Buf)
-    if plain >= 0 {
-        mailtext_part(t, plain, raw)
-        mailtext_tidy(whole, buf_view(raw))
-        if whole.len > 0 { mut m.kind = MAILTEXT_PLAIN }
-    }
-    if m.kind == MAILTEXT_NONE && page >= 0 {
-        buf_clear(raw)
-        mailtext_part(t, page, raw)
-        buf_clear(b)
-        mailtext_html(b, buf_view(raw))
-        buf_clear(whole)
-        mailtext_tidy(whole, buf_view(b))
-        if whole.len > 0 { mut m.kind = MAILTEXT_HTML }
+    if t.count > 0 {
+        let k: i64 = mailtext_walk(t, 0, whole, 0)
+        if k & MAILTEXT_HTML != 0 {
+            mut m.kind = MAILTEXT_HTML
+        } else if k != 0 {
+            mut m.kind = MAILTEXT_PLAIN
+        }
     }
     // what it quotes, unless it passes a mail on
     let body = make(Buf)

@@ -1279,16 +1279,24 @@ gives it.
 | `m.addr` | the address of the sender, in lower case |
 | `m.id`, `m.parent`, `m.thread` | the Message-ID without its `< >`, that of the mail it answers (In-Reply-To), and that of the mail its conversation began with (the first of References, else `parent`, else `id`) |
 | `m.time`, `m.zone` | Date in seconds since 1970 (-1 when it cannot be read), and its zone in seconds east of UTC |
-| `m.text`, `m.kind`, `m.cut` | what the sender wrote, at most `max` bytes of it; where it is from: `MAILTEXT_PLAIN`, `MAILTEXT_HTML`, `MAILTEXT_NONE`; how many bytes were left out at its end |
+| `m.text`, `m.kind`, `m.cut` | what the sender wrote, at most `max` bytes of it; where it is from: `MAILTEXT_PLAIN` (plain text alone), `MAILTEXT_HTML` (a page among it), `MAILTEXT_NONE`; how many bytes were left out at its end |
 | `m.quote`, `m.quoted` | the earlier mails that it quotes, which are not in `text`; how many lines they were |
-| `m.files`, `m.nfiles` | the attachments, a line for each: `report.pdf (application/pdf)` |
+| `m.files`, `m.nfiles` | the attachments, a line for each: `report.pdf (application/pdf)`; a mail on the mail by its subject: `Invoice 42 (message/rfc822)` |
 | `m.forward`, `m.automatic` | the subject says that it passes a mail on (Fwd:); it comes from a mailing list or a machine (List-Id, List-Unsubscribe, Precedence, Auto-Submitted) |
 
-- The text is that of the first part of `text/plain` that is no
-  attachment; a mail without one, or with an empty one, gives the text of
-  its first part of `text/html`. It is UTF-8 from the charset of the part;
-  a part that names none, or one that is not known, is taken as UTF-8
-  when its bytes are that, else as windows-1252.
+- The text is made part by part, as a mail program shows a mail: the
+  parts of a `multipart` one after the other with an empty line between
+  them (a text, a picture, more text: both texts; a page with the line
+  that a mailing list puts under it: both); of a `multipart/alternative`
+  one part, the first of plain text that says something, else the last
+  that says something; of a `multipart/related` its root (the part that
+  its `start` names, else the first), a part of `text/html` as
+  `mailtext_html` reads it. Attachments are no text, and neither is a
+  mail that hangs on the mail (`message/rfc822`): it is a file, listed by
+  its subject, and what is in it is not listed. Each text is UTF-8 from
+  the charset of its part; a part that names none, or one that is not
+  known, is taken as UTF-8 when its bytes are that, else as
+  windows-1252.
 - Lines end with LF; white space at the ends of lines, more than one
   empty line between two, and characters that cannot be seen or that
   steer the program which shows them (control characters, the marks that

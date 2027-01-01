@@ -5,7 +5,10 @@ are none; the days of dates and their names against datetime; the fields
 of messages that Python's email package writes (encoded words, addresses,
 message ids, the charsets of Japan, parts in base64 and
 quoted-printable); the text of mails of every build (plain, HTML alone,
-both, with files on them, a mail in a mail, a text without a charset);
+both, with files on them, a mail in a mail, a text without a charset,
+parts one after the other and among pictures, alternatives as the mail
+programs write them, a related part's root, a list's line under a page,
+a mail on a mail with no text of its own, digests);
 the text of HTML written by hand against what a person reads there; what
 a mail quotes, in the ways the mail programs write it; what is left out
 of fields and texts because it cannot be seen or steers a terminal; the
@@ -370,6 +373,72 @@ inline['From'] = 'a@example.org'
 inline.set_content('with a picture')
 inline.add_related(b'\x89PNG', maintype='image', subtype='png', cid='<pic1>')
 read(inline.as_bytes(), 'a picture in the text is no file', lambda m: (m['text'], m['nfiles']) == ('with a picture', 0))
+
+# the parts as a mail program shows them (request 70)
+
+
+def mime(*lines):
+    """A message of lines written by hand, with CR LF."""
+    return ('\r\n'.join(lines) + '\r\n').encode()
+
+
+HEAD = ['From: Bob <bob@example.org>', 'Subject: Fwd: Invoice', 'MIME-Version: 1.0']
+INNER = ['From: Cy <cy@example.net>', 'Subject: Invoice 42', 'Content-Type: multipart/mixed; boundary=in', '',
+         '--in', 'Content-Type: text/plain', '', 'Please pay by Monday.', '--in', 'Content-Type: application/pdf', 'Content-Disposition: attachment; filename=invoice.pdf',
+         'Content-Transfer-Encoding: base64', '', 'JVBERg==', '--in--']
+only_mail = mime(*HEAD, 'Content-Type: multipart/mixed; boundary=out', '', '--out', 'Content-Type: message/rfc822', '', *INNER, '--out--')
+read(only_mail, 'a mail on a mail and no text of its own: no text, the mail is a file',
+     lambda m: (m['text'], m['kind'], m['files'], m['nfiles']) == ('', 0, 'Invoice 42 (message/rfc822)\n', 1))
+with_text = mime(*HEAD, 'Content-Type: multipart/mixed; boundary=out', '', '--out', 'Content-Type: text/plain', '', 'See the one below.',
+                 '--out', 'Content-Type: message/rfc822', 'Content-Disposition: inline', '', *INNER, '--out--')
+read(with_text, 'a mail on a mail: its text, and the mail as one file',
+     lambda m: (m['text'], m['kind'], m['files'], m['nfiles']) == ('See the one below.', 1, 'Invoice 42 (message/rfc822)\n', 1))
+named = mime(*HEAD, 'Content-Type: multipart/mixed; boundary=out', '', '--out', 'Content-Type: message/rfc822; name="old.eml"', 'Content-Disposition: attachment; filename="old.eml"', '',
+             *INNER, '--out--')
+read(named, 'a mail on a mail with the name of a file', lambda m: (m['text'], m['files']) == ('', 'old.eml (message/rfc822)\n'))
+digest = mime(*HEAD, 'Content-Type: multipart/digest; boundary=d', '', '--d', '', 'Subject: one', '', 'first', '--d', '', 'Subject: two', '', 'second', '--d--')
+read(digest, 'a digest: its mails are files', lambda m: (m['text'], m['files'], m['nfiles']) == ('', 'one (message/rfc822)\ntwo (message/rfc822)\n', 2))
+LIST_FOOT = '_______________________________________________\ndev mailing list\ndev@lists.example.org'
+listed = mime('From: ann@example.org', 'Subject: Release', 'List-Id: <dev.lists.example.org>', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=l', '',
+              '--l', 'Content-Type: text/html; charset=utf-8', '', '<p>The release is <b>out</b>.</p><p>Thanks, Ann</p>',
+              '--l', 'Content-Type: text/plain; charset=us-ascii', 'Content-Disposition: inline', '', *LIST_FOOT.split('\n'), '--l--')
+read(listed, 'a page with the line of a list under it: the page, then the line',
+     lambda m: (m['text'], m['kind'], m['nfiles'], m['automatic']) == ('The release is out.\n\nThanks, Ann\n\n' + LIST_FOOT, 2, 0, 1))
+between = mime('From: ann@example.org', 'Subject: Garden', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=p', '',
+               '--p', 'Content-Type: text/plain; charset=utf-8', '', 'Here is the garden.', '',
+               '--p', 'Content-Type: image/jpeg; name=garden.jpg', 'Content-Disposition: inline; filename=garden.jpg', 'Content-Transfer-Encoding: base64', '', '/9j/4A==',
+               '--p', 'Content-Type: text/plain; charset=utf-8', '', 'And the roses after the rain.', '--p--')
+read(between, 'text, a picture and more text: both texts, the picture a file',
+     lambda m: (m['text'], m['kind'], m['files']) == ('Here is the garden.\n\nAnd the roses after the rain.', 1, 'garden.jpg (image/jpeg)\n'))
+# as Apple's Mail writes it: each alternative a mixed of text, picture, text
+apple = mime('From: ann@example.org', 'Subject: Garden', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary=a', '',
+             '--a', 'Content-Type: multipart/mixed; boundary=m', '',
+             '--m', 'Content-Type: text/plain', '', 'Before.', '--m', 'Content-Type: image/png; name=a.png', 'Content-Disposition: inline; filename=a.png', '', 'x',
+             '--m', 'Content-Type: text/plain', '', 'After.', '--m--',
+             '--a', 'Content-Type: multipart/related; boundary=r', '',
+             '--r', 'Content-Type: text/html', '', '<p>Before.</p><img src="cid:a"><p>After.</p>', '--r', 'Content-Type: image/png', 'Content-ID: <a>', '', 'x', '--r--',
+             '--a--')
+read(apple, 'alternatives of text and pictures: the plain one, both of its texts', lambda m: (m['text'], m['kind']) == ('Before.\n\nAfter.', 1))
+html_first = mime('From: ann@example.org', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary=a', '',
+                  '--a', 'Content-Type: text/html', '', '<p>the page</p>', '--a', 'Content-Type: text/plain', '', 'the plain words', '--a--')
+read(html_first, 'alternatives with the page first: the plain text', lambda m: (m['text'], m['kind']) == ('the plain words', 1))
+two_rich = mime('From: ann@example.org', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary=a', '',
+                '--a', 'Content-Type: text/plain', '', '   ', '--a', 'Content-Type: text/html', '', '<p>a page</p>',
+                '--a', 'Content-Type: text/enriched', '', '<bold>rich</bold>', '--a', 'Content-Type: text/html', '', '<p>the last page</p>', '--a--')
+read(two_rich, 'alternatives without plain text: the last that says something', lambda m: (m['text'], m['kind']) == ('the last page', 2))
+related = mime('From: ann@example.org', 'MIME-Version: 1.0', 'Content-Type: multipart/related; boundary=r; type="text/html"; start="<root@x>"', '',
+               '--r', 'Content-Type: image/png', 'Content-ID: <pic@x>', '', 'x', '--r', 'Content-Type: text/html', 'Content-ID: <root@x>', '', '<p>the root</p>',
+               '--r', 'Content-Type: text/plain', '', 'not the root', '--r--')
+read(related, 'related: the part that start names', lambda m: (m['text'], m['nfiles']) == ('the root', 0))
+read(related.replace(b'; start="<root@x>"', b''), 'related without start: the first part, which is no text', lambda m: (m['text'], m['kind']) == ('', 0))
+nested = mime('From: ann@example.org', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=x', '',
+              '--x', 'Content-Type: multipart/alternative; boundary=y', '', '--y', 'Content-Type: text/plain', '', 'plain one', '--y', 'Content-Type: text/html', '', '<p>page one</p>', '--y--',
+              '--x', 'Content-Type: text/plain; name=notes.txt', 'Content-Disposition: attachment; filename=notes.txt', '', 'a file of text',
+              '--x', 'Content-Type: text/plain; name=more.txt', 'Content-Disposition: inline; filename=more.txt', '', 'text shown in the mail', '--x--')
+read(nested, 'alternatives, a file of text and a text shown inline',
+     lambda m: (m['text'], m['files'], m['nfiles']) == ('plain one\n\ntext shown in the mail', 'notes.txt (text/plain)\n', 1))
+deep = 'From: a@example.org\r\nMIME-Version: 1.0\r\n' + ''.join(f'Content-Type: multipart/mixed; boundary=b{k}\r\n\r\n--b{k}\r\n' for k in range(40)) + 'Content-Type: text/plain\r\n\r\ndeep\r\n'
+read(deep.encode(), 'parts nested deeper than the bounds give no crash', lambda m: isinstance(m['text'], str))
 
 # charsets and encodings
 for cs, text in [('iso-2022-jp', '会議は金曜日です。\nよろしくお願いします。'), ('shift_jis', '会議は金曜日です。'), ('euc-jp', '日本語のテキスト'), ('iso-8859-1', 'Grüße aus Köln'),
